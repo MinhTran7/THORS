@@ -115,8 +115,10 @@ public class WarehouseDefects {
         s.lock();
         var found = s.jdbc().queryForList(
                 "SELECT d.detail_id,d.color,d.size,p.product_name FROM product_detail d JOIN product p ON p.product_id=d.product_id"
-                        + " WHERE d.barcode=? AND d.status<>'DELETED'",
-                code);
+                        + " WHERE d.barcode IN (?,?) AND d.status<>'DELETED' ORDER BY d.barcode=? DESC",
+                code,
+                rawCode.trim(),
+                rawCode.trim()); // barcode is case-sensitive: as typed or upper case
         if (found.isEmpty()) throw new ApiException(404, "BARCODE_NOT_FOUND", "Không tìm thấy hàng hóa có mã " + code + ".");
         int detail = num(found.get(0), "detail_id");
         String label = found.get(0).get("product_name") + " · " + found.get(0).get("color") + " · " + found.get(0).get("size");
@@ -240,11 +242,12 @@ public class WarehouseDefects {
         String code = (String) unit.get("barcode");
         var variant = s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail);
         int stock = num(variant, "stock_quantity");
+        // Out of stock is checked first so stock 0 is reported as such, not as an order hold.
+        if (stock < 1) throw invalid("Biến thể này đã hết hàng trong kho.");
         int held = s.held(detail);
         if (stock - 1 < held)
             throw invalid("Biến thể này đang giữ " + held + " cho đơn bán, tồn chỉ còn " + stock
                     + ". Xử lý đơn trước rồi mới bỏ chiếc lỗi.");
-        if (stock < 1) throw invalid("Biến thể này đã hết hàng trong kho.");
         Integer location = unit.get("product_location_id") == null ? null : num(unit, "product_location_id");
         if (location != null
                 && s.count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE product_location_id=? AND detail_id=?",

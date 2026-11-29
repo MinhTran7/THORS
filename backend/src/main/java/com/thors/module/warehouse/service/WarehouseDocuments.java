@@ -467,8 +467,11 @@ public class WarehouseDocuments {
                     s.jdbc()
                             .queryForList(
                                     "SELECT d.detail_id,d.color,d.size,p.product_name FROM product_detail d"
-                                            + " JOIN product p ON p.product_id=d.product_id WHERE d.barcode=?",
-                                    code);
+                                            + " JOIN product p ON p.product_id=d.product_id WHERE d.barcode IN (?,?)"
+                                            + " ORDER BY d.barcode=? DESC",
+                                    code,
+                                    r.code().trim(),
+                                    r.code().trim()); // barcode is case-sensitive: as typed or upper case
             if (found.isEmpty())
                 throw new ApiException(
                         404,
