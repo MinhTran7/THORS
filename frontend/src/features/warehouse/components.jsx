@@ -260,9 +260,17 @@ export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh th�
     </Stack>
   );
 }
-/** children: nội dung thêm dưới câu mô tả; blocked: chưa cho bấm Xác nhận (vd còn mục chưa chọn). */
-export function ActionDialog({ title, text, reason = false, onConfirm, onClose, children = null, blocked = false }) {
-  const [value, setValue] = useState('');
+/**
+ * children: nội dung thêm dưới câu mô tả; blocked: chưa cho bấm Xác nhận (vd còn mục chưa chọn).
+ * suggestedReason: lý do ghi sẵn (sửa/xóa được); đổi gợi ý thì ô lý do đổi theo nếu người dùng chưa tự sửa.
+ */
+export function ActionDialog({ title, text, reason = false, onConfirm, onClose, children = null, blocked = false, suggestedReason = '' }) {
+  const [value, setValue] = useState(suggestedReason);
+  const [lastSuggestion, setLastSuggestion] = useState(suggestedReason);
+  if (suggestedReason !== lastSuggestion) {
+    setLastSuggestion(suggestedReason);
+    if (!value.trim() || value === lastSuggestion) setValue(suggestedReason);
+  }
   const [error, setError] = useState('');
   const [waiting, setWaiting] = useState(false);
   return (

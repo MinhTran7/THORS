@@ -22,6 +22,21 @@ import CameraScanDialog from './CameraScanDialog';
 import useBarcodeScanner from './useBarcodeScanner';
 import { docCode, money, number, productCode, variantLabel } from './model';
 
+/** Lý do ghi sẵn theo cách xử lý phần thừa đã chọn (người dùng sửa hoặc xóa được). */
+const surplusReason = (lines, choice) =>
+  lines
+    .filter((i) => choice[i.receipt_item_id])
+    .map((i) => {
+      const extra = `${number(scannedOf(i) - Number(i.quantity))} sản phẩm ${variantLabel(i)}`;
+      return {
+        BUY: `NCC giao thừa ${extra}, đồng ý mua thêm theo đơn giá phiếu đặt.`,
+        GIFT: `NCC tặng thêm ${extra}, hàng tặng không tính tiền.`,
+        RETURN: `NCC giao thừa ${extra} so với phiếu, đã báo NCC và trả lại phần thừa.`
+      }[choice[i.receipt_item_id]];
+    })
+    .join(' ')
+    .slice(0, 255);
+
 /** Cách xử lý phần quét thừa so với phiếu (Owner phải chọn cho từng dòng thừa). */
 const SURPLUS_OPTIONS = [
   ['BUY', 'Mua thêm', 'tính tiền theo đơn giá phiếu đặt'],
@@ -291,6 +306,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
           title={`Xác nhận nhập kho ${docCode(doc)}`}
           reason={differences.length > 0}
           blocked={surplusLines.some((i) => !surplus[i.receipt_item_id])}
+          suggestedReason={surplusReason(surplusLines, surplus)}
           text={
             differences.length
               ? `Nhập kho ${number(scanned)} sản phẩm đã đếm (trên phiếu ${number(expected)}). Chênh lệch: ${differences
