@@ -414,34 +414,49 @@ function StoreHeader({ categories }) {
             const isOpen = openKey === m.key;
             const color = isOpen || m.accent ? C.accent : C.ink;
             return (
+              // Bấm chữ = sang thẳng trang (Tất cả sản phẩm / Hàng mới về / Sale); rê chuột vẫn xổ menu danh mục;
+              // mũi tên bên cạnh mở/đóng menu (cho điện thoại và bàn phím)
               <Box
                 key={m.key}
-                component="button"
-                type="button"
-                aria-expanded={isOpen}
-                aria-controls={`mega-${m.key}`}
-                onClick={() => setOpenKey((k) => (k === m.key ? null : m.key))}
                 onPointerEnter={(e) => e.pointerType === 'mouse' && openMega(m.key)}
                 onPointerLeave={(e) => e.pointerType === 'mouse' && leaveMega()}
-                sx={{
-                  ...linkSx,
-                  p: 0,
-                  border: 0,
-                  bgcolor: 'transparent',
-                  font: 'inherit',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 0.5,
-                  color,
-                  textDecoration: isOpen ? 'underline' : 'none',
-                  textUnderlineOffset: '6px'
-                }}
+                sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}
               >
-                {m.label}
-                <Box component="span" sx={{ display: 'flex', transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}>
-                  <Icon size={14}>
-                    <path d="M6 9l6 6 6-6" />
-                  </Icon>
+                <Box
+                  component={RouterLink}
+                  to={m.allTo}
+                  onClick={() => setOpenKey(null)}
+                  sx={{
+                    ...linkSx,
+                    color,
+                    textDecoration: isOpen ? 'underline' : 'none',
+                    textUnderlineOffset: '6px'
+                  }}
+                >
+                  {m.label}
+                </Box>
+                <Box
+                  component="button"
+                  type="button"
+                  aria-label={`${isOpen ? 'Đóng' : 'Mở'} danh mục ${m.label}`}
+                  aria-expanded={isOpen}
+                  aria-controls={`mega-${m.key}`}
+                  onClick={() => setOpenKey((k) => (k === m.key ? null : m.key))}
+                  sx={{
+                    p: 0.25,
+                    border: 0,
+                    bgcolor: 'transparent',
+                    color,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center'
+                  }}
+                >
+                  <Box component="span" sx={{ display: 'flex', transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}>
+                    <Icon size={14}>
+                      <path d="M6 9l6 6 6-6" />
+                    </Icon>
+                  </Box>
                 </Box>
               </Box>
             );
@@ -699,10 +714,45 @@ export default function StorefrontLayout() {
   // Trang chủ và chi tiết sản phẩm tự canh lề; các trang khác (giỏ hàng, đặt hàng...) được bọc khung có lề
   const fullBleed = pathname === '/' || pathname.startsWith('/shop/');
 
+  // Danh mục chỉ tải 1 lần khi mở web. Nếu lúc đó backend đang khởi động lại / mạng chập chờn thì trước đây
+  // danh sách rỗng mãi (bộ lọc chỉ còn "Tất cả") cho tới khi F5. Giờ tự thử lại sau 2s, 4s, 8s… (tối đa 30s)
+  // và khi quay lại tab, tới khi lấy được.
   useEffect(() => {
-    api('/shop/categories')
-      .then((d) => setCategories(d.items || []))
-      .catch(() => setCategories([]));
+    let alive = true;
+    let loaded = false;
+    let timer;
+    let delay = 2000;
+    const load = () => {
+      clearTimeout(timer);
+      api('/shop/categories')
+        .then((d) => {
+          if (!alive) return;
+          const items = d?.items || [];
+          setCategories(items);
+          loaded = items.length > 0;
+          if (!loaded) throw new Error('empty');
+        })
+        .catch(() => {
+          if (!alive || loaded) return;
+          timer = setTimeout(load, delay);
+          delay = Math.min(delay * 2, 30000);
+        });
+    };
+    const retryOnFocus = () => {
+      if (!loaded && document.visibilityState === 'visible') {
+        delay = 2000;
+        load();
+      }
+    };
+    load();
+    window.addEventListener('focus', retryOnFocus);
+    document.addEventListener('visibilitychange', retryOnFocus);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      window.removeEventListener('focus', retryOnFocus);
+      document.removeEventListener('visibilitychange', retryOnFocus);
+    };
   }, []);
 
   // Sang trang khác thì cuộn lên đầu (link có #... do trang chủ tự cuộn)

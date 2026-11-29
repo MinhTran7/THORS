@@ -32,6 +32,14 @@ public class ShopRepository {
           AND o.order_status IN ('DELIVERED', 'COMPLETED')
         """;
 
+    // Ngày thêm sản phẩm: bảng product không có cột ngày tạo nên lấy lúc tải ảnh đầu tiên lên
+    // (tính cả ảnh đã xóa mềm). Sản phẩm chưa có ảnh nào = NULL.
+    private static final String CREATED_AT =
+            "(SELECT MIN(pi0.uploaded_at) FROM product_image pi0 WHERE pi0.product_id = p.product_id)";
+
+    /** "Hàng mới về": sản phẩm có ảnh đầu tiên tải lên trong ngần này ngày gần đây. */
+    public static final int NEW_ARRIVAL_DAYS = 30;
+
     private final JdbcTemplate jdbcTemplate;
 
     public ShopRepository(JdbcTemplate jdbcTemplate) {
@@ -61,11 +69,17 @@ public class ShopRepository {
             case "price_desc" -> "MIN(pd.price) DESC, p.product_id DESC";
             // Bán chạy: bán được nhiều nhất đứng đầu
             case "best_selling" -> "(" + SOLD_QTY + ") DESC, p.product_id DESC";
+            // Hàng mới về: thêm (tải ảnh đầu tiên) gần nhất đứng đầu
+            case "new_arrivals" -> CREATED_AT + " DESC, p.product_id DESC";
             default -> "p.product_id DESC";
         };
         // Bán chạy: chỉ lấy sản phẩm đã bán được ít nhất 1 cái
         if ("best_selling".equals(sort)) {
             filter += " AND (" + SOLD_QTY + ") > 0 ";
+        }
+        // Hàng mới về: chỉ lấy sản phẩm thêm trong NEW_ARRIVAL_DAYS ngày gần đây
+        if ("new_arrivals".equals(sort)) {
+            filter += " AND " + CREATED_AT + " >= DATE_SUB(NOW(), INTERVAL " + NEW_ARRIVAL_DAYS + " DAY) ";
         }
 
         // totalStock = số CÓ THỂ BÁN (tồn − hàng đang giữ cho đơn chưa xác nhận), tính theo từng biến thể rồi
@@ -75,6 +89,7 @@ public class ShopRepository {
             SELECT p.product_id AS productId,
                    p.product_name AS productName,
                    c.category_name AS categoryName,
+            """ + CREATED_AT + " AS createdAt," + """
                    (SELECT pi.image_url FROM product_image pi
                      WHERE pi.product_id = p.product_id AND pi.deleted_at IS NULL
                      ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl,

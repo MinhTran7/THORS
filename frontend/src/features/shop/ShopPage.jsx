@@ -617,7 +617,7 @@ export default function ShopPage() {
     api('/shop/promotions?size=20')
       .then((d) => setPromos(d.items || []))
       .catch(() => setPromos([]));
-    api(`/shop/products?page=0&size=${SHELF_SIZE}&sort=newest`)
+    api(`/shop/products?page=0&size=${SHELF_SIZE}&sort=new_arrivals`)
       .then((d) => setNewest(d.items || []))
       .catch(() => setNewest([]));
     // Cần backend hỗ trợ sort=best_selling (xếp theo số lượng đã bán). Lỗi thì ẩn khối này.
@@ -652,7 +652,7 @@ export default function ShopPage() {
       <ShopBanner voucher={voucher} />
       <Categories categories={categories} onPick={pickCategory} />
       <ProductShelf id="ban-chay" title="Hàng bán chạy" items={bestSellers} sort="best_selling" promoMap={promoMap} moreTo="/shop/best-sellers" />
-      <ProductShelf id="moi" title="Hàng mới về" items={newest} sort="newest" promoMap={promoMap} moreTo="/shop/new-arrivals" />
+      <ProductShelf id="moi" title="Hàng mới về" items={newest} sort="new_arrivals" promoMap={promoMap} moreTo="/shop/new-arrivals" />
       <Benefits />
 
       {account?.role === 'CUSTOMER' && <PendingCartHandler />}
