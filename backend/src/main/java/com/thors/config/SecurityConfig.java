@@ -131,6 +131,8 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/returns", "/api/returns/**")
                                                 .hasRole("OWNER")
                                                 // Danh mục bản quản trị (cửa hàng dùng /api/shop/categories)
+                                                .requestMatchers(HttpMethod.GET, "/api/categories/*/direct-products")
+                                                .hasRole("OWNER")
                                                 .requestMatchers(HttpMethod.GET, "/api/categories", "/api/categories/**")
                                                 .hasAnyRole("OWNER", "FAMILY_MEMBER", "STAFF")
                                                 // Khuyến mãi: khách chỉ xem voucher của mình lúc thanh toán (GET danh sách)
