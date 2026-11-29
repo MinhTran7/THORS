@@ -80,15 +80,11 @@ public class GeminiClient {
     private final String apiKey;
     private final String model;
     private final String baseUrl;
-    private final String embeddingModel;
-    private final int embeddingDims;
 
     public GeminiClient(
             @Value("${thors.ai.gemini-api-key:}") String apiKey,
             @Value("${thors.ai.gemini-model:gemini-3.5-flash-lite}") String model,
-            @Value("${thors.ai.gemini-base-url:https://generativelanguage.googleapis.com/v1beta}") String baseUrl,
-            @Value("${thors.ai.gemini-embedding-model:gemini-embedding-001}") String embeddingModel,
-            @Value("${thors.ai.gemini-embedding-dims:768}") int embeddingDims) {
+            @Value("${thors.ai.gemini-base-url:https://generativelanguage.googleapis.com/v1beta}") String baseUrl) {
         // RestTemplate riêng, gửi / nhận byte UTF-8 thô: không dùng bộ chuyển đổi (Jackson...) Spring gắn vào
         // RestTemplateBuilder, vốn có thể bọc chuỗi JSON thành chuỗi trong ngoặc kép làm Gemini trả lỗi 400.
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -99,14 +95,7 @@ public class GeminiClient {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model == null || model.isBlank() ? "gemini-3.5-flash-lite" : model.trim();
         this.baseUrl = baseUrl.replaceAll("/+$", "");
-        this.embeddingModel = embeddingModel == null || embeddingModel.isBlank() ? "gemini-embedding-001" : embeddingModel.trim();
-        this.embeddingDims = embeddingDims;
         if (!configured()) log.info("Chưa cấu hình thors.ai.gemini-api-key: trợ lý AI trong chat tắt");
-    }
-
-    /** Model embedding dùng cho kho tri thức (RAG). */
-    public String embeddingModel() {
-        return embeddingModel;
     }
 
     public boolean configured() {
@@ -159,51 +148,7 @@ public class GeminiClient {
         }
     }
 
-    // ------------------------------------------------------------------ Embedding (RAG)
-
-    /** Số đoạn tối đa Gemini nhận trong một lần batchEmbedContents. */
-    public static final int EMBED_BATCH = 50;
-
-    /**
-     * Tạo vector embedding cho từng đoạn chữ (Gemini batchEmbedContents). taskType: RETRIEVAL_DOCUMENT cho tài liệu
-     * lưu vào kho, RETRIEVAL_QUERY cho câu hỏi của khách. Kết quả cùng thứ tự với texts; tối đa {@link #EMBED_BATCH}
-     * đoạn mỗi lần.
-     */
-    public List<float[]> embed(List<String> texts, String taskType) {
-        if (!configured()) throw new GeminiException("Chưa cấu hình Gemini API key.", false);
-        if (texts.isEmpty()) return List.of();
-        String name = "models/" + embeddingModel;
-        ObjectNode body = json.createObjectNode();
-        ArrayNode requests = body.putArray("requests");
-        for (String text : texts) {
-            ObjectNode r = requests.addObject().put("model", name).put("taskType", taskType);
-            r.putObject("content").putArray("parts").addObject().put("text", text);
-            if (embeddingDims > 0) r.put("outputDimensionality", embeddingDims);
-        }
-        return parseEmbeddings(post(baseUrl + "/" + name + ":batchEmbedContents", body), texts.size());
-    }
-
-    /** Đọc {embeddings: [{values: [...]}, ...]}; số vector phải đúng bằng số đoạn đã gửi. */
-    static List<float[]> parseEmbeddings(String raw, int expected) {
-        JsonNode root;
-        try {
-            root = new ObjectMapper().readTree(raw == null ? "" : raw);
-        } catch (Exception e) {
-            throw new GeminiException("Không đọc được embedding của Gemini.", false);
-        }
-        if (root == null) throw new GeminiException("Không đọc được embedding của Gemini.", false);
-        JsonNode list = root.path("embeddings");
-        int got = list.isArray() ? list.size() : 0;
-        if (got != expected) throw new GeminiException("Gemini trả số embedding không khớp (" + got + "/" + expected + ").", false);
-        List<float[]> out = new java.util.ArrayList<>(got);
-        for (JsonNode e : list) {
-            JsonNode values = e.path("values");
-            float[] v = new float[values.size()];
-            for (int i = 0; i < v.length; i++) v[i] = (float) values.get(i).asDouble();
-            out.add(v);
-        }
-        return out;
-    }
+    // Embedding (RAG) chuyển sang GeminiEmbeddings (LangChain4j).
 
     // ------------------------------------------------------------------ HTTP
 

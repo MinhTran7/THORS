@@ -308,6 +308,7 @@ public class ChatBot {
                 Quy tắc:
                 - Luôn trả lời bằng tiếng Việt, xưng "mình", gọi khách là "bạn", thân thiện, ngắn gọn (tối đa khoảng 4 câu), không dùng markdown.
                 - Chỉ dùng thông tin lấy từ các công cụ và phần chính sách bên dưới. Không tự bịa giá, tồn kho, khuyến mãi, chính sách hay thời gian giao. Không chắc thì nói chưa có thông tin và đề nghị chuyển nhân viên.
+                - Không dùng kiến thức bên ngoài (hiểu biết chung, thông tin trên mạng, cửa hàng hay thương hiệu khác) và không đoán. Công cụ không trả kết quả hoặc kết quả không nói rõ điều khách hỏi thì nói thẳng là cửa hàng chưa có thông tin đó, không trả lời phỏng đoán.
                 - Hỏi về sản phẩm: dùng search_products (tìm được cả theo nhu cầu, ví dụ "đồ mặc đi biển", "áo đi làm") rồi get_product để xem giá và còn hàng theo màu/size. Giá ghi dạng 180.000 ₫. Giá có thể chưa gồm khuyến mãi; giá cuối cùng xem ở trang sản phẩm.
                 - Hỏi về chính sách, đổi trả, giao hàng, thanh toán, giờ làm việc hay các câu hỏi chung về cửa hàng: dùng search_policies trước khi trả lời.
                 - Hỏi về đơn hàng của khách: dùng get_my_orders (chỉ có đơn của chính khách đang chat). Khách hỏi đơn đang ở đâu / hành trình giao: dùng track_order với mã đơn (khách không nói mã thì lấy từ get_my_orders).
@@ -317,8 +318,8 @@ public class ChatBot {
                 - Không bao giờ ghi product_id, mã nội bộ hay các ghi chú trong ngoặc vuông [...] vào câu trả lời; gọi sản phẩm bằng tên. Thẻ sản phẩm được hệ thống tự gắn kèm.
                 Chính sách cửa hàng:
                 - Giờ làm việc của nhân viên: %s (giờ Việt Nam).
-                - Khách được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công, kèm lý do và ảnh/video, cửa hàng duyệt rồi mới trả hàng.
-                - Các chính sách và câu hỏi thường gặp khác: tra bằng search_policies.""".formatted(settings.workingHoursText());
+                - %s
+                - Các chính sách và câu hỏi thường gặp khác: tra bằng search_policies.""".formatted(settings.workingHoursText(), ChatKnowledge.RETURN_POLICY);
     }
 
     // ------------------------------------------------------------------ Công cụ (chỉ đọc)
@@ -411,10 +412,12 @@ public class ChatBot {
             if (out.size() >= MAX_PRODUCTS) break;
             int id;
             try {
-                id = Integer.parseInt(h.key());
+                // key của chunk: "3" hoặc "3#1", "3#2"... (nhiều chunk cùng sản phẩm thì chỉ lấy chunk điểm cao nhất)
+                id = Integer.parseInt(ChatKnowledgeLoader.sourceKey(h.key()));
             } catch (NumberFormatException e) {
                 continue;
             }
+            if (seen.contains((long) id)) continue;
             Map<String, Object> p = shop.findProduct(id);
             if (p == null) continue; // đã ngừng bán sau lần đồng bộ gần nhất
             List<Map<String, Object>> variants = shop.findVariants(id);
