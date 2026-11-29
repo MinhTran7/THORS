@@ -121,6 +121,20 @@ public class WarehouseInventory {
      * quantity returns to 0 (all goods of unknown cost have left), then it starts clean again.
      */
     private Map<Integer, Cost[]> replay(LocalDateTime... cuts) {
+        return replay(new HashMap<>(), cuts);
+    }
+
+    /**
+     * Giá vốn đơn vị lúc xuất kho của từng dòng đơn (order_item_id → giá bình quân tại thời điểm ORDER_OUT),
+     * dùng cho lợi nhuận trên bảng điều khiển. Dòng không có trong map = chưa có giá vốn.
+     */
+    public Map<Integer, BigDecimal> soldUnitCosts() {
+        var sold = new HashMap<Integer, BigDecimal>();
+        replay(sold);
+        return sold;
+    }
+
+    private Map<Integer, Cost[]> replay(Map<Integer, BigDecimal> sold, LocalDateTime... cuts) {
         var states = new HashMap<Integer, Cost>();
         for (var v :
                 s.jdbc()
@@ -135,7 +149,7 @@ public class WarehouseInventory {
             states.put(num(v, "detail_id"), c);
         }
         var result = new HashMap<Integer, Cost[]>();
-        var sold = new HashMap<Integer, BigDecimal>(); // order_item_id -> unit cost when sold
+        // sold: order_item_id -> unit cost when sold (filled for the caller)
         int next = 0;
         var rows =
                 s.jdbc()

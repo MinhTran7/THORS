@@ -26,7 +26,9 @@ public class DashboardController {
     @GetMapping("/summary")
     public Map<String, Object> summary(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return dashboard.summary(sessions.current(), from, to);
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false, defaultValue = "day") String groupBy) {
+        // groupBy=month: biểu đồ theo tháng (lọc theo năm)
+        return dashboard.summary(sessions.current(), from, to, "month".equalsIgnoreCase(groupBy));
     }
 }

@@ -49,7 +49,7 @@ public class ChatKnowledge {
     static final int MAX_DESCRIPTION = 500;
 
     static final String RETURN_POLICY =
-            "Chính sách đổi trả: khách được yêu cầu trả hàng trong 7 ngày kể từ lúc giao thành công, kèm lý do và"
+            "Chính sách đổi trả: khách được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công, kèm lý do và"
                     + " ảnh/video; cửa hàng duyệt rồi mới trả hàng. Yêu cầu trên website tại Đơn hàng > Trả hàng.";
 
     /** Một đoạn kiến thức tìm được và điểm giống nhau (cosine). */

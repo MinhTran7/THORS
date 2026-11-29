@@ -92,11 +92,24 @@ const fullAddress = (a) => [a.detail, a.ward, a.province].filter(Boolean).join('
 // Mỗi tài khoản lưu tối đa 5 địa chỉ (khớp backend AddressService / ShippingAddressService)
 const MAX_ADDRESSES = 5;
 
-function validateAddress(f) {
+// Họ tên người nhận: chỉ chữ cái (có dấu tiếng Việt) và khoảng trắng, ít nhất 4 ký tự
+const NAME_RE = /^[\p{L}\p{M}]+( [\p{L}\p{M}]+)*$/u;
+const cleanName = (s) => String(s || '').trim().replace(/\s+/g, ' ');
+const NAME_MAX = 30;
+// Số mới nhập: 10 chữ số, bắt đầu bằng 0. Số +84… chỉ được khi đã có sẵn (số tài khoản, địa chỉ đã lưu)
+const PHONE_RE = /^0\d{9}$/;
+
+function validateAddress(f, knownPhones = []) {
   const e = {};
-  if (!f.receiverName.trim()) e.receiverName = 'Vui lòng nhập họ tên người nhận';
-  else if (f.receiverName.trim().length < 2) e.receiverName = 'Họ tên cần ít nhất 2 ký tự';
-  if (!/^(0|\+84)\d{9}$/.test(f.receiverPhone.trim())) e.receiverPhone = 'Số điện thoại không hợp lệ';
+  const name = cleanName(f.receiverName);
+  if (!name) e.receiverName = 'Vui lòng nhập họ tên người nhận';
+  else if (!NAME_RE.test(name)) e.receiverName = 'Họ tên chỉ được gồm chữ cái và khoảng trắng (không số, ký tự đặc biệt, emoji)';
+  else if (name.length < 4) e.receiverName = 'Họ tên cần ít nhất 4 ký tự';
+  else if (name.length > NAME_MAX) e.receiverName = `Họ tên tối đa ${NAME_MAX} ký tự`;
+  const phone = f.receiverPhone.trim();
+  if (!phone) e.receiverPhone = 'Vui lòng nhập số điện thoại';
+  else if (!PHONE_RE.test(phone) && !knownPhones.includes(phone))
+    e.receiverPhone = 'Số điện thoại gồm 10 chữ số, bắt đầu bằng 0 (vd. 0912345678)';
   if (!f.province) e.province = 'Vui lòng chọn tỉnh / thành phố';
   if (!f.ward) e.ward = 'Vui lòng chọn phường / xã';
   if (!f.address.trim()) e.address = 'Vui lòng nhập địa chỉ cụ thể';
@@ -269,7 +282,7 @@ export default function CheckoutPage() {
   };
 
   const handleSaveNewAddress = async () => {
-    const found = validateAddress(addr);
+    const found = validateAddress(addr, knownPhones);
     setErrors(found);
     if (Object.keys(found).length) return;
 
@@ -278,7 +291,7 @@ export default function CheckoutPage() {
     setAddressError('');
     try {
       const payload = {
-        recipientName: addr.receiverName.trim(),
+        recipientName: cleanName(addr.receiverName),
         phone: addr.receiverPhone.trim(),
         provinceCode: addr.province.code,
         provinceName: addr.province.name,
@@ -393,8 +406,14 @@ export default function CheckoutPage() {
   const isNew = selectedAddressId === NEW;
   const chosen = addresses.find((a) => String(a.id) === selectedAddressId);
 
+  // Số điện thoại / họ tên đã có sẵn trong database (tài khoản, địa chỉ đã lưu) được giữ nguyên dạng cũ
+  const knownPhones = [account?.phone, ...addresses.map((a) => a.phone)].filter(Boolean).map((p) => String(p).trim());
+
   const setAddrField = (key) => (event) => {
-    setAddr((a) => ({ ...a, [key]: event.target.value }));
+    let value = event.target.value;
+    if (key === 'receiverPhone') value = value.replace(/[^\d+]/g, '').slice(0, 12); // chỉ số (và dấu + của số cũ)
+    if (key === 'receiverName') value = value.slice(0, NAME_MAX);
+    setAddr((a) => ({ ...a, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
   };
   const setFormField = (key) => (event) => setForm((f) => ({ ...f, [key]: event.target.value }));
@@ -402,7 +421,7 @@ export default function CheckoutPage() {
   const submit = async () => {
     setSubmitError('');
     if (isNew) {
-      const found = validateAddress(addr);
+      const found = validateAddress(addr, knownPhones);
       setErrors(found);
       if (Object.keys(found).length) return;
     } else if (!chosen) {
@@ -418,7 +437,7 @@ export default function CheckoutPage() {
         addressPart = { shippingAddressId: chosen.id };
       } else {
         const fields = {
-          recipientName: addr.receiverName.trim(),
+          recipientName: cleanName(addr.receiverName),
           phone: addr.receiverPhone.trim(),
           provinceCode: addr.province.code,
           provinceName: addr.province.name,
@@ -452,7 +471,7 @@ export default function CheckoutPage() {
         
       }
       window.dispatchEvent(new Event('thors:cart-changed'));
-      const receiver = chosen && !isNew ? chosen.name : addr.receiverName.trim();
+      const receiver = chosen && !isNew ? chosen.name : cleanName(addr.receiverName);
       const receiverAddress =
         chosen && !isNew
           ? fullAddress(chosen)
@@ -498,7 +517,7 @@ export default function CheckoutPage() {
       )}
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
         <TextField label="Họ tên người nhận" value={addr.receiverName} onChange={setAddrField('receiverName')} error={!!errors.receiverName} helperText={errors.receiverName} required />
-        <TextField label="Số điện thoại" value={addr.receiverPhone} onChange={setAddrField('receiverPhone')} error={!!errors.receiverPhone} helperText={errors.receiverPhone} required />
+        <TextField label="Số điện thoại" value={addr.receiverPhone} onChange={setAddrField('receiverPhone')} error={!!errors.receiverPhone} helperText={errors.receiverPhone} required slotProps={{ htmlInput: { inputMode: 'numeric', placeholder: '0912345678' } }} />
         <Autocomplete
           options={provinces}
           value={addr.province}

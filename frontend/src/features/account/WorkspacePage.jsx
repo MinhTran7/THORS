@@ -11,12 +11,14 @@ import {
   Divider,
   Grid,
   LinearProgress,
+  MenuItem,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  TextField,
   Tooltip,
   Typography
 } from '@mui/material';
@@ -32,6 +34,7 @@ import {
   FacebookOutlined,
   GlobalOutlined,
   PlusOutlined,
+  RiseOutlined,
   ShopOutlined,
   ShoppingOutlined,
   TeamOutlined,
@@ -40,7 +43,7 @@ import {
 
 import { useAuth } from 'features/auth/AuthProvider';
 import { getDashboardSummary } from '../../services/dashboardService';
-import { DATE_PRESETS, DateRangeFilter, presetRange } from './components/Blocks';
+import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 
@@ -61,6 +64,9 @@ const CHANNELS = [
   { key: 'FACEBOOK', label: 'Facebook', color: '#FCD34D', tint: '#FFF7AE', iconColor: '#713F12', icon: <FacebookOutlined /> }
 ];
 
+// Màu cột lợi nhuận trên biểu đồ doanh thu theo ngày
+const PROFIT_COLOR = '#16A34A';
+
 // ==========================================
 // HELPERS
 // ==========================================
@@ -78,10 +84,13 @@ function compactMoney(v) {
   return n.toLocaleString('vi-VN');
 }
 
+// Mốc trên trục biểu đồ: ngày "dd/MM", hoặc tháng "T1".."T12" khi lọc theo năm (date = "yyyy-MM")
 const shortDate = (iso) => {
   const [, m, d] = String(iso).split('-');
-  return `${d}/${m}`;
+  return d ? `${d}/${m}` : `T${Number(m)}`;
 };
+
+const yearRange = (y) => ({ from: `${y}-01-01`, to: `${y}-12-31` });
 
 // ==========================================
 // BUILDING BLOCKS
@@ -199,6 +208,142 @@ const linkButtonSx = {
 };
 
 // ==========================================
+// THUẾ THEO NĂM (chỉ Owner)
+// ==========================================
+
+const TAX_BRACKETS = {
+  EXEMPT: 'Doanh thu từ 1 tỷ trở xuống: miễn thuế TNCN và thuế GTGT',
+  CHOICE: 'Doanh thu trên 1 tỷ đến 3 tỷ: thuế TNCN được chọn cách có lợi hơn, cộng thuế GTGT 1%',
+  PROFIT: 'Doanh thu trên 3 tỷ: thuế TNCN bắt buộc tính theo lợi nhuận, cộng thuế GTGT 1%'
+};
+
+function TaxTile({ label, value, note, strong, children }) {
+  return (
+    <Box
+      sx={{
+        p: 2,
+        borderRadius: 3,
+        border: `1px solid ${strong ? C.cyan : C.border}`,
+        bgcolor: strong ? '#E6FAFC' : C.surface,
+        height: '100%'
+      }}
+    >
+      <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.muted }}>{label}</Typography>
+      {children}
+      <Typography sx={{ fontSize: 20, fontWeight: 800, color: T.title, mt: 0.75 }}>{value}</Typography>
+      {note && <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.5, lineHeight: 1.5 }}>{note}</Typography>}
+    </Box>
+  );
+}
+
+// Cách đóng thuế TNCN chủ cửa hàng đã chọn cho từng năm (chỉ lưu trên trình duyệt này)
+const taxMethodKey = (year) => `thors:tax-method:${year}`;
+const readTaxMethod = (year) => {
+  try {
+    return localStorage.getItem(taxMethodKey(year));
+  } catch {
+    return null;
+  }
+};
+
+function TaxCard({ tax }) {
+  const exempt = tax.bracket === 'EXEMPT';
+  const choice = tax.bracket === 'CHOICE';
+  // Trên 3 tỷ bắt buộc theo lợi nhuận; dưới 1 tỷ thì cách nào cũng 0 đ
+  const [picked, setPicked] = useState(() => readTaxMethod(tax.year));
+  useEffect(() => setPicked(readTaxMethod(tax.year)), [tax.year]);
+  const method = tax.bracket === 'PROFIT' ? 'PROFIT' : picked === 'REVENUE' || picked === 'PROFIT' ? picked : tax.pitMethod || 'REVENUE';
+  const pickMethod = (value) => {
+    setPicked(value);
+    try {
+      localStorage.setItem(taxMethodKey(tax.year), value);
+    } catch {
+      // không lưu được thì chỉ áp dụng trong lần xem này
+    }
+  };
+  const pit = exempt ? 0 : toNumber(method === 'REVENUE' ? tax.pitByRevenue : tax.pitByProfit);
+  const total = pit + toNumber(tax.vat);
+  const pitNote = exempt
+    ? 'Doanh thu chưa quá 1 tỷ: không phải nộp'
+    : method === 'REVENUE'
+      ? '0,5% × (doanh thu − 1 tỷ)'
+      : `${tax.pitProfitRate}% × lợi nhuận` + (tax.bracket === 'PROFIT' ? ' (bắt buộc khi doanh thu trên 3 tỷ)' : '');
+  return (
+    <DashboardCard
+      title={`Thuế năm ${tax.year}${tax.finished ? '' : ' (tạm tính đến hôm nay)'}`}
+      subtitle={TAX_BRACKETS[tax.bracket]}
+    >
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 12, sm: 6, lg: 2.4 }}>
+          <TaxTile
+            label="Doanh thu cả năm"
+            value={money(tax.revenue)}
+            note={exempt ? `Còn ${money(tax.remainingToLimit)} nữa thì phải đóng thuế` : 'Toàn cửa hàng, đã trừ hoàn tiền'}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, sm: 6, lg: 2.4 }}>
+          <TaxTile
+            label="Lợi nhuận (doanh thu − chi phí)"
+            value={money(tax.profit)}
+            note={
+              `Chi phí = giá vốn ${money(tax.costOfGoods)}` +
+              (toNumber(tax.costMissingItems) > 0 ? ` · ${count(tax.costMissingItems)} dòng chưa có giá vốn` : '')
+            }
+          />
+        </Grid>
+        <Grid size={{ xs: 12, sm: 6, lg: 2.4 }}>
+          <TaxTile label="Thuế TNCN" value={money(pit)} note={pitNote}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              value={method}
+              onChange={(event) => pickMethod(event.target.value)}
+              slotProps={{ htmlInput: { 'aria-label': 'Cách đóng thuế TNCN' } }}
+              sx={{ ...filterInputSx(34), mt: 1, '& .MuiSelect-select': { fontSize: 13 } }}
+            >
+              <MenuItem value="REVENUE" disabled={tax.bracket === 'PROFIT'}>
+                Đóng theo doanh thu
+              </MenuItem>
+              <MenuItem value="PROFIT">Đóng theo lợi nhuận</MenuItem>
+            </TextField>
+          </TaxTile>
+        </Grid>
+        <Grid size={{ xs: 12, sm: 6, lg: 2.4 }}>
+          <TaxTile label="Thuế GTGT" value={money(tax.vat)} note={exempt ? 'Không phải nộp' : '1% × doanh thu'} />
+        </Grid>
+        <Grid size={{ xs: 12, lg: 2.4 }}>
+          <TaxTile label="Tổng thuế phải nộp" value={money(total)} note="TNCN + GTGT" strong />
+        </Grid>
+      </Grid>
+
+      {choice && (
+        <Box sx={{ mt: 2, p: 2, borderRadius: 3, bgcolor: '#F8FAFC', border: `1px dashed ${C.border}` }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 700, color: T.title, mb: 0.75 }}>So sánh 2 cách tính thuế TNCN</Typography>
+          {[
+            { key: 'REVENUE', label: 'Cách 1: 0,5% × (doanh thu − 1 tỷ)', value: tax.pitByRevenue },
+            { key: 'PROFIT', label: 'Cách 2: 15% × (doanh thu − chi phí)', value: tax.pitByProfit }
+          ].map((o) => (
+            <Stack key={o.key} direction="row" sx={{ justifyContent: 'space-between', py: 0.5 }}>
+              <Typography sx={{ fontSize: 13, color: method === o.key ? T.title : C.muted, fontWeight: method === o.key ? 700 : 400 }}>
+                {o.label}
+                {method === o.key && ' — đang chọn'}
+                {tax.pitMethod === o.key && ' (có lợi hơn)'}
+              </Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 700, color: method === o.key ? T.title : C.muted }}>{money(o.value)}</Typography>
+            </Stack>
+          ))}
+        </Box>
+      )}
+
+      <Typography sx={{ fontSize: 12, color: T.subtle, mt: 1.5 }}>
+        Số liệu tham khảo, tính theo doanh thu đã thu tiền trong năm dương lịch; chi phí lấy theo giá vốn hàng đã bán.
+      </Typography>
+    </DashboardCard>
+  );
+}
+
+// ==========================================
 // DASHBOARD (OWNER = toàn cửa hàng, FAMILY_MEMBER = doanh số của mình)
 // ==========================================
 
@@ -206,7 +351,19 @@ function StoreDashboard({ account }) {
   const owner = account?.role === 'OWNER';
   const [range, setRange] = useState(() => presetRange('7d'));
   // Xóa trống một ô ngày thì lấy lại khoảng 7 ngày (bảng điều khiển luôn cần một khoảng)
-  const changeRange = ({ from, to }) => setRange(from && to ? { from, to } : presetRange('7d'));
+  // year: đang lọc theo năm (biểu đồ theo tháng); đổi ô ngày thì bỏ lọc năm
+  const [year, setYear] = useState('');
+  const changeRange = ({ from, to }) => {
+    setYear('');
+    setRange(from && to ? { from, to } : presetRange('7d'));
+  };
+  const changeYear = (value) => {
+    setYear(value);
+    setRange(value ? yearRange(value) : presetRange('7d'));
+  };
+  const monthly = Boolean(year);
+  // Ô "Năm" chỉ liệt kê các năm có doanh thu (backend trả về data.years)
+  const [years, setYears] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -221,6 +378,7 @@ function StoreDashboard({ account }) {
       const result = await getDashboardSummary(dates);
       if (!isActive()) return;
       setData(result);
+      if (Array.isArray(result?.years)) setYears(result.years);
     } catch (err) {
       if (isActive() && !silent) setError(err?.message || 'Không thể tải số liệu bảng điều khiển.');
     } finally {
@@ -230,7 +388,7 @@ function StoreDashboard({ account }) {
 
   useEffect(() => {
     let active = true;
-    const dates = { from: range.from, to: range.to };
+    const dates = { from: range.from, to: range.to, groupBy: monthly ? 'month' : 'day' };
     load(dates, () => active);
     // Không còn nút "Làm mới": số liệu tự cập nhật khi quay lại tab và mỗi phút khi tab đang mở
     const refresh = () => document.visibilityState === 'visible' && load(dates, () => active, true);
@@ -243,7 +401,7 @@ function StoreDashboard({ account }) {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [range.from, range.to, load]);
+  }, [range.from, range.to, monthly, load]);
 
   const firstName = account?.fullName?.trim().split(/\s+/).slice(-1)[0] || 'bạn';
   // "7 ngày", "tháng này"… hoặc "khoảng 01/11/2026 – 15/11/2026" khi chọn tay
@@ -252,7 +410,9 @@ function StoreDashboard({ account }) {
     return r.from === range.from && r.to === range.to;
   });
   const viDate = (iso) => iso.split('-').reverse().join('/');
-  const rangeLabel = presetHit
+  const rangeLabel = year
+    ? `năm ${year}`
+    : presetHit
     ? presetHit.label.toLowerCase()
     : range.from === range.to
       ? `ngày ${viDate(range.from)}`
@@ -262,7 +422,21 @@ function StoreDashboard({ account }) {
   const stock = data?.stock;
   const pending = data?.pending;
   const shop = data?.shop;
-  const daily = useMemo(() => data?.daily ?? [], [data]);
+  // Lọc theo năm: mỗi mốc là một tháng. Nếu backend còn trả theo ngày (chưa khởi động lại) thì gộp tại đây
+  const daily = useMemo(() => {
+    const rows = data?.daily ?? [];
+    if (!monthly || !rows.some((d) => String(d.date).length > 7)) return rows;
+    const months = new Map();
+    rows.forEach((d) => {
+      const key = String(d.date).slice(0, 7);
+      const m = months.get(key) ?? { date: key };
+      ['IN_STORE', 'WEB', 'FACEBOOK', 'total', 'cost', 'profit'].forEach((k) => {
+        if (d[k] != null) m[k] = toNumber(m[k]) + toNumber(d[k]);
+      });
+      months.set(key, m);
+    });
+    return [...months.values()];
+  }, [data, monthly]);
   const hasRevenue = daily.some((d) => toNumber(d.total) > 0);
   const stockAlerts = stock ? toNumber(stock.outOfStock) + toNumber(stock.lowStock) : null;
   const pendingTotal = pending ? toNumber(pending.pendingConfirmation) + toNumber(pending.awaitingPickup) : null;
@@ -292,6 +466,17 @@ function StoreDashboard({ account }) {
           note: sales ? `Đã thu ${money(sales.grossRevenue)} · Hoàn ${money(sales.refunded)}` : '',
           icon: <DollarOutlined />,
           highlight: true
+        },
+        {
+          label: 'Lợi nhuận gộp',
+          value: sales ? money(sales.profit) : null,
+          note: sales
+            ? `Giá vốn ${money(sales.costOfGoods)}` +
+              (sales.profitMargin != null ? ` · Biên ${String(sales.profitMargin).replace('.', ',')}%` : '') +
+              (toNumber(sales.costMissingItems) > 0 ? ` · ${count(sales.costMissingItems)} dòng chưa có giá vốn` : '')
+            : '',
+          icon: <RiseOutlined />,
+          warn: sales ? toNumber(sales.profit) < 0 : false
         },
         {
           label: 'Đơn hàng mới',
@@ -344,6 +529,17 @@ function StoreDashboard({ account }) {
     data: daily.map((d) => toNumber(d[c.key])),
     valueFormatter: (v) => money(v)
   }));
+  // Cột lợi nhuận đứng riêng cạnh cột doanh thu (không chồng lên) ở mỗi mốc ngày — chỉ Owner
+  if (owner && daily.some((d) => d.profit != null)) {
+    chartSeries.push({
+      id: 'PROFIT',
+      label: 'Lợi nhuận',
+      color: PROFIT_COLOR,
+      stack: 'profit',
+      data: daily.map((d) => toNumber(d.profit)),
+      valueFormatter: (v) => money(v)
+    });
+  }
 
   const channelRows = CHANNELS.map((c) => {
     const row = sales?.byChannel?.[c.key] ?? {};
@@ -390,6 +586,26 @@ function StoreDashboard({ account }) {
         {/* Ô lọc ngày dùng chung: Hôm nay / 7 ngày / 30 ngày / Tháng này hoặc Từ ngày – Đến ngày */}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 1.5, width: { xs: '100%', md: 'auto' } }}>
           <DateRangeFilter from={range.from} to={range.to} height={40} width={140} presetWidth={140} allowAll={false} onChange={changeRange} />
+          <Box sx={{ minWidth: 0, width: { xs: '100%', md: 130 }, flexShrink: 0 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, color: T.title, mb: 0.75 }}>Năm</Typography>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              value={year}
+              onChange={(event) => changeYear(event.target.value)}
+              slotProps={{ select: { displayEmpty: true }, htmlInput: { 'aria-label': 'Lọc theo năm' } }}
+              sx={filterInputSx(40)}
+            >
+              <MenuItem value="">Không chọn</MenuItem>
+              {/* Năm đang chọn luôn có trong danh sách để ô không bị trống */}
+              {(year && !years.includes(year) ? [year, ...years] : years).map((y) => (
+                <MenuItem key={y} value={y}>
+                  {y}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
         </Box>
       </Box>
 
@@ -410,7 +626,7 @@ function StoreDashboard({ account }) {
       {/* SUMMARY CARDS */}
       <Grid container spacing={2.5}>
         {summaryStats.map((stat) => (
-          <Grid key={stat.label} size={{ xs: 12, sm: 6, lg: 3 }}>
+          <Grid key={stat.label} size={{ xs: 12, sm: 6, lg: 12 / summaryStats.length }}>
             <SummaryCard {...stat} loading={loading && !data} />
           </Grid>
         ))}
@@ -420,12 +636,19 @@ function StoreDashboard({ account }) {
         <LinearProgress sx={{ mt: 2, borderRadius: 1, bgcolor: C.borderLight, '& .MuiLinearProgress-bar': { bgcolor: C.cyan } }} />
       )}
 
-      {/* REVENUE CHART + CHANNEL SHARE */}
-      <Grid container spacing={2.5} sx={{ mt: 0.5 }}>
+      {/* REVENUE CHART + CHANNEL SHARE — các khối cách nhau đều 20px (bằng khoảng cách giữa các thẻ) */}
+      <Grid container spacing={2.5} sx={{ mt: 2.5 }}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <DashboardCard
-            title={owner ? 'Doanh thu theo ngày' : 'Doanh số của bạn theo ngày'}
-            subtitle="Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ngày đặt đơn, chia theo kênh bán"
+            title={
+              owner
+                ? `Doanh thu theo ${monthly ? `tháng năm ${year}` : 'ngày'}`
+                : `Doanh số của bạn theo ${monthly ? `tháng năm ${year}` : 'ngày'}`
+            }
+            subtitle={
+              `Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ${monthly ? 'tháng' : 'ngày'} đặt đơn, chia theo kênh bán` +
+              (owner ? '; cột xanh lá là lợi nhuận gộp' : '')
+            }
           >
             {!data && loading ? (
               <Box sx={{ height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -556,8 +779,15 @@ function StoreDashboard({ account }) {
         </Grid>
       </Grid>
 
-      {/* TOP PRODUCTS + STOCK ALERTS + QUICK ACTIONS */}
-      <Grid container spacing={2.5} sx={{ mt: 0.5 }}>
+      {/* THUẾ THEO NĂM (Owner) */}
+      {owner && data?.tax && (
+        <Box sx={{ mt: 2.5 }}>
+          <TaxCard tax={data.tax} />
+        </Box>
+      )}
+
+      {/* TOP PRODUCTS + STOCK ALERTS + QUICK ACTIONS — cách bảng thuế bằng khoảng cách phía trên bảng thuế */}
+      <Grid container spacing={2.5} sx={{ mt: 2.5 }}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <Stack spacing={2.5}>
             <DashboardCard title="Sản phẩm bán chạy" subtitle={`Top 5 theo số lượng bán trên đơn đã thu tiền trong ${rangeLabel}`}>
