@@ -407,7 +407,8 @@ function ReturnDetail({ d, onClose, onEdit, onAction, readOnly, backTo }) {
             Xác nhận xuất trả
           </Button>
         )}
-        {canAct && owner && d.status === 'PENDING_CONFIRMATION' && (
+        {/* Từ chối chỉ dành cho phiếu Family gửi lên; phiếu Owner tự lập thì hủy nếu không dùng nữa. */}
+        {canAct && owner && !mine && d.status === 'PENDING_CONFIRMATION' && (
           <Button color="warning" disabled={busy} onClick={() => onAction(d, 'reject')}>
             Từ chối
           </Button>
