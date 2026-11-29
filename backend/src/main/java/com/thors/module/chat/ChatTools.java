@@ -1,0 +1,385 @@
+package com.thors.module.chat;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.thors.module.order.delivery.GhnClient;
+import com.thors.module.order.repository.OrderRepository;
+import com.thors.module.shop.repository.ShopRepository;
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.ReturnBehavior;
+import dev.langchain4j.agent.tool.Tool;
+import java.text.NumberFormat;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Các công cụ (chỉ đọc) của trợ lý AI, khai báo bằng {@link Tool} của LangChain4j; AiServices tự gửi khai báo cho
+ * Gemini, gọi đúng hàm khi mô hình yêu cầu rồi gửi kết quả (chuỗi JSON) lại cho mô hình.
+ *
+ * <p>Mỗi lượt trả lời tạo một ChatTools riêng gắn với khách của cuộc chat ({@link #customerId}): công cụ đơn hàng luôn
+ * dùng customerId này, không bao giờ lấy từ tham số do mô hình truyền. Đồng thời ghi lại sản phẩm vừa xem
+ * ({@link #productCard()}, để gắn thẻ sản phẩm vào câu trả lời) và việc chuyển cho nhân viên ({@link #handedOff()}).
+ */
+public class ChatTools {
+    private static final Logger log = LoggerFactory.getLogger(ChatTools.class);
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    static final int MAX_PRODUCTS = 6;
+    static final String POLICY_FALLBACK_NOTE =
+            "Không tìm được đoạn sát nghĩa, đây là toàn bộ chính sách và câu hỏi thường gặp của cửa hàng.";
+    static final String NO_JOURNEY_NOTE = "Chưa lấy được hành trình từ GHN lúc này, đây là trạng thái mới nhất cửa hàng ghi nhận.";
+
+    private final ChatRepository chats;
+    private final ChatAutoReply settings;
+    private final ShopRepository shop;
+    private final ChatKnowledge knowledge;
+    private final GhnClient ghn;
+    private final int customerId;
+
+    private volatile Integer productCard;
+    private volatile boolean handedOff;
+
+    public ChatTools(ChatRepository chats, ChatAutoReply settings, ShopRepository shop, ChatKnowledge knowledge, GhnClient ghn, int customerId) {
+        this.chats = chats;
+        this.settings = settings;
+        this.shop = shop;
+        this.knowledge = knowledge;
+        this.ghn = ghn;
+        this.customerId = customerId;
+    }
+
+    /** Sản phẩm xem gần nhất bằng get_product (gắn thẻ vào câu trả lời); null = không có. */
+    public Integer productCard() {
+        return productCard;
+    }
+
+    /** true nếu mô hình đã gọi handoff_to_staff trong lượt này. */
+    public boolean handedOff() {
+        return handedOff;
+    }
+
+    // ------------------------------------------------------------------ Khai báo công cụ
+
+    @Tool(name = "search_products", value = "Tìm sản phẩm đang bán trên website theo ý nghĩa và theo tên: được cả loại sản phẩm (giày, áo thun) lẫn nhu cầu (đồ mặc đi biển, áo đi làm). Màu / size từng sản phẩm xem bằng get_product. Trả về tối đa 6 sản phẩm kèm khoảng giá và còn hàng không.")
+    public String searchProducts(
+            @P("Nội dung cần tìm, ví dụ: áo thun trắng, đồ mặc đi biển") String query,
+            @P(value = "Giá tối đa (VND), nếu khách nêu ngân sách", required = false) Long maxPrice) {
+        return run("search_products", () -> searchProductsJson(query == null ? "" : query, maxPrice));
+    }
+
+    @Tool(name = "search_policies", value = "Tìm trong chính sách và câu hỏi thường gặp của cửa hàng (đổi trả, giao hàng, thanh toán, giờ làm việc, phí ship...). Trả về các đoạn liên quan nhất.")
+    public String searchPolicies(@P("Câu hỏi của khách, ví dụ: có freeship không") String query) {
+        return run("search_policies", () -> searchPoliciesJson(query == null ? "" : query));
+    }
+
+    @Tool(name = "get_product", value = "Xem chi tiết một sản phẩm: mô tả, danh mục, giá và số lượng còn của từng màu / size.")
+    public String getProduct(@P("Mã sản phẩm (product_id) lấy từ search_products hoặc thẻ sản phẩm khách gửi") Integer productId) {
+        if (productId != null && productId > 0) productCard = productId;
+        return run("get_product", () -> getProductJson(productId == null ? 0 : productId));
+    }
+
+    @Tool(name = "get_my_orders", value = "Xem 5 đơn hàng online gần nhất của chính khách đang chat: trạng thái đơn, trạng thái giao hàng và lúc cập nhật, ngày đặt, tổng tiền, sản phẩm, đơn vị vận chuyển, mã vận đơn, lý do hủy. Hành trình chi tiết của một đơn xem bằng track_order.")
+    public String getMyOrders() {
+        return run("get_my_orders", () -> myOrdersJson());
+    }
+
+    @Tool(name = "track_order", value = "Tra hành trình giao hàng của một đơn của chính khách đang chat: trạng thái giao hàng và các mốc của đơn vị vận chuyển (đã lấy hàng, đang phân loại, đang giao...).")
+    public String trackOrder(@P("Mã đơn hàng, ví dụ ORD-100 (lấy từ get_my_orders nếu khách không nói)") String orderNumber) {
+        return run("track_order", () -> trackOrderJson(orderNumber));
+    }
+
+    /** IMMEDIATE: chuyển xong thì dừng luôn, không gọi lại mô hình; ChatBot gửi tin HANDOFF cho khách. */
+    @Tool(name = "handoff_to_staff", value = "Chuyển cuộc trò chuyện cho nhân viên cửa hàng (khách muốn gặp người thật, khiếu nại, xin giảm giá, hoặc câu hỏi bạn không trả lời được).", returnBehavior = ReturnBehavior.IMMEDIATE)
+    public String handoffToStaff(@P(value = "Lý do chuyển, ngắn gọn", required = false) String reason) {
+        handedOff = true;
+        return "{\"result\":\"Đã chuyển cho nhân viên\"}";
+    }
+
+    /** Lỗi trong công cụ không làm hỏng cả lượt trả lời: báo cho mô hình là không lấy được dữ liệu. */
+    private static String run(String name, Supplier<ObjectNode> action) {
+        try {
+            return action.get().toString();
+        } catch (RuntimeException e) {
+            log.warn("Công cụ {} của trợ lý lỗi: {}", name, e.getMessage());
+            return JSON.createObjectNode().put("error", "Không lấy được dữ liệu").toString();
+        }
+    }
+
+    // ------------------------------------------------------------------ Tìm sản phẩm (SD3)
+
+    /**
+     * Tìm theo nghĩa (embedding) trước, rồi thêm kết quả tìm theo tên, bỏ trùng, tối đa {@link #MAX_PRODUCTS}. Kho tri
+     * thức lỗi / chưa sẵn sàng thì chỉ còn tìm theo tên.
+     */
+    ObjectNode searchProductsJson(String query, Long maxPrice) {
+        ArrayNode out = JSON.createArrayNode();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+
+        List<ChatKnowledge.Hit> hits;
+        try {
+            hits = knowledge.search(query.trim(), java.util.Set.of(ChatKnowledge.PRODUCT), 12);
+        } catch (RuntimeException e) {
+            log.warn("Tìm sản phẩm theo nghĩa lỗi, chỉ tìm theo tên: {}", e.getMessage());
+            hits = List.of();
+        }
+        for (ChatKnowledge.Hit h : hits) {
+            if (out.size() >= MAX_PRODUCTS) break;
+            int id;
+            try {
+                // key của chunk: "3" hoặc "3#1", "3#2"... (nhiều chunk cùng sản phẩm thì chỉ lấy chunk điểm cao nhất)
+                id = Integer.parseInt(ChatKnowledgeLoader.sourceKey(h.key()));
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (seen.contains((long) id)) continue;
+            Map<String, Object> p = shop.findProduct(id);
+            if (p == null) continue; // đã ngừng bán sau lần đồng bộ gần nhất
+            List<Map<String, Object>> variants = shop.findVariants(id);
+            if (variants.isEmpty()) continue;
+            long min = Long.MAX_VALUE, max = 0, stock = 0;
+            for (Map<String, Object> v : variants) {
+                long price = number(v.get("price"));
+                min = Math.min(min, price);
+                max = Math.max(max, price);
+                stock += number(v.get("stock"));
+            }
+            if (maxPrice != null && min > maxPrice) continue;
+            addProduct(out, id, String.valueOf(p.get("productName")), String.valueOf(p.get("categoryName")), min, max, stock);
+            seen.add((long) id);
+        }
+
+        // Tìm theo tên sản phẩm (khớp cả cụm). Tên thường không có màu ("giày màu đen" không ra gì), nên không có
+        // kết quả thì bớt dần từ cuối: "giày màu" rồi "giày".
+        String used = query.trim().replaceAll("\\s+", " ");
+        List<Map<String, Object>> rows = shop.findProducts(used, null, null, 0, 12);
+        String[] words = used.split(" ");
+        for (int n = words.length - 1; n >= 1 && rows.isEmpty(); n--) {
+            used = String.join(" ", java.util.Arrays.copyOf(words, n));
+            rows = shop.findProducts(used, null, null, 0, 12);
+        }
+        boolean byName = false;
+        for (Map<String, Object> p : rows) {
+            if (out.size() >= MAX_PRODUCTS) break;
+            long id = number(p.get("productId"));
+            long min = number(p.get("minPrice"));
+            if (seen.contains(id) || (maxPrice != null && min > maxPrice)) continue;
+            addProduct(out, id, String.valueOf(p.get("productName")), String.valueOf(p.get("categoryName")), min,
+                    number(p.get("maxPrice")), number(p.get("totalStock")));
+            seen.add(id);
+            byName = true;
+        }
+
+        ObjectNode result = JSON.createObjectNode();
+        result.set("products", out);
+        if (out.isEmpty()) result.put("note", "Không tìm thấy sản phẩm phù hợp");
+        else if (byName && !used.equalsIgnoreCase(query.trim()))
+            result.put("note", "Không có tên khớp đúng \"" + query.trim() + "\", đây là kết quả cho \"" + used
+                    + "\". Màu / size của từng sản phẩm xem bằng get_product.");
+        return result;
+    }
+
+    private static void addProduct(ArrayNode out, long id, String name, String category, long min, long max, long stock) {
+        out.addObject()
+                .put("product_id", id)
+                .put("name", name)
+                .put("category", category)
+                .put("price_from", vnd(min))
+                .put("price_to", vnd(max))
+                .put("in_stock", stock > 0);
+    }
+
+    // ------------------------------------------------------------------ Chính sách / FAQ (SD4)
+
+    /** Các đoạn chính sách / FAQ gần nghĩa nhất; không có hoặc lỗi thì trả toàn bộ FAQ + chính sách. */
+    ObjectNode searchPoliciesJson(String query) {
+        List<ChatKnowledge.Hit> hits;
+        try {
+            hits = knowledge.search(query, java.util.Set.of(ChatKnowledge.FAQ, ChatKnowledge.POLICY), 3);
+        } catch (RuntimeException e) {
+            log.warn("Tìm chính sách theo nghĩa lỗi, trả toàn bộ: {}", e.getMessage());
+            hits = List.of();
+        }
+        ObjectNode result = JSON.createObjectNode();
+        ArrayNode results = result.putArray("results");
+        if (!hits.isEmpty()) {
+            for (ChatKnowledge.Hit h : hits) results.add(h.content());
+            return result;
+        }
+        for (var f : settings.faqs())
+            if (f.answer() != null) results.add("Hỏi: " + f.question() + "\nĐáp: " + f.answer());
+        for (String[] p : ChatKnowledge.policies(settings.workingHoursText())) results.add(p[1]);
+        result.put("note", POLICY_FALLBACK_NOTE);
+        return result;
+    }
+
+    // ------------------------------------------------------------------ Chi tiết sản phẩm
+
+    ObjectNode getProductJson(int productId) {
+        Map<String, Object> p = productId > 0 ? shop.findProduct(productId) : null;
+        if (p == null) return JSON.createObjectNode().put("error", "Không tìm thấy sản phẩm đang bán với mã này");
+        ObjectNode out = JSON.createObjectNode()
+                .put("product_id", productId)
+                .put("name", String.valueOf(p.get("productName")))
+                .put("category", String.valueOf(p.get("categoryName")))
+                // Mô tả có thể là JSON {"v":1,...} của trang quản lý: đổi sang chữ, không đưa JSON / đường dẫn ảnh cho mô hình
+                .put("description", shorten(ChatKnowledge.descriptionText(p.get("description") == null ? null : String.valueOf(p.get("description"))), 600));
+        ArrayNode variants = out.putArray("variants");
+        for (Map<String, Object> v : shop.findVariants(productId))
+            variants.addObject()
+                    .put("size", String.valueOf(v.get("size")))
+                    .put("color", String.valueOf(v.get("color")))
+                    .put("price", vnd(number(v.get("price"))))
+                    .put("available", number(v.get("stock")));
+        return out;
+    }
+
+    // ------------------------------------------------------------------ Đơn hàng (SD5, SD6)
+
+    private static final Map<String, String> STATUS =
+            Map.of(
+                    "AWAITING_PAYMENT", "Chờ thanh toán", "PENDING_CONFIRMATION", "Chờ cửa hàng xác nhận",
+                    "AWAITING_PICKUP", "Đã xác nhận, đang chuẩn bị giao", "SHIPPING", "Đang giao", "DELIVERED", "Đã giao",
+                    "COMPLETED", "Hoàn thành", "CANCELLED", "Đã hủy", "REJECTED", "Bị từ chối", "EXPIRED", "Hết hạn thanh toán");
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+
+    /** Trạng thái giao hàng (orders.shipment_status) -> chữ cho khách. */
+    private static final Map<String, String> SHIPMENT =
+            Map.of(
+                    "CREATED", "Đã tạo vận đơn", "AWAITING_PICKUP", "Chờ đơn vị vận chuyển lấy hàng",
+                    "IN_TRANSIT", "Đơn vị vận chuyển đang giao", "DELIVERED", "Đã giao thành công",
+                    "FAILED", "Giao không thành công", "RETURNING", "Đang hoàn về cửa hàng",
+                    "RETURNED", "Đã hoàn về cửa hàng", "CANCELLED", "Vận đơn đã hủy");
+
+    /** Trạng thái trong hành trình GHN -> chữ cho khách; trạng thái lạ giữ nguyên. */
+    private static final Map<String, String> GHN_EVENT =
+            Map.ofEntries(
+                    Map.entry("ready_to_pick", "Chờ GHN đến lấy hàng"),
+                    Map.entry("picking", "Nhân viên GHN đang đến lấy hàng"),
+                    Map.entry("money_collect_picking", "Nhân viên GHN đang lấy hàng"),
+                    Map.entry("picked", "GHN đã lấy hàng"),
+                    Map.entry("storing", "Hàng đang ở kho GHN"),
+                    Map.entry("transporting", "Đang luân chuyển giữa các kho GHN"),
+                    Map.entry("sorting", "Đang phân loại tại kho GHN"),
+                    Map.entry("delivering", "Nhân viên GHN đang giao đến bạn"),
+                    Map.entry("money_collect_delivering", "Nhân viên GHN đang giao đến bạn"),
+                    Map.entry("delivered", "Đã giao thành công"),
+                    Map.entry("delivery_fail", "Giao không thành công"),
+                    Map.entry("waiting_to_return", "Chờ hoàn hàng về cửa hàng"),
+                    Map.entry("return", "Đang hoàn hàng về cửa hàng"),
+                    Map.entry("return_transporting", "Đang hoàn hàng về cửa hàng"),
+                    Map.entry("return_sorting", "Đang hoàn hàng về cửa hàng"),
+                    Map.entry("returning", "Đang hoàn hàng về cửa hàng"),
+                    Map.entry("return_fail", "Hoàn hàng không thành công"),
+                    Map.entry("returned", "Đã hoàn hàng về cửa hàng"),
+                    Map.entry("cancel", "Vận đơn đã bị hủy"),
+                    Map.entry("exception", "Vận đơn gặp sự cố"),
+                    Map.entry("damage", "Hàng bị hư hỏng"),
+                    Map.entry("lost", "Hàng bị thất lạc"));
+
+    /** Thời điểm UTC trong DB -> "HH:mm dd/MM/yyyy" giờ VN. */
+    private static String vnMinute(LocalDateTime utc) {
+        return utc.atOffset(ZoneOffset.UTC).atZoneSameInstant(ChatAutoReply.VN).format(MINUTE);
+    }
+
+    /** Thời điểm GHN (chuỗi ISO, ví dụ 2026-11-23T02:00:00Z) -> giờ VN; không đọc được thì "". */
+    static String ghnTime(String iso) {
+        if (iso == null || iso.isBlank()) return "";
+        try {
+            return java.time.OffsetDateTime.parse(iso.trim()).atZoneSameInstant(ChatAutoReply.VN).format(MINUTE);
+        } catch (java.time.format.DateTimeParseException e) {
+            return "";
+        }
+    }
+
+    private static String carrierName(String carrier) {
+        return "GHN".equals(carrier) ? "Giao Hàng Nhanh" : "SELF".equals(carrier) ? "Cửa hàng tự giao" : carrier;
+    }
+
+    /** Các trường chung của một đơn: trạng thái đơn, trạng thái giao hàng, đơn vị vận chuyển. */
+    private static void putShipping(ObjectNode n, ChatRepository.RecentOrder o) {
+        if (o.carrier() != null) n.put("carrier", carrierName(o.carrier()));
+        if (o.trackingNumber() != null) n.put("tracking_number", o.trackingNumber());
+        if (o.shipmentStatus() != null) n.put("shipping_status", SHIPMENT.getOrDefault(o.shipmentStatus(), o.shipmentStatus()));
+        if (o.shipmentUpdatedAt() != null) n.put("shipping_updated", vnMinute(o.shipmentUpdatedAt()));
+    }
+
+    /** Hành trình giao một đơn của CHÍNH khách đang chat (customerId lấy từ cuộc chat). */
+    ObjectNode trackOrderJson(String orderNumber) {
+        String number = orderNumber == null ? "" : orderNumber.trim();
+        if (number.isEmpty()) return JSON.createObjectNode().put("error", "Vui lòng cho biết mã đơn hàng cần tra.");
+        var found = chats.ownOrder(customerId, number);
+        if (found.isEmpty())
+            return JSON.createObjectNode().put("error", "Không tìm thấy đơn " + number + " trong các đơn của bạn.");
+        var o = found.get();
+        ObjectNode out = JSON.createObjectNode()
+                .put("order_number", o.orderNumber())
+                .put("status", STATUS.getOrDefault(o.status(), o.status()));
+        putShipping(out, o);
+
+        if ("GHN".equals(o.carrier()) && o.trackingNumber() != null) {
+            if (!ghn.isConfigured()) {
+                out.put("note", NO_JOURNEY_NOTE);
+                return out;
+            }
+            try {
+                ArrayNode journey = JSON.createArrayNode();
+                for (GhnClient.Step s : ghn.journey(o.trackingNumber()))
+                    journey.addObject().put("time", ghnTime(s.time())).put("event", GHN_EVENT.getOrDefault(s.status(), s.status()));
+                out.set("journey", journey);
+            } catch (RuntimeException e) {
+                log.warn("Không lấy được hành trình GHN {}: {}", o.trackingNumber(), e.getMessage());
+                out.put("note", NO_JOURNEY_NOTE);
+            }
+        } else if ("SELF".equals(o.carrier())) {
+            out.put("note", "Đơn do cửa hàng tự giao nên không có hành trình chi tiết.");
+        } else {
+            out.put("note", "Đơn chưa được giao cho đơn vị vận chuyển.");
+        }
+        return out;
+    }
+
+    /** 5 đơn gần nhất của CHÍNH khách đang chat (không gửi SĐT / địa chỉ / email). */
+    ObjectNode myOrdersJson() {
+        ArrayNode out = JSON.createArrayNode();
+        for (var o : chats.recentOrders(customerId, 5)) {
+            ObjectNode n = out.addObject()
+                    .put("order_number", o.orderNumber())
+                    .put("status", STATUS.getOrDefault(o.status(), o.status()))
+                    .put("order_date", o.orderDate() == null ? "" : o.orderDate().atOffset(ZoneOffset.UTC).atZoneSameInstant(ChatAutoReply.VN).format(DAY))
+                    .put("total", vnd(o.totalAmount()))
+                    .put("items", o.items() == null ? "" : o.items().replace(" ()", "").replace("( ", "(").replace(" )", ")"));
+            putShipping(n, o);
+            if (o.cancelReason() != null && !o.cancelReason().isBlank()) n.put("cancel_reason", o.cancelReason());
+            if (o.deliveredAt() != null)
+                n.put("return_deadline", vnMinute(o.deliveredAt().plusDays(OrderRepository.RETURN_DAYS)));
+        }
+        ObjectNode result = JSON.createObjectNode();
+        result.set("orders", out);
+        if (out.isEmpty()) result.put("note", "Khách chưa có đơn hàng online nào");
+        return result;
+    }
+
+    // ------------------------------------------------------------------ Tiện ích
+
+    private static long number(Object o) {
+        return o instanceof Number n ? n.longValue() : 0;
+    }
+
+    private static String vnd(long amount) {
+        return NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(amount) + " ₫";
+    }
+
+    private static String shorten(String s, int max) {
+        String t = s.replaceAll("\\s+", " ").trim();
+        return t.length() > max ? t.substring(0, max) + "…" : t;
+    }
+}

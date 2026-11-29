@@ -1,6 +1,5 @@
 package com.thors.module.chat;
 
-import com.thors.module.chat.GeminiClient.GeminiException;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.HttpException;
