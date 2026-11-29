@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getProducts } from 'services/productService';
 import { getSale, getVariantBarcodes, getVariantSales } from 'services/salesService';
 import { ordersApi } from 'features/order/api';
+import { getImageColors, imagesForColor } from 'features/product/productDescription';
 import { addScannedLine, scanToCartLine } from 'features/warehouse/scanToCart';
 import { isActive, lineLabel, newRequestId, normalizeCode } from './utils';
 
@@ -33,7 +34,13 @@ function loadSaved(key) {
   }
 }
 
-// Mã vạch của mọi biến thể thuộc sản phẩm đang bán: mã, tên, màu, size, số có thể bán, ảnh sản phẩm
+// Ảnh của một màu theo phần gắn màu cho ảnh ở trang Sửa sản phẩm; màu chưa có ảnh riêng thì ảnh chính
+const colorImageOf = (product, color) => {
+  const imageColors = getImageColors(product.description);
+  return imagesForColor([product.primaryImageUrl, ...Object.keys(imageColors)], imageColors, color)[0] || '';
+};
+
+// Mã vạch của mọi biến thể thuộc sản phẩm đang bán: mã, tên, màu, size, số có thể bán, ảnh đúng màu
 export function useSaleCodes() {
   const [codes, setCodes] = useState([]);
 
@@ -51,7 +58,7 @@ export function useSaleCodes() {
               color: v.color,
               size: v.size,
               stock: Math.max(0, Number(v.available_quantity ?? v.stock_quantity ?? 0)),
-              image: selling.get(Number(v.product_id)).primaryImageUrl
+              image: colorImageOf(selling.get(Number(v.product_id)), v.color)
             }))
         );
       }),
@@ -61,14 +68,17 @@ export function useSaleCodes() {
   return { codes, reload };
 }
 
-// Các hóa đơn chờ (tab kiểu Sapo) và giỏ hàng của hóa đơn đang mở; lưu trên trình duyệt theo từng tài khoản
-export function usePosOrders(accountId) {
+// Các hóa đơn chờ (tab kiểu Sapo) và giỏ hàng của hóa đơn đang mở; lưu trên trình duyệt theo từng tài khoản.
+// codes: danh sách mã của useSaleCodes, dùng lấy ảnh đúng màu cho dòng quét mã
+export function usePosOrders(accountId, codes) {
   const storageKey = `pos-orders-${accountId}`;
   const [saved] = useState(() => loadSaved(storageKey));
   const [orders, setOrders] = useState(() => saved?.orders ?? [blankOrder(1, 'Hóa đơn 1')]);
   const [activeOrderId, setActiveOrderId] = useState(() => saved?.activeOrderId ?? 1);
   const ordersRef = useRef(orders);
   ordersRef.current = orders;
+  const codesRef = useRef(codes);
+  codesRef.current = codes;
 
   // Lấy lại giá sau khuyến mãi và số còn bán được cho các dòng của một hóa đơn
   const refreshPrices = useCallback(async (orderId) => {
@@ -200,7 +210,8 @@ export function usePosOrders(accountId) {
     if (cached && Date.now() - cached.at < PREFETCH_MS) return cached.promise;
     const promise = Promise.all([scanToCartLine(code), productId ? variantSalesOf(productId) : null]).then(async ([line, sales]) => {
       const sale = (sales ?? (await variantSalesOf(line.productId)))[line.variantId];
-      return { ...line, originalPrice: line.price, price: Number(sale?.price ?? line.price), stock: sale?.available ?? line.stock };
+      const image = codesRef.current?.find((entry) => entry.code === normalizeCode(code))?.image || line.image;
+      return { ...line, image, originalPrice: line.price, price: Number(sale?.price ?? line.price), stock: sale?.available ?? line.stock };
     });
     prefetched.current.set(code, { promise, at: Date.now() });
     promise.catch(() => prefetched.current.delete(code));

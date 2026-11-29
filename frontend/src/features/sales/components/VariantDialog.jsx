@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
 import { MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { getProductById } from 'services/productService';
+import { getImageColors, imagesForColor } from 'features/product/productDescription';
 import { variantSalesOf } from '../hooks';
 import { C, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
 import { getPrice, getProductStock, getStock, isActive, money, priceRangeText } from '../utils';
@@ -32,8 +33,7 @@ export default function VariantDialog({ target, cart, otherTabsQty, onConfirm, o
           onClose();
           return;
         }
-        const image = detail.images[0]?.imageUrl || product.primaryImageUrl || '';
-        setVariantProduct({ ...product, ...detail.product, productId: id, image });
+        setVariantProduct({ ...product, ...detail.product, productId: id, images: detail.images.map((i) => i.imageUrl) });
         // Số lượng còn bán được đã trừ hàng giữ cho đơn khác
         setVariants(
           activeVariants.map((v) => {
@@ -85,7 +85,14 @@ export default function VariantDialog({ target, cart, otherTabsQty, onConfirm, o
     return priceRangeText(Math.min(...prices), Math.max(...prices));
   }, [variants]);
 
-  const variantKey = selectedVariant ? `${variantProduct.productId}-${selectedVariant.detailId}` : '';
+  // Ảnh đổi theo màu đang chọn (chủ shop gắn màu cho ảnh ở trang Sửa sản phẩm)
+  const image = variantProduct
+    ? imagesForColor(variantProduct.images, getImageColors(variantProduct.description), selectedColor)[0] ||
+      variantProduct.primaryImageUrl ||
+      ''
+    : '';
+
+  const variantKey = selectedVariant ?`${variantProduct.productId}-${selectedVariant.detailId}` : '';
   const inCartQty = selectedVariant ? (cart.find((line) => line.key === variantKey && line.key !== editingKey)?.quantity ?? 0) : 0;
   const otherQty = selectedVariant ? otherTabsQty(variantKey) : 0;
   const available = selectedVariant ? Math.max(0, getStock(selectedVariant) - inCartQty - otherQty) : null;
@@ -120,7 +127,7 @@ export default function VariantDialog({ target, cart, otherTabsQty, onConfirm, o
         productId: variantProduct.productId,
         variantId: selectedVariant.detailId,
         name: variantProduct.productName || 'Sản phẩm',
-        image: variantProduct.image || '',
+        image,
         size: selectedVariant.size ?? '',
         color: selectedVariant.color ?? '',
         price: getPrice(selectedVariant),
@@ -180,7 +187,7 @@ export default function VariantDialog({ target, cart, otherTabsQty, onConfirm, o
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                 <Box
                   component="img"
-                  src={variantProduct?.image || undefined}
+                  src={image || undefined}
                   alt={variantProduct?.productName}
                   sx={{
                     width: 58,

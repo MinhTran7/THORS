@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Box, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
 import { CloseOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { getProductById } from 'services/productService';
+import { descriptionToText, getImageColors, imagesForColor } from 'features/product/productDescription';
 import { getVariantInventory } from 'services/salesService';
 import { variantSalesOf } from '../hooks';
 import { C, NO_EFFECTS } from '../theme';
@@ -63,7 +64,11 @@ export default function ProductInfoDialog({ line, onClose }) {
 
   const product = data?.product;
   const variants = data?.variants || [];
-  const images = data?.images?.length ? data.images.map((i) => i.imageUrl) : [line?.image].filter(Boolean);
+  // Ảnh đúng màu của dòng hóa đơn đứng trước (chủ shop gắn màu cho ảnh ở trang Sửa sản phẩm)
+  const images = data?.images?.length
+    ? imagesForColor(data.images.map((i) => i.imageUrl), getImageColors(product?.description), line?.color)
+    : [line?.image].filter(Boolean);
+  const description = descriptionToText(product?.description);
   const prices = variants
     .map((v) => v.price)
     .filter((p) => p != null)
@@ -181,7 +186,7 @@ export default function ProductInfoDialog({ line, onClose }) {
                 <Box sx={{ mt: 2 }}>
                   <Typography sx={label}>Mô tả</Typography>
                   <Typography sx={{ fontSize: 13, color: C.body, mt: 0.5, lineHeight: 1.6, whiteSpace: 'pre-line' }}>
-                    {product.description || 'Chưa có mô tả cho sản phẩm này.'}
+                    {description || 'Chưa có mô tả cho sản phẩm này.'}
                   </Typography>
                 </Box>
               </Box>
