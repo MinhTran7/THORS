@@ -260,7 +260,7 @@ public class OrderRepository {
     }
 
     /** Số ngày khách được yêu cầu trả hàng, tính từ lúc giao thành công (trùng mốc tự hoàn thành đơn). */
-    public static final int RETURN_DAYS = 7;
+    public static final int RETURN_DAYS = 3;
 
     /**
      * Gắn hạn trả hàng (mốc giao thành công + days, chỉ khi đơn đã giao / hoàn thành và chưa quá hạn) và
@@ -902,7 +902,7 @@ public class OrderRepository {
         return db.query(
                 """
                 SELECT order_id, user_id, order_number FROM orders
-                WHERE order_status = 'AWAITING_PAYMENT'
+                WHERE order_type = 'Online' AND order_status = 'AWAITING_PAYMENT'
                   AND COALESCE(payment_expires_at, DATE_ADD(order_date, INTERVAL 10 MINUTE)) < NOW()
                 """,
                 (rs, i) -> new Due(rs.getInt("order_id"), rs.getInt("user_id"), rs.getString("order_number")));

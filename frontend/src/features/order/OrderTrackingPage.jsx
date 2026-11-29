@@ -292,7 +292,7 @@ export default function OrderTrackingPage() {
           )}
         </Box>
 
-        {/* XÁC NHẬN ĐÃ NHẬN HÀNG: đơn "Đã giao" => khách bấm để hoàn tất ngay (không bấm thì tự hoàn tất sau 7 ngày) */}
+        {/* XÁC NHẬN ĐÃ NHẬN HÀNG: đơn "Đã giao" => khách bấm để hoàn tất ngay (không bấm thì tự hoàn tất sau 3 ngày) */}
         {order.orderStatus === 'DELIVERED' && (
           <Box
             sx={{
@@ -314,7 +314,7 @@ export default function OrderTrackingPage() {
               </Typography>
               <Typography fontSize={12.5} color={COLORS.muted} sx={{ mt: 0.25 }}>
                 {order.verified
-                  ? 'Bấm xác nhận để hoàn tất đơn hàng. Nếu không xác nhận, đơn sẽ tự hoàn tất sau 7 ngày kể từ khi giao.'
+                  ? 'Bấm xác nhận để hoàn tất đơn hàng. Nếu không xác nhận, đơn sẽ tự hoàn tất sau 3 ngày kể từ khi giao.'
                   : 'Nhập 4 số cuối số điện thoại người nhận ở mục "Người nhận hàng" bên dưới để xác nhận đã nhận hàng.'}
               </Typography>
               {receivedError && (
@@ -579,6 +579,9 @@ export default function OrderTrackingPage() {
           <Table size="small">
             <TableHead sx={{ bgcolor: '#F8FAFC' }}>
               <TableRow>
+                <TableCell align="center" sx={{ fontSize: 12, fontWeight: 700, color: COLORS.muted, width: 56 }}>
+                  STT
+                </TableCell>
                 <TableCell sx={{ fontSize: 12, fontWeight: 700, color: COLORS.muted }}>SẢN PHẨM</TableCell>
                 <TableCell align="right" sx={{ fontSize: 12, fontWeight: 700, color: COLORS.muted }}>
                   ĐƠN GIÁ
@@ -592,8 +595,13 @@ export default function OrderTrackingPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {order.items?.map((item) => (
+              {order.items?.map((item, index) => (
                 <TableRow key={item.orderItemId} hover>
+                  <TableCell align="center">
+                    <Typography fontSize={12} color={COLORS.muted}>
+                      {index + 1}
+                    </Typography>
+                  </TableCell>
                   <TableCell>
                     <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
                       {item.productName}
