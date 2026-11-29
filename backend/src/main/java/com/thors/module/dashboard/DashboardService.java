@@ -2,11 +2,14 @@ package com.thors.module.dashboard;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.warehouse.service.WarehouseInventory;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,9 +57,11 @@ public class DashboardService {
     private static final List<String> CHANNELS = List.of("IN_STORE", "WEB", "FACEBOOK");
 
     private final JdbcTemplate jdbc;
+    private final WarehouseInventory inventory;
 
-    public DashboardService(JdbcTemplate jdbc) {
+    public DashboardService(JdbcTemplate jdbc, WarehouseInventory inventory) {
         this.jdbc = jdbc;
+        this.inventory = inventory;
     }
 
     public Map<String, Object> summary(Account actor, LocalDate from, LocalDate to) {
@@ -85,8 +90,14 @@ public class DashboardService {
         result.put("from", start.toString());
         result.put("to", end.toString());
         result.put("generatedAt", LocalDateTime.now().toString());
-        result.put("sales", sales(fromTime, toTime, onlyCreator));
-        result.put("daily", daily(start, end, fromTime, toTime, onlyCreator));
+        Map<String, Object> sales = sales(fromTime, toTime, onlyCreator);
+        List<Map<String, Object>> daily = daily(start, end, fromTime, toTime, onlyCreator);
+        if (owner) {
+            // Lợi nhuận chỉ Owner xem (giá vốn là số liệu riêng của chủ cửa hàng)
+            profit(sales, daily, fromTime, toTime);
+        }
+        result.put("sales", sales);
+        result.put("daily", daily);
         result.put("topProducts", topProducts(fromTime, toTime, onlyCreator));
         result.put("stock", stock());
         if (owner) {
@@ -148,7 +159,7 @@ public class DashboardService {
         sales.put("paidOrders", paidOrders);
         sales.put("averageOrderValue", paidOrders == 0
                 ? BigDecimal.ZERO
-                : gross.divide(BigDecimal.valueOf(paidOrders), 0, java.math.RoundingMode.HALF_UP));
+                : gross.divide(BigDecimal.valueOf(paidOrders), 0, RoundingMode.HALF_UP));
         sales.put("byChannel", byChannel);
         return sales;
     }
@@ -204,6 +215,78 @@ public class DashboardService {
             row.put("total", ((BigDecimal) row.get("total")).add(net));
         }
         return new ArrayList<>(days.values());
+    }
+
+    // ------------------------------------------------------------------
+    // Lợi nhuận gộp = doanh thu thuần − giá vốn hàng bán
+    // ------------------------------------------------------------------
+
+    /**
+     * Giá vốn mỗi dòng đơn = (số lượng bán − số lượng khách trả đã nhập lại kho) × giá vốn đơn vị.
+     * Giá vốn đơn vị lấy theo bình quân gia quyền liên hoàn lúc xuất kho (cùng cách tính màn hình Tồn kho);
+     * dòng chưa có (đơn chưa trừ kho, hoặc hàng tồn không có chứng từ giá) dùng giá nhập bình quân của
+     * biến thể; không có phiếu nhập nào thì tính giá vốn 0 và đếm vào costMissingItems.
+     */
+    private void profit(
+            Map<String, Object> sales, List<Map<String, Object>> daily, LocalDateTime from, LocalDateTime to) {
+        Map<Integer, BigDecimal> soldCost = inventory.soldUnitCosts();
+
+        Map<Integer, BigDecimal> receiptAvg = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT ri.detail_id, SUM(ri.quantity * ri.unit_price) / SUM(ri.quantity) AS avg_cost"
+                        + " FROM stock_receipt_item ri WHERE ri.unit_price IS NOT NULL AND ri.quantity > 0"
+                        + " GROUP BY ri.detail_id")) {
+            receiptAvg.put((int) num(r.get("detail_id")), money(r.get("avg_cost")));
+        }
+
+        String sql =
+                "SELECT CAST(o.order_date AS DATE) AS sale_day, oi.order_item_id, oi.detail_id, oi.quantity,"
+                        + " COALESCE(rs.restocked, 0) AS restocked"
+                        + " FROM order_item oi"
+                        + " JOIN orders o ON o.order_id = oi.order_id"
+                        + " LEFT JOIN (SELECT rri.order_item_id, SUM(m.quantity_change) AS restocked"
+                        + "   FROM stock_adjustment m"
+                        + "   JOIN return_request_item rri ON rri.return_request_item_id = m.return_request_item_id"
+                        + "   WHERE m.movement_type = 'RESTOCK' GROUP BY rri.order_item_id) rs"
+                        + " ON rs.order_item_id = oi.order_item_id"
+                        + " WHERE " + PAID_SQL
+                        + " AND o.order_date >= ? AND o.order_date < ?";
+
+        Map<LocalDate, BigDecimal> costByDay = new HashMap<>();
+        BigDecimal totalCost = BigDecimal.ZERO;
+        long missing = 0;
+        for (Map<String, Object> r : jdbc.queryForList(sql, from, to)) {
+            long qty = Math.max(num(r.get("quantity")) - num(r.get("restocked")), 0);
+            if (qty == 0) {
+                continue;
+            }
+            BigDecimal unit = soldCost.get((int) num(r.get("order_item_id")));
+            if (unit == null) {
+                unit = receiptAvg.get((int) num(r.get("detail_id")));
+            }
+            if (unit == null) {
+                missing++;
+                continue;
+            }
+            BigDecimal cost = unit.multiply(BigDecimal.valueOf(qty));
+            costByDay.merge(toDate(r.get("sale_day")), cost, BigDecimal::add);
+            totalCost = totalCost.add(cost);
+        }
+
+        for (Map<String, Object> row : daily) {
+            BigDecimal cost = costByDay.getOrDefault(LocalDate.parse((String) row.get("date")), BigDecimal.ZERO);
+            row.put("cost", cost.setScale(0, RoundingMode.HALF_UP));
+            row.put("profit", ((BigDecimal) row.get("total")).subtract(cost).setScale(0, RoundingMode.HALF_UP));
+        }
+
+        BigDecimal net = (BigDecimal) sales.get("netRevenue");
+        BigDecimal profit = net.subtract(totalCost);
+        sales.put("costOfGoods", totalCost.setScale(0, RoundingMode.HALF_UP));
+        sales.put("profit", profit.setScale(0, RoundingMode.HALF_UP));
+        sales.put("profitMargin", net.signum() > 0
+                ? profit.multiply(BigDecimal.valueOf(100)).divide(net, 1, RoundingMode.HALF_UP)
+                : null);
+        sales.put("costMissingItems", missing);
     }
 
     // ------------------------------------------------------------------

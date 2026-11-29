@@ -34,6 +34,7 @@ import {
   GlobalOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RiseOutlined,
   ShopOutlined,
   ShoppingOutlined,
   TeamOutlined,
@@ -60,6 +61,9 @@ const CHANNELS = [
   { key: 'WEB', label: 'Website', color: '#0E7490', tint: '#E0F2F7', iconColor: '#0E7490', icon: <GlobalOutlined /> },
   { key: 'FACEBOOK', label: 'Facebook', color: '#FCD34D', tint: '#FFF7AE', iconColor: '#713F12', icon: <FacebookOutlined /> }
 ];
+
+// Màu cột lợi nhuận trên biểu đồ doanh thu theo ngày
+const PROFIT_COLOR = '#16A34A';
 
 const RANGES = [
   { key: 'today', label: 'Hôm nay' },
@@ -290,6 +294,17 @@ function StoreDashboard({ account }) {
           highlight: true
         },
         {
+          label: 'Lợi nhuận gộp',
+          value: sales ? money(sales.profit) : null,
+          note: sales
+            ? `Giá vốn ${money(sales.costOfGoods)}` +
+              (sales.profitMargin != null ? ` · Biên ${String(sales.profitMargin).replace('.', ',')}%` : '') +
+              (toNumber(sales.costMissingItems) > 0 ? ` · ${count(sales.costMissingItems)} dòng chưa có giá vốn` : '')
+            : '',
+          icon: <RiseOutlined />,
+          warn: sales ? toNumber(sales.profit) < 0 : false
+        },
+        {
           label: 'Đơn hàng mới',
           value: sales ? count(sales.ordersCreated) : null,
           note: sales ? `${count(sales.paidOrders)} đã thu tiền · ${count(sales.ordersCancelled)} hủy/từ chối` : '',
@@ -340,6 +355,17 @@ function StoreDashboard({ account }) {
     data: daily.map((d) => toNumber(d[c.key])),
     valueFormatter: (v) => money(v)
   }));
+  // Cột lợi nhuận đứng riêng cạnh cột doanh thu (không chồng lên) ở mỗi mốc ngày — chỉ Owner
+  if (owner && daily.some((d) => d.profit != null)) {
+    chartSeries.push({
+      id: 'PROFIT',
+      label: 'Lợi nhuận',
+      color: PROFIT_COLOR,
+      stack: 'profit',
+      data: daily.map((d) => toNumber(d.profit)),
+      valueFormatter: (v) => money(v)
+    });
+  }
 
   const channelRows = CHANNELS.map((c) => {
     const row = sales?.byChannel?.[c.key] ?? {};
@@ -439,7 +465,7 @@ function StoreDashboard({ account }) {
       {/* SUMMARY CARDS */}
       <Grid container spacing={2.5}>
         {summaryStats.map((stat) => (
-          <Grid key={stat.label} size={{ xs: 12, sm: 6, lg: 3 }}>
+          <Grid key={stat.label} size={{ xs: 12, sm: 6, lg: 12 / summaryStats.length }}>
             <SummaryCard {...stat} loading={loading && !data} />
           </Grid>
         ))}
@@ -454,7 +480,11 @@ function StoreDashboard({ account }) {
         <Grid size={{ xs: 12, lg: 8 }}>
           <DashboardCard
             title={owner ? 'Doanh thu theo ngày' : 'Doanh số của bạn theo ngày'}
-            subtitle="Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ngày đặt đơn, chia theo kênh bán"
+            subtitle={
+              owner
+                ? 'Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ngày đặt đơn, chia theo kênh bán; cột xanh lá là lợi nhuận gộp'
+                : 'Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ngày đặt đơn, chia theo kênh bán'
+            }
           >
             {!data && loading ? (
               <Box sx={{ height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
