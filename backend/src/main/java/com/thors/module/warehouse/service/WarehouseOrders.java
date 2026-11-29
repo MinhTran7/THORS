@@ -181,6 +181,7 @@ public class WarehouseOrders {
         row.put("status", doc.get("status"));
         row.put("created_by", doc.get("created_by"));
         row.put("creator_name", doc.get("creator_name"));
+        row.put("creator_role", doc.get("creator_role"));
         row.put("line_count", lines.size());
         row.put(
                 "total_amount",
@@ -207,8 +208,9 @@ public class WarehouseOrders {
                         """
             SELECT r.receipt_id,r.manufacturer_name,r.receipt_date,r.status,r.created_by,r.note,
               r.confirmed_at,r.rejection_reason,r.closed_at,r.close_reason,
-              u.full_name AS creator_name,c.full_name AS confirmer_name
+              u.full_name AS creator_name,ur.role_name AS creator_role,c.full_name AS confirmer_name
             FROM stock_receipt r JOIN `user` u ON u.user_id=r.created_by
+            LEFT JOIN `role` ur ON ur.role_id=u.role_id
             LEFT JOIN `user` c ON c.user_id=r.confirmed_by
             WHERE r.receipt_type='PURCHASE_ORDER' ORDER BY r.receipt_id DESC
             """);
@@ -452,13 +454,63 @@ public class WarehouseOrders {
         int pageSize = Math.max(1, Math.min(size, 100));
         int pageNo = Math.max(0, page);
         int from = Math.min(rows.size(), pageNo * pageSize);
+        var items = rows.subList(from, Math.min(rows.size(), from + pageSize));
+        attachImages(items);
         var result = new LinkedHashMap<String, Object>();
-        result.put("items", rows.subList(from, Math.min(rows.size(), from + pageSize)));
+        result.put("items", items);
         result.put("total", rows.size());
         result.put("page", pageNo);
         result.put("size", pageSize);
         result.put("supplier_has_history", !history.isEmpty());
         return result;
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * Ảnh của từng biến thể, chỉ lấy cho các dòng trên trang đang xem: ảnh mà người dùng đã gắn đúng màu của biến thể
+     * (bên Sản phẩm lưu trong mô tả, trường imageColors = { đường dẫn ảnh: tên màu }); màu đó chưa có ảnh riêng thì
+     * dùng ảnh chính, không có ảnh chính thì ảnh đầu tiên.
+     */
+    private void attachImages(List<Map<String, Object>> items) {
+        var productIds = items.stream().map(r -> num(r, "product_id")).distinct().toList();
+        var images = new HashMap<Integer, List<String>>();
+        var colorOf = new HashMap<String, String>(); // đường dẫn ảnh -> màu đã chuẩn hóa
+        if (!productIds.isEmpty()) {
+            String marks = String.join(",", java.util.Collections.nCopies(productIds.size(), "?"));
+            for (var img : s.jdbc().queryForList(
+                    "SELECT product_id,image_url FROM product_image WHERE deleted_at IS NULL AND product_id IN (" + marks + ")"
+                            + " ORDER BY is_primary DESC,image_id ASC",
+                    productIds.toArray())) {
+                images.computeIfAbsent(num(img, "product_id"), k -> new ArrayList<>()).add((String) img.get("image_url"));
+            }
+            for (var p : s.jdbc().queryForList(
+                    "SELECT description FROM product WHERE product_id IN (" + marks + ")", productIds.toArray())) {
+                readImageColors(p.get("description"), colorOf);
+            }
+        }
+        for (var r : items) {
+            var list = images.getOrDefault(num(r, "product_id"), List.of());
+            String color = searchKey(r.get("color"));
+            String pick = color.isEmpty() ? null
+                    : list.stream().filter(url -> color.equals(colorOf.get(url))).findFirst().orElse(null);
+            r.put("image_url", pick != null ? pick : list.isEmpty() ? null : list.get(0));
+        }
+    }
+
+    /** Đọc imageColors trong mô tả sản phẩm (JSON có "v"); mô tả chữ thường hoặc JSON lỗi thì bỏ qua. */
+    private static void readImageColors(Object description, Map<String, String> into) {
+        String text = description == null ? "" : description.toString().trim();
+        if (!text.startsWith("{")) return;
+        try {
+            var node = JSON.readTree(text).path("imageColors");
+            node.fields().forEachRemaining(e -> {
+                String c = searchKey(e.getValue().asText(""));
+                if (!c.isEmpty()) into.put(e.getKey(), c);
+            });
+        } catch (Exception ignored) {
+            // mô tả không phải JSON hợp lệ -> không có ảnh theo màu
+        }
     }
 
 }

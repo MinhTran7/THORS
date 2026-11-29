@@ -113,7 +113,7 @@ export const progressLabel = {
   NOT_RECEIVED: 'Chưa nhận',
   PARTIAL: 'Nhận một phần',
   RECEIVED: 'Đã nhận đủ',
-  CLOSED_SHORT: 'Đóng – còn thiếu'
+  CLOSED_SHORT: 'Đã đóng phần còn thiếu'
 };
 export const progressColor = {
   NOT_APPLICABLE: 'default',
@@ -127,7 +127,7 @@ export const progressColor = {
 export const orderStateLabel = {
   WAITING: 'Chờ nhận hàng',
   RECEIVED: 'Đã nhận đủ',
-  CLOSED_SHORT: 'Đóng – còn thiếu',
+  CLOSED_SHORT: 'Đã đóng phần còn thiếu',
   CANCELLED: 'Đã hủy',
   DRAFT: 'Nháp',
   PENDING_CONFIRMATION: 'Chờ xác nhận',

@@ -603,14 +603,17 @@ class WarehouseDocumentsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC037 - B - Quét thêm khi đã quét đủ số trên phiếu → 409 SCAN_OVER, số quét giữ nguyên")
+    @DisplayName("UTC037 - B - Đã quét đủ số trên phiếu: OWNER quét tiếp vẫn được đếm (thừa xử lý lúc chốt); FAMILY_MEMBER → 409 SCAN_OVER")
     void utc037() {
       int r = approvedReceipt(confirmedOrder(1, 10), 1, 2);
       run(() -> docs.scan(OWNER, r, new Scan("TH000001", null, null, null)));
       run(() -> docs.scan(OWNER, r, new Scan("TH000001", null, null, null)));
-      var e = fails(() -> docs.scan(OWNER, r, new Scan("TH000001", null, null, null)));
+      var e = fails(() -> docs.scan(FAMILY, r, new Scan("TH000001", null, null, null)));
       assertError(e, 409, "SCAN_OVER", V1 + ": phiếu chỉ có 2 sản phẩm, đã quét đủ. Không cộng thêm; nhận thừa cần chủ cửa hàng đồng ý.");
       assertEquals(2, scanned(line(r, 1)));
+      run(() -> docs.scan(OWNER, r, new Scan("TH000001", null, null, null)));
+      run(() -> docs.scan(OWNER, r, new Scan("TH000001", null, null, null)));
+      assertEquals(4, scanned(line(r, 1)));
     }
 
     @Test

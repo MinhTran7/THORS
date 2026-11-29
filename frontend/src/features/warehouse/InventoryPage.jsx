@@ -491,13 +491,23 @@ export default function InventoryPage() {
               {
                 key: 'locations',
                 label: 'Vị trí',
-                render: (r) =>
-                  r.locations.length
-                    ? `${r.locations
-                        .slice(0, 2)
-                        .map((l) => `${l.label} (${number(l.quantity)})`)
-                        .join(', ')}${r.locations.length > 2 ? ` +${r.locations.length - 2}` : ''}`
-                    : '—'
+                // Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
+                render: (r) => {
+                  if (!r.locations.length) return '—';
+                  const text = (l) => `${l.label} (${number(l.quantity)})`;
+                  const shown = r.locations.slice(0, 2).map(text).join(', ');
+                  if (r.locations.length <= 2) return shown;
+                  return (
+                    <Tooltip title={r.locations.map(text).join(', ')}>
+                      <span>
+                        {shown}{' '}
+                        <Typography component="span" variant="caption" color="primary" sx={{ whiteSpace: 'nowrap' }}>
+                          và {r.locations.length - 2} vị trí khác
+                        </Typography>
+                      </span>
+                    </Tooltip>
+                  );
+                }
               },
               {
                 key: 'open',

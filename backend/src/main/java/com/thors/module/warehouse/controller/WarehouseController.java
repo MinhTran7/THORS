@@ -292,7 +292,7 @@ public class WarehouseController {
     /** "Chốt nhận hàng": stock increases by the scanned quantities only. */
     @PostMapping("/documents/{id}/receive")
     public Object receive(@PathVariable int id, @Valid @RequestBody(required = false) Receive r) {
-        return docs.receive(sessions.current(), id, r == null ? null : r.reason());
+        return docs.receive(sessions.current(), id, r == null ? null : r.reason(), r == null ? null : r.surplus());
     }
 
     /** Owner approves a supplier return (waits for dispatch; stock unchanged). */
@@ -473,6 +473,11 @@ public class WarehouseController {
         policy.view(sessions.current());
 
         var resource = photos.resource(key);
+        // Ảnh mới nằm trên Cloudinary: chuyển tiếp sang link Cloudinary (các trang đang dùng /api/warehouse/photos/{key}).
+        if (resource == null) {
+            photos.existing(key);
+            return ResponseEntity.status(302).location(java.net.URI.create(photos.url(key))).build();
+        }
 
         String mime = key.endsWith(".png")
                 ? "image/png"

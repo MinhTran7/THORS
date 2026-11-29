@@ -632,7 +632,8 @@ VALUES(?,0,'Sắp xếp vị trí kho',?,'MOVE',?,?,?,?)
         for (var key : new LinkedHashSet<>(keys)) {
             photos.existing(key);
 
-            String url = "/api/warehouse/photos/" + key;
+            // Ảnh mới nằm trên Cloudinary: lưu thẳng link Cloudinary và public_id để thay/xóa sau này.
+            String url = photos.url(key);
 
             if (s.count(
                     "SELECT COUNT(*) FROM product_location_image "
@@ -646,7 +647,7 @@ VALUES(?,0,'Sắp xếp vị trí kho',?,'MOVE',?,?,?,?)
                                 + " VALUES(?,?,?)",
                         location,
                         url,
-                        key);
+                        photos.publicId(key));
             }
         }
 

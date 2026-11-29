@@ -447,8 +447,8 @@ public class WarehouseDocuments {
 
     /**
      * Goods check: scanning the variant's shared code adds 1 to its line; a typed count ({@code itemId} +
-     * {@code quantity}) sets the line (also used for "bớt 1"). More than the receipt line is refused
-     * unless the Owner accepts it ({@code over}).
+     * {@code quantity}) sets the line (also used for "bớt 1"). The Owner may count past the receipt line
+     * (decided once when closing the check); a family member stops at the receipt quantity.
      */
     public Map<String, Object> scan(Account a, int id, Scan r) {
         policy.create(a, "RECEIPT");
@@ -500,7 +500,16 @@ public class WarehouseDocuments {
             target = r.quantity();
         } else throw invalid("Cần mã hàng, hoặc dòng hàng và số lượng.");
         int expected = num(line, "quantity");
-        if (target > expected && !(Boolean.TRUE.equals(r.over()) && "OWNER".equals(a.role())))
+        // Hàng đổi của nhà cung cấp không được nhận vượt (lúc chốt cũng chặn), nên chặn ngay khi quét.
+        if (target > expected && exchangeSource(header(num(header(id), "source_receipt_id"))))
+            throw new ApiException(
+                    409,
+                    "SCAN_OVER_EXCHANGE",
+                    label(line) + ": phiếu nhập hàng đổi chỉ có " + expected
+                            + " sản phẩm, đã quét đủ. Hàng đổi không nhận thừa được.");
+        // Owner quét vượt: cứ đếm tiếp, phần thừa được hỏi một lần lúc "Xác nhận nhập kho".
+        // Family không chốt được chênh lệch nên vẫn dừng ở số trên phiếu.
+        if (target > expected && !"OWNER".equals(a.role()))
             throw new ApiException(
                     409,
                     "SCAN_OVER",
@@ -525,15 +534,25 @@ public class WarehouseDocuments {
      * reason and the Owner; a family member can close a check only when everything matches.
      */
     public Map<String, Object> receive(Account a, int id, String reason) {
+        return receive(a, id, reason, null);
+    }
+
+    /**
+     * surplus: cách xử lý phần quét thừa của từng dòng (receipt_item_id -> BUY/GIFT/RETURN).
+     * null = cách cũ (phần thừa tính tiền như mua thêm); có gửi thì mọi dòng thừa phải được chọn.
+     */
+    public Map<String, Object> receive(Account a, int id, String reason, Map<Integer, String> surplus) {
         policy.create(a, "RECEIPT");
         s.lock();
         var doc = header(id);
         if (is(doc, "receipt_type", "RECEIPT") && is(doc, "status", "CONFIRMED")) return doc;
         waitingCheck(id);
-        return s.migrated(() -> closeCheck(a, doc, reason));
+        return s.migrated(() -> closeCheck(a, doc, reason, surplus));
     }
 
-    private Map<String, Object> closeCheck(Account a, Map<String, Object> doc, String reason) {
+    private static final Set<String> SURPLUS = Set.of("BUY", "GIFT", "RETURN");
+
+    private Map<String, Object> closeCheck(Account a, Map<String, Object> doc, String reason, Map<Integer, String> surplus) {
         int id = num(doc, "receipt_id");
         var lines = lines(id);
         var diffs = new ArrayList<String>();
@@ -555,12 +574,33 @@ public class WarehouseDocuments {
                 throw invalid("Số quét khác số trên phiếu (" + String.join("; ", diffs) + "). Nhập lý do chênh lệch.");
         }
         boolean exchange = exchangeSource(header(num(doc, "source_receipt_id")));
+        // Phần quét thừa: Owner chọn mua thêm (tính tiền), NCC tặng (dòng riêng giá 0đ) hay trả lại NCC (không nhập).
+        var choice = new HashMap<Integer, String>();
+        var handling = new ArrayList<String>();
+        for (var l : lines) {
+            int qty = num(l, "quantity"), scanned = num(l, "scanned_quantity");
+            if (exchange || scanned <= qty) continue;
+            String c = surplus == null ? "BUY" : surplus.get(num(l, "receipt_item_id"));
+            if (c == null || !SURPLUS.contains(c))
+                throw invalid("Chọn cách xử lý " + (scanned - qty) + " sản phẩm thừa của " + label(l)
+                        + ": mua thêm, NCC tặng hoặc trả lại NCC.");
+            choice.put(num(l, "receipt_item_id"), c);
+            handling.add(label(l) + " thừa " + (scanned - qty) + ": "
+                    + switch (c) { case "GIFT" -> "NCC tặng"; case "RETURN" -> "trả lại NCC"; default -> "mua thêm"; });
+        }
+        var giveBack = new ArrayList<Line>();
         for (var l : lines) {
             int item = num(l, "receipt_item_id"),
                     detail = num(l, "detail_id"),
                     qty = num(l, "quantity"),
                     scanned = num(l, "scanned_quantity"),
                     src = num(l, "source_receipt_item_id");
+            String c = choice.get(item);
+            // NCC tặng: số trên phiếu giữ giá, phần thừa thành dòng 0đ. Trả lại NCC: nhập đủ số đã nhận (hàng đã
+            // về kho), rồi tự lập phiếu trả phần thừa để Owner xuất trả và báo nhà cung cấp.
+            int gift = "GIFT".equals(c) ? scanned - qty : 0;
+            if (gift > 0) scanned = qty;
+            if ("RETURN".equals(c)) giveBack.add(new Line(detail, scanned - qty, (BigDecimal) l.get("unit_price"), item));
             if (scanned == 0) {
                 s.jdbc().update("DELETE FROM stock_receipt_item WHERE receipt_item_id=?", item);
                 continue;
@@ -590,6 +630,22 @@ public class WarehouseDocuments {
                                     scanned)
                     != 1) throw invalid("Tổng tồn vượt giới hạn cho phép.");
             movement(a, detail, scanned, "RECEIPT", item, null, "receipt:" + id + ":" + item, "Nhập theo phiếu #" + id);
+            if (gift > 0) {
+                // Số quét được chia sang dòng tặng, để tổng số đã quét vẫn đúng.
+                s.jdbc().update("UPDATE stock_receipt_item SET scanned_quantity=? WHERE receipt_item_id=?", qty, item);
+                // Dòng NCC tặng: đơn giá 0đ, expected_quantity=0 để giao diện ghi "NCC tặng"; công nợ không tăng.
+                int giftItem = s.insert(
+                        "INSERT INTO stock_receipt_item(receipt_id,detail_id,source_receipt_item_id,quantity,unit_price,"
+                                + "scanned_quantity,expected_quantity) VALUES(?,?,?,?,0,?,0)",
+                        id, detail, src, gift, gift);
+                if (s.jdbc().update(
+                                "UPDATE product_detail SET stock_quantity=stock_quantity+? WHERE detail_id=?"
+                                        + " AND stock_quantity<=2147483647-?",
+                                gift, detail, gift)
+                        != 1) throw invalid("Tổng tồn vượt giới hạn cho phép.");
+                movement(a, detail, gift, "RECEIPT", giftItem, null, "receipt:" + id + ":" + giftItem,
+                        "NCC tặng theo phiếu #" + id);
+            }
         }
         s.jdbc()
                 .update(
@@ -598,7 +654,10 @@ public class WarehouseDocuments {
                         a.id(),
                         note.isEmpty() ? null : note,
                         id);
-        String summary = (diffs.isEmpty() ? "Khớp phiếu" : String.join("; ", diffs) + " · Lý do: " + note);
+        Integer returnId = giveBack.isEmpty() ? null : surplusReturn(a, id, giveBack);
+        String summary = (diffs.isEmpty() ? "Khớp phiếu" : String.join("; ", diffs) + " · Lý do: " + note)
+                + (handling.isEmpty() ? "" : " · Phần thừa: " + String.join("; ", handling))
+                + (returnId == null ? "" : " · Đã lập phiếu trả " + String.format(Locale.ROOT, "PT%05d", returnId));
         s.audit(a.id(), "DOCUMENT_RECEIVE", id, summary.length() > 500 ? summary.substring(0, 500) : summary);
         if (!exchange) {
             // A purchase received from now on starts with nothing paid; payments are recorded separately.
@@ -616,7 +675,28 @@ public class WarehouseDocuments {
                         "Phiếu đặt #" + po + " còn thiếu " + missing + " sản phẩm sau đợt nhập #" + id + ".",
                         "WAREHOUSE_SHORTAGE");
         }
-        return header(id);
+        var result = new HashMap<>(header(id));
+        if (returnId != null) result.put("surplus_return_id", returnId);
+        return result;
+    }
+
+    /**
+     * Phiếu trả hàng NCC tự lập cho phần giao thừa Owner chọn "Trả lại NCC": nguồn là phiếu nhập vừa chốt,
+     * đơn giá theo dòng nhập. Owner đã quyết định nên phiếu ở trạng thái "Chờ xuất trả" (APPROVED); tồn kho
+     * chỉ giảm khi Owner bấm "Xác nhận xuất trả" như mọi phiếu trả khác.
+     */
+    private int surplusReturn(Account a, int receiptId, List<Line> items) {
+        String code = String.format(Locale.ROOT, "PN%05d", receiptId);
+        var r = new Document("SUPPLIER_RETURN", receiptId, null, "Trả phần giao thừa khi kiểm hàng phiếu " + code, items);
+        validate(r, null);
+        int returnId = s.insert(
+                "INSERT INTO stock_receipt(receipt_type,source_receipt_id,manufacturer_name,created_by,note,status,"
+                        + "confirmed_by,confirmed_at) VALUES('SUPPLIER_RETURN',?,NULL,?,?,'APPROVED',?,CURRENT_TIMESTAMP)",
+                receiptId, a.id(), r.note(), a.id());
+        writeLines(returnId, r);
+        s.audit(a.id(), "DOCUMENT_CREATE", returnId, "SUPPLIER_RETURN · phần thừa của " + code);
+        s.audit(a.id(), "DOCUMENT_APPROVE", returnId, "SUPPLIER_RETURN");
+        return returnId;
     }
 
     /** Owner approves a supplier return: DRAFT|PENDING_CONFIRMATION → APPROVED. Stock is unchanged. */
@@ -844,12 +924,26 @@ public class WarehouseDocuments {
                 && is(doc, "receipt_type", "PURCHASE_ORDER")
                 && is(doc, "status", "CONFIRMED")) {
             // A confirmed order may still be cancelled while nothing was actually received.
-            if (s.count(
-                    "SELECT COUNT(*) FROM stock_receipt WHERE source_receipt_id=? AND"
-                            + " receipt_type='RECEIPT' AND status IN ('DRAFT','PENDING_CONFIRMATION','APPROVED')",
-                    id)
-                    > 0)
-                throw invalid("Cần xử lý các phiếu nhập nháp/chờ xác nhận/chờ kiểm hàng trước khi hủy đơn đặt.");
+            // Ghi rõ phiếu nhập nào đang chặn và cần làm gì, để người dùng hiểu ngay.
+            var open = s.jdbc().queryForList(
+                    "SELECT receipt_id,status FROM stock_receipt WHERE source_receipt_id=? AND"
+                            + " receipt_type='RECEIPT' AND status IN ('DRAFT','PENDING_CONFIRMATION','APPROVED')"
+                            + " ORDER BY receipt_id",
+                    id);
+            if (!open.isEmpty()) {
+                var names = open.stream()
+                        .map(r -> String.format(java.util.Locale.ROOT, "PN%05d", num(r, "receipt_id")) + " ("
+                                + switch (String.valueOf(r.get("status"))) {
+                                    case "DRAFT" -> "Nháp";
+                                    case "PENDING_CONFIRMATION" -> "Chờ xác nhận";
+                                    default -> "Chờ kiểm hàng";
+                                } + ")")
+                        .toList();
+                boolean one = names.size() == 1;
+                throw invalid("Đơn này còn " + (one ? "phiếu nhập " : names.size() + " phiếu nhập ")
+                        + String.join(", ", names) + " chưa xử lý. Hãy vào trang Phiếu nhập để hủy hoặc hoàn tất "
+                        + (one ? "phiếu đó" : "các phiếu đó") + " trước, rồi quay lại hủy đơn.");
+            }
             if (s.count(
                     "SELECT COUNT(*) FROM stock_receipt WHERE source_receipt_id=? AND"
                             + " receipt_type='RECEIPT' AND status='CONFIRMED'",
