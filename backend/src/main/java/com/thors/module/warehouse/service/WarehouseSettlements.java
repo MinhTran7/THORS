@@ -45,7 +45,8 @@ public class WarehouseSettlements {
 
     /** Debt of a purchase receipt; an old receipt with nothing declared counts as fully paid. */
     static BigDecimal debt(BigDecimal value, Object paidBefore, BigDecimal reductions) {
-        return paidBefore == null ? BigDecimal.ZERO : value.subtract((BigDecimal) paidBefore).subtract(reductions);
+        if (paidBefore == null) return BigDecimal.ZERO;
+        return value.subtract((BigDecimal) paidBefore).subtract(reductions).max(BigDecimal.ZERO);
     }
 
     private static String vnd(BigDecimal v) {
@@ -134,11 +135,11 @@ public class WarehouseSettlements {
         if (!WarehouseOrders.supplierKey(supplierOf(target)).equals(WarehouseOrders.supplierKey(supplier)))
             throw invalid("Phiếu nhập phải cùng nhà cung cấp.");
         var debt = (BigDecimal) p.get("debt_amount");
-        if (debt == null)
+        if (p.get("paid_before_tracking") == null)
             throw invalid(
                     code("PN", target)
-                            + " xác nhận trước khi theo dõi công nợ và chưa khai báo số đã thanh toán trước đó."
-                            + " Khai báo trước khi ghi thanh toán hoặc đối trừ.");
+                            + " là phiếu nhập cũ chưa khai báo số đã thanh toán trước đó nên được coi là đã trả đủ"
+                            + " (còn nợ 0 ₫). Khai báo số đã trả trước nếu phiếu này vẫn còn nợ.");
         if (amount.compareTo(debt) > 0)
             throw invalid(
                     "Vượt số còn nợ của phiếu nhập " + code("PN", target) + ": còn nợ " + vnd(debt) + ", lần này "
@@ -381,8 +382,8 @@ public class WarehouseSettlements {
                 """)) {
             var m = of.apply(row.get("supplier_name"));
             var debt = debt((BigDecimal) row.get("receipt_value"), row.get("paid_before_tracking"), (BigDecimal) row.get("reductions"));
-            if (debt == null) m.put("undeclared_receipts", (int) m.get("undeclared_receipts") + 1);
-            else m.put("debt_amount", ((BigDecimal) m.get("debt_amount")).add(debt));
+            if (row.get("paid_before_tracking") == null) m.put("undeclared_receipts", (int) m.get("undeclared_receipts") + 1);
+            m.put("debt_amount", ((BigDecimal) m.get("debt_amount")).add(debt));
         }
         for (var m : bySupplier.values())
             m.put(
