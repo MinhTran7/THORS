@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import useSWR from 'swr';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -22,14 +22,15 @@ import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { Title } from './components';
-import { DocumentAction, DocumentDetail } from './DocumentsPage';
+import { DocumentAction } from './DocumentsPage';
 import DocumentForm from './DocumentForm';
 import OrderDetail from './OrderDetail';
 import { money, number, orderCode, orderState, orderStateColor, orderStateLabel, statusLabel, when } from './model';
 
 /** "Đặt hàng nhập" list: search, filter and paging are done by the backend. */
 export default function OrdersPage() {
-  const { owner } = useWarehouse();
+  const { owner, documents } = useWarehouse();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -42,7 +43,6 @@ export default function OrdersPage() {
   useEffect(() => {
     if (linkedId) setDetail(Number(linkedId));
   }, [linkedId]);
-  const [otherDoc, setOtherDoc] = useState(null);
   const [form, setForm] = useState(null);
   const [action, setAction] = useState(null);
 
@@ -127,7 +127,12 @@ export default function OrdersPage() {
                   <TableCell>
                     <Chip
                       size="small"
-                      label={orderStateLabel[orderState(d)] || statusLabel[d.status] || d.status}
+                      // Family chỉ lập và gửi phiếu; phiếu Family đã gửi chờ chủ cửa hàng xác nhận thì ghi "Nháp - Từ Family".
+                      label={
+                        d.status === 'PENDING_CONFIRMATION' && d.creator_role === 'FAMILY_MEMBER'
+                          ? 'Nháp - Từ Family'
+                          : orderStateLabel[orderState(d)] || statusLabel[d.status] || d.status
+                      }
                       color={orderStateColor[orderState(d)] || 'default'}
                     />
                   </TableCell>
@@ -185,10 +190,14 @@ export default function OrdersPage() {
             setForm({ document: d });
           }}
           onAction={(doc, kind) => setAction({ doc, kind })}
-          onOpenDocument={(id) => setOtherDoc(id)}
+          // Bấm mã phiếu nhập/trả: mở luôn trang của phiếu đó, kèm nút quay lại đơn đặt này.
+          onOpenDocument={(id) => {
+            const type = documents.find((x) => x.receipt_id === id)?.receipt_type;
+            const back = encodeURIComponent(`/warehouse/orders?id=${detail}`);
+            navigate(`/warehouse/${type === 'SUPPLIER_RETURN' ? 'returns' : 'receipts'}?id=${id}&back=${back}`);
+          }}
         />
       )}
-      {otherDoc && <DocumentDetail id={otherDoc} readOnly onClose={() => setOtherDoc(null)} />}
       {form && <DocumentForm type="PURCHASE_ORDER" document={form.document} onClose={() => setForm(null)} />}
       {action && (
         <DocumentAction

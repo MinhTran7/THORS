@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import {
   Alert,
@@ -111,7 +111,17 @@ function ReturnHistory({ id }) {
   );
 }
 
-export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false }) {
+/** Nút quay lại đơn đặt hàng đã mở trang này (chỉ hiện khi có ?back=). */
+function BackToOrder({ to }) {
+  if (!to) return null;
+  return (
+    <Button variant="outlined" component={Link} to={to} sx={{ mr: 'auto' }}>
+      ← Quay lại đơn đặt hàng
+    </Button>
+  );
+}
+
+export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false, backTo = null }) {
   const { documents, owner, account, busy, data } = useWarehouse();
   const [nested, setNested] = useState(null);
   const [returnForm, setReturnForm] = useState(false);
@@ -119,7 +129,7 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   const d = documents.find((x) => x.receipt_id === id);
   if (!d) return null;
   if (d.receipt_type === 'SUPPLIER_RETURN')
-    return <ReturnDetail d={d} onClose={onClose} onEdit={onEdit} onAction={onAction} readOnly={readOnly} />;
+    return <ReturnDetail d={d} onClose={onClose} onEdit={onEdit} onAction={onAction} readOnly={readOnly} backTo={backTo} />;
   if (d.receipt_type === 'PURCHASE_ORDER')
     return (
       <>
@@ -175,7 +185,19 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
             <DataTable
               rows={d.items.map((i) => ({ ...i, _key: i.receipt_item_id }))}
               columns={[
-                { key: 'product', label: 'Sản phẩm · màu · size', render: variantLabel },
+                {
+                  key: 'product',
+                  label: 'Sản phẩm · màu · size',
+                  // Dòng NCC tặng (phần giao thừa không tính tiền): giá 0đ, không có trên phiếu.
+                  render: (i) =>
+                    d.receipt_type === 'RECEIPT' && Number(i.unit_price) === 0 && i.expected_quantity != null && Number(i.expected_quantity) === 0 ? (
+                      <>
+                        {variantLabel(i)} <Chip size="small" color="success" variant="outlined" label="NCC tặng" />
+                      </>
+                    ) : (
+                      variantLabel(i)
+                    )
+                },
                 // After a goods check with differences: what the receipt said vs what was scanned in.
                 ...(d.receipt_type === 'RECEIPT' && d.items.some((i) => i.expected_quantity != null && i.expected_quantity !== i.quantity)
                   ? [{ key: 'expected', label: 'Trên phiếu', align: 'right', render: (i) => number(i.expected_quantity ?? i.quantity) }]
@@ -248,6 +270,7 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
         </Stack>
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <BackToOrder to={backTo} />
         {canAct && owner && (['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status) || checking) && (
           <Button color="error" disabled={busy} onClick={() => onAction(d, 'cancel')}>
             Hủy phiếu
@@ -285,7 +308,7 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   );
 }
 
-function ReturnDetail({ d, onClose, onEdit, onAction, readOnly }) {
+function ReturnDetail({ d, onClose, onEdit, onAction, readOnly, backTo }) {
   const { documents, owner, account, busy } = useWarehouse();
   const [nested, setNested] = useState(null);
   const source = documents.find((x) => x.receipt_id === d.source_receipt_id);
@@ -352,6 +375,7 @@ function ReturnDetail({ d, onClose, onEdit, onAction, readOnly }) {
         </Stack>
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <BackToOrder to={backTo} />
         {canAct && owner && (pending || d.status === 'APPROVED') && (
           <Button color="error" disabled={busy} onClick={() => onAction(d, 'cancel')}>
             Hủy phiếu
@@ -481,6 +505,9 @@ export function DocumentAction({ action, onClose, onDone }) {
 export default function DocumentsPage({ type }) {
   const { documents, owner, account } = useWarehouse();
   const [params] = useSearchParams();
+  // ?back=... : mở từ chi tiết đơn đặt hàng; chỉ nhận đường dẫn nội bộ của kho.
+  const back = params.get('back');
+  const backTo = back && back.startsWith('/warehouse/') ? back : null;
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   // ?id= opens a document directly (links from the stock card).
@@ -559,12 +586,14 @@ export default function DocumentsPage({ type }) {
               : 'Trả hàng cho nhà cung cấp theo phiếu nhập đã xác nhận: lập phiếu, duyệt, rồi xác nhận xuất trả tại vị trí lấy hàng.'
         }
         action={
-          canCreate &&
-          !isReceipt && (
-            <Button variant="contained" onClick={() => setForm({})}>
-              {isReturn ? 'Tạo phiếu trả' : `Tạo ${typeLabel[type].toLowerCase()}`}
-            </Button>
-          )
+          <Stack direction="row" spacing={1}>
+            <BackToOrder to={backTo} />
+            {canCreate && !isReceipt && (
+              <Button variant="contained" onClick={() => setForm({})}>
+                {isReturn ? 'Tạo phiếu trả' : `Tạo ${typeLabel[type].toLowerCase()}`}
+              </Button>
+            )}
+          </Stack>
         }
       />
       <Metrics
@@ -863,6 +892,7 @@ export default function DocumentsPage({ type }) {
       {detail && (
         <DocumentDetail
           id={detail}
+          backTo={backTo}
           onClose={() => setDetail(null)}
           onEdit={(d) => {
             setDetail(null);

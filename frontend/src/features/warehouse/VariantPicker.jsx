@@ -21,7 +21,7 @@ import {
   Tooltip,
   Typography
 } from '@mui/material';
-import { CloseOutlined } from '@ant-design/icons';
+import { CloseOutlined, PictureOutlined } from '@ant-design/icons';
 import { Pager } from 'features/account/components/Blocks';
 import { api } from 'services/http';
 import { money, number, variantLabel, when } from './model';
@@ -95,6 +95,67 @@ function OtherOrdersDialog({ row, onClose }) {
   );
 }
 
+/** Ảnh nhỏ của sản phẩm trong bảng chọn hàng; bấm vào để xem ảnh to. */
+function Thumb({ row, onOpen }) {
+  const box = { width: 44, height: 44, borderRadius: 1, flexShrink: 0 };
+  if (!row.image_url) {
+    return (
+      <Box sx={{ ...box, bgcolor: 'grey.100', color: 'text.disabled', display: 'grid', placeItems: 'center' }}>
+        <PictureOutlined />
+      </Box>
+    );
+  }
+  return (
+    <Tooltip title="Bấm để xem ảnh to">
+      <Box
+        component="button"
+        type="button"
+        onClick={() => onOpen(row)}
+        aria-label={`Xem ảnh ${variantLabel(row)}`}
+        sx={{
+          ...box,
+          p: 0,
+          border: '1px solid',
+          borderColor: 'divider',
+          overflow: 'hidden',
+          cursor: 'zoom-in',
+          bgcolor: 'background.paper'
+        }}
+      >
+        <Box
+          component="img"
+          src={row.image_url}
+          alt=""
+          loading="lazy"
+          sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+      </Box>
+    </Tooltip>
+  );
+}
+
+/** Ảnh sản phẩm cỡ lớn. */
+function PhotoDialog({ row, onClose }) {
+  return (
+    <Dialog open onClose={onClose} maxWidth="md">
+      <DialogTitle sx={{ pr: 7 }}>
+        {variantLabel(row)}
+        <IconButton aria-label="Đóng" onClick={onClose} sx={{ position: 'absolute', right: 12, top: 12 }}>
+          <CloseOutlined />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent sx={{ display: 'flex', justifyContent: 'center' }}>
+        <Box
+          component="img"
+          src={row.image_url}
+          alt={variantLabel(row)}
+          sx={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 1 }}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /**
  * Multi-select of product variants for a purchase order. "Từng đặt" = variants on a CONFIRMED or
  * CLOSED order of this supplier (document history, not a formal supply catalogue). A ticked row is a
@@ -111,6 +172,7 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [othersOf, setOthersOf] = useState(null);
+  const [photoOf, setPhotoOf] = useState(null);
   const [reload, setReload] = useState(0);
   const autoSwitched = useRef('');
 
@@ -259,28 +321,33 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
                     />
                   </TableCell>
                   <TableCell>
-                    {variantLabel(r)} {onForm && <Chip size="small" label="Đã có trên phiếu" />}
-                    {off && (
-                      <Tooltip
-                        title={
-                          r.product_status !== 'ACTIVE'
-                            ? 'Sản phẩm đang ẩn. Bấm để mở Danh sách sản phẩm, bật Trạng thái sang Hoạt động rồi quay lại đây để chọn.'
-                            : 'Biến thể này đang tắt. Bấm để mở trang sửa sản phẩm, bật lại biến thể rồi quay lại đây để chọn.'
-                        }
-                      >
-                        <Chip
-                          size="small"
-                          color="warning"
-                          variant="outlined"
-                          label="Ngừng kinh doanh · bật lại"
-                          component="a"
-                          href={enableLink(r)}
-                          target="_blank"
-                          rel="noopener"
-                          clickable
-                        />
-                      </Tooltip>
-                    )}
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <Thumb row={r} onOpen={setPhotoOf} />
+                      <Box>
+                        {variantLabel(r)} {onForm && <Chip size="small" label="Đã có trên phiếu" />}
+                        {off && (
+                          <Tooltip
+                            title={
+                              r.product_status !== 'ACTIVE'
+                                ? 'Sản phẩm đang ẩn. Bấm để mở Danh sách sản phẩm, bật Trạng thái sang Hoạt động rồi quay lại đây để chọn.'
+                                : 'Biến thể này đang tắt. Bấm để mở trang sửa sản phẩm, bật lại biến thể rồi quay lại đây để chọn.'
+                            }
+                          >
+                            <Chip
+                              size="small"
+                              color="warning"
+                              variant="outlined"
+                              label="Ngừng kinh doanh · bật lại"
+                              component="a"
+                              href={enableLink(r)}
+                              target="_blank"
+                              rel="noopener"
+                              clickable
+                            />
+                          </Tooltip>
+                        )}
+                      </Box>
+                    </Stack>
                   </TableCell>
                   <TableCell>{r.category_name || '—'}</TableCell>
                   <TableCell align="right">{number(r.stock_quantity)}</TableCell>
@@ -335,6 +402,7 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
         />
       </Stack>
       {othersOf && <OtherOrdersDialog row={othersOf} onClose={() => setOthersOf(null)} />}
+      {photoOf && <PhotoDialog row={photoOf} onClose={() => setPhotoOf(null)} />}
     </Box>
   );
 }
