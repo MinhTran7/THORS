@@ -51,8 +51,11 @@ public final class WarehouseRequests {
             @Min(0) @Max(1000000) Integer quantity,
             Boolean over) {}
 
-    /** "Chốt nhận hàng": reason is required when the scanned counts differ from the receipt. */
-    public record Receive(@Size(max = 255) String reason) {}
+    /**
+     * "Chốt nhận hàng": reason is required when the scanned counts differ from the receipt.
+     * surplus: với dòng quét nhiều hơn phiếu, receipt_item_id -> BUY (mua thêm), GIFT (NCC tặng), RETURN (trả lại NCC).
+     */
+    public record Receive(@Size(max = 255) String reason, java.util.Map<Integer, String> surplus) {}
 
     /**
      * SUPPLIER_RETURN dispatch: how many units of one return line are physically taken from one

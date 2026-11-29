@@ -205,28 +205,19 @@ public class ProductCodes {
 
     /**
      * Gán mã cho mọi biến thể của sản phẩm còn trống mã, ngay lúc tạo/thêm biến thể (không cần bấm "Tạo mã" ở Kho).
-     * Sản phẩm có SKU → SKU-SIZE-MÀU; chưa có SKU (DB chưa chạy migration) → TH + 6 số mã biến thể, vd TH000123.
+     * Luôn dùng mã kho: TH + 6 số mã biến thể, vd TH000123 (giống nút "Tạo mã" ở Kho), không phụ thuộc SKU.
      * Mã đã có giữ nguyên.
      */
     public int fillMissingVariantCodes(int productId) {
-        String sku = null;
-        if (supportsSku()) {
-            List<String> skus = jdbc.queryForList(
-                    "SELECT sku FROM product WHERE product_id = ?", String.class, productId);
-            sku = skus.isEmpty() ? null : skus.get(0);
-        }
-        List<java.util.Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT detail_id, size, color FROM product_detail
+        List<Integer> ids = jdbc.queryForList("""
+                SELECT detail_id FROM product_detail
                 WHERE product_id = ? AND (barcode IS NULL OR barcode = '')
                 ORDER BY detail_id
-                """, productId);
+                """, Integer.class, productId);
         Set<String> taken = new java.util.HashSet<>();
         int filled = 0;
-        for (var row : rows) {
-            int detailId = ((Number) row.get("detail_id")).intValue();
-            String code = sku != null
-                    ? uniqueVariantCode(sku, String.valueOf(row.get("size")), String.valueOf(row.get("color")), taken)
-                    : fallbackVariantCode(detailId, taken);
+        for (Integer detailId : ids) {
+            String code = fallbackVariantCode(detailId, taken);
             filled += jdbc.update(
                     "UPDATE product_detail SET barcode = ? WHERE detail_id = ? AND (barcode IS NULL OR barcode = '')",
                     code, detailId);

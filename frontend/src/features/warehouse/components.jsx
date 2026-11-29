@@ -260,7 +260,8 @@ export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh th�
     </Stack>
   );
 }
-export function ActionDialog({ title, text, reason = false, onConfirm, onClose }) {
+/** children: nội dung thêm dưới câu mô tả; blocked: chưa cho bấm Xác nhận (vd còn mục chưa chọn). */
+export function ActionDialog({ title, text, reason = false, onConfirm, onClose, children = null, blocked = false }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [waiting, setWaiting] = useState(false);
@@ -270,6 +271,7 @@ export function ActionDialog({ title, text, reason = false, onConfirm, onClose }
       <DialogClose onClick={onClose} disabled={waiting} />
       <DialogContent>
         <Typography sx={{ mb: 2 }}>{text}</Typography>
+        {children}
         {reason && (
           <Field
             id="warehouse-reason"
@@ -290,7 +292,7 @@ export function ActionDialog({ title, text, reason = false, onConfirm, onClose }
       <DialogActions>
         <Button
           variant="contained"
-          disabled={waiting || (reason && !value.trim())}
+          disabled={waiting || blocked || (reason && !value.trim())}
           onClick={async () => {
             setWaiting(true);
             try {

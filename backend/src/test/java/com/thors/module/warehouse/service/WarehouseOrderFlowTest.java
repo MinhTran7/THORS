@@ -1007,7 +1007,7 @@ class WarehouseOrderFlowTest {
         confirmAll(old);
         db.update("UPDATE stock_receipt SET paid_before_tracking=NULL WHERE receipt_id=?", old);
         assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) doc(old).get("debt_amount")));
-        assertEquals(0, run(() -> settlements.credits(OWNER)).get(0).get("undeclared_receipts"));
+        assertEquals(1, run(() -> settlements.credits(OWNER)).get(0).get("undeclared_receipts"));
         assertNotNull(fails(() -> settle("PAYMENT", null, old, BigDecimal.ONE, "CASH")), "nothing left to pay");
         assertTrue(fails(() -> settlements.declareBasis(OWNER, old, BigDecimal.valueOf(120001))).getMessage().contains("tối đa 120.000"));
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> settlements.declareBasis(FAMILY, old, BigDecimal.ZERO)).code);

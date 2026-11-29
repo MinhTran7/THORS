@@ -602,7 +602,8 @@ public class WarehouseInventory {
         policy.owner(a);
         if (min != null && (min < 0 || min > 1_000_000))
             throw new ApiException(400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
-        var old = s.migrated(() -> s.one("SELECT min_stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail));
+        var old = s.migrated(() -> s.one("SELECT min_stock_quantity,status FROM product_detail WHERE detail_id=? FOR UPDATE", detail));
+        if ("DELETED".equals(old.get("status"))) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
         s.jdbc().update("UPDATE product_detail SET min_stock_quantity=? WHERE detail_id=?", min, detail);
         s.audit(a.id(), "INVENTORY_THRESHOLD", detail, old.get("min_stock_quantity") + " -> " + min);
         return Map.of("detail_id", detail, "min_stock_quantity", min == null ? "" : min);
@@ -793,7 +794,7 @@ public class WarehouseInventory {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.stock_quantity,p.product_name,p.category_id,c.category_name
+                SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.stock_quantity,d.status,p.product_name,p.category_id,c.category_name
                 FROM product_detail d JOIN product p ON p.product_id=d.product_id
                 LEFT JOIN category c ON c.category_id=p.category_id ORDER BY p.product_name,d.color,d.size,d.detail_id
                 """)) {
@@ -823,7 +824,9 @@ public class WarehouseInventory {
                 row.put("out_" + t, x);
                 minus += x;
             }
-            if (onlyMoving && plus == 0 && minus == 0 && opening == 0 && closing == 0) continue;
+            boolean idle = plus == 0 && minus == 0 && opening == 0 && closing == 0;
+            // A deleted variant only shows when it still moved in the period (its history stays in the totals).
+            if (idle && (onlyMoving || "DELETED".equals(v.get("status")))) continue;
             row.put("opening", opening);
             row.put("increase", plus);
             row.put("decrease", minus);
