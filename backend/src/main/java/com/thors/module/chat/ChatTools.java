@@ -86,9 +86,10 @@ public class ChatTools {
         return run("get_product", () -> getProductJson(productId == null ? 0 : productId));
     }
 
-    @Tool(name = "get_my_orders", value = "Xem 5 đơn hàng online gần nhất của chính khách đang chat: trạng thái đơn, trạng thái giao hàng và lúc cập nhật, ngày đặt, tổng tiền, sản phẩm, đơn vị vận chuyển, mã vận đơn, lý do hủy. Hành trình chi tiết của một đơn xem bằng track_order.")
-    public String getMyOrders() {
-        return run("get_my_orders", () -> myOrdersJson());
+    @Tool(name = "get_my_orders", value = "Xem đơn hàng online của chính khách đang chat: trạng thái đơn, trạng thái giao hàng và lúc cập nhật, ngày đặt, tổng tiền, sản phẩm, đơn vị vận chuyển, mã vận đơn, lý do hủy. Không truyền status: trả mọi đơn đang xử lý (chờ thanh toán, chờ xác nhận, chờ lấy hàng, đang giao, đã giao) cùng vài đơn gần nhất. Khách hỏi đơn theo trạng thái (vd \"đơn nào đang giao\", \"đơn đã hủy\") thì truyền status. Hành trình chi tiết của một đơn xem bằng track_order.")
+    public String getMyOrders(
+            @P(value = "Lọc theo trạng thái (để trống nếu không lọc): AWAITING_PAYMENT = chờ thanh toán, PENDING_CONFIRMATION = chờ xác nhận, AWAITING_PICKUP = chờ lấy hàng, SHIPPING = đang giao, DELIVERED = đã giao, COMPLETED = hoàn thành, CANCELLED = đã hủy, REJECTED = bị từ chối, EXPIRED = hết hạn thanh toán", required = false) String status) {
+        return run("get_my_orders", () -> myOrdersJson(status));
     }
 
     @Tool(name = "track_order", value = "Tra hành trình giao hàng của một đơn của chính khách đang chat: trạng thái giao hàng và các mốc của đơn vị vận chuyển (đã lấy hàng, đang phân loại, đang giao...).")
@@ -347,10 +348,36 @@ public class ChatTools {
         return out;
     }
 
-    /** 5 đơn gần nhất của CHÍNH khách đang chat (không gửi SĐT / địa chỉ / email). */
-    ObjectNode myOrdersJson() {
+    /** Đơn còn đang xử lý (chưa hoàn thành / hủy); cùng danh sách với ChatRepository.activeOrders. */
+    static final List<String> ACTIVE_STATUSES = List.of("AWAITING_PAYMENT", "PENDING_CONFIRMATION", "AWAITING_PICKUP", "SHIPPING", "DELIVERED");
+    /** Tối đa bấy nhiêu đơn mỗi trạng thái / đơn đang xử lý; cộng thêm {@link #RECENT_ORDERS} đơn gần nhất. */
+    static final int MAX_ORDERS = 10;
+    static final int RECENT_ORDERS = 5;
+
+    /**
+     * Đơn của CHÍNH khách đang chat (không gửi SĐT / địa chỉ / email). status = null: mọi đơn đang xử lý (tối đa
+     * {@link #MAX_ORDERS}) cộng {@link #RECENT_ORDERS} đơn gần nhất, bỏ trùng, mới nhất trước — để đơn đang giao không
+     * bị các đơn mới hơn đã hủy đẩy ra ngoài. status có giá trị: chỉ các đơn ở trạng thái đó.
+     */
+    ObjectNode myOrdersJson(String status) {
+        String filter = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+        List<ChatRepository.RecentOrder> orders;
+        if (!filter.isEmpty()) {
+            if (!STATUS.containsKey(filter))
+                return JSON.createObjectNode().put("error", "Trạng thái không hợp lệ. Dùng một trong: " + String.join(", ", STATUS.keySet()));
+            orders = chats.ordersWithStatus(customerId, List.of(filter), MAX_ORDERS);
+        } else {
+            Map<String, ChatRepository.RecentOrder> merged = new java.util.LinkedHashMap<>();
+            for (var o : chats.ordersWithStatus(customerId, ACTIVE_STATUSES, MAX_ORDERS)) merged.put(o.orderNumber(), o);
+            for (var o : chats.recentOrders(customerId, RECENT_ORDERS)) merged.putIfAbsent(o.orderNumber(), o);
+            orders = merged.values().stream()
+                    .sorted(java.util.Comparator.comparing(ChatRepository.RecentOrder::orderDate,
+                            java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                    .toList();
+        }
+
         ArrayNode out = JSON.createArrayNode();
-        for (var o : chats.recentOrders(customerId, 5)) {
+        for (var o : orders) {
             ObjectNode n = out.addObject()
                     .put("order_number", o.orderNumber())
                     .put("status", STATUS.getOrDefault(o.status(), o.status()))
@@ -364,7 +391,14 @@ public class ChatTools {
         }
         ObjectNode result = JSON.createObjectNode();
         result.set("orders", out);
-        if (out.isEmpty()) result.put("note", "Khách chưa có đơn hàng online nào");
+        if (!filter.isEmpty()) {
+            result.put("filter", STATUS.get(filter));
+            if (out.isEmpty()) result.put("note", "Khách không có đơn nào ở trạng thái " + STATUS.get(filter));
+        } else if (out.isEmpty()) {
+            result.put("note", "Khách chưa có đơn hàng online nào");
+        } else {
+            result.put("note", "Gồm mọi đơn đang xử lý và " + RECENT_ORDERS + " đơn gần nhất; đơn cũ hơn đã hoàn thành / hủy có thể không có trong danh sách.");
+        }
         return result;
     }
 
