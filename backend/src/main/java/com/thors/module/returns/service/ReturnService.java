@@ -34,7 +34,7 @@ public class ReturnService {
     private static final Logger logger = LoggerFactory.getLogger(ReturnService.class);
 
     /** Khách được tự gửi yêu cầu trả hàng online trong bấy nhiêu ngày kể từ lúc giao thành công. */
-    public static final int RETURN_DAYS = 7;
+    public static final int RETURN_DAYS = 3;
 
     private static final DateTimeFormatter VN_TIME = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
@@ -123,7 +123,7 @@ public class ReturnService {
     /**
      * Khách xác nhận "Đã nhận được hàng" trên trang tra cứu công khai (khách mua qua Facebook không có tài
      * khoản nên không có nút này ở trang đơn của khách). Bắt buộc xác thực SĐT; chỉ đơn đang "Đã giao"
-     * mới chuyển sang "Hoàn tất" (không thì hệ thống tự hoàn tất sau 7 ngày).
+     * mới chuyển sang "Hoàn tất" (không thì hệ thống tự hoàn tất sau 3 ngày).
      */
     @Transactional
     public ReturnableOrderResponse confirmReceived(String orderNumber, String phone) {
@@ -576,6 +576,12 @@ public class ReturnService {
         if (file.getSize() > 25 * 1024 * 1024) {
             throw new ApiException(400, "FILE_TOO_LARGE", "Dung lượng tệp tối đa là 25MB.");
         }
+        // Endpoint công khai: chỉ nhận ảnh / video (khớp accept="image/*,video/*" ở CustomerReturnDialog),
+        // không để khách vãng lai đẩy tệp tùy ý (pdf, zip, html...) lên Cloudinary
+        String contentType = file.getContentType();
+        if (contentType == null || !(contentType.startsWith("image/") || contentType.startsWith("video/"))) {
+            throw new ApiException(400, "FILE_TYPE_INVALID", "Chỉ nhận tệp ảnh hoặc video.");
+        }
         if (cloudinary == null) {
             throw new ApiException(500, "CLOUDINARY_NOT_CONFIGURED", "Dịch vụ tải tệp chưa được cấu hình.");
         }
@@ -594,18 +600,9 @@ public class ReturnService {
             );
         } catch (IOException e) {
             logger.error("Failed to upload evidence to Cloudinary: ", e);
-            throw new ApiException(500, "UPLOAD_FAILED", "Không thể tải lên tệp: " + e.getMessage());
+            // Chi tiết lỗi đã ghi log; không trả lỗi nội bộ của Cloudinary ra ngoài
+            throw new ApiException(500, "UPLOAD_FAILED", "Không thể tải tệp lên. Vui lòng thử lại.");
         }
-    }
-
-    // ==========================================
-    // SEED SAMPLE ORDER FOR TESTING
-    // ==========================================
-
-    @Transactional
-    public Map<String, Object> seedSampleOrder() {
-        Account currentUser = sessionAccess.current();
-        return returnRepository.seedSampleOrder(currentUser.id());
     }
 }
 

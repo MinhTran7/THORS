@@ -2,11 +2,14 @@ package com.thors.module.dashboard;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.warehouse.service.WarehouseInventory;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,12 +57,19 @@ public class DashboardService {
     private static final List<String> CHANNELS = List.of("IN_STORE", "WEB", "FACEBOOK");
 
     private final JdbcTemplate jdbc;
+    private final WarehouseInventory inventory;
 
-    public DashboardService(JdbcTemplate jdbc) {
+    public DashboardService(JdbcTemplate jdbc, WarehouseInventory inventory) {
         this.jdbc = jdbc;
+        this.inventory = inventory;
     }
 
     public Map<String, Object> summary(Account actor, LocalDate from, LocalDate to) {
+        return summary(actor, from, to, false);
+    }
+
+    /** monthly = true: biểu đồ gộp theo tháng (dùng khi lọc theo năm), mỗi mốc có date = "yyyy-MM". */
+    public Map<String, Object> summary(Account actor, LocalDate from, LocalDate to, boolean monthly) {
         boolean owner = "OWNER".equals(actor.role());
         if (!owner && !"FAMILY_MEMBER".equals(actor.role())) {
             throw new ApiException(403, "FORBIDDEN", "Bạn không có quyền xem bảng điều khiển.");
@@ -84,14 +94,26 @@ public class DashboardService {
         result.put("scope", owner ? "SHOP" : "MINE");
         result.put("from", start.toString());
         result.put("to", end.toString());
+        result.put("groupBy", monthly ? "MONTH" : "DAY");
         result.put("generatedAt", LocalDateTime.now().toString());
-        result.put("sales", sales(fromTime, toTime, onlyCreator));
-        result.put("daily", daily(start, end, fromTime, toTime, onlyCreator));
+        Map<String, Object> sales = sales(fromTime, toTime, onlyCreator);
+        List<Map<String, Object>> daily = daily(start, end, fromTime, toTime, onlyCreator, monthly);
+        Map<Integer, BigDecimal> soldCost = null;
+        if (owner) {
+            // Lợi nhuận chỉ Owner xem (giá vốn là số liệu riêng của chủ cửa hàng)
+            soldCost = inventory.soldUnitCosts();
+            profit(sales, daily, fromTime, toTime, monthly, soldCost);
+        }
+        result.put("sales", sales);
+        result.put("daily", daily);
         result.put("topProducts", topProducts(fromTime, toTime, onlyCreator));
+        result.put("years", revenueYears(onlyCreator));
         result.put("stock", stock());
         if (owner) {
             result.put("pending", pending());
             result.put("shop", shop());
+            // Thuế theo năm dương lịch: năm đang lọc (lọc theo năm) hoặc năm của ngày kết thúc
+            result.put("tax", tax(monthly ? start.getYear() : end.getYear(), soldCost));
         }
         return result;
     }
@@ -148,7 +170,7 @@ public class DashboardService {
         sales.put("paidOrders", paidOrders);
         sales.put("averageOrderValue", paidOrders == 0
                 ? BigDecimal.ZERO
-                : gross.divide(BigDecimal.valueOf(paidOrders), 0, java.math.RoundingMode.HALF_UP));
+                : gross.divide(BigDecimal.valueOf(paidOrders), 0, RoundingMode.HALF_UP));
         sales.put("byChannel", byChannel);
         return sales;
     }
@@ -168,7 +190,8 @@ public class DashboardService {
     // ------------------------------------------------------------------
 
     private List<Map<String, Object>> daily(
-            LocalDate start, LocalDate end, LocalDateTime from, LocalDateTime to, Integer onlyCreator) {
+            LocalDate start, LocalDate end, LocalDateTime from, LocalDateTime to, Integer onlyCreator,
+            boolean monthly) {
         List<Object> args = new ArrayList<>(List.of(from, to));
         String sql =
                 "SELECT CAST(o.order_date AS DATE) AS sale_day, " + CHANNEL_SQL + " AS channel,"
@@ -182,28 +205,184 @@ public class DashboardService {
                         + creatorFilter(onlyCreator, args)
                         + " GROUP BY CAST(o.order_date AS DATE), channel";
 
-        Map<LocalDate, Map<String, Object>> days = new LinkedHashMap<>();
+        // Mốc = ngày (yyyy-MM-dd) hoặc tháng (yyyy-MM) khi lọc theo năm
+        Map<String, Map<String, Object>> days = new LinkedHashMap<>();
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("date", d.toString());
-            for (String channel : CHANNELS) {
-                row.put(channel, BigDecimal.ZERO);
-            }
-            row.put("total", BigDecimal.ZERO);
-            days.put(d, row);
+            days.computeIfAbsent(bucket(d, monthly), key -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("date", key);
+                for (String channel : CHANNELS) {
+                    row.put(channel, BigDecimal.ZERO);
+                }
+                row.put("total", BigDecimal.ZERO);
+                return row;
+            });
         }
 
         for (Map<String, Object> r : jdbc.queryForList(sql, args.toArray())) {
             LocalDate day = toDate(r.get("sale_day"));
-            Map<String, Object> row = days.get(day);
+            Map<String, Object> row = days.get(bucket(day, monthly));
             if (row == null) {
                 continue;
             }
             BigDecimal net = money(r.get("net"));
-            row.put(String.valueOf(r.get("channel")), net);
+            String channel = String.valueOf(r.get("channel"));
+            row.put(channel, ((BigDecimal) row.get(channel)).add(net));
             row.put("total", ((BigDecimal) row.get("total")).add(net));
         }
         return new ArrayList<>(days.values());
+    }
+
+    // ------------------------------------------------------------------
+    // Lợi nhuận gộp = doanh thu thuần − giá vốn hàng bán
+    // ------------------------------------------------------------------
+
+    /**
+     * Giá vốn mỗi dòng đơn = (số lượng bán − số lượng khách trả đã nhập lại kho) × giá vốn đơn vị.
+     * Giá vốn đơn vị lấy theo bình quân gia quyền liên hoàn lúc xuất kho (cùng cách tính màn hình Tồn kho);
+     * dòng chưa có (đơn chưa trừ kho, hoặc hàng tồn không có chứng từ giá) dùng giá nhập bình quân của
+     * biến thể; không có phiếu nhập nào thì tính giá vốn 0 và đếm vào costMissingItems.
+     */
+    private void profit(
+            Map<String, Object> sales, List<Map<String, Object>> daily, LocalDateTime from, LocalDateTime to,
+            boolean monthly, Map<Integer, BigDecimal> soldCost) {
+
+        Map<Integer, BigDecimal> receiptAvg = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT ri.detail_id, SUM(ri.quantity * ri.unit_price) / SUM(ri.quantity) AS avg_cost"
+                        + " FROM stock_receipt_item ri WHERE ri.unit_price IS NOT NULL AND ri.quantity > 0"
+                        + " GROUP BY ri.detail_id")) {
+            receiptAvg.put((int) num(r.get("detail_id")), money(r.get("avg_cost")));
+        }
+
+        String sql =
+                "SELECT CAST(o.order_date AS DATE) AS sale_day, oi.order_item_id, oi.detail_id, oi.quantity,"
+                        + " COALESCE(rs.restocked, 0) AS restocked"
+                        + " FROM order_item oi"
+                        + " JOIN orders o ON o.order_id = oi.order_id"
+                        + " LEFT JOIN (SELECT rri.order_item_id, SUM(m.quantity_change) AS restocked"
+                        + "   FROM stock_adjustment m"
+                        + "   JOIN return_request_item rri ON rri.return_request_item_id = m.return_request_item_id"
+                        + "   WHERE m.movement_type = 'RESTOCK' GROUP BY rri.order_item_id) rs"
+                        + " ON rs.order_item_id = oi.order_item_id"
+                        + " WHERE " + PAID_SQL
+                        + " AND o.order_date >= ? AND o.order_date < ?";
+
+        Map<String, BigDecimal> costByDay = new HashMap<>();
+        BigDecimal totalCost = BigDecimal.ZERO;
+        long missing = 0;
+        for (Map<String, Object> r : jdbc.queryForList(sql, from, to)) {
+            long qty = Math.max(num(r.get("quantity")) - num(r.get("restocked")), 0);
+            if (qty == 0) {
+                continue;
+            }
+            BigDecimal unit = soldCost.get((int) num(r.get("order_item_id")));
+            if (unit == null) {
+                unit = receiptAvg.get((int) num(r.get("detail_id")));
+            }
+            if (unit == null) {
+                missing++;
+                continue;
+            }
+            BigDecimal cost = unit.multiply(BigDecimal.valueOf(qty));
+            costByDay.merge(bucket(toDate(r.get("sale_day")), monthly), cost, BigDecimal::add);
+            totalCost = totalCost.add(cost);
+        }
+
+        for (Map<String, Object> row : daily) {
+            BigDecimal cost = costByDay.getOrDefault((String) row.get("date"), BigDecimal.ZERO);
+            row.put("cost", cost.setScale(0, RoundingMode.HALF_UP));
+            row.put("profit", ((BigDecimal) row.get("total")).subtract(cost).setScale(0, RoundingMode.HALF_UP));
+        }
+
+        BigDecimal net = (BigDecimal) sales.get("netRevenue");
+        BigDecimal profit = net.subtract(totalCost);
+        sales.put("costOfGoods", totalCost.setScale(0, RoundingMode.HALF_UP));
+        sales.put("profit", profit.setScale(0, RoundingMode.HALF_UP));
+        sales.put("profitMargin", net.signum() > 0
+                ? profit.multiply(BigDecimal.valueOf(100)).divide(net, 1, RoundingMode.HALF_UP)
+                : null);
+        sales.put("costMissingItems", missing);
+    }
+
+    // ------------------------------------------------------------------
+    // Thuế hộ kinh doanh theo năm dương lịch (tạm tính)
+    // ------------------------------------------------------------------
+
+    private static final BigDecimal BILLION = new BigDecimal("1000000000");
+    private static final BigDecimal EXEMPT_LIMIT = BILLION;                                // ≤ 1 tỷ: miễn
+    private static final BigDecimal CHOICE_LIMIT = BILLION.multiply(BigDecimal.valueOf(3)); // ≤ 3 tỷ: được chọn
+    private static final BigDecimal HIGH_LIMIT = BILLION.multiply(BigDecimal.valueOf(50));  // > 50 tỷ: 17%
+    private static final BigDecimal PIT_REVENUE_RATE = new BigDecimal("0.005"); // 0,5% × (doanh thu − 1 tỷ)
+    private static final BigDecimal PIT_PROFIT_RATE = new BigDecimal("0.15");   // 15% × lợi nhuận
+    private static final BigDecimal PIT_PROFIT_RATE_HIGH = new BigDecimal("0.17"); // 17% × lợi nhuận (> 50 tỷ)
+    private static final BigDecimal VAT_RATE = new BigDecimal("0.01");          // 1% × doanh thu
+
+    /**
+     * Doanh thu cả năm (toàn cửa hàng):
+     * <ul>
+     *   <li>≤ 1 tỷ: không nộp thuế TNCN, không nộp thuế GTGT;
+     *   <li>&gt; 1 tỷ đến 3 tỷ: TNCN chọn cách có lợi hơn giữa 0,5% × (doanh thu − 1 tỷ) và
+     *       15% × (doanh thu − chi phí); cộng GTGT 1% × doanh thu;
+     *   <li>&gt; 3 tỷ: TNCN bắt buộc theo lợi nhuận, 15% (đến 50 tỷ) hoặc 17% (trên 50 tỷ); cộng GTGT 1%.
+     * </ul>
+     * Chi phí = giá vốn hàng bán (theo phiếu nhập có đơn giá). Lợi nhuận âm thì thuế TNCN theo lợi nhuận = 0.
+     */
+    private Map<String, Object> tax(int year, Map<Integer, BigDecimal> soldCost) {
+        LocalDateTime from = LocalDate.of(year, 1, 1).atStartOfDay();
+        LocalDateTime to = LocalDate.of(year + 1, 1, 1).atStartOfDay();
+        Map<String, Object> yearSales = sales(from, to, null);
+        profit(yearSales, new ArrayList<>(), from, to, false, soldCost);
+
+        BigDecimal revenue = (BigDecimal) yearSales.get("netRevenue");
+        BigDecimal cost = (BigDecimal) yearSales.get("costOfGoods");
+        BigDecimal profit = ((BigDecimal) yearSales.get("profit")).max(BigDecimal.ZERO);
+
+        String bracket;
+        String method = null;
+        BigDecimal byRevenue = null;
+        BigDecimal byProfit = null;
+        BigDecimal pit = BigDecimal.ZERO;
+        BigDecimal vat = BigDecimal.ZERO;
+        BigDecimal profitRate = PIT_PROFIT_RATE;
+
+        if (revenue.compareTo(EXEMPT_LIMIT) <= 0) {
+            bracket = "EXEMPT";
+        } else {
+            vat = revenue.multiply(VAT_RATE);
+            if (revenue.compareTo(CHOICE_LIMIT) <= 0) {
+                bracket = "CHOICE";
+                byRevenue = revenue.subtract(EXEMPT_LIMIT).multiply(PIT_REVENUE_RATE);
+                byProfit = profit.multiply(PIT_PROFIT_RATE);
+                // Tự chọn cách có lợi nhất (số thuế thấp hơn)
+                method = byRevenue.compareTo(byProfit) <= 0 ? "REVENUE" : "PROFIT";
+                pit = byRevenue.min(byProfit);
+            } else {
+                bracket = "PROFIT";
+                method = "PROFIT";
+                profitRate = revenue.compareTo(HIGH_LIMIT) > 0 ? PIT_PROFIT_RATE_HIGH : PIT_PROFIT_RATE;
+                byProfit = profit.multiply(profitRate);
+                pit = byProfit;
+            }
+        }
+
+        Map<String, Object> tax = new LinkedHashMap<>();
+        tax.put("year", year);
+        tax.put("finished", year < LocalDate.now().getYear()); // năm chưa hết = tạm tính
+        tax.put("revenue", revenue);
+        tax.put("costOfGoods", cost);
+        tax.put("profit", profit.setScale(0, RoundingMode.HALF_UP));
+        tax.put("costMissingItems", yearSales.get("costMissingItems"));
+        tax.put("bracket", bracket);
+        tax.put("pitMethod", method);
+        tax.put("pitByRevenue", byRevenue == null ? null : byRevenue.setScale(0, RoundingMode.HALF_UP));
+        tax.put("pitByProfit", byProfit == null ? null : byProfit.setScale(0, RoundingMode.HALF_UP));
+        tax.put("pitProfitRate", profitRate.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString());
+        tax.put("pit", pit.setScale(0, RoundingMode.HALF_UP));
+        tax.put("vat", vat.setScale(0, RoundingMode.HALF_UP));
+        tax.put("total", pit.add(vat).setScale(0, RoundingMode.HALF_UP));
+        tax.put("remainingToLimit", EXEMPT_LIMIT.subtract(revenue).max(BigDecimal.ZERO));
+        return tax;
     }
 
     // ------------------------------------------------------------------
@@ -357,6 +536,22 @@ public class DashboardService {
         }
         args.add(onlyCreator);
         return " AND o.created_by = ?";
+    }
+
+    /** Các năm có doanh thu (đơn đã thu tiền), mới nhất trước — cho ô lọc "Năm". */
+    private List<Integer> revenueYears(Integer onlyCreator) {
+        List<Object> args = new ArrayList<>();
+        String sql = "SELECT DISTINCT YEAR(o.order_date) AS y FROM orders o WHERE " + PAID_SQL
+                + creatorFilter(onlyCreator, args) + " ORDER BY y DESC";
+        List<Integer> years = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(sql, args.toArray())) {
+            years.add((int) num(r.get("y")));
+        }
+        return years;
+    }
+
+    private static String bucket(LocalDate day, boolean monthly) {
+        return monthly ? day.toString().substring(0, 7) : day.toString();
     }
 
     private long count(String sql) {

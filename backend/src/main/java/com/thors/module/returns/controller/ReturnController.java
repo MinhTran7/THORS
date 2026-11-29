@@ -112,14 +112,5 @@ public class ReturnController {
         ReturnRequestResponse response = returnService.processReturnRequest(id, request);
         return ResponseEntity.ok(response);
     }
-
-    // ==========================================
-    // SEED SAMPLE ORDER (DEV / TESTING HELPER)
-    // ==========================================
-
-    @PostMapping("/seed-sample-order")
-    public ResponseEntity<Map<String, Object>> seedSampleOrder() {
-        return ResponseEntity.ok(returnService.seedSampleOrder());
-    }
 }
 

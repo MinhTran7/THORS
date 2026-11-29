@@ -121,6 +121,20 @@ public class WarehouseInventory {
      * quantity returns to 0 (all goods of unknown cost have left), then it starts clean again.
      */
     private Map<Integer, Cost[]> replay(LocalDateTime... cuts) {
+        return replay(new HashMap<>(), cuts);
+    }
+
+    /**
+     * Giá vốn đơn vị lúc xuất kho của từng dòng đơn (order_item_id → giá bình quân tại thời điểm ORDER_OUT),
+     * dùng cho lợi nhuận trên bảng điều khiển. Dòng không có trong map = chưa có giá vốn.
+     */
+    public Map<Integer, BigDecimal> soldUnitCosts() {
+        var sold = new HashMap<Integer, BigDecimal>();
+        replay(sold);
+        return sold;
+    }
+
+    private Map<Integer, Cost[]> replay(Map<Integer, BigDecimal> sold, LocalDateTime... cuts) {
         var states = new HashMap<Integer, Cost>();
         for (var v :
                 s.jdbc()
@@ -135,7 +149,7 @@ public class WarehouseInventory {
             states.put(num(v, "detail_id"), c);
         }
         var result = new HashMap<Integer, Cost[]>();
-        var sold = new HashMap<Integer, BigDecimal>(); // order_item_id -> unit cost when sold
+        // sold: order_item_id -> unit cost when sold (filled for the caller)
         int next = 0;
         var rows =
                 s.jdbc()
@@ -390,16 +404,16 @@ public class WarehouseInventory {
         if (days < 1 || days > 3650)
             throw new ApiException(400, "INVENTORY_FILTER", "Số ngày không bán phải từ 1 đến 3650.");
         String key = WarehouseOrders.searchKey(q);
-        var categoriesTask = ParallelReads.start(() ->
-                s.jdbc().queryForList("SELECT category_id,category_name FROM category ORDER BY category_name"));
+        // Gồm cả danh mục cha (parent) để ô lọc danh mục hiện dạng cây
+        var categoriesTask = ParallelReads.start(s::categoryOptions);
         var everything = s.migrated(() -> rows(a, null));
+        var branch = s.categoryBranch(categoryId); // danh mục cha: gồm cả hàng của danh mục con, cháu
         var base = new ArrayList<Map<String, Object>>();
         for (var r : everything) {
             if (!matches(r, key)) continue;
             if (color != null && !color.isBlank() && !color.equals(r.get("color"))) continue;
             if (size != null && !size.isBlank() && !size.equals(r.get("size"))) continue;
-            if (categoryId != null && !Objects.equals(categoryId, r.get("category_id") == null ? null : num(r, "category_id")))
-                continue;
+            if (!WarehouseStore.inCategoryBranch(branch, r)) continue;
             if (shelfId != null) {
                 @SuppressWarnings("unchecked")
                 var places = (List<Map<String, Object>>) r.get("locations");
@@ -782,6 +796,7 @@ public class WarehouseInventory {
         }
         var costs = showCost ? replay(start, end) : Map.<Integer, Cost[]>of();
         String key = WarehouseOrders.searchKey(q);
+        var branch = s.categoryBranch(categoryId); // danh mục cha: gồm cả hàng của danh mục con, cháu
         var items = new ArrayList<Map<String, Object>>();
         var totals = new LinkedHashMap<String, Object>();
         String[] inTypes = {"RECEIPT", "RESTOCK", "ADJUSTMENT"};
@@ -808,8 +823,7 @@ public class WarehouseInventory {
             row.put("size", v.get("size"));
             row.put("barcode", v.get("barcode"));
             if (!matches(row, key)) continue;
-            if (categoryId != null && !Objects.equals(categoryId, v.get("category_id") == null ? null : num(v, "category_id")))
-                continue;
+            if (!WarehouseStore.inCategoryBranch(branch, v)) continue;
             var f = flows.getOrDefault(detail, Map.of());
             long now = num(v, "stock_quantity");
             long opening = now - f.getOrDefault("since_start", 0L);

@@ -33,7 +33,7 @@ public class OrderViews {
             String firstItemName,
             String shippingCarrier,
             List<Preview> lines,
-            // Chỉ có khi khách xem đơn của mình: hạn cuối được yêu cầu trả hàng (giao thành công + 7 ngày,
+            // Chỉ có khi khách xem đơn của mình: hạn cuối được yêu cầu trả hàng (giao thành công + 3 ngày,
             // null = đơn chưa giao / không còn trả được) và trạng thái yêu cầu trả hàng mới nhất (null = chưa có)
             LocalDateTime returnDeadline,
             String returnStatus) {

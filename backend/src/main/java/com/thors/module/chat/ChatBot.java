@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.thors.module.chat.ChatRepository.Conversation;
 import com.thors.module.chat.ChatViews.Message;
 import com.thors.module.order.delivery.GhnClient;
+import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.shop.repository.ShopRepository;
 import jakarta.annotation.PreDestroy;
 import java.text.NumberFormat;
@@ -316,7 +317,7 @@ public class ChatBot {
                 - Không bao giờ ghi product_id, mã nội bộ hay các ghi chú trong ngoặc vuông [...] vào câu trả lời; gọi sản phẩm bằng tên. Thẻ sản phẩm được hệ thống tự gắn kèm.
                 Chính sách cửa hàng:
                 - Giờ làm việc của nhân viên: %s (giờ Việt Nam).
-                - Khách được yêu cầu trả hàng trong 7 ngày kể từ lúc giao thành công, kèm lý do và ảnh/video, cửa hàng duyệt rồi mới trả hàng.
+                - Khách được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công, kèm lý do và ảnh/video, cửa hàng duyệt rồi mới trả hàng.
                 - Các chính sách và câu hỏi thường gặp khác: tra bằng search_policies.""".formatted(settings.workingHoursText());
     }
 
@@ -632,7 +633,7 @@ public class ChatBot {
             putShipping(n, o);
             if (o.cancelReason() != null && !o.cancelReason().isBlank()) n.put("cancel_reason", o.cancelReason());
             if (o.deliveredAt() != null) {
-                LocalDateTime deadline = o.deliveredAt().plusDays(7);
+                LocalDateTime deadline = o.deliveredAt().plusDays(OrderRepository.RETURN_DAYS);
                 n.put("return_deadline", deadline.atOffset(ZoneOffset.UTC).atZoneSameInstant(ChatAutoReply.VN).format(DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")));
             }
         }

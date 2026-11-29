@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import {
@@ -10,9 +10,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   InputAdornment,
-  MenuItem,
   Radio,
   RadioGroup,
   Tab,
@@ -23,11 +21,10 @@ import {
   TableRow,
   Tabs,
   TextField,
-  Tooltip,
   Typography
 } from '@mui/material';
 import { Stack } from 'features/account/components/Flex';
-import { CarOutlined, EyeOutlined, InboxOutlined, SearchOutlined } from '@ant-design/icons';
+import { CarOutlined, InboxOutlined, SearchOutlined } from '@ant-design/icons';
 import { post } from 'services/http';
 import { openCustomerChat, useChatStatus } from 'features/chat/api';
 import { useCrumbs } from 'layouts/crumbs';
@@ -48,13 +45,14 @@ import {
   Pager,
   Toolbar
 } from 'features/account/components/Blocks';
+import { PAGE_TYPE } from 'themes/pageType';
 import { LIVE_SWR, ordersApi, refreshAllOrders } from './api';
 import { CUSTOMER_ACTIONS, OWNER_ACTIONS, ownerActionSlots } from './orderActions';
 import { DeliveryProofDialog, useDeliveryProofRequired } from './components/DeliveryProof';
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
-import { customerActionsFor, formatVnd, hasReturn, orderStatusMeta, orderPaymentMeta, preparationMeta } from './constants';
+import { customerActionsFor, formatVnd, hasReturn, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta } from './constants';
 import {
   C,
   SANS,
@@ -83,7 +81,7 @@ const STATUS_TABS = [
   { value: 'CANCELLED,REJECTED,EXPIRED', label: 'Đã hủy' }
 ];
 
-// Tab "Trả hàng" của khách: đơn đã nhận còn trong hạn trả (7 ngày từ lúc giao) và đơn đã gửi yêu cầu trả hàng
+// Tab "Trả hàng" của khách: đơn đã nhận còn trong hạn trả (3 ngày từ lúc giao) và đơn đã gửi yêu cầu trả hàng
 const RETURNS_TAB = 'RETURNS';
 
 // Khách (kiểu "Đơn mua"): thêm tab "Trả hàng" ngay sau "Hoàn thành", bỏ tab "Chờ thanh toán"
@@ -107,12 +105,7 @@ const RETURN_STATUS = {
 // Chiều rộng cố định của 2 nút thao tác trên mỗi dòng (vừa chữ dài nhất "Xác nhận đã giao" / "Từ chối đơn")
 const ACTION_WIDTH = { primary: 140, secondary: 112 };
 
-// Bộ lọc nguồn đơn (chỉ chủ shop): web là khách tự đặt, Facebook là nhân viên tạo từ Social POS
-const SOURCE_FILTERS = [
-  { value: 'all', label: 'Mọi nguồn đơn' },
-  { value: 'WEB', label: 'Đơn trên web' },
-  { value: 'FACEBOOK', label: 'Đơn Facebook' }
-];
+
 
 // Lý do có sẵn để chọn; chỉ khi chọn "Lý do khác" mới phải tự nhập
 const OTHER_REASON = '__OTHER__';
@@ -328,7 +321,7 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, fontSize: 12.5, color: C.muted, minWidth: 0 }}>
             {returnMeta && <StatusText tone={returnMeta.tone} label={returnMeta.label} sx={{ fontSize: 11 }} />}
             {!returnMeta && order.returnDeadline && (
-              // Ghi cả giờ: hạn là đúng 7 ngày sau lúc giao, không phải hết ngày
+              // Ghi cả giờ: hạn là đúng 3 ngày sau lúc giao, không phải hết ngày
               <span>
                 Trả hàng trước{' '}
                 <Box component="span" sx={{ textDecoration: 'underline', textUnderlineOffset: '2px' }}>
@@ -349,14 +342,13 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
                 </Box>
               ))}
             {canReturn && (
-              // Mở trang chi tiết và bật sẵn hộp thoại yêu cầu trả hàng
+              // Sang trang riêng "Yêu cầu trả hàng" (/orders/:id/return), không còn mở hộp thoại
               <Box
                 component={RouterLink}
-                to={`/orders/${order.id}`}
-                state={{ openReturn: true }}
+                to={`/orders/${order.id}/return`}
                 sx={storeBtnSx(actions.some((a) => a.primary) ? 'outline' : 'dark')}
               >
-                TRẢ HÀNG
+                YÊU CẦU TRẢ HÀNG / HOÀN TIỀN
               </Box>
             )}
             {/* Mở khung chat với cửa hàng, đính kèm thẻ đơn này vào tin nhắn tiếp theo */}
@@ -370,7 +362,8 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
                 LIÊN HỆ NGƯỜI BÁN
               </Box>
             )}
-            {lines.length > 0 && (
+            {/* Mua lại: chỉ đơn đã hoàn thành */}
+            {lines.length > 0 && order.orderStatus === 'COMPLETED' && (
               <Box component="button" type="button" disabled={busy || rebuying} onClick={onRebuy} sx={storeBtnSx('outline')}>
                 {rebuying ? 'ĐANG THÊM…' : 'MUA LẠI'}
               </Box>
@@ -389,19 +382,25 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
   );
 }
 
-export default function OrderListPage() {
-  useCrumbs(['Đơn hàng']);
+export default function OrderListPage({ fixedSource }) {
   const { account } = useAuth();
   const navigate = useNavigate();
   const { mutate: globalMutate } = useSWRConfig();
   const isCustomer = account.role === 'CUSTOMER';
+  const effectiveSource = isCustomer ? undefined : fixedSource || 'WEB';
+  const isFacebookPage = effectiveSource === 'FACEBOOK';
+  useCrumbs(isCustomer ? ['Đơn hàng'] : ['Bán hàng', isFacebookPage ? 'Đơn hàng Facebook' : 'Đơn hàng online']);
 
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
   const [dateFrom, setDateFrom] = useState(''); // yyyy-MM-dd, rỗng = không giới hạn
   const [dateTo, setDateTo] = useState('');
-  const [sourceFilter, setSourceFilter] = useState('all');
   const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    setPage(0);
+    setStatus('all');
+  }, [fixedSource]);
   const [busyId, setBusyId] = useState(null);
   const [rebuyId, setRebuyId] = useState(null); // đơn đang được "Mua lại"
   // Nút "Liên hệ người bán" chỉ hiện khi chat đã bật (database đã chạy migration chat)
@@ -457,26 +456,29 @@ export default function OrderListPage() {
     q: search || undefined,
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
-    source: sourceFilter === 'all' ? undefined : sourceFilter,
+    source: effectiveSource,
     page,
     size: PAGE_SIZE
   };
   // Danh sách tự tải lại định kỳ để thấy ngay đơn mới và trạng thái mới, không cần reload trang
   const list = useSWR(['orders', params], () => ordersApi.list(params), { keepPreviousData: true, ...LIVE_SWR });
-  // Số đơn theo trạng thái cho các tab của chủ shop
-  const counts = useSWR(isOwner ? ['order-counts'] : null, () => ordersApi.counts(), LIVE_SWR);
+  // Số đơn theo trạng thái cho các tab của chủ shop (lọc đúng theo trang Website hoặc Facebook)
+  const counts = useSWR(
+    isOwner ? ['order-counts', effectiveSource] : null,
+    () => ordersApi.counts({ source: effectiveSource }),
+    LIVE_SWR
+  );
   const countData = counts.data ?? {};
   // Làm mới mọi dữ liệu đơn hàng (danh sách, số đếm, cả trang chi tiết đang mở trong cache)
   const refresh = () => refreshAllOrders(globalMutate);
 
   // Các ô trong thanh lọc (không tính tab trạng thái)
-  const barFiltered = Boolean(q) || Boolean(dateFrom) || Boolean(dateTo) || sourceFilter !== 'all';
+  const barFiltered = Boolean(q) || Boolean(dateFrom) || Boolean(dateTo);
   const hasFilter = Boolean(search) || status !== 'all' || barFiltered;
   const resetFilters = () => {
     setQ('');
     setDateFrom('');
     setDateTo('');
-    setSourceFilter('all');
     setPage(0);
   };
 
@@ -701,25 +703,7 @@ export default function OrderListPage() {
           setPage(0);
         }}
       />
-      {!isCustomer && (
-        <FilterField label="Nguồn đơn" width={170}>
-          <TextField
-            select
-            fullWidth
-            size="small"
-            value={sourceFilter}
-            onChange={(e) => filter(setSourceFilter)(e.target.value)}
-            slotProps={{ htmlInput: { 'aria-label': 'Nguồn đơn' } }}
-            sx={filterInputSx()}
-          >
-            {SOURCE_FILTERS.map((item) => (
-              <MenuItem key={item.value} value={item.value}>
-                {item.label}
-              </MenuItem>
-            ))}
-          </TextField>
-        </FilterField>
-      )}
+
       <FilterResetButton onClick={resetFilters} disabled={!barFiltered} />
     </Box>
   );
@@ -862,7 +846,14 @@ export default function OrderListPage() {
   return (
     <Box>
       <Box sx={{ mb: 1 }}>
-        <PageHeader title="Đơn hàng online" subtitle="Xem và xử lý các đơn khách đặt trên website." />
+        <PageHeader
+          title={isFacebookPage ? 'Đơn hàng Facebook' : 'Đơn hàng online'}
+          subtitle={
+            isFacebookPage
+              ? 'Xem và xử lý các đơn hàng được tạo từ Facebook Messenger.'
+              : 'Xem và xử lý các đơn khách đặt trên website.'
+          }
+        />
       </Box>
 
       {rowError && !dialog && (
@@ -931,7 +922,7 @@ export default function OrderListPage() {
           <Table size="medium" sx={{ minWidth: 960 }}>
             <TableHead>
               <TableRow
-                sx={{ '& th': { borderBottom: '1px solid #E2E8F0', py: 1.75, bgcolor: '#F8FAFC', color: '#475569', fontSize: 13, fontWeight: 600 } }}
+                sx={{ '& th': { borderBottom: '1px solid #E2E8F0', py: 1.75, bgcolor: '#F8FAFC', color: '#475569', fontSize: PAGE_TYPE.th, fontWeight: 600 } }}
               >
                 <TableCell align="center" sx={{ width: 64 }}>
                   STT
@@ -941,7 +932,7 @@ export default function OrderListPage() {
                 <TableCell>Người nhận</TableCell>
                 <TableCell>Tổng tiền</TableCell>
                 <TableCell>Trạng thái</TableCell>
-                <TableCell align="center" sx={{ width: 32 + ACTION_WIDTH.primary + ACTION_WIDTH.secondary + 64 }}>
+                <TableCell align="center" sx={{ width: ACTION_WIDTH.primary + ACTION_WIDTH.secondary + 56 }}>
                   Thao tác
                 </TableCell>
               </TableRow>
@@ -952,37 +943,82 @@ export default function OrderListPage() {
                 const prep =
                   order.preparationStatus && order.preparationStatus !== 'NOT_STARTED' ? preparationMeta(order.preparationStatus) : null;
                 return (
+                  // Bấm vào dòng (hoặc Enter) là mở chi tiết đơn, không cần nút xem riêng
                   <TableRow
                     key={order.id}
                     hover
-                    sx={{ '&:hover': { bgcolor: '#FAFCFE' }, '& td': { borderBottom: '1px solid #F1F5F9', py: 2 } }}
+                    tabIndex={0}
+                    role="link"
+                    aria-label={`Xem chi tiết đơn ${order.orderNumber}`}
+                    onClick={() =>
+                      navigate(`/orders/${order.id}`, {
+                        state: {
+                          backTo: isFacebookPage ? '/facebook-orders' : '/orders',
+                          backLabel: isFacebookPage ? 'Quay lại đơn hàng Facebook' : 'Quay lại đơn hàng online'
+                        }
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && e.target === e.currentTarget) {
+                        navigate(`/orders/${order.id}`, {
+                          state: {
+                            backTo: isFacebookPage ? '/facebook-orders' : '/orders',
+                            backLabel: isFacebookPage ? 'Quay lại đơn hàng Facebook' : 'Quay lại đơn hàng online'
+                          }
+                        });
+                      }
+                    }}
+                    sx={{
+                      cursor: 'pointer',
+                      '&:hover': { bgcolor: '#FAFCFE' },
+                      '&:focus-visible': { outline: `2px solid ${brand.cyan}`, outlineOffset: '-2px' },
+                      '& td': { borderBottom: '1px solid #F1F5F9', py: 2 }
+                    }}
                   >
-                    <TableCell align="center" sx={{ fontSize: 13, color: '#64748B' }}>
+                    <TableCell align="center" sx={{ fontSize: PAGE_TYPE.td, color: '#64748B' }}>
                       {page * PAGE_SIZE + i + 1}
                     </TableCell>
 
                     {/* Mã đơn hàng */}
                     <TableCell>
-                      <Typography sx={{ fontWeight: 800, fontSize: 13.5, color: '#1E293B' }}>{order.orderNumber}</Typography>
+                      <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: '#1E293B' }}>{order.orderNumber}</Typography>
                     </TableCell>
 
                     {/* Thời gian đặt */}
                     <TableCell>
-                      <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>{formatDate(order.orderDate)}</Typography>
-                      <Typography sx={{ fontSize: 11.5, color: '#94A3B8' }}>{formatTime(order.orderDate)}</Typography>
+                      <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: '#1E293B' }}>{formatDate(order.orderDate)}</Typography>
+                      <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: '#94A3B8' }}>{formatTime(order.orderDate)}</Typography>
                     </TableCell>
 
                     {/* Người nhận */}
                     <TableCell>
-                      <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>{order.deliveryName || '—'}</Typography>
-                      <Typography sx={{ fontSize: 11.5, color: '#94A3B8' }}>{order.deliveryPhone || '—'}</Typography>
+                      <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: '#1E293B' }}>{order.deliveryName || '—'}</Typography>
+                      <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: '#94A3B8' }}>{order.deliveryPhone || '—'}</Typography>
                     </TableCell>
 
-                    {/* Tổng tiền */}
+                    {/* Tổng tiền & trạng thái thanh toán (để nhận biết đơn đã vào doanh thu hay chưa) */}
                     <TableCell>
-                      <Typography sx={{ fontWeight: 800, fontSize: 14, color: '#1E293B', whiteSpace: 'nowrap' }}>
-                        {formatVnd(order.totalAmount)}
-                      </Typography>
+                      {(() => {
+                        const payMeta = orderPaymentMeta(order);
+                        const payColor =
+                          payMeta.tone === 'success' ? '#15803D' : payMeta.tone === 'warning' ? '#B45309' : '#64748B';
+                        const methodShort =
+                          order.paymentMethod === 'COD'
+                            ? 'COD'
+                            : order.paymentMethod === 'ONLINE'
+                              ? 'Chuyển khoản'
+                              : paymentMethodLabel(order.paymentMethod);
+                        return (
+                          <>
+                            <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: '#1E293B', whiteSpace: 'nowrap' }}>
+                              {formatVnd(order.totalAmount)}
+                            </Typography>
+                            <Typography sx={{ fontSize: PAGE_TYPE.tdSub, fontWeight: 600, color: payColor, whiteSpace: 'nowrap' }}>
+                              {methodShort} · {payMeta.label}
+                            </Typography>
+                          </>
+                        );
+                      })()}
                     </TableCell>
 
                     {/* Trạng thái đơn */}
@@ -1007,29 +1043,19 @@ export default function OrderListPage() {
                       </Stack>
                     </TableCell>
 
-                    {/* Thao tác: xem chi tiết (icon mắt như bảng tại quầy) và các nút xử lý đơn */}
-                    <TableCell>
-                      {/* Lưới cố định: con mắt | nút chính | nút phụ, nút rộng bằng nhau nên mọi dòng thẳng hàng */}
+                    {/* Thao tác: các nút xử lý đơn (bấm nút không mở chi tiết) */}
+                    <TableCell onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} sx={{ cursor: 'default' }}>
+                      {/* Lưới cố định: nút chính | nút phụ, nút rộng bằng nhau nên mọi dòng thẳng hàng */}
                       <Box
                         sx={{
                           display: 'grid',
-                          gridTemplateColumns: `32px ${ACTION_WIDTH.primary}px ${ACTION_WIDTH.secondary}px`,
+                          gridTemplateColumns: `${ACTION_WIDTH.primary}px ${ACTION_WIDTH.secondary}px`,
                           columnGap: 1,
                           alignItems: 'center',
                           justifyContent: 'center'
                         }}
                       >
-                        <Tooltip title="Xem chi tiết đơn hàng">
-                          <IconButton
-                            size="small"
-                            component={RouterLink}
-                            to={`/orders/${order.id}`}
-                            aria-label={`Xem chi tiết đơn ${order.orderNumber}`}
-                            sx={{ color: '#64748B', p: 0.75, '&:hover': { color: '#0F172A', bgcolor: 'transparent' } }}
-                          >
-                            <EyeOutlined style={{ fontSize: 17 }} />
-                          </IconButton>
-                        </Tooltip>
+
                         {/* Luôn hiện đủ nút; nút không áp dụng cho trạng thái hiện tại chỉ bị làm mờ */}
                         {(isOwner ? ownerActionSlots(order) : []).map((action) =>
                           action.primary ? (
@@ -1086,12 +1112,18 @@ export default function OrderListPage() {
                   <Box sx={{ py: 6, textAlign: 'center' }}>
                     <InboxOutlined style={{ fontSize: 40, color: '#CBD5E1', marginBottom: 12 }} />
                     <Typography variant="body1" sx={{ color: brand.ink, fontWeight: 600 }}>
-                      {hasFilter ? 'Không có đơn hàng nào phù hợp với bộ lọc.' : 'Chưa có đơn hàng online nào trong hệ thống.'}
+                      {hasFilter
+                        ? 'Không có đơn hàng nào phù hợp với bộ lọc.'
+                        : isFacebookPage
+                          ? 'Chưa có đơn hàng Facebook nào trong hệ thống.'
+                          : 'Chưa có đơn hàng online nào trong hệ thống.'}
                     </Typography>
                     <Typography variant="body2" sx={{ color: brand.muted, mt: 0.5 }}>
                       {hasFilter
                         ? 'Hãy thử đổi từ khóa, bộ lọc hoặc chọn tab trạng thái khác.'
-                        : 'Đơn hàng mới từ khách đặt trên website sẽ xuất hiện tại đây.'}
+                        : isFacebookPage
+                          ? 'Đơn hàng chốt từ màn hình Kênh bán hàng > Facebook sẽ xuất hiện tại đây.'
+                          : 'Đơn hàng mới từ khách đặt trên website sẽ xuất hiện tại đây.'}
                     </Typography>
                   </Box>
                 </EmptyRow>

@@ -9,22 +9,25 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 import jakarta.annotation.PostConstruct;
-import java.io.File;
-import java.io.FileWriter;
-import java.io.PrintWriter;
 import com.thors.common.ApiException;
+import com.thors.config.Settings;
 import com.thors.module.account.entity.Account;
 import com.thors.module.order.delivery.GeoClient;
 import com.thors.module.order.service.OrderService;
+import com.thors.module.promotion.entity.Promotion;
+import com.thors.module.promotion.repository.PromotionRepository;
+import com.thors.module.promotion.service.PricingService;
 import com.thors.security.SessionAccess;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
+import com.thors.module.facebook.repository.FacebookOrderRepository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
-import java.sql.PreparedStatement;
-import java.sql.Statement;
+import java.math.BigDecimal;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -35,6 +38,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 @Service
@@ -48,7 +52,8 @@ public class FacebookService {
     @Value("${thors.facebook.page-id:1375988095602878}")
     private String pageId;
 
-    private final JdbcTemplate jdbc;
+    // SQL của luồng tạo đơn (ghi vào orders / order_item của module Order)
+    private final FacebookOrderRepository orders;
     private final SessionAccess sessionAccess;
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -58,16 +63,43 @@ public class FacebookService {
 
     // Gửi thông báo đơn mới cho những người xử lý đơn khác của cửa hàng
     private final OrderService orderService;
+    private final Settings settings;
+    private final PricingService pricing;
+    private final PromotionRepository promotionRepository;
 
     public FacebookService(
-            @Autowired(required = false) JdbcTemplate jdbc,
+            FacebookOrderRepository orders,
+            SessionAccess sessionAccess,
+            GeoClient geo,
+            OrderService orderService) {
+        this(orders, sessionAccess, geo, orderService, null, null, null);
+    }
+
+    public FacebookService(
+            FacebookOrderRepository orders,
+            SessionAccess sessionAccess,
+            GeoClient geo,
+            OrderService orderService,
+            Settings settings) {
+        this(orders, sessionAccess, geo, orderService, settings, null, null);
+    }
+
+    @Autowired
+    public FacebookService(
+            @Autowired(required = false) FacebookOrderRepository orders,
             @Autowired(required = false) SessionAccess sessionAccess,
             @Autowired(required = false) GeoClient geo,
-            @Autowired(required = false) OrderService orderService) {
-        this.jdbc = jdbc;
+            @Autowired(required = false) OrderService orderService,
+            @Autowired(required = false) Settings settings,
+            @Autowired(required = false) PricingService pricing,
+            @Autowired(required = false) PromotionRepository promotionRepository) {
+        this.orders = orders;
         this.sessionAccess = sessionAccess;
         this.geo = geo;
         this.orderService = orderService;
+        this.settings = settings;
+        this.pricing = pricing;
+        this.promotionRepository = promotionRepository;
     }
 
     // ==========================================
@@ -115,6 +147,18 @@ public class FacebookService {
 
     // Lưu danh sách tin nhắn nhận được gần đây (in-memory)
     private final List<Map<String, Object>> recentMessages = new CopyOnWriteArrayList<>();
+
+    /** Giữ tối đa bấy nhiêu tin nhắn gần nhất trong bộ nhớ (cũ hơn thì bỏ, lần đồng bộ sau lấy lại từ Facebook). */
+    static final int MAX_RECENT_MESSAGES = 2000;
+
+    /** Thêm tin nhắn vào bộ nhớ đệm, bỏ bớt tin cũ nhất khi vượt MAX_RECENT_MESSAGES để RAM không phình mãi. */
+    private synchronized void addRecent(Map<String, Object> record) {
+        recentMessages.add(record);
+        int overflow = recentMessages.size() - MAX_RECENT_MESSAGES;
+        if (overflow > 0) {
+            recentMessages.subList(0, overflow).clear();
+        }
+    }
 
     // Map các cuộc trò chuyện theo PSID của khách hàng
     private final Map<String, Map<String, Object>> conversations = new ConcurrentHashMap<>();
@@ -165,8 +209,8 @@ public class FacebookService {
      */
     public void processWebhookPayload(Map<String, Object> payload) {
         try {
-            log.info("==> Đang xử lý sự kiện Facebook Webhook: {}", payload);
-            logToFile(payload);
+            // Payload có nội dung tin nhắn của khách: chỉ ghi ở mức DEBUG, không ghi ra file ở thư mục chạy
+            log.debug("==> Đang xử lý sự kiện Facebook Webhook: {}", payload);
 
             List<Map<String, Object>> entries = (List<Map<String, Object>>) payload.get("entry");
             if (entries == null || entries.isEmpty()) {
@@ -211,7 +255,7 @@ public class FacebookService {
                             LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy")));
                     msgRecord.put("from", "CUSTOMER");
 
-                    recentMessages.add(msgRecord);
+                    addRecent(msgRecord);
 
                     // Cập nhật cuộc hội thoại
                     conversations.compute(senderPsid, (k, v) -> {
@@ -281,7 +325,7 @@ public class FacebookService {
                 sentRecord.put("rawTime", nowIso);
                 sentRecord.put("timestamp", formattedTime);
                 sentRecord.put("from", "SHOP");
-                recentMessages.add(sentRecord);
+                addRecent(sentRecord);
 
                 // Cập nhật tin nhắn gần nhất vào danh sách hội thoại
                 conversations.computeIfPresent(recipientPsid, (k, conv) -> {
@@ -371,7 +415,7 @@ public class FacebookService {
                 sentRecord.put("rawTime", nowIso);
                 sentRecord.put("timestamp", formattedTime);
                 sentRecord.put("from", "SHOP");
-                recentMessages.add(sentRecord);
+                addRecent(sentRecord);
 
                 conversations.computeIfPresent(recipientPsid, (k, conv) -> {
                     conv.put("lastMessage", "Bạn đã gửi 1 hình ảnh");
@@ -523,7 +567,7 @@ public class FacebookService {
                                 record.put("timestamp", formatFacebookTime(rawTime));
                                 record.put("from", isShop ? "SHOP" : "CUSTOMER");
 
-                                recentMessages.add(record);
+                                addRecent(record);
                                 existingMids.add(mid);
                             }
                         }
@@ -585,22 +629,15 @@ public class FacebookService {
         return conversations.values();
     }
 
-    private synchronized void logToFile(Map<String, Object> payload) {
-        try {
-            File logFile = new File("facebook_webhook_events.log");
-            try (PrintWriter out = new PrintWriter(new FileWriter(logFile, true))) {
-                out.println("[" + LocalDateTime.now() + "] " + objectMapper.writeValueAsString(payload));
-            }
-        } catch (Exception ignored) {
-        }
-    }
+    // (Bỏ logToFile - ghi payload webhook ra facebook_webhook_events.log ở thư mục chạy - 26/11/2026:
+    //  file chứa tin nhắn khách, phình mãi; đã có log.debug trong processWebhookPayload.)
 
     /**
      * Tạo đơn hàng từ Facebook POS và lưu trực tiếp vào Quản lý Đơn hàng (orders)
      */
     @Transactional
     public Map<String, Object> createOrderFromFacebook(Map<String, Object> req) {
-        if (jdbc == null) {
+        if (orders == null) {
             throw new ApiException(500, "DB_ERROR", "Dịch vụ cơ sở dữ liệu chưa sẵn sàng.");
         }
 
@@ -621,6 +658,9 @@ public class FacebookService {
         String paymentMethod = req.get("paymentMethod") != null
                 ? String.valueOf(req.get("paymentMethod")).trim().toUpperCase()
                 : "ONLINE";
+        if (!"ONLINE".equals(paymentMethod) && !"COD".equals(paymentMethod)) {
+            throw new ApiException(400, "PAYMENT_METHOD", "Hình thức thanh toán chỉ hỗ trợ ONLINE hoặc COD.");
+        }
         String psid = req.get("psid") != null ? String.valueOf(req.get("psid")) : "";
 
         if (customerName.isBlank()) {
@@ -662,36 +702,38 @@ public class FacebookService {
             }
         }
 
-        List<Map<String, Object>> items = (List<Map<String, Object>>) req.get("items");
-        if (items == null || items.isEmpty()) {
+        Object rawItems = req.get("items");
+        if (!(rawItems instanceof List<?> rawList) || rawList.isEmpty()) {
             throw new ApiException(400, "EMPTY_CART", "Đơn hàng phải có ít nhất 1 sản phẩm.");
         }
 
+        long shippingFee = parseShippingFee(req.get("shippingFee"));
+        Integer requestedPromotionId = parsePositiveInt(req.get("promotionId"), "PROMOTION_ID",
+                "Mã giảm giá không hợp lệ.");
+
+        var quoter = pricing != null ? pricing.quoter() : null;
+        BiFunction<Integer, BigDecimal, BigDecimal> salePrice =
+                quoter != null ? (pid, p) -> quoter.apply(pid, p).price() : (pid, p) -> p;
         long itemsAmount = 0;
         List<Map<String, Object>> validItems = new ArrayList<>();
+        Map<Integer, Integer> requestedQtyByDetail = new HashMap<>();
 
-        for (Map<String, Object> it : items) {
-            int detailId = ((Number) it.get("detailId")).intValue();
-            int quantity = ((Number) it.get("quantity")).intValue();
+        for (Object itemObj : rawList) {
+            if (!(itemObj instanceof Map<?, ?> it)
+                    || !(it.get("detailId") instanceof Number detailNum)
+                    || !(it.get("quantity") instanceof Number qtyNum)) {
+                throw new ApiException(400, "INVALID_ITEM", "Thông tin sản phẩm trong đơn không hợp lệ.");
+            }
+            int detailId = detailNum.intValue();
+            int quantity = qtyNum.intValue();
             if (quantity <= 0)
                 continue;
 
             // Khóa dòng biến thể (FOR UPDATE) để hai đơn chốt cùng lúc không giữ quá số hàng có thể bán
-            List<Map<String, Object>> rows = jdbc.queryForList("""
-                    SELECT pd.detail_id, pd.product_id, p.product_name, pd.size, pd.color, pd.price, pd.stock_quantity,
-                           pd.status AS variant_status, p.status AS product_status
-                    FROM product_detail pd
-                    JOIN product p ON p.product_id = pd.product_id
-                    WHERE pd.detail_id = ?
-                    FOR UPDATE
-                    """, detailId);
-
-            if (rows.isEmpty()) {
-                throw new ApiException(400, "PRODUCT_NOT_FOUND",
-                        "Không tìm thấy thông tin sản phẩm (ID: " + detailId + ").");
-            }
-
-            Map<String, Object> row = rows.get(0);
+            Map<String, Object> row = orders.lockVariant(detailId)
+                    .orElseThrow(() -> new ApiException(400, "PRODUCT_NOT_FOUND",
+                            "Không tìm thấy thông tin sản phẩm (ID: " + detailId + ")."));
+            int productId = ((Number) row.get("product_id")).intValue();
             int stock = ((Number) row.get("stock_quantity")).intValue();
             String pName = String.valueOf(row.get("product_name"));
             String size = String.valueOf(row.get("size"));
@@ -700,7 +742,10 @@ public class FacebookService {
                 throw new ApiException(400, "NO_PRICE",
                         "Sản phẩm \"" + pName + "\" (" + size + "/" + color + ") chưa có giá bán.");
             }
-            long price = ((Number) row.get("price")).longValue();
+            BigDecimal basePrice = row.get("price") instanceof BigDecimal bd
+                    ? bd
+                    : new BigDecimal(String.valueOf(row.get("price")));
+            long price = salePrice.apply(productId, basePrice).longValue();
 
             if (!"ACTIVE".equals(row.get("variant_status")) || !"ACTIVE".equals(row.get("product_status"))) {
                 throw new ApiException(400, "PRODUCT_INACTIVE",
@@ -708,12 +753,11 @@ public class FacebookService {
             }
 
             // Có thể bán = tồn − hàng đang giữ cho các đơn khác chưa xác nhận (cùng công thức màn hình Tồn kho)
-            Integer held = jdbc.queryForObject(
-                    "SELECT COALESCE(SUM(reserved_quantity), 0) FROM order_item WHERE detail_id = ? AND reserved_quantity > 0",
-                    Integer.class, detailId);
-            int sellable = Math.max(0, stock - (held == null ? 0 : held));
+            int sellable = Math.max(0, stock - orders.heldQuantity(detailId));
 
-            if (quantity > sellable) {
+            // Cùng một biến thể ở nhiều dòng: cộng dồn rồi mới so với số có thể bán
+            int totalRequestedForVariant = requestedQtyByDetail.merge(detailId, quantity, Integer::sum);
+            if (totalRequestedForVariant > sellable) {
                 throw new ApiException(400, "OUT_OF_STOCK",
                         "Sản phẩm \"" + pName + "\" (" + size + "/" + color + ") chỉ còn " + sellable
                                 + " cái có thể bán" + (sellable < stock ? " (" + (stock - sellable) + " cái đang giữ cho đơn khác)" : "") + ".");
@@ -728,58 +772,52 @@ public class FacebookService {
             validItems.add(itemData);
         }
 
-        long totalAmount = itemsAmount;
+        // Mọi dòng có số lượng <= 0 (đã bỏ qua) -> không tạo đơn rỗng 0đ
+        if (validItems.isEmpty()) {
+            throw new ApiException(400, "EMPTY_CART", "Đơn hàng phải có ít nhất 1 sản phẩm.");
+        }
+
+        Integer promotionId = null;
+        String promotionName = null;
+        long promotionDiscount = 0;
+        if (requestedPromotionId != null) {
+            if (promotionRepository == null) {
+                throw new ApiException(500, "PROMO_UNAVAILABLE", "Dịch vụ khuyến mãi chưa sẵn sàng.");
+            }
+            Promotion promo = promotionRepository.lockById(requestedPromotionId)
+                    .orElseThrow(() -> new ApiException(400, "PROMOTION_NOT_FOUND", "Mã giảm giá không tồn tại."));
+            if (!promo.isOrderVoucher()) {
+                throw new ApiException(400, "PROMOTION_INVALID",
+                        "Giảm giá sản phẩm được áp dụng tự động, không cần chọn mã.");
+            }
+            LocalDateTime now = LocalDateTime.now();
+            if (!"ACTIVE".equals(promo.status()) || now.isBefore(promo.startDate()) || !now.isBefore(promo.endDate())) {
+                throw new ApiException(400, "PROMOTION_UNAVAILABLE", "Mã giảm giá hiện không khả dụng.");
+            }
+            if (promo.usageLimit() != null && promotionRepository.countUsage(promo.promotionId()) >= promo.usageLimit()) {
+                throw new ApiException(400, "PROMOTION_LIMIT", "Mã giảm giá đã hết lượt sử dụng.");
+            }
+            BigDecimal itemsDec = BigDecimal.valueOf(itemsAmount);
+            if (itemsDec.compareTo(promo.minOrderValue()) < 0) {
+                throw new ApiException(400, "PROMOTION_MIN_ORDER",
+                        "Đơn hàng chưa đạt giá trị tối thiểu để áp dụng mã giảm giá.");
+            }
+            promotionDiscount = promo.discountOf(itemsDec).longValue();
+            promotionId = promo.promotionId();
+            promotionName = promo.name();
+        }
+
+        long totalAmount = Math.max(0L, itemsAmount - promotionDiscount) + shippingFee;
         String dateStr = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
         String orderNumber = "ORD-" + dateStr + "-FB" + suffix.substring(0, 4);
 
         String initialStatus = "PENDING_CONFIRMATION";
 
-        KeyHolder keyHolder = new GeneratedKeyHolder();
-        final String finalCustomerName = customerName;
-        final String finalCustomerPhone = customerPhone;
-        final String finalCustomerAddress = customerAddress;
-        final String finalPaymentMethod = paymentMethod;
-        final long finalItemsAmount = itemsAmount;
-        final long finalTotalAmount = totalAmount;
-        final int finalActorId = actorId;
-        final Double finalLat = deliveryLat;
-        final Double finalLng = deliveryLng;
-
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement("""
-                    INSERT INTO orders (
-                        user_id, created_by, order_number, order_type, order_date,
-                        order_status, preparation_status, payment_method, payment_status,
-                        items_amount, promotion_discount_amount, coupon_discount_amount,
-                        shipping_fee, total_amount,
-                        delivery_name, delivery_phone, delivery_address,
-                        delivery_lat, delivery_lng
-                    ) VALUES (
-                        ?, ?, ?, 'Online', NOW(),
-                        ?, 'NOT_STARTED', ?, 'UNPAID',
-                        ?, 0, 0,
-                        0, ?,
-                        ?, ?, ?,
-                        ?, ?
-                    )
-                    """, Statement.RETURN_GENERATED_KEYS);
-            ps.setInt(1, finalActorId);
-            ps.setInt(2, finalActorId);
-            ps.setString(3, orderNumber);
-            ps.setString(4, initialStatus);
-            ps.setString(5, finalPaymentMethod);
-            ps.setLong(6, finalItemsAmount);
-            ps.setLong(7, finalTotalAmount);
-            ps.setString(8, finalCustomerName);
-            ps.setString(9, finalCustomerPhone);
-            ps.setString(10, finalCustomerAddress);
-            ps.setObject(11, finalLat);
-            ps.setObject(12, finalLng);
-            return ps;
-        }, keyHolder);
-
-        int orderId = keyHolder.getKey().intValue();
+        int orderId = orders.insertOrder(new FacebookOrderRepository.NewOrder(
+                actorId, orderNumber, initialStatus, paymentMethod,
+                itemsAmount, promotionId, promotionName, promotionDiscount, shippingFee, totalAmount,
+                customerName, customerPhone, customerAddress, deliveryLat, deliveryLng, psid));
 
         for (Map<String, Object> line : validItems) {
             int detailId = ((Number) line.get("detail_id")).intValue();
@@ -789,19 +827,8 @@ public class FacebookService {
             // KHÔNG trừ tồn kho khi chốt đơn: chỉ GIỮ hàng (reserved_quantity) cho đơn chờ xác nhận.
             // Owner xác nhận đơn (OrderService.changeStatus -> AWAITING_PICKUP) mới trừ kho + ghi thẻ kho
             // "Xuất bán", dùng đúng phần đã giữ này; hủy / từ chối / hết hạn thì trả lại phần giữ.
-            jdbc.update("""
-                    INSERT INTO order_item (order_id, detail_id, product_name_snapshot, size_snapshot,
-                                            color_snapshot, quantity, unit_price, reserved_quantity)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    orderId,
-                    detailId,
-                    line.get("product_name"),
-                    line.get("size"),
-                    line.get("color"),
-                    qty,
-                    unitPrice,
-                    qty);
+            orders.insertItem(orderId, detailId, line.get("product_name"), line.get("size"), line.get("color"),
+                    qty, unitPrice);
         }
 
         log.info("==> Đã tạo đơn hàng Facebook #{} ({}) cho khách: {} - Tổng tiền: {}",
@@ -812,11 +839,113 @@ public class FacebookService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("orderId", orderId);
         result.put("orderNumber", orderNumber);
+        result.put("itemsAmount", itemsAmount);
+        result.put("promotionDiscountAmount", promotionDiscount);
+        if (promotionName != null) {
+            result.put("promotionName", promotionName);
+        }
+        result.put("shippingFee", shippingFee);
         result.put("totalAmount", totalAmount);
         result.put("deliveryName", customerName);
         result.put("deliveryPhone", customerPhone);
         result.put("deliveryAddress", customerAddress);
         result.put("status", initialStatus);
+        result.put("paymentMethod", paymentMethod);
         return result;
+    }
+
+    private static long parseShippingFee(Object raw) {
+        if (raw == null) return 0L;
+        String s = String.valueOf(raw).trim();
+        if (s.isEmpty()) return 0L;
+        try {
+            long fee = raw instanceof Number n ? n.longValue() : Long.parseLong(s);
+            if (fee < 0 || fee > 10_000_000L) {
+                throw new ApiException(400, "SHIPPING_FEE", "Phí vận chuyển phải từ 0 đến 10.000.000 ₫.");
+            }
+            return fee;
+        } catch (NumberFormatException e) {
+            throw new ApiException(400, "SHIPPING_FEE", "Phí vận chuyển không hợp lệ.");
+        }
+    }
+
+    private static Integer parsePositiveInt(Object raw, String code, String msg) {
+        if (raw == null) return null;
+        String s = String.valueOf(raw).trim();
+        if (s.isEmpty()) return null;
+        try {
+            int val = raw instanceof Number n ? n.intValue() : Integer.parseInt(s);
+            if (val <= 0) throw new ApiException(400, code, msg);
+            return val;
+        } catch (NumberFormatException e) {
+            throw new ApiException(400, code, msg);
+        }
+    }
+
+    /** Tự động nhắn tin Messenger cho khách khi trạng thái đơn Facebook thay đổi (chạy sau commit, best-effort). */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onFacebookOrderStatusChanged(OrderService.FacebookOrderStatusEvent event) {
+        if (event == null || event.psid() == null || event.psid().isBlank()) return;
+        CompletableFuture.runAsync(() -> {
+            try {
+                String message = buildOrderStatusMessage(event);
+                if (message == null) return;
+                Map<String, Object> res = sendMessageToCustomerWithDetails(event.psid(), message);
+                if (!Boolean.TRUE.equals(res.get("success"))) {
+                    log.warn("Không gửi được tin nhắn trạng thái {} cho đơn {} (PSID={}): {}",
+                            event.targetStatus(), event.orderNumber(), event.psid(), res.get("error"));
+                }
+            } catch (Exception ex) {
+                log.warn("Lỗi gửi tin nhắn Messenger cho đơn {}: {}", event.orderNumber(), ex.getMessage());
+            }
+        });
+    }
+
+    String buildOrderStatusMessage(OrderService.FacebookOrderStatusEvent e) {
+        String base = settings != null && settings.frontendUrl() != null && !settings.frontendUrl().isBlank()
+                ? settings.frontendUrl().replaceAll("/+$", "")
+                : "http://localhost:3000";
+        String trackingUrl = base + "/tracking/" + URLEncoder.encode(e.orderNumber(), StandardCharsets.UTF_8);
+        String moneyText = NumberFormat.getInstance(Locale.forLanguageTag("vi-VN")).format(e.totalAmount()) + " ₫";
+
+        return switch (e.targetStatus()) {
+            case "AWAITING_PICKUP" ->
+                "✅ Đơn hàng " + e.orderNumber()
+                        + " đã được shop xác nhận và đang chuẩn bị hàng để giao đến bạn.\n"
+                        + "🔍 Theo dõi đơn tại: " + trackingUrl;
+            case "REJECTED" -> {
+                String reasonLine = (e.reason() != null && !e.reason().isBlank())
+                        ? "Lý do: " + e.reason() + "\n"
+                        : "";
+                String refundLine;
+                if (e.refundPending()) {
+                    refundLine = e.refundAccountKnown()
+                            ? "💰 Cửa hàng sẽ hoàn lại " + moneyText + " vào tài khoản ngân hàng của bạn trong thời gian sớm nhất.\n"
+                            : "💰 Đơn đã thanh toán " + moneyText
+                                    + ". Bạn vui lòng nhắn giúp shop Thông tin tài khoản ngân hàng (Tên ngân hàng + Số tài khoản + Tên chủ TK) ngay tại đây để shop chuyển khoản hoàn tiền nhé!\n";
+                } else {
+                    refundLine = "Xin lỗi bạn vì sự bất tiện này. Nếu cần đổi sang mẫu khác, bạn nhắn shop hỗ trợ nhé!\n";
+                }
+                yield "❌ Đơn hàng " + e.orderNumber() + " đã bị từ chối.\n"
+                        + reasonLine + refundLine
+                        + "🔍 Chi tiết đơn: " + trackingUrl;
+            }
+            case "SHIPPING" -> {
+                String via = "GHN".equals(e.carrier())
+                        ? "đã được bàn giao cho Giao Hàng Nhanh (GHN)"
+                        : "đang trên đường giao đến bạn";
+                yield "🚚 Đơn hàng " + e.orderNumber() + " " + via + ".\n"
+                        + "🔍 Theo dõi hành trình tại: " + trackingUrl;
+            }
+            case "DELIVERED" ->
+                "📦 Đơn hàng " + e.orderNumber()
+                        + " đã giao thành công! Cảm ơn bạn đã mua sắm tại THORS ❤️\n"
+                        + "🔍 Xem chi tiết đơn tại: " + trackingUrl;
+            case "REFUNDED" ->
+                "💸 Shop đã chuyển khoản hoàn " + moneyText + " cho đơn hàng " + e.orderNumber()
+                        + " rồi nhé! Bạn kiểm tra tài khoản giúp shop ạ.\n"
+                        + "🔍 Chi tiết đơn: " + trackingUrl;
+            default -> null;
+        };
     }
 }

@@ -68,6 +68,9 @@ public class ShopRepository {
             filter += " AND (" + SOLD_QTY + ") > 0 ";
         }
 
+        // totalStock = số CÓ THỂ BÁN (tồn − hàng đang giữ cho đơn chưa xác nhận), tính theo từng biến thể rồi
+        // cộng lại, cùng công thức findVariants ở trang chi tiết: thẻ sản phẩm báo "Hết hàng" khớp trang chi tiết
+        // (trước đây cộng tồn thô nên hàng đã bị giữ hết vẫn hiện còn). Chatbot cũng dùng số này.
         String sql = """
             SELECT p.product_id AS productId,
                    p.product_name AS productName,
@@ -77,7 +80,15 @@ public class ShopRepository {
                      ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl,
                    MIN(pd.price) AS minPrice,
                    MAX(pd.price) AS maxPrice,
-                   SUM(pd.stock_quantity) AS totalStock
+                   SUM(GREATEST(
+                       pd.stock_quantity - COALESCE((
+                           SELECT SUM(oi.reserved_quantity)
+                           FROM order_item oi
+                           WHERE oi.detail_id = pd.detail_id
+                             AND oi.reserved_quantity > 0
+                       ), 0),
+                       0
+                   )) AS totalStock
             """ + FROM_WHERE + filter + """
             GROUP BY p.product_id, p.product_name, c.category_name
             ORDER BY """ + " " + orderBy + " LIMIT ? OFFSET ?";

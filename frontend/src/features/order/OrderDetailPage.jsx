@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useRef, useState, useEffect } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import {
   Alert,
@@ -21,7 +21,7 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import { QrcodeOutlined, RollbackOutlined, ShoppingOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, QrcodeOutlined, ReloadOutlined, RollbackOutlined, ShoppingOutlined } from '@ant-design/icons';
 import { Stack } from 'features/account/components/Flex';
 import { useCrumbs } from 'layouts/crumbs';
 import { useAuth } from 'features/auth/AuthProvider';
@@ -31,6 +31,7 @@ import { brand, cardSx } from 'features/account/tokens';
 import { OutlineButton } from 'features/account/components/Brand';
 import { StatusPill } from 'features/account/components/Chips';
 import { bodyCellSx, headCellSx, NoticeBox, PageHeader } from 'features/account/components/Blocks';
+import { PAGE_TYPE } from 'themes/pageType';
 import { FINAL_STATUSES, LIVE_INTERVAL, LIVE_SWR, ordersApi, refreshAllOrders } from './api';
 import { CUSTOMER_ACTIONS, OWNER_ACTIONS, carrierLabel, ownerActionsFor } from './orderActions';
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
@@ -38,7 +39,12 @@ import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
 import { customerActionsFor, formatVnd, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta, shipmentStatusLabel, withinReturnWindow } from './constants';
 import PayOSPaymentModal from './components/PayOSPaymentModal';
-import RefundAccountForm, { initialRefundAccount, validateRefundAccount } from './components/RefundAccountForm';
+import RefundAccountForm, {
+  initialRefundAccount,
+  isLikelyIntermediaryAccount,
+  isUsableRefundAccount,
+  validateRefundAccount
+} from './components/RefundAccountForm';
 import { generateVietQrUrl } from 'utils/vietqr';
 
 // "Vietcombank · 0123456789 · NGUYEN VAN A"
@@ -69,10 +75,12 @@ function OwnerRefundAccount({ order, onSave }) {
     }
   };
 
+  const usableRefund = isUsableRefundAccount(order.refundAccount);
+
   if (!open) {
     return (
       <Button size="small" onClick={() => setOpen(true)} sx={{ mt: 1, textTransform: 'none', fontWeight: 600 }}>
-        {order.refundAccount ? 'Sửa tài khoản nhận hoàn' : 'Nhập tài khoản nhận hoàn của khách'}
+        {usableRefund ? 'Sửa tài khoản nhận hoàn' : 'Nhập tài khoản nhận hoàn của khách'}
       </Button>
     );
   }
@@ -130,18 +138,23 @@ function CustomerRefundBox({ order, onSave }) {
     }
   };
 
+  const usableRefund = isUsableRefundAccount(order.refundAccount);
+  const hasBlockedRefund = Boolean(order.refundAccount?.accountNumber) && !usableRefund;
+
   return (
     <>
       <Box sx={{ mt: 1, fontSize: 14, color: C.muted }}>
-        {order.refundAccount ? (
+        {usableRefund ? (
           <>
             Nhận tiền hoàn vào: <strong>{accountText(order.refundAccount)}</strong>
           </>
+        ) : hasBlockedRefund ? (
+          'Tài khoản ghi nhận trước đó là tài khoản trung gian (không có tên người nhận). Vui lòng nhập STK ngân hàng cá nhân của bạn.'
         ) : (
           'Bạn chưa gửi tài khoản nhận tiền hoàn.'
         )}{' '}
         <Button size="small" onClick={openDialog} sx={{ textTransform: 'none', fontWeight: 700, color: C.accent }}>
-          {order.refundAccount ? 'Sửa' : 'Nhập tài khoản'}
+          {usableRefund ? 'Sửa' : 'Nhập tài khoản'}
         </Button>
       </Box>
 
@@ -169,7 +182,7 @@ function CustomerRefundBox({ order, onSave }) {
             value={form}
             onChange={setForm}
             disabled={saving}
-            prefilled={!order.refundAccount && Boolean(order.payerAccount)}
+            prefilled={!isUsableRefundAccount(order.refundAccount) && isUsableRefundAccount(order.payerAccount)}
           />
           {error && (
             <Typography color="error" variant="body2" sx={{ mt: 1 }}>
@@ -190,7 +203,6 @@ function CustomerRefundBox({ order, onSave }) {
   );
 }
 import { DeliveryProofDialog, DeliveryProofView, useDeliveryProofRequired } from './components/DeliveryProof';
-import CustomerReturnDialog from '../returns/CustomerReturnDialog';
 import {
   C,
   SANS,
@@ -236,7 +248,7 @@ function customerHint(order) {
     case 'SHIPPING':
       return self ? 'Cửa hàng đang giao hàng đến bạn.' : 'Đơn vị vận chuyển đang giao hàng đến bạn.';
     case 'DELIVERED':
-      return 'Nếu đã nhận đủ hàng, hãy bấm "Đã nhận hàng". Đơn sẽ tự hoàn tất sau 7 ngày kể từ khi giao.';
+      return 'Nếu đã nhận đủ hàng, hãy bấm "Đã nhận hàng". Đơn sẽ tự hoàn tất sau 3 ngày kể từ khi giao.';
     case 'COMPLETED':
       return `Cảm ơn bạn đã mua hàng tại ${STORE_NAME}.`;
     default:
@@ -329,7 +341,7 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
   const shipment = order.shipment;
   const times = [order.orderDate, order.confirmedAt, shipment?.pickedUpAt, shipment?.deliveredAt, null];
   const hint = customerHint(order);
-  // Chỉ được yêu cầu trả hàng trong 7 ngày kể từ lúc giao thành công
+  // Chỉ được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công
   const canReturn = withinReturnWindow(order);
   const canPay = order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !closed;
 
@@ -523,7 +535,27 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
 
 /* ------------------------------------------------------------------ Chủ shop và người xử lý đơn */
 
-function StaffView({ order, status, actions, busy, onAction, actionError, back, onPayNow, payLoading, payError, onMarkRefunded, refundBusy, canRefund, onSaveRefund }) {
+function StaffView({
+  order,
+  status,
+  actions,
+  busy,
+  onAction,
+  actionError,
+  back,
+  onPayNow,
+  payLoading,
+  payError,
+  onCheckPayOS,
+  payChecking,
+  payCheckMsg,
+  onConfirmPaid,
+  confirmPaidBusy,
+  onMarkRefunded,
+  refundBusy,
+  canRefund,
+  onSaveRefund
+}) {
   const payment = orderPaymentMeta(order);
   const prep = order.preparationStatus && order.preparationStatus !== 'NOT_STARTED' ? preparationMeta(order.preparationStatus) : null;
   const staffView = Boolean(order.customer);
@@ -532,7 +564,6 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
   return (
     <>
       <PageHeader
-        back={back}
         title={`Đơn hàng ${order.orderNumber}`}
         subtitle={`Đặt lúc ${dateTime(order.orderDate) ?? '—'}`}
         action={
@@ -578,36 +609,43 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
             </Info>
             {order.orderStatus === 'AWAITING_PAYMENT' && order.paymentExpiresAt && <Info label="Hạn thanh toán">{dateTime(order.paymentExpiresAt)}</Info>}
             {/* Đã thanh toán online nhưng bị hủy / từ chối: chủ shop chuyển khoản trả lại rồi xác nhận */}
-            {order.paymentStatus === 'REFUND_PENDING' && (
-              <Alert
-                severity="warning"
-                sx={{ mt: 1.5, fontSize: 13 }}
-                action={
-                  canRefund &&
-                  order.refundAccount && (
-                    <Button
-                      color="inherit"
-                      size="small"
-                      disabled={refundBusy}
-                      onClick={onMarkRefunded}
-                      sx={{ fontWeight: 700, textTransform: 'none', whiteSpace: 'nowrap' }}
-                    >
-                      {refundBusy ? 'Đang lưu…' : 'Đã hoàn tiền'}
-                    </Button>
-                  )
-                }
-              >
-                Cần hoàn <strong>{formatVnd(order.totalAmount)}</strong> cho khách.{' '}
-                {order.refundAccount
-                  ? 'Quét mã VietQR bên dưới bằng app ngân hàng để chuyển trả, rồi bấm "Đã hoàn tiền".'
-                  : `Chưa có tài khoản nhận hoàn: chờ khách nhập trong chi tiết đơn, hoặc gọi khách (${order.deliveryPhone || 'SĐT trong đơn'}) rồi nhập giúp bên dưới.`}
-              </Alert>
-            )}
+            {order.paymentStatus === 'REFUND_PENDING' && (() => {
+              const refundReady = isUsableRefundAccount(order.refundAccount);
+              const blockedIntermediary = Boolean(order.refundAccount?.accountNumber) && !refundReady;
+              const intermediaryPayer = !order.refundAccount && isLikelyIntermediaryAccount(order.payerAccount);
+              return (
+                <Alert
+                  severity={blockedIntermediary ? 'error' : 'warning'}
+                  sx={{ mt: 1.5, fontSize: 13 }}
+                  action={
+                    canRefund &&
+                    refundReady && (
+                      <Button
+                        color="inherit"
+                        size="small"
+                        disabled={refundBusy}
+                        onClick={onMarkRefunded}
+                        sx={{ fontWeight: 700, textTransform: 'none', whiteSpace: 'nowrap' }}
+                      >
+                        {refundBusy ? 'Đang lưu…' : 'Đã hoàn tiền'}
+                      </Button>
+                    )
+                  }
+                >
+                  Cần hoàn <strong>{formatVnd(order.totalAmount)}</strong> cho khách.{' '}
+                  {refundReady
+                    ? 'Quét mã VietQR bên dưới bằng app ngân hàng để chuyển trả, rồi bấm "Đã hoàn tiền".'
+                    : blockedIntermediary || intermediaryPayer
+                      ? `Khách thanh toán qua ví điện tử (như MoMo/ZaloPay) nên STK PayOS trả về chỉ là tài khoản trung gian, không dùng để hoàn tiền trực tiếp được. Hãy gọi/nhắn khách (${order.deliveryPhone || 'SĐT trong đơn'}) xin STK ngân hàng cá nhân rồi nhập bên dưới.`
+                      : `Chưa có tài khoản nhận hoàn: chờ khách nhập trong chi tiết đơn, hoặc gọi khách (${order.deliveryPhone || 'SĐT trong đơn'}) rồi nhập giúp bên dưới.`}
+                </Alert>
+              );
+            })()}
             {/* Owner nhập / sửa tài khoản nhận hoàn của khách -> ra mã VietQR */}
             {order.paymentStatus === 'REFUND_PENDING' && canRefund && (
               <OwnerRefundAccount order={order} onSave={onSaveRefund} />
             )}
-            {order.paymentStatus === 'REFUND_PENDING' && order.refundAccount && (
+            {order.paymentStatus === 'REFUND_PENDING' && isUsableRefundAccount(order.refundAccount) && (
               <Box sx={{ mt: 1.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
                 {/* Mã VietQR có sẵn số tiền + nội dung "Hoan tien DH..." */}
                 <Box
@@ -632,17 +670,22 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
               </Box>
             )}
             {order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !CLOSED.includes(order.orderStatus) && (
-              <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px dashed ${brand.line}` }}>
+              <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px dashed ${brand.line}`, display: 'grid', gap: 1 }}>
                 {payError && (
-                  <Alert severity="error" sx={{ mb: 1, fontSize: 13 }}>
+                  <Alert severity="error" sx={{ fontSize: 13 }}>
                     {payError}
+                  </Alert>
+                )}
+                {payCheckMsg && (
+                  <Alert severity={payCheckMsg.tone} sx={{ fontSize: 12.5 }}>
+                    {payCheckMsg.text}
                   </Alert>
                 )}
                 <Button
                   fullWidth
                   variant="contained"
                   startIcon={payLoading ? <CircularProgress size={16} color="inherit" /> : <QrcodeOutlined />}
-                  disabled={payLoading}
+                  disabled={payLoading || payChecking || confirmPaidBusy}
                   onClick={onPayNow}
                   sx={{
                     bgcolor: '#16a34a',
@@ -654,6 +697,41 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
                 >
                   {payLoading ? 'Đang tạo mã…' : 'Tạo mã thanh toán PayOS / VietQR'}
                 </Button>
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  startIcon={payChecking ? <CircularProgress size={15} color="inherit" /> : <ReloadOutlined />}
+                  disabled={payLoading || payChecking || confirmPaidBusy}
+                  onClick={onCheckPayOS}
+                  sx={{
+                    textTransform: 'none',
+                    fontWeight: 600,
+                    py: 0.65,
+                    borderColor: brand.line,
+                    color: brand.ink
+                  }}
+                >
+                  {payChecking ? 'Đang kiểm tra PayOS…' : 'Kiểm tra thanh toán PayOS'}
+                </Button>
+                {canRefund && (
+                  <Button
+                    fullWidth
+                    variant="outlined"
+                    startIcon={confirmPaidBusy ? <CircularProgress size={15} color="inherit" /> : <CheckCircleOutlined />}
+                    disabled={payLoading || payChecking || confirmPaidBusy}
+                    onClick={onConfirmPaid}
+                    sx={{
+                      textTransform: 'none',
+                      fontWeight: 600,
+                      py: 0.65,
+                      borderColor: '#86EFAC',
+                      color: '#15803D',
+                      '&:hover': { bgcolor: '#F0FDF4', borderColor: '#22C55E' }
+                    }}
+                  >
+                    {confirmPaidBusy ? 'Đang xác nhận…' : 'Xác nhận đã thu tiền'}
+                  </Button>
+                )}
               </Box>
             )}
             {order.confirmedAt && (
@@ -690,6 +768,7 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
               <Table size="small" sx={{ minWidth: 540 }}>
                 <TableHead>
                   <TableRow>
+                    <TableCell sx={{ ...headCellSx, textAlign: 'center', width: 56 }}>STT</TableCell>
                     <TableCell sx={headCellSx}>Sản phẩm</TableCell>
                     <TableCell sx={{ ...headCellSx, textAlign: 'right' }}>Đơn giá</TableCell>
                     <TableCell sx={{ ...headCellSx, textAlign: 'right' }}>SL</TableCell>
@@ -697,8 +776,9 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {order.lines.map((line) => (
+                  {order.lines.map((line, index) => (
                     <TableRow key={line.orderItemId}>
+                      <TableCell sx={{ ...bodyCellSx, textAlign: 'center', color: brand.muted }}>{index + 1}</TableCell>
                       <TableCell sx={bodyCellSx}>
                         <Stack direction="row" spacing={2} alignItems="center">
                           <Box
@@ -708,10 +788,10 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
                             sx={{ width: 64, height: 64, borderRadius: '10px', objectFit: 'cover', bgcolor: brand.neutralBg, flexShrink: 0 }}
                           />
                           <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="body1" sx={{ fontWeight: 600, color: brand.ink }}>
+                            <Typography variant="body1" sx={{ fontWeight: 600, color: brand.ink, fontSize: PAGE_TYPE.td }}>
                               {line.productName}
                             </Typography>
-                            <Typography variant="body2" sx={{ color: brand.muted }}>
+                            <Typography variant="body2" sx={{ color: brand.muted, fontSize: PAGE_TYPE.tdSub }}>
                               {[line.size, line.color].filter(Boolean).join(' · ') || '—'}
                             </Typography>
                           </Box>
@@ -749,10 +829,17 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
 /* ------------------------------------------------------------------ Trang */
 
 export default function OrderDetailPage() {
-  useCrumbs(['Đơn hàng', 'Chi tiết đơn hàng']);
   const { id } = useParams();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { account } = useAuth();
+  const backTo = location.state?.backTo || '/orders';
+  const backLabel = location.state?.backLabel || 'Quay lại danh sách đơn';
+  useCrumbs(
+    account.role === 'CUSTOMER'
+      ? ['Đơn hàng', 'Chi tiết đơn hàng']
+      : ['Bán hàng', backTo === '/facebook-orders' ? 'Đơn hàng Facebook' : 'Đơn hàng online', 'Chi tiết đơn hàng']
+  );
   const { mutate: globalMutate } = useSWRConfig();
   const { data: order, error, isLoading, mutate } = useSWR(['order', id], () => ordersApi.detail(id), {
     ...LIVE_SWR,
@@ -772,41 +859,94 @@ export default function OrderDetailPage() {
   const [paymentData, setPaymentData] = useState(null);
   const [payLoading, setPayLoading] = useState(false);
   const [payError, setPayError] = useState('');
+  const [payChecking, setPayChecking] = useState(false);
+  const [payCheckMsg, setPayCheckMsg] = useState(null);
+  const [confirmPaidOpen, setConfirmPaidOpen] = useState(false);
+  const [confirmPaidBusy, setConfirmPaidBusy] = useState(false);
 
   const [proofOpen, setProofOpen] = useState(false); // hộp thoại chụp ảnh minh chứng giao hàng
   // Người nhà xử lý đơn như chủ shop
   const isStore = ['OWNER', 'FAMILY_MEMBER'].includes(account.role);
   const proofRequired = useDeliveryProofRequired(isStore);
 
-  const [returnDialogOpen, setReturnDialogOpen] = useState(false);
-  // Bấm "TRẢ HÀNG" ở danh sách đơn: mở sẵn hộp thoại yêu cầu trả hàng một lần (nếu còn trong hạn)
-  const location = useLocation();
-  const autoReturn = useRef(Boolean(location.state?.openReturn));
-  useEffect(() => {
-    if (!autoReturn.current || !order) return;
-    autoReturn.current = false;
-    if (account.role === 'CUSTOMER' && withinReturnWindow(order)) setReturnDialogOpen(true);
-  }, [order, account.role]);
+  // Yêu cầu trả hàng là trang riêng (/orders/:id/return); gửi xong quay về đây kèm thông báo trong location.state
+  const navigate = useNavigate();
   const [refundBusy, setRefundBusy] = useState(false);
   // Tài khoản nhận hoàn khi khách hủy đơn đã thanh toán (null = không cần)
   const [refundForm, setRefundForm] = useState(null);
-  const [returnSuccessMsg, setReturnSuccessMsg] = useState('');
+  const [returnSuccessMsg, setReturnSuccessMsg] = useState(() => location.state?.returnSuccess || '');
 
-  // Tự động kiểm tra trạng thái thanh toán nếu quay lại từ PayOS với URL ?payment=success
+  // Tự động kiểm tra trạng thái thanh toán PayOS (khi quay lại ?payment=success hoặc khi mở đơn chuyển khoản chưa trả tiền)
   const orderIdVal = order?.id || Number(id);
+  const autoPayCheckKey = useRef('');
 
   useEffect(() => {
-    if (searchParams.get('payment') === 'success' && orderIdVal && order?.paymentStatus !== 'PAID') {
-      ordersApi.checkPayOSStatus(orderIdVal).then((res) => {
-        if (res.paid) mutate();
-      }).catch(() => {});
+    const paymentSuccess = searchParams.get('payment') === 'success';
+    const shouldCheck =
+      Boolean(orderIdVal) &&
+      order?.paymentMethod === 'ONLINE' &&
+      order?.paymentStatus !== 'PAID' &&
+      !CLOSED.includes(order?.orderStatus);
+    if (!shouldCheck && !(paymentSuccess && orderIdVal && order?.paymentStatus !== 'PAID')) return;
+    const key = `${orderIdVal}:${paymentSuccess}`;
+    if (autoPayCheckKey.current === key) return;
+    autoPayCheckKey.current = key;
+    ordersApi
+      .checkPayOSStatus(orderIdVal)
+      .then(async (res) => {
+        if (res?.paid) {
+          await mutate();
+          refreshAllOrders(globalMutate);
+        }
+      })
+      .catch(() => {});
+  }, [searchParams, orderIdVal, order?.paymentMethod, order?.paymentStatus, order?.orderStatus, mutate, globalMutate]);
+
+  const handleCheckPayOS = async () => {
+    if (!orderIdVal) return;
+    setPayChecking(true);
+    setPayCheckMsg(null);
+    setPayError('');
+    try {
+      const res = await ordersApi.checkPayOSStatus(orderIdVal);
+      if (res?.paid) {
+        await mutate();
+        refreshAllOrders(globalMutate);
+        setPayCheckMsg({ tone: 'success', text: 'Đã đồng bộ thanh toán thành công từ PayOS.' });
+      } else {
+        setPayCheckMsg({ tone: 'info', text: 'PayOS chưa ghi nhận giao dịch thanh toán cho đơn này.' });
+      }
+    } catch (err) {
+      setPayError(err.message || 'Không kiểm tra được trạng thái PayOS.');
+    } finally {
+      setPayChecking(false);
     }
-  }, [searchParams, orderIdVal, order?.paymentStatus, mutate]);
+  };
+
+  const handleConfirmPaid = async () => {
+    if (!orderIdVal) return;
+    setConfirmPaidBusy(true);
+    setPayError('');
+    setPayCheckMsg(null);
+    try {
+      await ordersApi.confirmPaid(orderIdVal);
+      setConfirmPaidOpen(false);
+      await mutate();
+      refreshAllOrders(globalMutate);
+      setPayCheckMsg({ tone: 'success', text: 'Đã xác nhận thu tiền đơn hàng.' });
+    } catch (err) {
+      setPayError(err.message || 'Không xác nhận được thanh toán.');
+      setConfirmPaidOpen(false);
+    } finally {
+      setConfirmPaidBusy(false);
+    }
+  };
 
   const handlePayNow = async () => {
     if (!orderIdVal) return;
     setPayLoading(true);
     setPayError('');
+    setPayCheckMsg(null);
     try {
       const res = await ordersApi.createPayOSLink(orderIdVal);
       setPaymentData(res);
@@ -818,13 +958,13 @@ export default function OrderDetailPage() {
     }
   };
 
-  const back = { to: '/orders', label: 'Quay lại danh sách đơn' };
+  const back = { to: backTo, label: backLabel };
 
   // Chỉ hiện màn hình lỗi khi chưa có dữ liệu; nếu lần tải lại ngầm bị lỗi thì vẫn giữ dữ liệu cũ
   if (error && !order) {
     return (
       <Box>
-        <PageHeader back={back} title="Chi tiết đơn hàng" />
+        <PageHeader title="Chi tiết đơn hàng" />
         <NoticeBox title="Không xem được đơn hàng">{error.message}</NoticeBox>
       </Box>
     );
@@ -832,7 +972,7 @@ export default function OrderDetailPage() {
   if (isLoading || !order) {
     return (
       <Box>
-        <PageHeader back={back} title="Chi tiết đơn hàng" />
+        <PageHeader title="Chi tiết đơn hàng" />
         <Typography sx={{ color: brand.muted }}>Đang tải đơn hàng…</Typography>
       </Box>
     );
@@ -938,7 +1078,7 @@ export default function OrderDetailPage() {
     onPayNow: handlePayNow,
     payLoading,
     payError,
-    onOpenReturn: () => setReturnDialogOpen(true)
+    onOpenReturn: () => navigate(`/orders/${order.id}/return`)
   };
 
   return (
@@ -961,6 +1101,11 @@ export default function OrderDetailPage() {
         <StaffView
           {...viewProps}
           back={back}
+          onCheckPayOS={handleCheckPayOS}
+          payChecking={payChecking}
+          payCheckMsg={payCheckMsg}
+          onConfirmPaid={() => setConfirmPaidOpen(true)}
+          confirmPaidBusy={confirmPaidBusy}
           onMarkRefunded={markRefunded}
           refundBusy={refundBusy}
           canRefund={account.role === 'OWNER'}
@@ -1004,7 +1149,7 @@ export default function OrderDetailPage() {
                   value={refundForm}
                   onChange={setRefundForm}
                   disabled={busy}
-                  prefilled={Boolean(order.payerAccount?.accountNumber)}
+                  prefilled={isUsableRefundAccount(order.payerAccount)}
                 />
               </Box>
             )}
@@ -1058,30 +1203,41 @@ export default function OrderDetailPage() {
         }}
       />
 
+      {/* Hộp thoại xác nhận đã thu tiền thủ công (Owner) */}
+      <Dialog open={confirmPaidOpen} onClose={() => !confirmPaidBusy && setConfirmPaidOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Xác nhận đã thu tiền</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ color: brand.muted, mb: 1.5 }}>
+            Chỉ xác nhận khi bạn chắc chắn đã nhận đủ <strong>{formatVnd(order.totalAmount)}</strong> từ khách (ví dụ khách chuyển khoản trực tiếp ngoài link PayOS hoặc thanh toán khi nhận hàng).
+          </Typography>
+          <Typography variant="body2" sx={{ color: brand.ink }}>
+            Sau khi xác nhận, đơn <strong>{order.orderNumber}</strong> sẽ chuyển sang trạng thái <strong>Đã thanh toán</strong> và được cộng vào doanh thu Dashboard.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button disabled={confirmPaidBusy} onClick={() => setConfirmPaidOpen(false)}>
+            Hủy
+          </Button>
+          <Button variant="contained" color="success" disableElevation disabled={confirmPaidBusy} onClick={handleConfirmPaid}>
+            {confirmPaidBusy ? 'Đang lưu…' : 'Xác nhận đã thu tiền'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* Modal thanh toán PayOS / VietQR */}
       <PayOSPaymentModal
         open={payModalOpen}
         onClose={() => setPayModalOpen(false)}
         paymentData={paymentData}
-        onSuccess={() => {
-          mutate();
+        onSuccess={async () => {
+          await mutate();
+          refreshAllOrders(globalMutate);
         }}
-        onCancelled={() => mutate()}
+        onCancelled={async () => {
+          await mutate();
+          refreshAllOrders(globalMutate);
+        }}
       />
-
-      {/* Modal Trả hàng / Hoàn tiền cho Khách hàng */}
-      {returnDialogOpen && (
-        <CustomerReturnDialog
-          open={returnDialogOpen}
-          onClose={() => setReturnDialogOpen(false)}
-          orderData={order}
-          isPublic={false}
-          onSuccess={(msg) => {
-            setReturnSuccessMsg(msg);
-            mutate();
-          }}
-        />
-      )}
     </Box>
   );
 }
