@@ -22,7 +22,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 @Service
 public class CheckoutService {
@@ -30,7 +29,6 @@ public class CheckoutService {
     private static final BigDecimal SHIPPING_FEE = BigDecimal.ZERO;
     /** Đơn thanh toán online (chuyển khoản / PayOS) chỉ giữ hàng trong ngần này phút, quá hạn tự hủy. */
     public static final int ONLINE_PAYMENT_HOLD_MINUTES = 10;
-    private static final Pattern PHONE = Pattern.compile("^(0|\\+84)\\d{9}$");
 
     private final CheckoutRepository checkoutRepository;
     private final CartRepository cartRepository;
@@ -217,11 +215,14 @@ public class CheckoutService {
         if (in == null) {
             throw new IllegalArgumentException("Vui lòng chọn địa chỉ nhận hàng.");
         }
-        String name = required(in.recipientName(), "Vui lòng nhập họ tên người nhận.");
-        String phone = required(in.phone(), "Vui lòng nhập số điện thoại.");
-        if (!PHONE.matcher(phone).matches()) {
-            throw new IllegalArgumentException("Số điện thoại không hợp lệ.");
+        String name = required(in.recipientName(), "Vui lòng nhập họ tên người nhận.").replaceAll("\\s+", " ");
+        if (!com.thors.module.address.service.AddressService.NAME.matcher(name).matches()) {
+            throw new IllegalArgumentException("Họ tên chỉ được gồm chữ cái và khoảng trắng (không số, ký tự đặc biệt, emoji).");
         }
+        com.thors.module.address.service.AddressService.requireNameLength(name);
+        String phone = required(in.phone(), "Vui lòng nhập số điện thoại.");
+        // Số mới: 0xxxxxxxxx; số +84… chỉ được khi đã có sẵn (số tài khoản / địa chỉ đã lưu)
+        com.thors.module.address.service.AddressService.requirePhone(phone, addressRepository.knownPhones(userId));
         String province = required(in.provinceName(), "Vui lòng chọn tỉnh / thành phố.");
         String ward = required(in.wardName(), "Vui lòng chọn phường / xã.");
         String detail = required(in.addressDetail(), "Vui lòng nhập địa chỉ cụ thể.");
