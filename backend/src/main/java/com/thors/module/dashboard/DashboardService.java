@@ -65,6 +65,11 @@ public class DashboardService {
     }
 
     public Map<String, Object> summary(Account actor, LocalDate from, LocalDate to) {
+        return summary(actor, from, to, false);
+    }
+
+    /** monthly = true: biểu đồ gộp theo tháng (dùng khi lọc theo năm), mỗi mốc có date = "yyyy-MM". */
+    public Map<String, Object> summary(Account actor, LocalDate from, LocalDate to, boolean monthly) {
         boolean owner = "OWNER".equals(actor.role());
         if (!owner && !"FAMILY_MEMBER".equals(actor.role())) {
             throw new ApiException(403, "FORBIDDEN", "Bạn không có quyền xem bảng điều khiển.");
@@ -89,16 +94,18 @@ public class DashboardService {
         result.put("scope", owner ? "SHOP" : "MINE");
         result.put("from", start.toString());
         result.put("to", end.toString());
+        result.put("groupBy", monthly ? "MONTH" : "DAY");
         result.put("generatedAt", LocalDateTime.now().toString());
         Map<String, Object> sales = sales(fromTime, toTime, onlyCreator);
-        List<Map<String, Object>> daily = daily(start, end, fromTime, toTime, onlyCreator);
+        List<Map<String, Object>> daily = daily(start, end, fromTime, toTime, onlyCreator, monthly);
         if (owner) {
             // Lợi nhuận chỉ Owner xem (giá vốn là số liệu riêng của chủ cửa hàng)
-            profit(sales, daily, fromTime, toTime);
+            profit(sales, daily, fromTime, toTime, monthly);
         }
         result.put("sales", sales);
         result.put("daily", daily);
         result.put("topProducts", topProducts(fromTime, toTime, onlyCreator));
+        result.put("years", revenueYears(onlyCreator));
         result.put("stock", stock());
         if (owner) {
             result.put("pending", pending());
@@ -179,7 +186,8 @@ public class DashboardService {
     // ------------------------------------------------------------------
 
     private List<Map<String, Object>> daily(
-            LocalDate start, LocalDate end, LocalDateTime from, LocalDateTime to, Integer onlyCreator) {
+            LocalDate start, LocalDate end, LocalDateTime from, LocalDateTime to, Integer onlyCreator,
+            boolean monthly) {
         List<Object> args = new ArrayList<>(List.of(from, to));
         String sql =
                 "SELECT CAST(o.order_date AS DATE) AS sale_day, " + CHANNEL_SQL + " AS channel,"
@@ -193,25 +201,29 @@ public class DashboardService {
                         + creatorFilter(onlyCreator, args)
                         + " GROUP BY CAST(o.order_date AS DATE), channel";
 
-        Map<LocalDate, Map<String, Object>> days = new LinkedHashMap<>();
+        // Mốc = ngày (yyyy-MM-dd) hoặc tháng (yyyy-MM) khi lọc theo năm
+        Map<String, Map<String, Object>> days = new LinkedHashMap<>();
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("date", d.toString());
-            for (String channel : CHANNELS) {
-                row.put(channel, BigDecimal.ZERO);
-            }
-            row.put("total", BigDecimal.ZERO);
-            days.put(d, row);
+            days.computeIfAbsent(bucket(d, monthly), key -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("date", key);
+                for (String channel : CHANNELS) {
+                    row.put(channel, BigDecimal.ZERO);
+                }
+                row.put("total", BigDecimal.ZERO);
+                return row;
+            });
         }
 
         for (Map<String, Object> r : jdbc.queryForList(sql, args.toArray())) {
             LocalDate day = toDate(r.get("sale_day"));
-            Map<String, Object> row = days.get(day);
+            Map<String, Object> row = days.get(bucket(day, monthly));
             if (row == null) {
                 continue;
             }
             BigDecimal net = money(r.get("net"));
-            row.put(String.valueOf(r.get("channel")), net);
+            String channel = String.valueOf(r.get("channel"));
+            row.put(channel, ((BigDecimal) row.get(channel)).add(net));
             row.put("total", ((BigDecimal) row.get("total")).add(net));
         }
         return new ArrayList<>(days.values());
@@ -228,7 +240,8 @@ public class DashboardService {
      * biến thể; không có phiếu nhập nào thì tính giá vốn 0 và đếm vào costMissingItems.
      */
     private void profit(
-            Map<String, Object> sales, List<Map<String, Object>> daily, LocalDateTime from, LocalDateTime to) {
+            Map<String, Object> sales, List<Map<String, Object>> daily, LocalDateTime from, LocalDateTime to,
+            boolean monthly) {
         Map<Integer, BigDecimal> soldCost = inventory.soldUnitCosts();
 
         Map<Integer, BigDecimal> receiptAvg = new HashMap<>();
@@ -252,7 +265,7 @@ public class DashboardService {
                         + " WHERE " + PAID_SQL
                         + " AND o.order_date >= ? AND o.order_date < ?";
 
-        Map<LocalDate, BigDecimal> costByDay = new HashMap<>();
+        Map<String, BigDecimal> costByDay = new HashMap<>();
         BigDecimal totalCost = BigDecimal.ZERO;
         long missing = 0;
         for (Map<String, Object> r : jdbc.queryForList(sql, from, to)) {
@@ -269,12 +282,12 @@ public class DashboardService {
                 continue;
             }
             BigDecimal cost = unit.multiply(BigDecimal.valueOf(qty));
-            costByDay.merge(toDate(r.get("sale_day")), cost, BigDecimal::add);
+            costByDay.merge(bucket(toDate(r.get("sale_day")), monthly), cost, BigDecimal::add);
             totalCost = totalCost.add(cost);
         }
 
         for (Map<String, Object> row : daily) {
-            BigDecimal cost = costByDay.getOrDefault(LocalDate.parse((String) row.get("date")), BigDecimal.ZERO);
+            BigDecimal cost = costByDay.getOrDefault((String) row.get("date"), BigDecimal.ZERO);
             row.put("cost", cost.setScale(0, RoundingMode.HALF_UP));
             row.put("profit", ((BigDecimal) row.get("total")).subtract(cost).setScale(0, RoundingMode.HALF_UP));
         }
@@ -440,6 +453,22 @@ public class DashboardService {
         }
         args.add(onlyCreator);
         return " AND o.created_by = ?";
+    }
+
+    /** Các năm có doanh thu (đơn đã thu tiền), mới nhất trước — cho ô lọc "Năm". */
+    private List<Integer> revenueYears(Integer onlyCreator) {
+        List<Object> args = new ArrayList<>();
+        String sql = "SELECT DISTINCT YEAR(o.order_date) AS y FROM orders o WHERE " + PAID_SQL
+                + creatorFilter(onlyCreator, args) + " ORDER BY y DESC";
+        List<Integer> years = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(sql, args.toArray())) {
+            years.add((int) num(r.get("y")));
+        }
+        return years;
+    }
+
+    private static String bucket(LocalDate day, boolean monthly) {
+        return monthly ? day.toString().substring(0, 7) : day.toString();
     }
 
     private long count(String sql) {

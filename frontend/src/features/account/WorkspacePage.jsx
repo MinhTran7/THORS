@@ -11,12 +11,14 @@ import {
   Divider,
   Grid,
   LinearProgress,
+  MenuItem,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  TextField,
   Tooltip,
   Typography
 } from '@mui/material';
@@ -41,7 +43,7 @@ import {
 
 import { useAuth } from 'features/auth/AuthProvider';
 import { getDashboardSummary } from '../../services/dashboardService';
-import { DATE_PRESETS, DateRangeFilter, presetRange } from './components/Blocks';
+import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 
@@ -82,10 +84,13 @@ function compactMoney(v) {
   return n.toLocaleString('vi-VN');
 }
 
+// Mốc trên trục biểu đồ: ngày "dd/MM", hoặc tháng "T1".."T12" khi lọc theo năm (date = "yyyy-MM")
 const shortDate = (iso) => {
   const [, m, d] = String(iso).split('-');
-  return `${d}/${m}`;
+  return d ? `${d}/${m}` : `T${Number(m)}`;
 };
+
+const yearRange = (y) => ({ from: `${y}-01-01`, to: `${y}-12-31` });
 
 // ==========================================
 // BUILDING BLOCKS
@@ -210,7 +215,19 @@ function StoreDashboard({ account }) {
   const owner = account?.role === 'OWNER';
   const [range, setRange] = useState(() => presetRange('7d'));
   // Xóa trống một ô ngày thì lấy lại khoảng 7 ngày (bảng điều khiển luôn cần một khoảng)
-  const changeRange = ({ from, to }) => setRange(from && to ? { from, to } : presetRange('7d'));
+  // year: đang lọc theo năm (biểu đồ theo tháng); đổi ô ngày thì bỏ lọc năm
+  const [year, setYear] = useState('');
+  const changeRange = ({ from, to }) => {
+    setYear('');
+    setRange(from && to ? { from, to } : presetRange('7d'));
+  };
+  const changeYear = (value) => {
+    setYear(value);
+    setRange(value ? yearRange(value) : presetRange('7d'));
+  };
+  const monthly = Boolean(year);
+  // Ô "Năm" chỉ liệt kê các năm có doanh thu (backend trả về data.years)
+  const [years, setYears] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -225,6 +242,7 @@ function StoreDashboard({ account }) {
       const result = await getDashboardSummary(dates);
       if (!isActive()) return;
       setData(result);
+      if (Array.isArray(result?.years)) setYears(result.years);
     } catch (err) {
       if (isActive() && !silent) setError(err?.message || 'Không thể tải số liệu bảng điều khiển.');
     } finally {
@@ -234,7 +252,7 @@ function StoreDashboard({ account }) {
 
   useEffect(() => {
     let active = true;
-    const dates = { from: range.from, to: range.to };
+    const dates = { from: range.from, to: range.to, groupBy: monthly ? 'month' : 'day' };
     load(dates, () => active);
     // Không còn nút "Làm mới": số liệu tự cập nhật khi quay lại tab và mỗi phút khi tab đang mở
     const refresh = () => document.visibilityState === 'visible' && load(dates, () => active, true);
@@ -247,7 +265,7 @@ function StoreDashboard({ account }) {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [range.from, range.to, load]);
+  }, [range.from, range.to, monthly, load]);
 
   const firstName = account?.fullName?.trim().split(/\s+/).slice(-1)[0] || 'bạn';
   // "7 ngày", "tháng này"… hoặc "khoảng 01/11/2026 – 15/11/2026" khi chọn tay
@@ -256,7 +274,9 @@ function StoreDashboard({ account }) {
     return r.from === range.from && r.to === range.to;
   });
   const viDate = (iso) => iso.split('-').reverse().join('/');
-  const rangeLabel = presetHit
+  const rangeLabel = year
+    ? `năm ${year}`
+    : presetHit
     ? presetHit.label.toLowerCase()
     : range.from === range.to
       ? `ngày ${viDate(range.from)}`
@@ -266,7 +286,21 @@ function StoreDashboard({ account }) {
   const stock = data?.stock;
   const pending = data?.pending;
   const shop = data?.shop;
-  const daily = useMemo(() => data?.daily ?? [], [data]);
+  // Lọc theo năm: mỗi mốc là một tháng. Nếu backend còn trả theo ngày (chưa khởi động lại) thì gộp tại đây
+  const daily = useMemo(() => {
+    const rows = data?.daily ?? [];
+    if (!monthly || !rows.some((d) => String(d.date).length > 7)) return rows;
+    const months = new Map();
+    rows.forEach((d) => {
+      const key = String(d.date).slice(0, 7);
+      const m = months.get(key) ?? { date: key };
+      ['IN_STORE', 'WEB', 'FACEBOOK', 'total', 'cost', 'profit'].forEach((k) => {
+        if (d[k] != null) m[k] = toNumber(m[k]) + toNumber(d[k]);
+      });
+      months.set(key, m);
+    });
+    return [...months.values()];
+  }, [data, monthly]);
   const hasRevenue = daily.some((d) => toNumber(d.total) > 0);
   const stockAlerts = stock ? toNumber(stock.outOfStock) + toNumber(stock.lowStock) : null;
   const pendingTotal = pending ? toNumber(pending.pendingConfirmation) + toNumber(pending.awaitingPickup) : null;
@@ -416,6 +450,26 @@ function StoreDashboard({ account }) {
         {/* Ô lọc ngày dùng chung: Hôm nay / 7 ngày / 30 ngày / Tháng này hoặc Từ ngày – Đến ngày */}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 1.5, width: { xs: '100%', md: 'auto' } }}>
           <DateRangeFilter from={range.from} to={range.to} height={40} width={140} presetWidth={140} allowAll={false} onChange={changeRange} />
+          <Box sx={{ minWidth: 0, width: { xs: '100%', md: 130 }, flexShrink: 0 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, color: T.title, mb: 0.75 }}>Năm</Typography>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              value={year}
+              onChange={(event) => changeYear(event.target.value)}
+              slotProps={{ select: { displayEmpty: true }, htmlInput: { 'aria-label': 'Lọc theo năm' } }}
+              sx={filterInputSx(40)}
+            >
+              <MenuItem value="">Không chọn</MenuItem>
+              {/* Năm đang chọn luôn có trong danh sách để ô không bị trống */}
+              {(year && !years.includes(year) ? [year, ...years] : years).map((y) => (
+                <MenuItem key={y} value={y}>
+                  {y}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
         </Box>
       </Box>
 
@@ -450,11 +504,14 @@ function StoreDashboard({ account }) {
       <Grid container spacing={2.5} sx={{ mt: 0.5 }}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <DashboardCard
-            title={owner ? 'Doanh thu theo ngày' : 'Doanh số của bạn theo ngày'}
-            subtitle={
+            title={
               owner
-                ? 'Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ngày đặt đơn, chia theo kênh bán; cột xanh lá là lợi nhuận gộp'
-                : 'Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ngày đặt đơn, chia theo kênh bán'
+                ? `Doanh thu theo ${monthly ? `tháng năm ${year}` : 'ngày'}`
+                : `Doanh số của bạn theo ${monthly ? `tháng năm ${year}` : 'ngày'}`
+            }
+            subtitle={
+              `Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ${monthly ? 'tháng' : 'ngày'} đặt đơn, chia theo kênh bán` +
+              (owner ? '; cột xanh lá là lợi nhuận gộp' : '')
             }
           >
             {!data && loading ? (
