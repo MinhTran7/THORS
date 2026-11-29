@@ -82,7 +82,7 @@ const STATUS_TABS = [
   { value: 'CANCELLED,REJECTED,EXPIRED', label: 'Đã hủy' }
 ];
 
-// Tab "Trả hàng" của khách: đơn đã nhận còn trong hạn trả (7 ngày từ lúc giao) và đơn đã gửi yêu cầu trả hàng
+// Tab "Trả hàng" của khách: đơn đã nhận còn trong hạn trả (3 ngày từ lúc giao) và đơn đã gửi yêu cầu trả hàng
 const RETURNS_TAB = 'RETURNS';
 
 // Khách (kiểu "Đơn mua"): thêm tab "Trả hàng" ngay sau "Hoàn thành", bỏ tab "Chờ thanh toán"
@@ -327,7 +327,7 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, fontSize: 12.5, color: C.muted, minWidth: 0 }}>
             {returnMeta && <StatusText tone={returnMeta.tone} label={returnMeta.label} sx={{ fontSize: 11 }} />}
             {!returnMeta && order.returnDeadline && (
-              // Ghi cả giờ: hạn là đúng 7 ngày sau lúc giao, không phải hết ngày
+              // Ghi cả giờ: hạn là đúng 3 ngày sau lúc giao, không phải hết ngày
               <span>
                 Trả hàng trước{' '}
                 <Box component="span" sx={{ textDecoration: 'underline', textUnderlineOffset: '2px' }}>

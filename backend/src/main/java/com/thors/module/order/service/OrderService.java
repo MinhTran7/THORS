@@ -47,7 +47,7 @@ public class OrderService {
                     OrderStatus.DELIVERED, List.of(OrderStatus.COMPLETED));
 
     /** Số ngày sau khi giao mà khách chưa xác nhận thì đơn tự hoàn tất. */
-    private static final int AUTO_COMPLETE_DAYS = 7;
+    private static final int AUTO_COMPLETE_DAYS = 3;
 
     /**
      * Các vai trò nhận thông báo đơn hàng phía cửa hàng (cùng tên với Account.role()). Người nhà xử lý đơn

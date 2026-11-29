@@ -292,7 +292,7 @@ export default function OrderTrackingPage() {
           )}
         </Box>
 
-        {/* XÁC NHẬN ĐÃ NHẬN HÀNG: đơn "Đã giao" => khách bấm để hoàn tất ngay (không bấm thì tự hoàn tất sau 7 ngày) */}
+        {/* XÁC NHẬN ĐÃ NHẬN HÀNG: đơn "Đã giao" => khách bấm để hoàn tất ngay (không bấm thì tự hoàn tất sau 3 ngày) */}
         {order.orderStatus === 'DELIVERED' && (
           <Box
             sx={{
@@ -314,7 +314,7 @@ export default function OrderTrackingPage() {
               </Typography>
               <Typography fontSize={12.5} color={COLORS.muted} sx={{ mt: 0.25 }}>
                 {order.verified
-                  ? 'Bấm xác nhận để hoàn tất đơn hàng. Nếu không xác nhận, đơn sẽ tự hoàn tất sau 7 ngày kể từ khi giao.'
+                  ? 'Bấm xác nhận để hoàn tất đơn hàng. Nếu không xác nhận, đơn sẽ tự hoàn tất sau 3 ngày kể từ khi giao.'
                   : 'Nhập 4 số cuối số điện thoại người nhận ở mục "Người nhận hàng" bên dưới để xác nhận đã nhận hàng.'}
               </Typography>
               {receivedError && (

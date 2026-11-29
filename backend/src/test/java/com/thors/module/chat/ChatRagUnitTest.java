@@ -645,7 +645,7 @@ class ChatRagUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-CHAT-041: Đơn đã giao có hạn trả hàng = ngày giao + 7 ngày")
+        @DisplayName("UTC-CHAT-041: Đơn đã giao có hạn trả hàng = ngày giao + 3 ngày")
         void deliveredHasReturnDeadline() throws Exception {
             // Giao lúc 03:00 UTC ngày 20/11/2026 (10:00 giờ Việt Nam).
             when(chats.recentOrders(5, 5)).thenReturn(List.of(new RecentOrder(120, "ORD-120", "DELIVERED",
@@ -659,7 +659,7 @@ class ChatRagUnitTest {
             // putShipping đã chạy cho đơn này: có thông tin đơn vị vận chuyển và mã vận đơn
             assertEquals("Giao Hàng Nhanh", o.path("carrier").asText());
             assertEquals("GHN120", o.path("tracking_number").asText());
-            assertTrue(o.path("return_deadline").asText().endsWith("27/11/2026"), o.path("return_deadline").asText());
+            assertTrue(o.path("return_deadline").asText().endsWith("23/11/2026"), o.path("return_deadline").asText());
         }
     }
 

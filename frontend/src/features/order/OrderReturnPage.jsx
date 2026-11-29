@@ -6,7 +6,7 @@ import { useCrumbs } from 'layouts/crumbs';
 import { StoreCrumb } from 'features/account/components/StoreAccount';
 import CustomerReturnDialog from '../returns/CustomerReturnDialog';
 import { ordersApi, refreshAllOrders } from './api';
-import { hasReturn, withinReturnWindow } from './constants';
+import { RETURN_DAYS, hasReturn, withinReturnWindow } from './constants';
 import { C, eyebrowSx, pageTitleSx, panelSx, storeBtnSx } from './storeStyle';
 
 /**
@@ -28,7 +28,7 @@ export default function OrderReturnPage() {
   if (error && !order) notice = error.message || 'Không xem được đơn hàng.';
   else if (order && hasReturn(order.returnStatus)) notice = 'Đơn hàng này đã có yêu cầu trả hàng. Mỗi đơn chỉ được trả một lần.';
   else if (order && !withinReturnWindow(order))
-    notice = 'Đơn hàng này không còn trong thời hạn trả hàng (7 ngày kể từ lúc giao thành công) hoặc chưa được giao.';
+    notice = `Đơn hàng này không còn trong thời hạn trả hàng (${RETURN_DAYS} ngày kể từ lúc giao thành công) hoặc chưa được giao.`;
 
   return (
     <Box>
