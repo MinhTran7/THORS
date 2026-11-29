@@ -17,16 +17,15 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Skeleton,
   TextField,
   Typography
 } from '@mui/material';
-import MainCard from 'components/MainCard';
 import { Pager } from 'features/account/components/Blocks';
 import { statusText, number } from './model';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { CloseOutlined } from '@ant-design/icons';
+import { BarChartOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, FileTextOutlined, StopOutlined } from '@ant-design/icons';
+import StatusCard from 'components/StatusCard';
 export const active = (v) => Boolean(Number(v));
 /** Nút X góc trên bên phải hộp thoại (thay cho nút "Quay lại"). Đặt ngay sau DialogTitle. */
 export function DialogClose({ onClick, disabled }) {
@@ -71,37 +70,41 @@ export function Title({ title, subtitle, action }) {
     </Stack>
   );
 }
+// Biểu tượng + màu theo nội dung thẻ (để các trang kho không phải khai báo riêng):
+// chờ / chưa → cam (việc cần xử lý), đầy / bảo trì / hết → đỏ, đã … → xanh lá, tổng → xám, còn lại → xanh ngọc.
+function metricStyle(title) {
+  const t = String(title).toLowerCase();
+  if (/chờ|chưa|cần/.test(t)) return { Icon: ClockCircleOutlined, tint: '#FFF7ED', color: '#B45309' };
+  if (/đầy|bảo trì|hết|lệch|lỗi/.test(t)) return { Icon: StopOutlined, tint: '#FEF2F2', color: '#DC2626' };
+  if (/^đã|đã nhận|đã xác nhận|đã xuất|còn hàng/.test(t)) return { Icon: CheckCircleOutlined, tint: '#E7F6F1', color: '#168B70' };
+  if (/tổng|tất cả/.test(t)) return { Icon: FileTextOutlined, tint: '#EEF2F6', color: '#0F172A' };
+  return { Icon: BarChartOutlined, tint: '#ECFEFF', color: '#0E7490' };
+}
+
 // items: [title, value, hint, onClick?, active?, display?]; onClick makes the card a filter toggle.
 // loading: data not arrived yet → show a placeholder instead of a misleading 0.
+// Vẽ bằng components/StatusCard (cùng kiểu thẻ trang Sản phẩm / Danh mục / Tồn kho); không có thanh tỷ lệ vì các số khác đơn vị.
 export function Metrics({ items, columns, loading = false }) {
   return (
     <Box
-      sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${columns || items.length}, minmax(0, 1fr))` }, gap: 2, mb: 3 }}
+      sx={{
+        display: 'grid',
+        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${columns || items.length}, minmax(0, 1fr))` },
+        gap: 1.5,
+        mb: 3
+      }}
     >
       {items.map(([title, val, hint, onClick, activeCard, display]) => (
-        <MainCard
+        <StatusCard
           key={title}
-          contentSX={{ p: 2.5 }}
-          sx={onClick ? { cursor: 'pointer', borderColor: activeCard ? 'primary.main' : undefined, borderWidth: activeCard ? 2 : 1 } : undefined}
-          {...(onClick
-            ? {
-                role: 'button',
-                tabIndex: 0,
-                'aria-pressed': Boolean(activeCard),
-                'aria-label': `Lọc: ${title}`,
-                onClick,
-                onKeyDown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onClick())
-              }
-            : {})}
-        >
-          <Typography color="text.secondary">{title}</Typography>
-          <Typography variant="h2" sx={{ my: 1 }}>
-            {loading ? <Skeleton width={72} aria-label="Đang tải" /> : (display ?? number(val))}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {hint}
-          </Typography>
-        </MainCard>
+          tab={{ key: title, label: title, bar: null, ...metricStyle(title) }}
+          count={Number(val) || 0}
+          display={display ?? number(val)}
+          hint={hint}
+          loading={loading}
+          selected={Boolean(onClick && activeCard)}
+          onClick={onClick || undefined}
+        />
       ))}
     </Box>
   );

@@ -12,7 +12,6 @@ const STOREFRONT_PATHS = [
   '/shop/best-sellers',
   '/shop/new-arrivals',
   '/shop/sale',
-  '/outfit',
   '/shop/products/:productId',
   '/cart',
   '/checkout',

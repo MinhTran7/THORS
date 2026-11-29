@@ -22,7 +22,7 @@ export default function RequireAuth({ roles }) {
 const homeFor = (role) => (role === 'CUSTOMER' ? '/' : '/workspace');
 
 /**
- * Trang cửa hàng công khai (trang chủ, sản phẩm, phối đồ, tra cứu đơn): người chưa đăng nhập và khách hàng xem được;
+ * Trang cửa hàng công khai (trang chủ, sản phẩm, tra cứu đơn): người chưa đăng nhập và khách hàng xem được;
  * tài khoản quản trị (chủ shop, người nhà, admin…) đã đăng nhập thì không vào trang của khách, đưa về Bảng điều khiển.
  */
 export function GuestOrCustomer() {

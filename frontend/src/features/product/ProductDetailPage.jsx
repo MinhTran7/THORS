@@ -22,7 +22,6 @@ import {
 
 import {
   EditOutlined,
-  InfoCircleOutlined,
   PictureOutlined
 } from '@ant-design/icons';
 
@@ -30,7 +29,6 @@ import { getProductById, setVariantOnline } from '../../services/productService'
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import { useAuth } from 'features/auth/AuthProvider';
 import SizeChartEditor from 'features/fitting/SizeChartEditor';
-import ProductStyleEditor from 'features/outfit/ProductStyleEditor';
 import { C, cardSx, primaryButtonSx } from '../shippingaddress/theme';
 import { descriptionToText } from './productDescription';
 
@@ -560,10 +558,6 @@ export default function ProductDetailPage() {
             >
               Ma trận biến thể &amp; tồn kho
             </Typography>
-
-            <Box sx={badgeSx('#FEF9C3', '#854D0E', '#FDE047')}>
-              Tổng tồn: {totalStock} cái
-            </Box>
           </Box>
 
           <Box
@@ -597,6 +591,7 @@ export default function ProductDetailPage() {
                     textTransform: 'uppercase',
                     letterSpacing: 0.5,
                     py: 1.75,
+                    whiteSpace: 'nowrap',
                     borderBottom: `1px solid ${C.borderLight}`
                   },
                   '& td': {
@@ -604,7 +599,11 @@ export default function ProductDetailPage() {
                     py: 2,
                     fontSize: PAGE_TYPE.td,
                     color: C.text
-                  }
+                  },
+                  // Căn giữa mọi cột và đệm hai bên gọn lại để bảng vừa khung, không phải cuộn ngang
+                  // (!important để thắng align / pl riêng đặt trên từng ô)
+                  '& th, & td': { textAlign: 'center !important', px: '12px !important' },
+                  '& td > .MuiBox-root, & td > .MuiStack-root': { justifyContent: 'center' }
                 }}
               >
                 <TableHead>
@@ -620,10 +619,8 @@ export default function ProductDetailPage() {
                     <TableCell>VỊ TRÍ KỆ</TableCell>
                     <TableCell align="center">TRẠNG THÁI</TableCell>
                     <TableCell align="center" sx={{ pr: 3 }}>
-                      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-                        BÁN ONLINE
-                        {variants.length > 1 && bulkSwitch}
-                      </Box>
+                      {/* Bật / tắt tất cả nằm ở khung "Trạng thái & Hiển thị" bên phải, không lặp lại ở đây */}
+                      BÁN ONLINE
                     </TableCell>
                   </TableRow>
                 </TableHead>
@@ -675,7 +672,7 @@ export default function ProductDetailPage() {
                           {variant.size || '—'}
                         </TableCell>
 
-                        <TableCell sx={{ color: '#334155' }}>
+                        <TableCell sx={{ color: '#334155', whiteSpace: 'nowrap' }}>
                           {variant.color || '—'}
                         </TableCell>
 
@@ -693,7 +690,7 @@ export default function ProductDetailPage() {
                           )}
                         </TableCell>
 
-                        <TableCell sx={{ fontWeight: 800, color: '#0F172A' }}>
+                        <TableCell sx={{ fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap' }}>
                           {formatPrice(variant.price)}
                         </TableCell>
 
@@ -757,11 +754,12 @@ export default function ProductDetailPage() {
                             sx={{
                               display: 'inline-flex',
                               alignItems: 'center',
-                              px: 1.5,
-                              py: 0.35,
-                              borderRadius: 1.75,
-                              fontSize: 12,
-                              fontWeight: 700,
+                              height: 26,
+                              px: 1.25,
+                              borderRadius: '999px',
+                              fontSize: 13,
+                              fontWeight: 600,
+                              whiteSpace: 'nowrap',
                               bgcolor: badgeProps.bg,
                               color: badgeProps.color
                             }}
@@ -839,14 +837,14 @@ export default function ProductDetailPage() {
                 }}
               >
                 Tổng số: <strong>{variants.length}</strong> biến thể · <strong>{totalStock}</strong> đơn vị trong kho
+                {/* Thay cho khung vàng "Đồng bộ tồn kho thời gian thực" */}
+                {' · '}Tồn kho cập nhật qua phiếu nhập / xuất kho
               </Typography>
             </Box>
           </Box>
 
           {/* Bảng size: số đo cơ thể theo từng size -> gợi ý size cho khách trên cửa hàng (module fitting) */}
           <SizeChartEditor productId={productId} sizes={[...new Set(variants.map((v) => v.size))]} canEdit={canEditSizeChart} />
-          {/* Thẻ dịp mặc / phong cách cho "Phối đồ cho bạn" (module outfit) */}
-          <ProductStyleEditor productId={productId} canEdit={canEditSizeChart} />
         </Grid>
 
         {/* STATUS AND VISIBILITY */}
@@ -890,7 +888,7 @@ export default function ProductDetailPage() {
                           : badgeSx('#F1F5F9', '#475569', '#E2E8F0')
                       }
                     >
-                      {activeProduct ? 'Đang hoạt động' : 'Đã ẩn'}
+                      {activeProduct ? 'Đang bán' : 'Đã ẩn'}
                     </Box>
                   </Box>
 
@@ -953,52 +951,6 @@ export default function ProductDetailPage() {
               </Stack>
             </Card>
 
-            {/* INVENTORY NOTE (PHUOC'S NOTE STYLE) */}
-            <Box
-              sx={{
-                bgcolor: '#FFFDE7',
-                border: '1.5px solid #FDE047',
-                borderRadius: 3,
-                p: 2.5
-              }}
-            >
-              <Stack
-                direction="row"
-                spacing={1.5}
-                alignItems="flex-start"
-              >
-                <InfoCircleOutlined
-                  style={{
-                    fontSize: 18,
-                    color: '#854D0E',
-                    marginTop: 2
-                  }}
-                />
-
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: 14,
-                      fontWeight: 800,
-                      color: '#854D0E'
-                    }}
-                  >
-                    Đồng bộ tồn kho thời gian thực
-                  </Typography>
-
-                  <Typography
-                    sx={{
-                      fontSize: 12.5,
-                      color: '#713F12',
-                      mt: 0.5,
-                      lineHeight: 1.6
-                    }}
-                  >
-                    Số lượng tồn kho được lấy trực tiếp từ dữ liệu quản lý kho THORS. Để cập nhật tồn kho, vui lòng thực hiện thông qua phiếu nhập/xuất kho.
-                  </Typography>
-                </Box>
-              </Stack>
-            </Box>
           </Stack>
         </Grid>
       </Grid>

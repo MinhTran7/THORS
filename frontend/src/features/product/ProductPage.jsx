@@ -33,23 +33,32 @@ import {
 import { Pager } from 'features/account/components/Blocks';
 
 import {
+  AppstoreOutlined,
   EditOutlined,
   EllipsisOutlined,
+  InboxOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
   GlobalOutlined,
   FileExcelOutlined,
   PlusOutlined,
-  SearchOutlined
+  SearchOutlined,
+  ShopOutlined
 } from '@ant-design/icons';
 
 import { getProducts, changeProductStatus, setProductOnline } from '../../services/productService';
 
 import { getCategories, sortCategoriesAsTree } from '../../services/categoryService';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
+import StatusCard from 'components/StatusCard';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import { primaryButtonSx, outlineButtonSx } from '../shippingaddress/theme';
 import ProductExcelDialog from './ProductExcelDialog';
+import { useAuth } from 'features/auth/AuthProvider';
+
+// Vai trò được vào màn Kho (khớp RequireAuth roles={['OWNER', 'FAMILY_MEMBER']} của /warehouse trong routes/index.jsx)
+const WAREHOUSE_ROLES = ['OWNER', 'FAMILY_MEMBER'];
+const INVENTORY_PATH = '/warehouse/inventory';
 
 const C = {
   text: '#1E293B',
@@ -79,6 +88,23 @@ const chipSx = (bg, color) => ({
   bgcolor: bg,
   color
 });
+
+// Thẻ trạng thái kiêm tab lọc (components/StatusCard): icon + nhãn + số lớn + thanh tỷ lệ.
+// Màu khớp chip trạng thái trong bảng (Đang bán xanh, Đã ẩn xám) để người dùng nối thẻ với dòng.
+const STATUS_TABS = [
+  { key: 'ALL', label: 'Tất cả sản phẩm', Icon: AppstoreOutlined, tint: '#EEF2F6', color: '#0F172A', bar: 'rgba(15,23,42,0.25)' },
+  { key: 'ACTIVE', label: 'Đang bán', Icon: ShopOutlined, tint: '#E7F6F1', color: '#168B70', bar: '#168B70' },
+  // Hết hàng = sản phẩm đang bán không còn biến thể nào có hàng (tồn = 0): gồm đã bán hết (OUT) và chưa nhập lần nào (NEW)
+  { key: 'OUT_OF_STOCK', label: 'Hết hàng', Icon: InboxOutlined, tint: '#FEF2F2', color: '#DC2626', bar: '#DC2626' },
+  { key: 'INACTIVE', label: 'Đã ẩn', Icon: EyeInvisibleOutlined, tint: '#F0F2F4', color: '#75869F', bar: '#75869F' }
+];
+
+// Số hàng đang giữ cho đơn chưa giao = tồn − có thể bán (chặn ≥ 0)
+function heldQuantity(product) {
+  const total = Number(product.totalStock ?? 0);
+  const sellable = Number(product.sellableStock ?? total);
+  return Math.max(total - sellable, 0);
+}
 
 function formatPrice(price) {
   if (price === null || price === undefined) {
@@ -138,9 +164,6 @@ function stockAlert(product) {
   if (never > 0) return { level: 'INFO', label: `${never}/${active} biến thể chưa nhập hàng` };
   return null;
 }
-
-// Cần nhập hàng = đã bán hết hoặc sắp hết (không gồm sản phẩm chưa nhập hàng lần nào)
-const needsRestock = (product) => ['OUT', 'LOW'].includes(stockAlert(product)?.level);
 
 // Bỏ dấu tiếng Việt để tìm "ao thun" ra "Áo thun"
 function normalizeText(value) {
@@ -204,14 +227,25 @@ export default function ProductPage() {
   // Link từ trang khác có thể mở sẵn tab và ô tìm kiếm, ví dụ /products?tab=INACTIVE&q=%2393 (Kho → phiếu đặt hàng).
   // Không có link thì tab, ô tìm, danh mục và trang đang xem được nhớ lại (sessionStorage) để khi vào chi tiết / sửa
   // sản phẩm rồi bấm "Quay lại danh sách sản phẩm" thì về đúng trang chứa sản phẩm đó.
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { account } = useAuth() ?? {};
+  const canSeeWarehouse = WAREHOUSE_ROLES.includes(account?.role);
+  const legacyLowStockLink = searchParams.get('tab') === 'LOW_STOCK';
   const [saved] = useState(() => {
     const tab = searchParams.get('tab');
     const q = searchParams.get('q');
-    const validTab = ['ACTIVE', 'INACTIVE', 'ONLINE', 'LOW_STOCK', 'ALL'].includes(tab);
+    const validTab = ['ACTIVE', 'INACTIVE', 'ONLINE', 'OUT_OF_STOCK', 'ALL'].includes(tab);
     if (validTab || q) return { activeTab: validTab ? tab : 'ACTIVE', search: q || '' };
-    return readListState();
+    const stored = readListState();
+    // Tab "Cần nhập hàng" đã bỏ (theo dõi sắp hết ở Kho › Tồn kho): trạng thái cũ còn lưu thì về "Đang bán"
+    return stored.activeTab === 'LOW_STOCK' ? { ...stored, activeTab: 'ACTIVE' } : stored;
   });
+
+  // Link cũ /products?tab=LOW_STOCK -> sang Kho › Tồn kho, lọc sắp hết
+  useEffect(() => {
+    if (legacyLowStockLink) navigate(`${INVENTORY_PATH}?state=low`, { replace: true });
+  }, [legacyLowStockLink, navigate]);
+
   const [activeTab, setActiveTab] = useState(saved.activeTab ?? 'ACTIVE');
   const [search, setSearch] = useState(saved.search ?? '');
   const [categoryFilter, setCategoryFilter] = useState(saved.categoryFilter ?? 'ALL');
@@ -298,7 +332,7 @@ export default function ProductPage() {
       ACTIVE: (product) => product.status === 'ACTIVE',
       INACTIVE: (product) => product.status === 'INACTIVE',
       ONLINE: isOnlineProduct,
-      LOW_STOCK: needsRestock,
+      OUT_OF_STOCK: (product) => ['OUT', 'NEW'].includes(stockAlert(product)?.level),
       ALL: () => true
     }),
     []
@@ -351,10 +385,12 @@ export default function ProductPage() {
 
       return matchesSearch && matchesCategory && matchTab(product);
     });
-    // Tab "Cần nhập hàng": sản phẩm đã hết lên đầu, sắp hết xếp sau
-    if (activeTab === 'LOW_STOCK') {
-      const rank = (product) => (stockAlert(product)?.level === 'OUT' ? 0 : 1);
-      return [...matched].sort((a, b) => rank(a) - rank(b));
+
+    // Thẻ "Đang bán": sản phẩm có hàng đang giữ cho đơn chưa giao lên đầu (giữ nhiều trước) để dễ nhận ra;
+    // sản phẩm không bị giữ giữ nguyên thứ tự cũ (sort ổn định)
+    if (activeTab === 'ACTIVE') {
+      const held = (product) => heldQuantity(product);
+      return [...matched].sort((a, b) => held(b) - held(a));
     }
     return matched;
   }, [products, search, categoryFilter, activeTab, tabMatchers, categoryParentMap]);
@@ -378,6 +414,20 @@ export default function ProductPage() {
   function changeTab(value) {
     if (busy) return;
     setActiveTab(value);
+    resetPage();
+  }
+
+  // Bỏ lọc: xoá từ khoá / danh mục; giữ nguyên tab trạng thái, về trang 1 (sessionStorage tự cập nhật theo state)
+  const hasFilters = Boolean(search.trim()) || categoryFilter !== 'ALL';
+  // Vào trang bằng link có ?q= thì bỏ luôn tham số trên URL, để tải lại trang không áp lại từ khoá cũ
+  function dropUrlQuery() {
+    if (searchParams.has('q')) setSearchParams({}, { replace: true });
+  }
+  // Nút "Bỏ lọc" cạnh ô danh mục: xoá cả từ khoá lẫn danh mục, giữ nguyên thẻ trạng thái đang chọn
+  function clearAllFilters() {
+    setSearch('');
+    setCategoryFilter('ALL');
+    dropUrlQuery();
     resetPage();
   }
 
@@ -560,50 +610,34 @@ export default function ProductPage() {
         </Alert>
       </Snackbar>
 
-      {/* QUICK FILTER TABS */}
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
-        {[
-          { key: 'ACTIVE', label: 'Đang bán' },
-          { key: 'LOW_STOCK', label: 'Cần nhập hàng' },
-          { key: 'INACTIVE', label: 'Đã ẩn' },
-          { key: 'ALL', label: 'Tất cả' }
-        ].map((tab) => {
-          const selected = activeTab === tab.key;
-
-          return (
-            <Button
-              key={tab.key}
-              disabled={busy}
-              onClick={() => changeTab(tab.key)}
-              sx={{
-                textTransform: 'none',
-                height: 36,
-                px: 2,
-                borderRadius: 2.5,
-                fontSize: 13,
-                fontWeight: selected ? 800 : 600,
-                bgcolor: selected ? C.cyan : C.surface,
-                color: '#0F172A',
-                border: `1px solid ${selected ? C.cyanHover : C.border}`,
-                boxShadow: selected ? '0 2px 8px rgba(142, 236, 245, 0.4)' : 'none',
-                '&:hover': {
-                  bgcolor: selected ? C.cyanHover : C.borderLight,
-                  borderColor: selected ? C.cyanHover : '#CBD5E1'
-                }
-              }}
-            >
-              {tab.label} ({loading ? '—' : tabCounts[tab.key]})
-            </Button>
-          );
-        })}
-      </Stack>
+      {/* QUICK FILTER TABS (chỉ trạng thái kinh doanh; theo dõi sắp hết / nhập hàng ở Kho › Tồn kho)
+          Dạng thẻ trạng thái: Tất cả → Đang bán → Đã ẩn, mỗi thẻ có số, % so với tổng và thanh tỷ lệ */}
+      <Box
+        role="group"
+        aria-label="Lọc theo trạng thái kinh doanh"
+        sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2.5 }}
+      >
+        {STATUS_TABS.map((tab) => (
+          <StatusCard
+            key={tab.key}
+            tab={tab}
+            count={tabCounts[tab.key] ?? 0}
+            total={tabCounts.ALL ?? 0}
+            selected={activeTab === tab.key}
+            loading={loading}
+            disabled={busy}
+            noun="sản phẩm"
+            onClick={() => changeTab(tab.key)}
+          />
+        ))}
+      </Box>
 
       {/* TÌM KIẾM + DANH MỤC trên một hàng (trạng thái lọc bằng các tab phía trên) */}
       <Box
         sx={{
           mb: 2.5,
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', md: 'minmax(240px, 1fr) 260px' },
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(240px, 1fr) 260px auto' },
           gap: 1.5,
           alignItems: 'center'
         }}
@@ -653,6 +687,28 @@ export default function ProductPage() {
           height={42}
           sx={{ width: '100%', minWidth: 0, bgcolor: C.surface, borderColor: C.border, borderRadius: 2.5, '&:hover': { borderColor: C.cyan } }}
         />
+
+        {/* Bỏ lọc: luôn ở cạnh ô danh mục (không làm hàng xê dịch), mờ đi khi chưa lọc gì */}
+        <Button
+          disabled={busy || !hasFilters}
+          onClick={clearAllFilters}
+          sx={{
+            height: 42,
+            px: 2,
+            borderRadius: 2.5,
+            textTransform: 'none',
+            fontSize: 13.5,
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+            color: C.text,
+            bgcolor: C.surface,
+            border: `1px solid ${C.border}`,
+            '&:hover': { bgcolor: C.borderLight, borderColor: '#CBD5E1' },
+            '&.Mui-disabled': { color: C.subtle, bgcolor: C.surface, borderColor: C.border }
+          }}
+        >
+          Bỏ lọc
+        </Button>
       </Box>
 
       {/* ─── KHỐI BẢNG DANH SÁCH SẢN PHẨM ─── */}
@@ -668,7 +724,7 @@ export default function ProductPage() {
         <TableContainer sx={{ overflowX: 'auto' }}>
           <Table
             sx={{
-              minWidth: 760,
+              minWidth: 990,
               // Cố định độ rộng cột: đổi tab / ẩn / bật online không làm bảng xê dịch
               tableLayout: 'fixed',
               '& th': {
@@ -696,10 +752,23 @@ export default function ProductPage() {
                   STT
                 </TableCell>
                 <TableCell sx={{ pl: 3 }}>SẢN PHẨM</TableCell>
-                <TableCell sx={{ width: 200 }}>GIÁ BÁN</TableCell>
-                <TableCell sx={{ width: 130 }}>TỒN KHO</TableCell>
+                <TableCell align="center" sx={{ width: 110 }}>
+                  BIẾN THỂ
+                </TableCell>
+                {/* Cột số căn giữa (giống cột Biến thể) */}
+                <TableCell align="center" sx={{ width: 200 }}>
+                  GIÁ BÁN
+                </TableCell>
+                <TableCell align="center" sx={{ width: 120 }}>
+                  TỒN KHO
+                </TableCell>
+                <TableCell align="center" sx={{ width: 130 }}>
+                  CÓ THỂ BÁN
+                </TableCell>
                 <TableCell sx={{ width: 190 }}>TRẠNG THÁI</TableCell>
-                <TableCell align="right" sx={{ pr: 3, width: 110 }} />
+                <TableCell align="right" sx={{ pr: 3, width: 110 }}>
+                  THAO TÁC
+                </TableCell>
               </TableRow>
             </TableHead>
 
@@ -707,7 +776,7 @@ export default function ProductPage() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
                     <Stack alignItems="center" spacing={1.5}>
                       <CircularProgress size={32} sx={{ color: C.cyan }} />
                       <Typography fontSize={13.5} color={C.muted}>
@@ -727,8 +796,6 @@ export default function ProductPage() {
                   const sellable = Number(product.sellableStock ?? totalStock);
                   const onlineCount = Number(product.onlineVariantCount ?? 0);
                   const activeVariants = Number(product.activeVariantCount ?? product.variantCount ?? 0);
-                  // Mã các biến thể đang hoạt động (TH + mã biến thể)
-                  const codes = (product.variantCodes || '').split(',').filter(Boolean);
 
                   return (
                     <TableRow
@@ -773,41 +840,46 @@ export default function ProductPage() {
                             {product.productName?.charAt(0)?.toUpperCase() || 'P'}
                           </Avatar>
 
+                          {/* Chỉ tên sản phẩm (bỏ dòng phụ danh mục · mã · số biến thể; số biến thể có cột riêng) */}
                           <Box sx={{ minWidth: 0 }}>
                             <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 800, color: '#0F172A' }} noWrap>
                               {product.productName}
-                            </Typography>
-                            {/* Dòng phụ: danh mục · mã biến thể đầu (+N) · số biến thể */}
-                            <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: '#94A3B8', mt: 0.25 }} noWrap>
-                              {[
-                                product.categoryName,
-                                codes.length ? `${codes[0]}${codes.length > 1 ? ` +${codes.length - 1}` : ''}` : null,
-                                `${activeVariants} biến thể`
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
                             </Typography>
                           </Box>
                         </Stack>
                       </TableCell>
 
+                      {/* VARIANTS: số biến thể (màu/size) đang hoạt động */}
+                      <TableCell align="center">
+                        <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 700, color: C.text, fontVariantNumeric: 'tabular-nums' }}>
+                          {activeVariants}
+                        </Typography>
+                      </TableCell>
+
                       {/* SELLING PRICE */}
-                      <TableCell>
+                      <TableCell align="center">
                         <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 800, color: '#0F172A' }}>{displayPrice(product)}</Typography>
                       </TableCell>
 
                       {/* STOCK — tồn của biến thể đang hoạt động; có thể bán = tồn − đang giữ cho đơn */}
-                      <TableCell>
-                        {/* Đỏ = hết, vàng đậm = sắp hết, "Chưa nhập" xám = chưa nhập hàng lần nào; xem riêng ở tab "Cần nhập hàng" */}
+                      <TableCell align="center">
+                        {/* Một dòng: đỏ CHỈ khi mọi biến thể hết hàng (ảnh hưởng bán), sắp hết vẫn màu thường;
+                            "Chưa nhập" xám = chưa nhập hàng lần nào. Theo dõi sắp hết / nhập hàng ở Kho › Tồn kho */}
                         <Tooltip
-                          title={[
-                            alert?.label,
-                            sellable !== totalStock
-                              ? `Tồn ${totalStock}, đang giữ cho đơn ${totalStock - sellable}, có thể bán ${sellable}`
-                              : 'Tổng tồn của các biến thể đang hoạt động'
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
+                          title={
+                            <>
+                              {[
+                                alert?.label,
+                                sellable !== totalStock
+                                  ? `Tồn ${totalStock}, đang giữ cho đơn ${totalStock - sellable}, có thể bán ${sellable}`
+                                  : 'Tổng tồn của các biến thể đang hoạt động'
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                              <br />
+                              Xem chi tiết từng biến thể ở Kho › Tồn kho
+                            </>
+                          }
                         >
                           <Typography
                             component="span"
@@ -817,18 +889,44 @@ export default function ProductPage() {
                                 : {
                                     fontSize: PAGE_TYPE.td,
                                     fontWeight: 700,
-                                    color: alert?.level === 'OUT' ? '#DC2626' : alert?.level === 'LOW' ? '#B45309' : C.text
+                                    color: alert?.level === 'OUT' ? '#DC2626' : C.text
                                   }
                             }
                           >
                             {alert?.level === 'NEW' ? 'Chưa nhập' : totalStock}
-                            {sellable !== totalStock && (
-                              <Box component="span" sx={{ fontSize: PAGE_TYPE.tdSub, fontWeight: 600, color: C.muted, ml: 0.75 }}>
-                                (bán được {sellable})
-                              </Box>
-                            )}
                           </Typography>
                         </Tooltip>
+                      </TableCell>
+
+                      {/* CÓ THỂ BÁN = tồn − đang giữ cho đơn chưa giao (cột riêng như Sapo / KiotViet);
+                          đỏ khi = 0 mà vẫn còn tồn (toàn bộ đang giữ cho đơn), 0 xám khi chưa nhập hàng lần nào */}
+                      <TableCell align="center">
+                        {alert?.level === 'NEW' ? (
+                          <Typography component="span" sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: C.subtle }}>
+                            0
+                          </Typography>
+                        ) : (
+                          <Tooltip
+                            title={
+                              sellable !== totalStock
+                                ? `Tồn ${totalStock}, đang giữ cho đơn chưa giao ${totalStock - sellable}, còn bán được ${sellable}`
+                                : 'Không có hàng đang giữ cho đơn, bán được toàn bộ tồn kho'
+                            }
+                          >
+                            <Typography
+                              component="span"
+                              sx={{
+                                fontSize: PAGE_TYPE.td,
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                // Đỏ: bị giữ hết; cam: có một phần đang giữ cho đơn (chi tiết ở tooltip); thường: không bị giữ
+                                color: sellable === 0 ? '#DC2626' : sellable < totalStock ? '#B45309' : C.text
+                              }}
+                            >
+                              {sellable}
+                            </Typography>
+                          </Tooltip>
+                        )}
                       </TableCell>
 
                       {/* TRẠNG THÁI: đang bán / đã ẩn + online (đổi ở menu ⋯) */}
@@ -893,7 +991,7 @@ export default function ProductPage() {
 
               {!loading && filteredProducts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
                     <Typography sx={{ fontSize: 14, fontWeight: 800, color: '#0F172A' }}>
                       {products.length === 0 ? 'Chưa có sản phẩm nào trong kho' : 'Không tìm thấy sản phẩm phù hợp'}
                     </Typography>
@@ -940,6 +1038,22 @@ export default function ProductPage() {
         slotProps={{ paper: { sx: { borderRadius: 2.5, minWidth: 220, mt: 0.5 } } }}
       >
         {menuProduct && [
+          // Xem tồn từng biến thể ở Kho › Tồn kho (tìm theo tên sản phẩm)
+          canSeeWarehouse && (
+            <MenuItem
+              key="inventory"
+              onClick={() => {
+                setMenuAnchor(null);
+                navigate(`${INVENTORY_PATH}?q=${encodeURIComponent(menuProduct.productName ?? '')}`);
+              }}
+              sx={{ fontSize: 13.5, fontWeight: 600 }}
+            >
+              <ListItemIcon>
+                <InboxOutlined />
+              </ListItemIcon>
+              Xem tồn kho
+            </MenuItem>
+          ),
           <MenuItem
             key="online"
             disabled={menuProduct.status !== 'ACTIVE'}

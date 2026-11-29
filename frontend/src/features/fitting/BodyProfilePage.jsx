@@ -15,7 +15,6 @@ import { useCrumbs } from 'layouts/crumbs';
 import { StoreAccountShell } from 'features/account/components/StoreAccount';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from 'features/shippingaddress/theme';
 import { deleteBodyProfile, getBodyProfile, saveBodyProfile } from './api';
-import StyleProfileCard from 'features/outfit/StyleProfileCard';
 
 // Khoảng hợp lệ: giống hệt BodyProfileService (backend) để báo lỗi ngay khi gõ, không phải đợi máy chủ
 const FIELDS = [
@@ -34,6 +33,9 @@ const FIELDS = [
     hint: 'Đứng lên tờ giấy, đo từ gót tới đầu ngón chân dài nhất'
   }
 ];
+const BASIC_FIELDS = FIELDS.filter((f) => f.required);
+const DETAIL_FIELDS = FIELDS.filter((f) => !f.required);
+
 const GENDERS = [
   ['MALE', 'Nam'],
   ['FEMALE', 'Nữ']
@@ -54,13 +56,17 @@ const inputSx = (hasError) => ({
   }
 });
 
-// Nhóm nút chọn một (giới tính, kiểu mặc)
+// Nhóm nút chọn một (giới tính, kiểu mặc).
+// color="inherit": StorefrontLayout ép chữ đỏ cho nút màu primary (html body .MuiButton-text.MuiButton-colorPrimary),
+// mạnh hơn sx nên phải tránh màu primary thì sx mới có tác dụng.
 function Choice({ options, value, onChange }) {
   return (
-    <Box sx={{ display: 'flex', gap: 1 }}>
+    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
       {options.map(([key, label]) => (
         <Button
           key={key}
+          color="inherit"
+          aria-pressed={value === key}
           onClick={() => onChange(key)}
           sx={{ ...outlineButtonSx, height: 40, px: 2.5, ...(value === key && { bgcolor: C.cyan, borderColor: C.cyan, color: C.cyanInk }) }}
         >
@@ -166,63 +172,102 @@ export default function BodyProfilePage() {
           <CircularProgress size={36} sx={{ color: C.cyan }} />
         </Box>
       ) : (
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 640px)' },
-            gap: 3,
-            alignItems: 'start'
-          }}
-        >
-          <Box sx={{ ...cardSx, p: { xs: 2.5, md: 4 } }}>
-            <Typography sx={{ fontWeight: 700, mb: 1 }}>Giới tính</Typography>
-            <Choice options={GENDERS} value={form.gender} onChange={(v) => set('gender', v)} />
-            {errors.gender && <Typography sx={{ color: C.error, fontSize: 13, mt: 0.5 }}>{errors.gender}</Typography>}
+        // Không còn mô hình 3D: một thẻ rộng chia 2 cột — trái thông tin cơ bản (bắt buộc), phải số đo chi tiết (không bắt buộc)
+        <Box sx={{ ...cardSx, p: { xs: 2.5, md: 4 }, maxWidth: 1040 }}>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' },
+              columnGap: 5,
+              rowGap: 3
+            }}
+          >
+            {/* CỘT TRÁI: thông tin cơ bản */}
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontWeight: 800, fontSize: 16, color: '#0F172A' }}>Thông tin cơ bản</Typography>
+              <Typography sx={{ fontSize: 13, color: C.muted, mt: 0.25, mb: 2.5 }}>Bắt buộc để gợi ý size.</Typography>
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mt: 3 }}>
-              {FIELDS.map(({ key, label, unit, required, hint }) => (
-                <TextField
-                  key={key}
-                  label={required ? label : `${label} (không bắt buộc)`}
-                  value={form[key]}
-                  onChange={(e) => set(key, e.target.value.replace(/[^\d.,]/g, ''))}
-                  error={Boolean(errors[key])}
-                  helperText={errors[key] || hint || ' '}
-                  autoComplete="off"
-                  sx={inputSx(errors[key])}
-                  slotProps={{
-                    htmlInput: { inputMode: 'decimal', maxLength: 5 },
-                    input: { endAdornment: <InputAdornment position="end">{unit}</InputAdornment> }
-                  }}
-                />
-              ))}
+              <Typography sx={{ fontWeight: 700, mb: 1 }}>Giới tính</Typography>
+              <Choice options={GENDERS} value={form.gender} onChange={(v) => set('gender', v)} />
+              {errors.gender && <Typography sx={{ color: C.error, fontSize: 13, mt: 0.5 }}>{errors.gender}</Typography>}
+
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mt: 3 }}>
+                {BASIC_FIELDS.map(({ key, label, unit, hint }) => (
+                  <TextField
+                    key={key}
+                    label={label}
+                    value={form[key]}
+                    onChange={(e) => set(key, e.target.value.replace(/[^\d.,]/g, ''))}
+                    error={Boolean(errors[key])}
+                    helperText={errors[key] || hint || ' '}
+                    autoComplete="off"
+                    sx={inputSx(errors[key])}
+                    slotProps={{
+                      htmlInput: { inputMode: 'decimal', maxLength: 5 },
+                      input: { endAdornment: <InputAdornment position="end">{unit}</InputAdornment> }
+                    }}
+                  />
+                ))}
+              </Box>
+
+              <Typography sx={{ fontWeight: 700, mt: 1, mb: 1 }}>Bạn thích mặc</Typography>
+              <Choice options={FITS} value={form.fitPreference} onChange={(v) => set('fitPreference', v)} />
             </Box>
 
-            <Typography sx={{ fontWeight: 700, mt: 2, mb: 1 }}>Bạn thích mặc</Typography>
-            <Choice options={FITS} value={form.fitPreference} onChange={(v) => set('fitPreference', v)} />
-
-            {message.text && (
-              <Typography sx={{ mt: 2.5, fontSize: 13.5, fontWeight: 600, color: message.type === 'error' ? C.error : C.teal }}>
-                {message.text}
+            {/* CỘT PHẢI: số đo chi tiết, có thì gợi ý size chính xác hơn */}
+            <Box
+              sx={{
+                minWidth: 0,
+                pl: { md: 5 },
+                borderLeft: { md: `1px solid ${C.border}` },
+                pt: { xs: 3, md: 0 },
+                borderTop: { xs: `1px solid ${C.border}`, md: 'none' }
+              }}
+            >
+              <Typography sx={{ fontWeight: 800, fontSize: 16, color: '#0F172A' }}>Số đo chi tiết</Typography>
+              <Typography sx={{ fontSize: 13, color: C.muted, mt: 0.25, mb: 2.5 }}>
+                Không bắt buộc. Có thêm số đo thì gợi ý size chính xác hơn.
               </Typography>
-            )}
-
-            <Box sx={{ display: 'flex', gap: 1.5, mt: 3, flexWrap: 'wrap' }}>
-              <Button onClick={save} disabled={saving} sx={primaryButtonSx}>
-                {saving ? 'Đang lưu…' : 'Lưu số đo'}
-              </Button>
-              {saved && (
-                <Button onClick={() => setConfirmDelete(true)} disabled={saving} sx={{ ...outlineButtonSx, color: C.error }}>
-                  Xóa số đo
-                </Button>
-              )}
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+                {DETAIL_FIELDS.map(({ key, label, unit, hint }) => (
+                  <TextField
+                    key={key}
+                    label={label}
+                    value={form[key]}
+                    onChange={(e) => set(key, e.target.value.replace(/[^\d.,]/g, ''))}
+                    error={Boolean(errors[key])}
+                    helperText={errors[key] || hint || ' '}
+                    autoComplete="off"
+                    sx={inputSx(errors[key])}
+                    slotProps={{
+                      htmlInput: { inputMode: 'decimal', maxLength: 5 },
+                      input: { endAdornment: <InputAdornment position="end">{unit}</InputAdornment> }
+                    }}
+                  />
+                ))}
+              </Box>
             </Box>
+          </Box>
+
+          {message.text && (
+            <Typography sx={{ mt: 2.5, fontSize: 13.5, fontWeight: 600, color: message.type === 'error' ? C.error : C.teal }}>
+              {message.text}
+            </Typography>
+          )}
+
+          {/* color="inherit": tránh luật chữ đỏ của StorefrontLayout làm nút đỏ mất chữ */}
+          <Box sx={{ display: 'flex', gap: 1.5, mt: 3, pt: 3, borderTop: `1px solid ${C.border}`, flexWrap: 'wrap' }}>
+            <Button color="inherit" onClick={save} disabled={saving} sx={primaryButtonSx}>
+              {saving ? 'Đang lưu…' : 'Lưu số đo'}
+            </Button>
+            {saved && (
+              <Button color="inherit" onClick={() => setConfirmDelete(true)} disabled={saving} sx={{ ...outlineButtonSx, color: C.error }}>
+                Xóa số đo
+              </Button>
+            )}
           </Box>
         </Box>
       )}
-
-      {/* Hồ sơ phong cách cho phối đồ (module outfit) */}
-      {!loading && <StyleProfileCard hasBodyProfile={Boolean(saved)} />}
 
       <Dialog open={confirmDelete} onClose={closeConfirm} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>Xóa số đo?</DialogTitle>
@@ -231,10 +276,11 @@ export default function BodyProfilePage() {
           {deleteError && <Typography sx={{ mt: 1.5, fontSize: 13.5, fontWeight: 600, color: C.error }}>{deleteError}</Typography>}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <Button onClick={closeConfirm} disabled={saving} sx={outlineButtonSx}>
+          <Button color="inherit" onClick={closeConfirm} disabled={saving} sx={outlineButtonSx}>
             Quay lại
           </Button>
           <Button
+            color="inherit"
             onClick={remove}
             disabled={saving}
             sx={{ ...primaryButtonSx, bgcolor: C.error, color: '#fff', '&:hover': { bgcolor: '#B83737' } }}

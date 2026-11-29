@@ -66,7 +66,6 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   // Bảng size chuẩn tính theo danh mục: { kind: TOP|DRESS|BOTTOM|SHOES|NONE, rows }
   const [standard, setStandard] = useState(null);
   const [hasSaved, setHasSaved] = useState(false);
-  const [manual, setManual] = useState(false); // giày dép / hàng không cần size: vẫn muốn nhập tay
   const [confirmApply, setConfirmApply] = useState(false);
 
   const sizeKey = sizes.join('|');
@@ -120,7 +119,8 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   };
 
   // Giày dép / balo, túi... không dùng số đo cơ thể: ẩn bảng (trừ khi đã có bảng lưu sẵn hoặc Owner muốn nhập tay)
-  const noBodySize = standard?.kind === 'NONE' && !hasSaved && !manual;
+  // Hàng không cần size: không cho nhập tay nữa (bảng đã lưu từ trước thì vẫn hiện để xem / sửa)
+  const noBodySize = standard?.kind === 'NONE' && !hasSaved;
   // Cột hiển thị theo loại hàng: giày dép chỉ có chiều dài bàn chân
   const shoes = standard?.kind === 'SHOES';
   const shownMeasures = shoes ? FOOT_MEASURES : BODY_MEASURES;
@@ -200,12 +200,8 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
         <Typography sx={{ fontSize: 13.5, color: C.muted }}>Sản phẩm chưa có biến thể nào.</Typography>
       ) : noBodySize ? (
         <Typography sx={{ fontSize: 13.5, color: C.muted }}>
-          Loại hàng này (balo, túi, ví, phụ kiện…) không cần bảng size theo số đo cơ thể.{' '}
-          {canEdit && (
-            <Button size="small" onClick={() => setManual(true)} sx={{ textTransform: 'none', fontWeight: 700 }}>
-              Vẫn nhập bảng size
-            </Button>
-          )}
+          {/* Hàng không cần size theo số đo: chỉ báo, không cho nhập tay bảng size (bỏ nút "Vẫn nhập bảng size") */}
+          Loại hàng này (balo, túi, ví, phụ kiện…) không cần bảng size theo số đo cơ thể.
         </Typography>
       ) : (
         <Box sx={{ overflowX: 'auto' }}>
