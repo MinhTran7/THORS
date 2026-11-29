@@ -16,7 +16,6 @@ import {
   InputAdornment,
   Alert,
   CircularProgress,
-  Tooltip,
   Divider,
   Tab,
   Tabs
@@ -28,11 +27,10 @@ import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import {
   SearchOutlined,
   PlusOutlined,
-  ExperimentOutlined,
   AuditOutlined,
   DollarCircleOutlined
 } from '@ant-design/icons';
-import { getReturnRequests, getReturnRequestById, seedSampleOrder } from '../../services/returnService';
+import { getReturnRequests, getReturnRequestById } from '../../services/returnService';
 import CreateReturnDialog from './CreateReturnDialog';
 import ReturnDetailDialog from './ReturnDetailDialog';
 
@@ -97,7 +95,6 @@ export default function ReturnsPage() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
   const [selectedReturn, setSelectedReturn] = useState(null);
-  const [seeding, setSeeding] = useState(false);
 
   // silent = tải lại nền (định kỳ / quay lại tab): không hiện vòng quay, lỗi mạng thoáng qua thì bỏ qua
   const loadData = useCallback(async (silent = false) => {
@@ -142,22 +139,6 @@ export default function ReturnsPage() {
     };
   }, [loadData]);
 
-  const handleSeedSampleOrder = async () => {
-    try {
-      setSeeding(true);
-      setError('');
-      setSuccess('');
-
-      const res = await seedSampleOrder();
-      setSuccess(`Đã tạo đơn hàng mẫu ${res.orderNumber} thành công! Bạn có thể dùng mã này để tạo phiếu hoàn hàng ngay.`);
-    } catch (err) {
-      console.error('Seed sample order failed:', err);
-      setError(err?.message || 'Không thể tạo đơn hàng mẫu.');
-    } finally {
-      setSeeding(false);
-    }
-  };
-
   const handleOpenDetail = async (item) => {
     setSelectedReturn(item);
     setDetailDialogOpen(true);
@@ -197,42 +178,21 @@ export default function ReturnsPage() {
           </Typography>
         </Box>
 
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Tooltip title="Tạo 1 đơn hàng test (COMPLETED) để thử nghiệm chức năng hoàn hàng ngay lập tức">
-            <span>
-              <Button
-                variant="outlined"
-                disabled={seeding || loading}
-                startIcon={seeding ? <CircularProgress size={16} /> : <ExperimentOutlined />}
-                onClick={handleSeedSampleOrder}
-                sx={{
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  borderColor: COLORS.muted,
-                  color: COLORS.text
-                }}
-              >
-                {seeding ? 'Đang tạo...' : 'Tạo đơn mẫu (Test)'}
-              </Button>
-            </span>
-          </Tooltip>
-
-          <Button
-            variant="contained"
-            startIcon={<PlusOutlined />}
-            onClick={() => setCreateDialogOpen(true)}
-            sx={{
-              bgcolor: COLORS.cyan,
-              color: COLORS.text,
-              textTransform: 'none',
-              fontWeight: 700,
-              boxShadow: 'none',
-              '&:hover': { bgcolor: '#6DDDE9', boxShadow: 'none' }
-            }}
-          >
-            Đổi trả tại quầy
-          </Button>
-        </Stack>
+        <Button
+          variant="contained"
+          startIcon={<PlusOutlined />}
+          onClick={() => setCreateDialogOpen(true)}
+          sx={{
+            bgcolor: COLORS.cyan,
+            color: COLORS.text,
+            textTransform: 'none',
+            fontWeight: 700,
+            boxShadow: 'none',
+            '&:hover': { bgcolor: '#6DDDE9', boxShadow: 'none' }
+          }}
+        >
+          Đổi trả tại quầy
+        </Button>
       </Stack>
 
       {/* ALERTS */}
@@ -358,7 +318,7 @@ export default function ReturnsPage() {
                       Chưa có yêu cầu hoàn hàng nào
                     </Typography>
                     <Typography fontSize={PAGE_TYPE.tdSub} color={COLORS.muted} sx={{ mt: 1 }}>
-                      Bấm &quot;Tạo đơn mẫu (Test)&quot; và &quot;Tạo yêu cầu hoàn hàng&quot; để trải nghiệm tính năng.
+                      Bấm &quot;Đổi trả tại quầy&quot; để tạo yêu cầu hoàn hàng mới.
                     </Typography>
                   </TableCell>
                 </TableRow>

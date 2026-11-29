@@ -604,15 +604,5 @@ public class ReturnService {
             throw new ApiException(500, "UPLOAD_FAILED", "Không thể tải tệp lên. Vui lòng thử lại.");
         }
     }
-
-    // ==========================================
-    // SEED SAMPLE ORDER FOR TESTING
-    // ==========================================
-
-    @Transactional
-    public Map<String, Object> seedSampleOrder() {
-        Account currentUser = sessionAccess.current();
-        return returnRepository.seedSampleOrder(currentUser.id());
-    }
 }
 

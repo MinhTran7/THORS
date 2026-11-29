@@ -37,9 +37,6 @@ class ReturnEndpointSecurityTest {
         mvc.perform(post("/api/returns/1/process").with(customer).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/returns/seed-sample-order").with(customer).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isForbidden());
     }
 
     @Test

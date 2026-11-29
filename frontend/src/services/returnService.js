@@ -29,10 +29,6 @@ export async function processReturnRequest(id, data) {
   return post(`/returns/${id}/process`, data);
 }
 
-export async function seedSampleOrder() {
-  return post('/returns/seed-sample-order', {});
-}
-
 export async function trackOrderPublic(orderNumber, phone = '') {
   if (!orderNumber || !orderNumber.trim()) {
     throw new Error('Vui lòng nhập mã đơn hàng.');
