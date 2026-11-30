@@ -13,7 +13,7 @@ import StoreSearch from 'features/shop/StoreSearch';
 import StoreNotificationBell from 'features/notification/StoreNotificationBell';
 import { ThorsLogo } from 'features/auth/components/ShopAuthArt';
 import ImageSearchButton from 'features/imagesearch/ImageSearchButton';
-import { C, FONT_URL, LOGO_FONT, SANS, Icon, container, countBadgeSx, iconBtnSx, linkSx } from 'features/shop/storeTheme';
+import { C, FONT_URL, LOGO_FONT, SANS, Icon, container, iconBtnSx, linkSx } from 'features/shop/storeTheme';
 
 /**
  * Khung giao diện cửa hàng cho khách: thanh thông báo + header + footer kiểu thời trang tối giản.
@@ -568,18 +568,13 @@ function StoreHeader({ categories }) {
               // Chưa đăng nhập: đăng nhập xong vào thẳng giỏ hàng
               to={isCustomer ? '/cart' : `/login?returnTo=${encodeURIComponent('/cart')}`}
               aria-label={isCustomer ? `Giỏ hàng, ${cartCount} sản phẩm` : 'Đăng nhập để xem giỏ hàng'}
-              // Số trong giỏ dùng chấm đỏ giống chuông thông báo (trước đây là chữ "(4)" cạnh icon)
-              sx={{ ...iconBtnSx, position: 'relative' }}
+              sx={{ ...iconBtnSx, width: 'auto', gap: '6px', fontSize: 14 }}
             >
               <Icon>
                 <path d="M5 8h14l-1 12H6L5 8z" />
                 <path d="M9 8V6a3 3 0 0 1 6 0v2" />
               </Icon>
-              {cartCount > 0 && (
-                <Box component="span" aria-hidden="true" sx={countBadgeSx}>
-                  {cartCount > 99 ? '99+' : cartCount}
-                </Box>
-              )}
+              ({cartCount})
             </Box>
           )}
         </Box>

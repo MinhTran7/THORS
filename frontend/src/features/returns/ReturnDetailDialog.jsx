@@ -317,8 +317,6 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
   const data = currentData || returnData;
   // Sửa thông tin nhận tiền: chỉ khi phiếu chưa hoàn tất / chưa bị từ chối
   const canEditRefundInfo = ['PENDING', 'APPROVED', 'RECEIVED'].includes(data?.status);
-  // Đơn có tài khoản khách mà khách chưa báo gửi hàng (chưa có mã vận đơn): chưa được bấm "Đã nhận hàng"
-  const notShippedYet = data?.status === 'APPROVED' && Boolean(data?.orderHasAccount) && !data?.returnTrackingCode;
 
   // extra: thêm trường vào payload (vd ảnh giao dịch khi hoàn tất)
   const handleAction = async (action, itemsPayload = null, shippingFee = null, extra = null) => {
@@ -1089,18 +1087,10 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
           </Button>
         )}
 
-        {status === 'APPROVED' && notShippedYet && (
-          <Typography fontSize={12} color={COLORS.muted} sx={{ mr: 1 }}>
-            Chờ khách báo đã gửi hàng (mã vận đơn)
-          </Typography>
-        )}
-
         {status === 'APPROVED' && (
           <Button
             variant="contained"
-            // Đơn có tài khoản khách: chỉ bấm được khi khách đã báo gửi hàng (khớp backend RECEIVE)
-            disabled={processing || notShippedYet}
-            title={notShippedYet ? 'Khách chưa báo đã gửi hàng, chưa thể ghi nhận nhận hàng' : undefined}
+            disabled={processing}
             onClick={() => handleAction('RECEIVE')}
             sx={primaryActionSx}
           >

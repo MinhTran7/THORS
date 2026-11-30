@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -157,11 +157,6 @@ export default function CustomerReturnDialog({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  // Báo lỗi xong thì cuộn tới khung lỗi để khách thấy ngay mình thiếu gì
-  const errorRef = useRef(null);
-  useEffect(() => {
-    if (submitError) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [submitError]);
 
   const normalizedItems = useMemo(() => {
     if (orderData?.items && orderData.items.length > 0) return orderData.items;
@@ -939,7 +934,7 @@ export default function CustomerReturnDialog({
         </Paper>
 
         {submitError && (
-          <Alert ref={errorRef} severity="error" sx={{ mt: 2 }}>
+          <Alert severity="error" sx={{ mt: 2 }}>
             {submitError}
           </Alert>
         )}
@@ -952,8 +947,7 @@ export default function CustomerReturnDialog({
         <Button
           variant="contained"
           onClick={handleSubmit}
-          // Chỉ khoá khi đang gửi; thiếu thông tin thì handleSubmit báo lỗi cụ thể (trước đây khoá im lặng, khách không biết thiếu gì)
-          disabled={submitting}
+          disabled={submitting || totalItemRefund === 0 || !refundConfirmed}
           startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : <CheckCircleOutlined />}
           sx={{
             bgcolor: COLORS.primary,

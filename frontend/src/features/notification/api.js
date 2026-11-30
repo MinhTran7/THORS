@@ -31,8 +31,6 @@ export const PREFERENCES_KEY = 'notifications-preferences';
 // Thêm dòng mới ở đây khi có thêm loại related_entity_type.
 const ENTITY_ROUTES = {
   ORDER: (id) => `/orders/${id}`,
-  // Thông báo trả hàng gửi chủ shop: mở trang Đổi trả và bật luôn hộp thoại của phiếu đó
-  RETURN_REQUEST: (id) => `/returns?id=${id}`,
   // Mã giảm giá online: Kho voucher của khách; khuyến mãi sản phẩm: trang Sale
   PROMOTION: () => '/promotions',
   PRODUCT_SALE: () => '/shop/sale',

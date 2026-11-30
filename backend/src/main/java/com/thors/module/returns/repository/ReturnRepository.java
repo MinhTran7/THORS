@@ -323,8 +323,6 @@ public class ReturnRepository {
                 rr.evidence_urls,
                 rr.customer_shipping_fee,
                 rr.shipping_receipt_url,
-                (SELECT ou.user_id FROM `user` ou JOIN `role` orl ON orl.role_id = ou.role_id
-                   WHERE ou.user_id = o.user_id AND orl.role_name = 'CUSTOMER') AS order_user_id,
                 (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
                    AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
@@ -396,8 +394,6 @@ public class ReturnRepository {
             res.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
             res.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
             res.setRejectReason(rs.getString("reject_reason"));
-            rs.getInt("order_user_id");
-            res.setOrderHasAccount(!rs.wasNull());
             return res;
         }, params.toArray());
 
@@ -467,8 +463,6 @@ public class ReturnRepository {
                 rr.evidence_urls,
                 rr.customer_shipping_fee,
                 rr.shipping_receipt_url,
-                (SELECT ou.user_id FROM `user` ou JOIN `role` orl ON orl.role_id = ou.role_id
-                   WHERE ou.user_id = o.user_id AND orl.role_name = 'CUSTOMER') AS order_user_id,
                 (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
                    AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
@@ -517,8 +511,6 @@ public class ReturnRepository {
                 r.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
                 r.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
                 r.setRejectReason(rs.getString("reject_reason"));
-                rs.getInt("order_user_id");
-                r.setOrderHasAccount(!rs.wasNull());
                 return r;
             }, returnRequestId);
 
@@ -736,15 +728,6 @@ public class ReturnRepository {
             int id = rs.getInt(1);
             return rs.wasNull() ? null : id;
         }, orderId);
-        return ids.isEmpty() ? null : ids.get(0);
-    }
-
-    /** Tài khoản Khách hàng của đơn; null nếu đơn khách vãng lai hoặc đơn Facebook (gắn tài khoản nhân viên). */
-    public Integer customerAccountId(int orderId) {
-        List<Integer> ids = jdbcTemplate.queryForList(
-                "SELECT u.user_id FROM orders o JOIN `user` u ON u.user_id = o.user_id"
-                        + " JOIN `role` r ON r.role_id = u.role_id WHERE o.order_id = ? AND r.role_name = 'CUSTOMER'",
-                Integer.class, orderId);
         return ids.isEmpty() ? null : ids.get(0);
     }
 

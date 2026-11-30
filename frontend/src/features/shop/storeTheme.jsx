@@ -64,23 +64,6 @@ export const iconBtnSx = {
   ...focusRing
 };
 
-// Chấm số đỏ ở góc nút icon header (chuông thông báo, giỏ hàng); nút cha cần position: 'relative'
-export const countBadgeSx = {
-  position: 'absolute',
-  top: 6,
-  right: 4,
-  minWidth: 18,
-  height: 18,
-  px: '5px',
-  borderRadius: '9px',
-  bgcolor: C.accent,
-  color: '#FFFFFF',
-  fontSize: 11,
-  fontWeight: 600,
-  lineHeight: '18px',
-  textAlign: 'center'
-};
-
 // 'dark' = nút đỏ đô chữ trắng, 'outline' = nút trắng viền đỏ đô, 'light' = nút trắng viền trắng (trên nền màu)
 export const btnSx = (variant) => ({
   display: 'inline-block',

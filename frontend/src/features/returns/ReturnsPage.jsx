@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -81,19 +80,14 @@ function getStatusChip(status) {
   }
 }
 
-// Đã duyệt nhưng khách (có tài khoản) chưa báo gửi hàng: cửa hàng chưa có việc gì, chờ khách gửi
-const awaitingShipment = (r) => r?.status === 'APPROVED' && r.orderHasAccount && !r.returnTrackingCode;
-
-// Chữ trên nút thao tác theo bước kế tiếp: Duyệt -> (chờ khách gửi) -> Nhận hàng -> Nhập kho
-const actionLabel = (r) => {
-  if (r.status === 'PENDING') return 'Duyệt';
-  if (r.status === 'APPROVED') return awaitingShipment(r) ? 'Chờ khách gửi' : 'Nhận hàng';
-  if (r.status === 'RECEIVED') return 'Nhập kho';
-  return 'Xem';
+// Loại yêu cầu: viên màu như nhãn vai trò (tránh xanh lá / vàng / đỏ đã dành cho trạng thái)
+const TYPE_TONES = {
+  RETURN: ['#E0E7FF', '#3730A3'], // chàm
+  EXCHANGE: ['#FBCFE8', '#831843'] // hồng
 };
 
 // Nút thao tác dạng chữ, giống nút "Xem" ở trang Thành viên gia đình.
-// Việc cần làm tiếp có màu để nổi lên (Duyệt: xanh ngọc, Nhận hàng / Nhập kho: xanh lá), "Xem" / "Chờ khách gửi" giữ màu chữ thường.
+// Việc cần làm tiếp có màu để nổi lên (Duyệt: xanh ngọc, Nhập kho: xanh lá), "Xem" giữ màu chữ thường.
 const ACTION_COLOR = { PENDING: '#0E7490', APPROVED: '#168B70', RECEIVED: '#168B70' };
 const actionButtonSx = (status) => {
   const color = ACTION_COLOR[status];
@@ -182,30 +176,6 @@ export default function ReturnsPage() {
     }
   };
 
-  // Mở từ thông báo (/returns?id=27): bật hộp thoại của phiếu đó rồi bỏ ?id khỏi địa chỉ (tải lại trang không mở lại)
-  const [searchParams, setSearchParams] = useSearchParams();
-  const openId = searchParams.get('id');
-  useEffect(() => {
-    const id = Number(openId);
-    if (!openId || !Number.isInteger(id) || id <= 0) return;
-    // Tải đủ phiếu rồi mới mở (hộp thoại cần đủ dữ liệu như một dòng của bảng)
-    getReturnRequestById(id)
-      .then((full) => {
-        setSelectedReturn(full);
-        setDetailDialogOpen(true);
-      })
-      .catch((err) => setError(err?.message || 'Không mở được yêu cầu trả hàng.'));
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('id');
-        return next;
-      },
-      { replace: true }
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId]);
-
   const tabs = [
     { key: 'ALL', label: 'Tất cả' },
     { key: 'PENDING', label: 'Chờ xử lý' },
@@ -226,10 +196,10 @@ export default function ReturnsPage() {
       >
         <Box>
           <Typography variant="h3" sx={{ ...pageTitleSx, color: COLORS.text }}>
-            Quản lý trả hàng & hoàn tiền
+            Quản lý đổi trả & hoàn hàng
           </Typography>
           <Typography color={COLORS.muted} sx={{ ...pageSubtitleSx, mt: 0.75 }}>
-            Theo dõi các yêu cầu trả hàng của khách hàng, phê duyệt, nhận hàng và tự động cập nhật lại tồn kho.
+            Theo dõi các yêu cầu đổi trả của khách hàng, phê duyệt, nhận hàng và tự động cập nhật lại tồn kho.
           </Typography>
         </Box>
 
@@ -248,7 +218,7 @@ export default function ReturnsPage() {
             '&:hover': { bgcolor: '#6DDDE9', boxShadow: 'none' }
           }}
         >
-          Trả hàng tại quầy
+          Đổi trả tại quầy
         </Button>
       </Stack>
 
@@ -278,7 +248,7 @@ export default function ReturnsPage() {
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
-          aria-label="Lọc yêu cầu trả hàng theo trạng thái"
+          aria-label="Lọc yêu cầu đổi trả theo trạng thái"
           sx={{
             minHeight: 44,
             '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
@@ -323,7 +293,7 @@ export default function ReturnsPage() {
                     </InputAdornment>
                   )
                 },
-                htmlInput: { 'aria-label': 'Tìm kiếm yêu cầu trả hàng' }
+                htmlInput: { 'aria-label': 'Tìm kiếm yêu cầu đổi trả' }
               }}
               sx={filterInputSx()}
             />
@@ -344,7 +314,7 @@ export default function ReturnsPage() {
           <Table sx={{ minWidth: 950, '& .MuiTableCell-root': { borderColor: COLORS.border } }}>
             <TableHead>
               <TableRow sx={{ bgcolor: '#F7F9FC' }}>
-                {['STT', 'Mã yêu cầu', 'Mã đơn hàng', 'Khách hàng', 'Lý do', 'Tiền hoàn', 'Ngày yêu cầu', 'Trạng thái', 'Thao tác'].map((label) => (
+                {['STT', 'Mã yêu cầu', 'Mã đơn hàng', 'Khách hàng', 'Lý do', 'Loại', 'Tiền hoàn', 'Ngày yêu cầu', 'Trạng thái', 'Thao tác'].map((label) => (
                   <TableCell
                     key={label}
                     align={label === 'Thao tác' || label === 'STT' ? 'center' : label === 'Tiền hoàn' ? 'right' : 'left'}
@@ -359,11 +329,11 @@ export default function ReturnsPage() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                     <Stack alignItems="center" spacing={1}>
                       <CircularProgress size={28} />
                       <Typography fontSize={PAGE_TYPE.td} color={COLORS.muted}>
-                        Đang tải danh sách trả hàng...
+                        Đang tải danh sách đổi trả...
                       </Typography>
                     </Stack>
                   </TableCell>
@@ -372,12 +342,12 @@ export default function ReturnsPage() {
 
               {!loading && returnList.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                     <Typography fontSize={PAGE_TYPE.td} fontWeight={600} color={COLORS.text}>
                       Chưa có yêu cầu hoàn hàng nào
                     </Typography>
                     <Typography fontSize={PAGE_TYPE.tdSub} color={COLORS.muted} sx={{ mt: 1 }}>
-                      Bấm &quot;Trả hàng tại quầy&quot; để tạo yêu cầu hoàn hàng mới.
+                      Bấm &quot;Đổi trả tại quầy&quot; để tạo yêu cầu hoàn hàng mới.
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -436,6 +406,14 @@ export default function ReturnsPage() {
                       </Typography>
                     </TableCell>
 
+                    <TableCell>
+                      <Chip
+                        label={row.requestType === 'EXCHANGE' ? 'Đổi hàng' : 'Trả hàng'}
+                        size="small"
+                        sx={pillSx(...(TYPE_TONES[row.requestType] ?? TYPE_TONES.RETURN))}
+                      />
+                    </TableCell>
+
                     <TableCell align="right">
                       {/* nowrap: không để "₫" rơi xuống dòng riêng */}
                       <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.green} noWrap>
@@ -452,9 +430,9 @@ export default function ReturnsPage() {
                     <TableCell>{getStatusChip(row.status)}</TableCell>
 
                     <TableCell align="center" onClick={(e) => e.stopPropagation()}>
-                      {/* Mỗi dòng một nút chữ: việc cần làm tiếp (Duyệt / Nhận hàng / Nhập kho), đang chờ khách hoặc xong rồi thì chữ thường */}
-                      <Button size="small" onClick={() => handleOpenDetail(row)} sx={actionButtonSx(awaitingShipment(row) ? 'WAITING' : row.status)}>
-                        {actionLabel(row)}
+                      {/* Mỗi dòng một nút chữ: việc cần làm tiếp (Duyệt / Nhập kho), xong rồi thì Xem */}
+                      <Button size="small" onClick={() => handleOpenDetail(row)} sx={actionButtonSx(row.status)}>
+                        {row.status === 'PENDING' ? 'Duyệt' : row.status === 'APPROVED' || row.status === 'RECEIVED' ? 'Nhập kho' : 'Xem'}
                       </Button>
                     </TableCell>
                   </TableRow>

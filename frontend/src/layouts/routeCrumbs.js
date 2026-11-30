@@ -29,7 +29,7 @@ const ROUTE_CRUMBS = [
   ['/products/add', ['Sản phẩm', 'Thêm sản phẩm']],
   ['/products/:productId/edit', ['Sản phẩm', 'Sửa sản phẩm']],
   ['/products/:productId', ['Sản phẩm', 'Chi tiết sản phẩm']],
-  ['/returns', ['Trả hàng']],
+  ['/returns', ['Hoàn hàng / Đổi trả']],
   // Tin nhắn không có trong menu trái (mở từ nút Tin nhắn trên header)
   ['/messages', ['Tin nhắn']],
   ['/messages/settings', ['Tin nhắn', 'Cài đặt tự động']],

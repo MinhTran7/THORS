@@ -9,8 +9,6 @@ public final class NotificationTypes {
     public static final String PASSWORD_RESET_REQUEST = "PASSWORD_RESET_REQUEST";
     public static final String ORDER_STATUS = "ORDER_STATUS";
     public static final String PROMOTION = "PROMOTION";
-    // Trả hàng / hoàn tiền: khách nhận khi phiếu đổi trạng thái, chủ shop nhận khi có yêu cầu mới / khách báo gửi hàng
-    public static final String RETURN_REQUEST = "RETURN_REQUEST";
 
     /**
      * Các loại người dùng được tự tắt. Thông báo đơn hàng và bảo mật tài khoản luôn gửi, không cho tắt.
@@ -28,6 +26,4 @@ public final class NotificationTypes {
     public static final String ENTITY_ORDER = "ORDER";
     public static final String ENTITY_PROMOTION = "PROMOTION";
     public static final String ENTITY_PRODUCT_SALE = "PRODUCT_SALE";
-    // Thông báo cho cửa hàng mở thẳng phiếu trả hàng (khách thì gắn ORDER để mở trang đơn)
-    public static final String ENTITY_RETURN_REQUEST = "RETURN_REQUEST";
 }

@@ -6,7 +6,6 @@ export const NOTIFICATION_TYPE = {
   PASSWORD_RESET_REQUEST: 'Yêu cầu đặt lại mật khẩu',
   ORDER_STATUS: 'Trạng thái đơn hàng',
   PROMOTION: 'Khuyến mãi',
-  RETURN_REQUEST: 'Trả hàng & hoàn tiền',
   WAREHOUSE_PENDING: 'Phiếu kho chờ xác nhận',
   WAREHOUSE_SHORTAGE: 'Đơn đặt còn thiếu hàng',
   STOCK_OUT: 'Hết hàng',
