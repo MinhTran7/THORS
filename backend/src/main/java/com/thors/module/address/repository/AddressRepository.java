@@ -53,6 +53,14 @@ public class AddressRepository {
                 String.class, userId, userId);
     }
 
+    /**
+     * Khóa dòng của khách tới hết transaction (cùng cách ShippingAddressRepository.lockCustomer): hai yêu cầu
+     * lưu địa chỉ của cùng một khách chạy lần lượt, không cùng đếm ra 4 rồi cùng thêm thành 6 địa chỉ.
+     */
+    public void lockCustomer(int userId) {
+        jdbcTemplate.queryForList("SELECT user_id FROM `user` WHERE user_id = ? FOR UPDATE", Integer.class, userId);
+    }
+
     public int countByUser(int userId) {
         Integer n = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM shipping_address WHERE user_id = ? AND is_deleted = 0",
