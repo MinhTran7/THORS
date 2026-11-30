@@ -34,7 +34,18 @@ public class ReturnRequestResponse {
     private String shippingReceiptUrl;
     // Lý do cửa hàng từ chối (lấy từ audit_log RETURN_REJECTED, không có cột riêng)
     private String rejectReason;
+    // Đơn gốc có tài khoản vai trò Khách hàng (đơn Facebook gắn tài khoản nhân viên thì không tính): khách tự báo gửi hàng (mã vận đơn) được, nên cửa hàng phải chờ báo gửi
+    // rồi mới ghi nhận đã nhận hàng. Đơn khách vãng lai không có chỗ báo gửi nên không chờ.
+    private boolean orderHasAccount;
     private List<ItemDetail> items;
+
+    public boolean isOrderHasAccount() {
+        return orderHasAccount;
+    }
+
+    public void setOrderHasAccount(boolean orderHasAccount) {
+        this.orderHasAccount = orderHasAccount;
+    }
 
     public static class ItemDetail {
         private int returnRequestItemId;
