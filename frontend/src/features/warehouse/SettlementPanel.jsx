@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import useSWR from 'swr';
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { ActionDialog, Choice, DataTable, Field, DialogClose } from './components';
+import { ActionDialog, Choice, DataTable, Field, DialogClose, MoneyInput, useAutoHide } from './components';
 import {
   docCode,
   money,
@@ -53,8 +53,8 @@ function SettlementDialog({ doc, type, info, onClose }) {
   const [quantity, setQuantity] = useState('1');
   const [method, setMethod] = useState('CASH');
   const [date, setDate] = useState(today());
-  const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [waiting, setWaiting] = useState(false);
 
   const targetDebt = Number(documents.find((d) => d.receipt_id === Number(target))?.debt_amount || 0);
@@ -126,15 +126,23 @@ function SettlementDialog({ doc, type, info, onClose }) {
             </>
           )}
           {type !== 'EXCHANGE' && (
-            <Field
-              id="settlement-amount"
-              label="Số tiền (VNĐ)"
-              type="number"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              helperText={`Tối đa ${money(limit)}`}
-              slotProps={{ htmlInput: { min: 1, max: limit, step: 1 } }}
-            />
+            <Field id="settlement-amount" label="Số tiền (VNĐ)">
+              <MoneyInput
+                id="settlement-amount"
+                value={amount}
+                onChange={setAmount}
+                helperText={
+                  limit > 0 ? (
+                    // Bấm vào để điền luôn số tiền tối đa
+                    <Link component="button" type="button" variant="caption" onClick={() => setAmount(String(limit))}>
+                      Tối đa {money(limit)}
+                    </Link>
+                  ) : (
+                    `Tối đa ${money(limit)}`
+                  )
+                }
+              />
+            </Field>
           )}
           {['PAYMENT', 'REFUND'].includes(type) && (
             <Choice label="Hình thức" value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -152,13 +160,6 @@ function SettlementDialog({ doc, type, info, onClose }) {
             value={date}
             onChange={(e) => setDate(e.target.value)}
             slotProps={{ htmlInput: { max: today() } }}
-          />
-          <Field
-            id="settlement-note"
-            label="Ghi chú (người nhận, số biên lai…)"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            slotProps={{ htmlInput: { maxLength: 255 } }}
           />
           {problem && <Alert severity="warning">{problem}</Alert>}
           {error && <Alert severity="error">{error}</Alert>}
@@ -185,7 +186,7 @@ function SettlementDialog({ doc, type, info, onClose }) {
                       amount: type === 'EXCHANGE' ? null : Number(amount),
                       method: ['PAYMENT', 'REFUND'].includes(type) ? method : null,
                       date,
-                      note: note.trim() || null,
+                      note: null,
                       requestKey: requestKey.current
                     }
                   }),
@@ -212,6 +213,7 @@ function BasisDialog({ doc, debt, onClose }) {
   const max = Number(debt.value) - Number(debt.paid_amount) - Number(debt.offset_amount);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const bad = value === '' || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > max;
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -222,15 +224,9 @@ function BasisDialog({ doc, debt, onClose }) {
           <Typography color="text.secondary">
             Phiếu này có từ trước khi theo dõi công nợ. Nhập số tiền đã trả nhà cung cấp (0 nếu chưa trả).
           </Typography>
-          <Field
-            id="paid-before"
-            label="Số đã thanh toán trước khi theo dõi (VNĐ)"
-            type="number"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            helperText={`Từ 0 đến ${money(max)}`}
-            slotProps={{ htmlInput: { min: 0, max, step: 1 } }}
-          />
+          <Field id="paid-before" label="Số đã thanh toán trước khi theo dõi (VNĐ)">
+            <MoneyInput id="paid-before" value={value} onChange={setValue} helperText={`Từ 0 đến ${money(max)}`} />
+          </Field>
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
@@ -256,15 +252,6 @@ function BasisDialog({ doc, debt, onClose }) {
     </Dialog>
   );
 }
-
-const entryDetail = (e, docId) => {
-  if (['PAYMENT', 'REFUND'].includes(e.settlement_type)) return paymentMethodLabel[e.payment_method];
-  if (e.settlement_type === 'EXCHANGE') return `${variantLabel(e)} · ${number(e.quantity)} sản phẩm`;
-  if (e.settlement_type === 'DEBT_OFFSET')
-    return e.target_receipt_id === docId ? `Từ phiếu trả ${code('PT', e.return_id)}` : `Trừ vào ${code('PN', e.target_receipt_id)}`;
-  if (e.settlement_type === 'CREDIT_USE') return `Trừ vào ${code('PN', e.target_receipt_id)}`;
-  return '';
-};
 
 /** Money/exchange settlement of a dispatched return, or purchase debt and payments of a confirmed receipt. */
 export default function SettlementPanel({ doc, readOnly = false }) {
@@ -380,9 +367,9 @@ export default function SettlementPanel({ doc, readOnly = false }) {
             {
               key: 'type',
               label: 'Loại',
-              render: (e) => (isReturn && e.settlement_type === 'REFUND' ? 'NCC trả tiền' : settlementTypeLabel[e.settlement_type])
+              // Dòng trả / nhận tiền: hiện cách trả (Tiền mặt / Chuyển khoản); dòng khác (đổi hàng, đối trừ): hiện loại
+              render: (e) => paymentMethodLabel[e.payment_method] || settlementTypeLabel[e.settlement_type]
             },
-            { key: 'detail', label: 'Chi tiết', render: (e) => entryDetail(e, doc.receipt_id) },
             {
               key: 'amount',
               label: 'Số tiền',
@@ -390,15 +377,15 @@ export default function SettlementPanel({ doc, readOnly = false }) {
               // Dòng đã hủy: gạch ngang để thấy ngay là không còn được tính.
               render: (e) => (e.voided_at ? <s>{money(e.amount)}</s> : money(e.amount))
             },
-            { key: 'note', label: 'Ghi chú', render: (e) => e.note || '—' },
-            { key: 'creator_name', label: 'Người ghi nhận', render: (e) => `${e.creator_name} · ${when(e.created_at)}` },
+            // pl: tách xa cột Số tiền (căn phải) cho dễ đọc
+            { key: 'creator_name', label: 'Người ghi nhận', sx: { pl: 5 }, render: (e) => `${e.creator_name} · ${when(e.created_at)}` },
             {
               key: 'state',
               label: 'Trạng thái',
               render: (e) =>
                 e.voided_at ? (
                   <Typography variant="body2" color="error">
-                    Đã hủy · {e.voider_name} · {e.void_reason}
+                    Đã hủy
                   </Typography>
                 ) : canAct ? (
                   <Tooltip title="Dùng khi ghi nhầm: dòng này giữ lại trong lịch sử nhưng không còn được tính tiền.">
@@ -408,6 +395,19 @@ export default function SettlementPanel({ doc, readOnly = false }) {
                   </Tooltip>
                 ) : (
                   'Hiệu lực'
+                )
+            },
+            // Cột cuối: chỉ hiện lý do hủy (nếu dòng đã hủy), tách khỏi cột Trạng thái
+            {
+              key: 'note',
+              label: 'Ghi chú',
+              render: (e) =>
+                e.voided_at && e.void_reason ? (
+                  <Typography variant="body2" color="error">
+                    Lý do hủy: {e.void_reason}
+                  </Typography>
+                ) : (
+                  '—'
                 )
             }
           ]}

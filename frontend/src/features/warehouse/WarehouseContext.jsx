@@ -12,6 +12,18 @@ export function WarehouseProvider({ children }) {
   const documents = useSWR('/warehouse/documents', api, { revalidateOnFocus: true });
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  // Thông báo thành công tự ẩn sau 3 giây (không import useAutoHide để tránh vòng import với components.jsx)
+  // Báo lỗi chung của kho cũng tự ẩn sau 3 giây
+  useEffect(() => {
+    if (!error) return undefined;
+    const timer = setTimeout(() => setError(''), 3000);
+    return () => clearTimeout(timer);
+  }, [error]);
+  useEffect(() => {
+    if (!message) return undefined;
+    const timer = setTimeout(() => setMessage(''), 3000);
+    return () => clearTimeout(timer);
+  }, [message]);
   const [busy, setBusy] = useState(false);
   // Lần cuối tải lại toàn bộ dữ liệu kho (để chuyển trang không tải lại khi dữ liệu còn mới)
   const lastReload = useRef(Date.now());

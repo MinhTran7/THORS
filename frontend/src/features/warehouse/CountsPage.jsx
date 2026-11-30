@@ -14,11 +14,12 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import useSWR from 'swr';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { ActionDialog, DataTable, Metrics, Status, Title } from './components';
+import { ActionDialog, DataTable, Metrics, Status, Title, useAutoHide } from './components';
 import { countCode, countReasonLabel, locationLabel, number, variantLabel, when } from './model';
 
 const historyNames = {
@@ -88,6 +89,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
     return v ? linesFor(data, v) : [];
   });
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const change = (key, patch) => setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const problems = lines.filter(
     (l) =>
@@ -127,9 +129,9 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
       <DialogTitle>{count ? `Sửa phiếu kiểm kê ${countCode(count.count_id)}` : 'Lập phiếu kiểm kê'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <Alert severity="info">
+          <FlashAlert severity="info">
             Nhập số đếm thực tế ở từng vị trí. Tồn kho chỉ thay đổi khi phiếu được xác nhận.
-          </Alert>
+          </FlashAlert>
           <Autocomplete
             options={data.variants.filter((v) => !used.has(v.detail_id))}
             getOptionLabel={(v) => `${variantLabel(v)} · #${v.detail_id}${v.barcode ? ` · ${v.barcode}` : ''}`}
@@ -295,9 +297,13 @@ function CountDetail({ id, onClose, onEdit }) {
           <Stack spacing={2}>
             <Typography color="text.secondary">
               Người lập: {c.creator_name} · Đếm lúc {when(c.counted_at)}
-              {c.confirmer_name && ` · ${c.status === 'CONFIRMED' ? 'Xác nhận' : 'Xử lý'}: ${c.confirmer_name} lúc ${when(c.confirmed_at)}`}
               {c.note && ` · ${c.note}`}
             </Typography>
+            {c.confirmer_name && (
+              <Typography color="text.secondary">
+                {c.status === 'CONFIRMED' ? 'Xác nhận' : 'Xử lý'}: {c.confirmer_name} lúc {when(c.confirmed_at)}
+              </Typography>
+            )}
             {c.rejection_reason && <Alert severity="warning">Lý do: {c.rejection_reason}</Alert>}
             {open && stale && (
               <Alert severity="warning">

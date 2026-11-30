@@ -17,6 +17,7 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import useSWR from 'swr';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
@@ -167,9 +168,9 @@ function StockCard({ id, kind, variant }) {
         </Alert>
       )}
       {data?.ledger_gap ? (
-        <Alert severity="info">
+        <FlashAlert severity="info">
           Có {number(data.ledger_gap)} sản phẩm có từ trước khi hệ thống ghi lịch sử nên không có phiếu đi kèm.
-        </Alert>
+        </FlashAlert>
       ) : null}
       {error ? (
         <Alert severity="error">{error.message}</Alert>

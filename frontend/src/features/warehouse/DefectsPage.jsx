@@ -6,7 +6,7 @@ import { api } from 'services/http';
 import { useCrumbs } from 'layouts/crumbs';
 import MainCard from 'components/MainCard';
 import { useWarehouse } from './WarehouseContext';
-import { ActionDialog, DataTable, PhotoPicker, Title } from './components';
+import { ActionDialog, DataTable, PhotoPicker, Title, useAutoHide } from './components';
 import CameraScanDialog from './CameraScanDialog';
 import useBarcodeScanner from './useBarcodeScanner';
 import { defectSourceLabel, defectStatusLabel, number, variantLabel, when } from './model';
@@ -75,6 +75,7 @@ function ReportForm({ found, types, owner, onSaved, onCancel }) {
     setExtra('');
   };
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [busy, setBusy] = useState(false);
   const toggle = (name) => setPicked((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
   const save = async () => {
@@ -195,6 +196,7 @@ export default function DefectsPage() {
   const [code, setCode] = useState('');
   const [found, setFound] = useState(null);
   const [notice, setNotice] = useState(null);
+  useAutoHide(notice, () => setNotice(null));
   const [camera, setCamera] = useState(false);
   const [status, setStatus] = useState('OPEN');
   const [q, setQ] = useState('');

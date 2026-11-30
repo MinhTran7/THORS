@@ -35,7 +35,7 @@ public class ReturnService {
     private static final Logger logger = LoggerFactory.getLogger(ReturnService.class);
 
     /** Khách được tự gửi yêu cầu trả hàng online trong bấy nhiêu ngày kể từ lúc giao thành công. */
-    public static final int RETURN_DAYS = 7;
+    public static final int RETURN_DAYS = 3;
 
     private static final DateTimeFormatter VN_TIME = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
@@ -130,7 +130,7 @@ public class ReturnService {
     /**
      * Khách xác nhận "Đã nhận được hàng" trên trang tra cứu công khai (khách mua qua Facebook không có tài
      * khoản nên không có nút này ở trang đơn của khách). Bắt buộc xác thực SĐT; chỉ đơn đang "Đã giao"
-     * mới chuyển sang "Hoàn tất" (không thì hệ thống tự hoàn tất sau 7 ngày).
+     * mới chuyển sang "Hoàn tất" (không thì hệ thống tự hoàn tất sau 3 ngày).
      */
     @Transactional
     public ReturnableOrderResponse confirmReceived(String orderNumber, String phone) {

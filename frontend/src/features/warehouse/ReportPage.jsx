@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, Checkbox, CircularProgress, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import useSWR from 'swr';
 import MainCard from 'components/MainCard';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { api } from 'services/http';
 import { DateRangeFilter, FilterResetButton } from 'features/account/components/Blocks';
-import { DataTable, Metrics, Title } from './components';
+import { DataTable, Metrics, Title, useAutoHide } from './components';
 import { money, number, warehouseCategories } from './model';
 import { exportSheet } from './excelWorkbook';
 
@@ -34,7 +35,8 @@ export default function ReportPage() {
   if (categoryId) qs.set('categoryId', categoryId);
   const { data, error, isLoading } = useSWR(`/warehouse/inventory/report?${qs}`, api, { keepPreviousData: true });
   const { data: inv } = useSWR('/warehouse/inventory?pageSize=1', api);
-  const [exportError, setExportError] = useState('');
+  const [exportError, setExportError] = useState('');
+  useAutoHide(exportError, () => setExportError('')); // báo lỗi tự ẩn sau 3 giây
   const t = data?.totals || {};
   const cost = data?.cost_visible;
   // Rows ticked for export, kept across search / category / page changes; a new period clears them
@@ -169,9 +171,9 @@ export default function ReportPage() {
             ]}
           />
           {t.ledger_gaps > 0 && (
-            <Alert severity="info" sx={{ mb: 2 }}>
+            <FlashAlert severity="info" sx={{ mb: 2 }}>
               {number(t.ledger_gaps)} sản phẩm thiếu lịch sử cũ nên số lúc đầu có thể chưa chính xác.
-            </Alert>
+            </FlashAlert>
           )}
           {!cost && (
             <Typography color="text.secondary" sx={{ mb: 1 }}>

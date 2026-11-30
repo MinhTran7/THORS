@@ -257,7 +257,7 @@ function customerHint(order) {
     case 'SHIPPING':
       return self ? 'Cửa hàng đang giao hàng đến bạn.' : 'Đơn vị vận chuyển đang giao hàng đến bạn.';
     case 'DELIVERED':
-      return 'Nếu đã nhận đủ hàng, hãy bấm "Đã nhận hàng". Đơn sẽ tự hoàn tất sau 7 ngày kể từ khi giao.';
+      return 'Nếu đã nhận đủ hàng, hãy bấm "Đã nhận hàng". Đơn sẽ tự hoàn tất sau 3 ngày kể từ khi giao.';
     case 'COMPLETED':
       return `Cảm ơn bạn đã mua hàng tại ${STORE_NAME}.`;
     default:
@@ -351,7 +351,7 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
   const times = [order.orderDate, order.confirmedAt, shipment?.pickedUpAt, shipment?.deliveredAt, null];
   const hint = customerHint(order);
   const returnMeta = order.returnStatus ? RETURN_STATUS[order.returnStatus] ?? { label: order.returnStatus, tone: 'neutral' } : null;
-  // Chỉ được yêu cầu trả hàng trong 7 ngày kể từ lúc giao thành công
+  // Chỉ được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công
   const canReturn = withinReturnWindow(order);
   const canPay = order.paymentMethod === 'ONLINE' && !isSettledPayment(order.paymentStatus) && !closed;
 

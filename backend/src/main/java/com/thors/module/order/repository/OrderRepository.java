@@ -256,7 +256,7 @@ public class OrderRepository {
     }
 
     /** Số ngày khách được yêu cầu trả hàng, tính từ lúc giao thành công (trùng mốc tự hoàn thành đơn). */
-    public static final int RETURN_DAYS = 7;
+    public static final int RETURN_DAYS = 3;
 
     /**
      * Gắn hạn trả hàng (mốc giao thành công + days, chỉ khi đơn đã giao / hoàn thành và chưa quá hạn) và

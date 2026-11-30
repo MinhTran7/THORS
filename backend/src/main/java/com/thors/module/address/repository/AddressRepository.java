@@ -45,6 +45,14 @@ public class AddressRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /** Số điện thoại đã có sẵn của khách: số trong tài khoản và số của các địa chỉ đã lưu. */
+    public List<String> knownPhones(int userId) {
+        return jdbcTemplate.queryForList(
+                "SELECT phone FROM `user` WHERE user_id = ? AND phone IS NOT NULL"
+                        + " UNION SELECT phone FROM shipping_address WHERE user_id = ? AND is_deleted = 0",
+                String.class, userId, userId);
+    }
+
     public int countByUser(int userId) {
         Integer n = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM shipping_address WHERE user_id = ? AND is_deleted = 0",

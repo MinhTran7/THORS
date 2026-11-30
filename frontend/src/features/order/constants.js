@@ -1,7 +1,7 @@
 import { humanize, parseUtc } from 'features/account/format';
 
 /** Số ngày khách được yêu cầu trả hàng, tính từ lúc giao thành công (khớp backend OrderRepository.RETURN_DAYS). */
-export const RETURN_DAYS = 7;
+export const RETURN_DAYS = 3;
 
 /**
  * Đơn đã có yêu cầu trả hàng đang xử lý hoặc đã trả xong (mỗi đơn chỉ trả một lần, khớp backend

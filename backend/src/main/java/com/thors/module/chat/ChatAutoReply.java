@@ -48,14 +48,14 @@ public class ChatAutoReply {
                                     "Dạ cửa hàng chào bạn, bạn cần hỗ trợ gì ạ?",
                                     "Dạ sản phẩm này hiện vẫn còn hàng ạ.",
                                     "Dạ đơn hàng sẽ được giao trong 2–4 ngày làm việc ạ.",
-                                    "Dạ bạn được đổi trả trong 7 ngày kể từ khi nhận hàng ạ.",
+                                    "Dạ bạn được đổi trả trong 3 ngày kể từ khi nhận hàng ạ.",
                                     "Cảm ơn bạn đã ủng hộ cửa hàng ạ!")),
                     Map.entry(
                             "chatFaq",
                             String.join("\n",
                                     "Phí giao hàng bao nhiêu? | Phí giao hàng được tính theo địa chỉ và hiện ngay ở bước đặt hàng trước khi bạn xác nhận.",
                                     "Bao lâu thì nhận được hàng? | Thường từ 2–4 ngày làm việc tùy khu vực. Bạn theo dõi đơn trong mục Đơn hàng nhé.",
-                                    "Đổi trả thế nào? | Bạn được yêu cầu trả hàng trong 7 ngày kể từ khi nhận hàng: vào Đơn hàng > Trả hàng, chọn sản phẩm, lý do và gửi kèm ảnh/video.")));
+                                    "Đổi trả thế nào? | Bạn được yêu cầu trả hàng trong 3 ngày kể từ khi nhận hàng: vào Đơn hàng > Trả hàng, chọn sản phẩm, lý do và gửi kèm ảnh/video.")));
 
     /** Một câu hỏi thường gặp; answer = null với câu hỏi trạng thái đơn (trả lời theo dữ liệu thật). */
     public record Faq(String id, String question, String answer) {}

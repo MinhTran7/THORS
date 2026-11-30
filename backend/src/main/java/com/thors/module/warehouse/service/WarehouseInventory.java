@@ -121,6 +121,20 @@ public class WarehouseInventory {
      * quantity returns to 0 (all goods of unknown cost have left), then it starts clean again.
      */
     private Map<Integer, Cost[]> replay(LocalDateTime... cuts) {
+        return replay(new HashMap<>(), cuts);
+    }
+
+    /**
+     * Giá vốn đơn vị lúc xuất kho của từng dòng đơn (order_item_id → giá bình quân tại thời điểm ORDER_OUT),
+     * dùng cho lợi nhuận trên bảng điều khiển. Dòng không có trong map = chưa có giá vốn.
+     */
+    public Map<Integer, BigDecimal> soldUnitCosts() {
+        var sold = new HashMap<Integer, BigDecimal>();
+        replay(sold);
+        return sold;
+    }
+
+    private Map<Integer, Cost[]> replay(Map<Integer, BigDecimal> sold, LocalDateTime... cuts) {
         var states = new HashMap<Integer, Cost>();
         for (var v :
                 s.jdbc()
@@ -135,7 +149,7 @@ public class WarehouseInventory {
             states.put(num(v, "detail_id"), c);
         }
         var result = new HashMap<Integer, Cost[]>();
-        var sold = new HashMap<Integer, BigDecimal>(); // order_item_id -> unit cost when sold
+        // sold: order_item_id -> unit cost when sold (filled for the caller)
         int next = 0;
         var rows =
                 s.jdbc()
@@ -335,7 +349,7 @@ public class WarehouseInventory {
     private static boolean inState(Map<String, Object> r, String state, int slowDays) {
         int stock = (int) r.get("stock_quantity");
         return switch (state) {
-            case "in" -> stock > 0;
+            case "in" -> "IN".equals(r.get("stock_state")); // còn hàng, không tính các mẫu sắp hết (đã có tab riêng)
             case "out" -> stock == 0;
             case "low" -> "LOW".equals(r.get("stock_state"));
             case "unassigned" -> (int) r.get("unassigned_quantity") > 0;
@@ -390,6 +404,7 @@ public class WarehouseInventory {
         if (days < 1 || days > 3650)
             throw new ApiException(400, "INVENTORY_FILTER", "Số ngày không bán phải từ 1 đến 3650.");
         String key = WarehouseOrders.searchKey(q);
+        // Gồm cả danh mục cha (parent) để ô lọc danh mục hiện dạng cây
         var categoriesTask = ParallelReads.start(s::categoryOptions);
         var everything = s.migrated(() -> rows(a, null));
         var branch = s.categoryBranch(categoryId); // danh mục cha: gồm cả hàng của danh mục con, cháu
@@ -457,7 +472,9 @@ public class WarehouseInventory {
         int pageNo = all ? 0 : Math.max(0, page);
         int from = Math.min(lines.size(), pageNo * size2);
         var result = new LinkedHashMap<String, Object>();
-        result.put("items", lines.subList(from, Math.min(lines.size(), from + size2)));
+        var pageItems = lines.subList(from, Math.min(lines.size(), from + size2));
+        if (!all) attachImages(pageItems);
+        result.put("items", pageItems);
         result.put("total", lines.size());
         result.put("total_variants", rows.size());
         result.put("page", pageNo);
@@ -470,6 +487,19 @@ public class WarehouseInventory {
         result.put("sizes", everything.stream().map(r -> (String) r.get("size")).distinct().sorted().toList());
         result.put("categories", categoriesTask.get());
         return result;
+    }
+
+    /** Ảnh nhỏ cho các dòng của trang đang xem (giống bảng chọn hàng bên đặt hàng); dòng sản phẩm lấy ảnh biến thể đầu. */
+    @SuppressWarnings("unchecked")
+    private void attachImages(List<Map<String, Object>> items) {
+        var variants = new ArrayList<Map<String, Object>>();
+        for (var r : items)
+            if (r.get("variants") instanceof List<?> list) variants.addAll((List<Map<String, Object>>) list);
+            else variants.add(r);
+        orders.attachImages(variants);
+        for (var r : items)
+            if (r.get("variants") instanceof List<?> list && !list.isEmpty())
+                r.put("image_url", ((Map<String, Object>) list.get(0)).get("image_url"));
     }
 
     /**

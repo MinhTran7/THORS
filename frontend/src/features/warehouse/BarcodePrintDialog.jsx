@@ -36,6 +36,10 @@ import {
   validateLabelQuantities
 } from './barcodeLabels';
 import { number, skuLabel } from './model';
+import { MoneyInput, moneyDigits, useAutoHide } from './components';
+import { useWarehouse } from './WarehouseContext';
+import { parseMoney } from './QuickCreateDialog';
+import { api } from 'services/http';
 
 const STORAGE_KEY = 'thors.labelOptions';
 
@@ -58,6 +62,10 @@ function saveOptions(options) {
   }
 }
 
+/** Mọi mẫu phải có giá bán (khác trống và lớn hơn 0) trước khi in tem, dù tem có in giá hay không. */
+const hasPrice = (v) => Number(v.price) > 0;
+const formatPrice = (value) => new Intl.NumberFormat('vi-VN').format(value);
+
 const unassigned = (v) => Math.max(0, Number(v.unassigned_quantity) || 0);
 const stock = (v) => Math.max(0, Number(v.stock_quantity) || 0);
 
@@ -66,7 +74,6 @@ const defaultQuantity = (v) => unassigned(v) || 1;
 
 const FILL_MODES = [
   ['one', 'Mỗi mã 1 tem', () => 1],
-  ['unassigned', 'Theo hàng chưa xếp', (v) => unassigned(v)],
   ['stock', 'Theo tổng tồn', (v) => stock(v)]
 ];
 
@@ -85,16 +92,55 @@ const SHOW_FIELDS = [
  * `labels` (optional) = starting number of labels per variant, instead of the unplaced stock.
  */
 export default function BarcodePrintDialog({ variants, onClose, header }) {
+  const { owner } = useWarehouse();
   const [items, setItems] = useState(() => variants.filter((v) => v.barcode));
+  // Giá Owner đang sửa ở bước 1 (detail_id -> chữ đã gõ); dòng chưa sửa thì hiện giá đang lưu
+  const [priceDrafts, setPriceDrafts] = useState({});
+  const [savingPrices, setSavingPrices] = useState(false);
+  const [showPriceErrors, setShowPriceErrors] = useState(false);
   const missing = useMemo(() => variants.filter((v) => !v.barcode), [variants]);
   const [quantities, setQuantities] = useState(() =>
     Object.fromEntries(variants.map((v) => [labelKey(v), v.labels ?? defaultQuantity(v)]))
   );
   const [options, setOptionsState] = useState(loadOptions);
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   // '' | 'print' | 'pdf' — which action is running.
   const [busyAction, setBusyAction] = useState('');
   const printing = Boolean(busyAction);
+  const noPrice = items.filter((v) => !hasPrice(v));
+  // Chuỗi chữ số của giá (ô MoneyInput tự hiện dấu chấm hàng nghìn)
+  const priceText = (v) => priceDrafts[v.detail_id] ?? (hasPrice(v) ? moneyDigits(Number(v.price)) : '');
+  const priceError = (v) => {
+    const parsed = parseMoney(priceText(v));
+    if (parsed.empty) return 'Nhập giá bán.';
+    if (parsed.invalid || parsed.value <= 0) return 'Giá bán phải là số tiền lớn hơn 0.';
+    return '';
+  };
+  // Dòng đã gõ giá khác với giá đang lưu (hoặc mẫu chưa có giá mà đã gõ)
+  const changed = (v) => v.detail_id in priceDrafts && parseMoney(priceDrafts[v.detail_id]).value !== Number(v.price);
+  const unsaved = items.filter(changed);
+
+  const savePrices = async () => {
+    setShowPriceErrors(true);
+    const toSave = items.filter((v) => !hasPrice(v) || changed(v));
+    if (toSave.some(priceError)) return;
+    if (!toSave.length) return;
+    const prices = toSave.map((v) => ({ detailId: v.detail_id, price: parseMoney(priceText(v)).value }));
+    setSavingPrices(true);
+    setError('');
+    try {
+      const saved = await api('/warehouse/catalog/prices', { method: 'PATCH', body: { prices } });
+      const byId = new Map(saved.map((row) => [row.detail_id, row.price]));
+      setItems((previous) => previous.map((v) => (byId.has(v.detail_id) ? { ...v, price: byId.get(v.detail_id) } : v)));
+      setPriceDrafts({});
+      setShowPriceErrors(false);
+    } catch (err) {
+      setError(err.message || 'Không lưu được giá bán. Vui lòng thử lại.');
+    } finally {
+      setSavingPrices(false);
+    }
+  };
 
   const setOptions = (patch) =>
     setOptionsState((previous) => {
@@ -117,6 +163,11 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
   } catch (err) {
     validation = err.message;
   }
+  if (!validation && noPrice.length)
+    validation = owner
+      ? `Còn ${number(noPrice.length)} mẫu chưa có giá bán. Nhập giá ở bước 1 rồi bấm Lưu giá bán trước khi in tem.`
+      : `Còn ${number(noPrice.length)} mẫu chưa có giá bán. Báo chủ cửa hàng nhập giá trước khi in tem.`;
+  if (!validation && unsaved.length) validation = 'Giá bán vừa sửa chưa được lưu. Bấm Lưu giá bán trước khi in tem.';
   const template = templateOf(options.template);
   const sheets = template.kind === 'roll' ? Math.ceil(total / template.cols) : 0;
   const preview = useMemo(() => previewDocument(items, options), [items, options]);
@@ -146,9 +197,84 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
           {missing.length > 0 && (
             <Alert severity="warning">
               {number(missing.length)} biến thể chưa có mã vạch nên sẽ không được in:{' '}
-              {missing.map((v) => `${v.product_name} · ${v.color} · ${v.size}`).join('; ')}. Mở Sửa sản phẩm và lưu lại để hệ thống tự
-              gán mã.
+              {missing.map((v) => `${v.product_name} · ${v.color} · ${v.size}`).join('; ')}. Mở Sửa sản phẩm và lưu lại để hệ thống tự gán
+              mã.
             </Alert>
+          )}
+
+          {items.length > 0 && (
+            <Box>
+              <Typography variant="subtitle1" sx={{ mb: 1 }}>
+                1. Giá bán (bắt buộc trước khi in tem)
+              </Typography>
+              {noPrice.length > 0 && (
+                <Alert severity="warning" sx={{ mb: 1 }}>
+                  {owner
+                    ? `${number(noPrice.length)} mẫu chưa có giá bán. Nhập giá rồi bấm Lưu giá bán, sau đó mới in được tem.`
+                    : `${number(noPrice.length)} mẫu chưa có giá bán nên chưa in được tem. Báo chủ cửa hàng nhập giá bán trước, hoặc bỏ các mẫu này khỏi lần in.`}
+                </Alert>
+              )}
+              <Box sx={{ overflowX: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Hàng hóa</TableCell>
+                      <TableCell sx={{ width: 220 }}>Giá bán (đ)</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {items.map((v) => {
+                      const text = priceText(v);
+                      const err = showPriceErrors ? priceError(v) : '';
+                      return (
+                        <TableRow key={v.detail_id}>
+                          <TableCell>
+                            <Typography variant="subtitle2">{v.product_name}</Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {v.color} · Size {v.size} · {skuLabel(v)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell>
+                            {!owner ? (
+                              <Typography color={hasPrice(v) ? 'text.primary' : 'error'}>
+                                {hasPrice(v) ? `${formatPrice(Number(v.price))} đ` : 'Chưa có giá bán'}
+                              </Typography>
+                            ) : (
+                              <MoneyInput
+                                value={text}
+                                disabled={savingPrices}
+                                placeholder="Ví dụ: 250.000"
+                                onChange={(digits) => setPriceDrafts((previous) => ({ ...previous, [v.detail_id]: digits }))}
+                                error={Boolean(err)}
+                                helperText={err || ' '}
+                                slotProps={{
+                                  htmlInput: {
+                                    maxLength: 15,
+                                    inputMode: 'numeric',
+                                    'aria-label': `Giá bán ${v.product_name} ${v.color} ${v.size}`
+                                  }
+                                }}
+                              />
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </Box>
+              {owner && (
+                <Stack direction="row" sx={{ mt: 1, justifyContent: 'flex-end' }}>
+                  <Button
+                    variant="contained"
+                    disabled={savingPrices || printing || (!noPrice.length && !unsaved.length)}
+                    onClick={savePrices}
+                  >
+                    {savingPrices ? 'Đang lưu giá…' : 'Lưu giá bán'}
+                  </Button>
+                </Stack>
+              )}
+            </Box>
           )}
 
           <Box>
@@ -157,7 +283,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
               spacing={1}
               sx={{ mb: 1, alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
             >
-              <Typography variant="subtitle1">1. Số lượng tem (mỗi chiếc một tem, các tem cùng mã giống nhau)</Typography>
+              <Typography variant="subtitle1">2. Số lượng tem (mỗi chiếc một tem, các tem cùng mã giống nhau)</Typography>
               <ButtonGroup size="small" variant="outlined" disabled={!items.length}>
                 {FILL_MODES.map(([key, label, fn]) => (
                   <Button key={key} onClick={() => fill(fn)}>
@@ -176,7 +302,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                       </TableCell>
                       <TableCell>Hàng hóa</TableCell>
                       <TableCell>Mã vạch</TableCell>
-                      <TableCell align="right">Tồn / Chưa xếp</TableCell>
+                      <TableCell align="right">Tồn</TableCell>
                       <TableCell align="center" sx={{ width: 170 }}>
                         Số tem
                       </TableCell>
@@ -196,9 +322,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                           </Typography>
                         </TableCell>
                         <TableCell sx={{ fontFamily: 'monospace' }}>{v.barcode}</TableCell>
-                        <TableCell align="right">
-                          {number(stock(v))} / {number(unassigned(v))}
-                        </TableCell>
+                        <TableCell align="right">{number(stock(v))}</TableCell>
                         <TableCell align="center">
                           <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', justifyContent: 'center' }}>
                             <IconButton size="small" aria-label={`Bớt 1 tem ${v.barcode}`} onClick={() => step(labelKey(v), -1)}>
@@ -252,7 +376,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
             <Box sx={{ flex: 1 }}>
               <Typography variant="subtitle1" sx={{ mb: 1 }}>
-                2. Khổ giấy / mẫu tem
+                3. Khổ giấy / mẫu tem
               </Typography>
               <TextField
                 select
@@ -287,7 +411,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
             </Box>
             <Box sx={{ flex: 1 }}>
               <Typography variant="subtitle1" sx={{ mb: 0.5 }}>
-                3. Thông tin trên tem
+                4. Thông tin trên tem
               </Typography>
               <FormGroup row>
                 {SHOW_FIELDS.map(([key, label]) => (

@@ -26,7 +26,7 @@ export default function InStoreSalesPage() {
   const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('lg'));
 
   const { codes, reload } = useSaleCodes();
-  const pos = usePosOrders(account?.id);
+  const pos = usePosOrders(account?.id, codes);
   const { activeOrder, cart } = pos;
   const locked = Boolean(activeOrder.transfer);
   const { subtotal, discount, total, paid, change } = saleTotals(activeOrder);

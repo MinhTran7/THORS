@@ -1,5 +1,8 @@
 package com.thors.module.sales.repository;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSaleListItem;
@@ -14,9 +17,11 @@ import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,12 +35,7 @@ public class InStoreSalesRepository {
             (SELECT COALESCE(SUM(oi.reserved_quantity), 0) FROM order_item oi WHERE oi.detail_id = pd.detail_id)
             """;
 
-    // Ảnh chính của sản phẩm (cần alias pd cho product_detail)
-    private static final String IMAGE_SQL = """
-            (SELECT pi.image_url FROM product_image pi
-             WHERE pi.product_id = pd.product_id AND pi.deleted_at IS NULL
-             ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS image_url
-            """;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final String SALE_FROM = """
             FROM orders o
@@ -222,21 +222,62 @@ public class InStoreSalesRepository {
     }
 
     private List<InStoreSaleDetailResponse.SaleItemDetail> findSaleItems(int orderId) {
+        Map<Integer, List<String>> images = new HashMap<>();
+        jdbc.query("""
+                        SELECT pi.product_id, pi.image_url FROM product_image pi
+                        WHERE pi.deleted_at IS NULL AND pi.product_id IN (
+                            SELECT pd.product_id FROM order_item oi JOIN product_detail pd ON pd.detail_id = oi.detail_id
+                            WHERE oi.order_id = ?)
+                        ORDER BY pi.is_primary DESC, pi.image_id ASC
+                        """,
+                rs -> {
+                    images.computeIfAbsent(rs.getInt("product_id"), k -> new ArrayList<>()).add(rs.getString("image_url"));
+                },
+                orderId);
         return jdbc.query("""
                         SELECT oi.order_item_id, oi.product_name_snapshot, oi.size_snapshot, oi.color_snapshot,
                                oi.quantity, oi.unit_price, COALESCE(oi.original_price, oi.unit_price) AS original_price,
-                               oi.quantity * oi.unit_price AS total_price,
-                        """ + IMAGE_SQL + """
+                               oi.quantity * oi.unit_price AS total_price, pd.product_id, p.description
                         FROM order_item oi
                         LEFT JOIN product_detail pd ON pd.detail_id = oi.detail_id
+                        LEFT JOIN product p ON p.product_id = pd.product_id
                         WHERE oi.order_id = ?
                         ORDER BY oi.order_item_id
                         """,
                 (rs, i) -> new InStoreSaleDetailResponse.SaleItemDetail(rs.getInt("order_item_id"),
                         rs.getString("product_name_snapshot"), rs.getString("size_snapshot"), rs.getString("color_snapshot"),
                         rs.getInt("quantity"), rs.getBigDecimal("original_price"), rs.getBigDecimal("unit_price"),
-                        rs.getBigDecimal("total_price"), rs.getString("image_url")),
+                        rs.getBigDecimal("total_price"),
+                        colorImage(images.getOrDefault(rs.getInt("product_id"), List.of()), rs.getString("description"),
+                                rs.getString("color_snapshot"))),
                 orderId);
+    }
+
+    // Ảnh của màu đã bán theo phần gắn màu cho ảnh ở trang Sửa sản phẩm (imageColors trong mô tả, như imagesForColor
+    // ở frontend). Màu chưa có ảnh riêng thì lấy ảnh chính. images: ảnh đang dùng, ảnh chính đứng đầu.
+    static String colorImage(List<String> images, String description, String color) {
+        if (images.isEmpty()) return null;
+        String raw = description == null ? "" : description.trim();
+        if (raw.startsWith("{")) {
+            try {
+                JsonNode imageColors = JSON.readTree(raw).path("imageColors");
+                String wanted = colorKey(color);
+                for (String url : images) {
+                    if (!wanted.isEmpty() && wanted.equals(colorKey(imageColors.path(url).asText(""))))
+                        return url;
+                }
+            } catch (JsonProcessingException e) {
+                // mô tả chữ thường, không có ảnh theo màu
+            }
+        }
+        return images.get(0);
+    }
+
+    // So tên màu không phân biệt hoa/thường, dấu ("Đen" = "đen" = "den"), như sameColor ở frontend
+    private static String colorKey(String color) {
+        String noMarks = Normalizer.normalize(color == null ? "" : color.toLowerCase(), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "");
+        return noMarks.replace('đ', 'd').replaceAll("\\s+", " ").trim();
     }
 
     // Người bán từng bán tại quầy, cho bộ lọc lịch sử

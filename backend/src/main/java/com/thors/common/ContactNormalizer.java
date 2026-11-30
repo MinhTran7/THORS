@@ -15,6 +15,63 @@ public final class ContactNormalizer {
     return e;
   }
 
+  // Email ở mọi bước sắp GỬI OTP — đăng ký, quên mật khẩu, kích hoạt tài khoản, hoàn tất Facebook
+  // (kiểm tra lần 2, sau Yup ở frontend): luật phổ biến như các app khác —
+  // phần trước @ gồm chữ không dấu, số, . _ % + - (không mở/đóng bằng dấu chấm, tối đa 64 ký tự),
+  // tên miền có đuôi từ 2 chữ cái, không khoảng trắng, không 2 dấu chấm liền nhau, tối đa 100 ký tự.
+  // Đăng nhập và các chỗ khác vẫn dùng email() để không chặn tài khoản cũ.
+  public static String newEmail(String value) {
+    String e = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    if (e.isEmpty()) throw new ApiException(400, "EMAIL", "Nhập email.");
+    if (e.length() > 100) throw new ApiException(400, "EMAIL", "Email tối đa 100 ký tự.");
+    if (e.matches(".*\\s.*")) throw new ApiException(400, "EMAIL", "Email không được có khoảng trắng.");
+    if (e.contains("..")) throw new ApiException(400, "EMAIL", "Email không được có hai dấu chấm liền nhau.");
+    if (e.split("@", -1)[0].length() > 64) throw new ApiException(400, "EMAIL", "Phần trước @ tối đa 64 ký tự.");
+    if (!e.matches("[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}"))
+      throw new ApiException(400, "EMAIL", "Email chưa đúng định dạng, ví dụ: ten@gmail.com.");
+    String domain = e.substring(e.indexOf('@') + 1);
+    // null = chưa tra được DNS → cho qua và không nhớ kết quả (lần sau tra lại)
+    if (Boolean.FALSE.equals(MAIL_DOMAINS.computeIfAbsent(domain, ContactNormalizer::receivesMail)))
+      throw new ApiException(400, "EMAIL",
+              "Tên miền @" + domain + " không nhận được email. Vui lòng kiểm tra lại địa chỉ email.");
+    return e;
+  }
+
+  // Kết quả tra DNS theo tên miền, nhớ lại để lần sau không phải tra nữa
+  private static final java.util.Map<String, Boolean> MAIL_DOMAINS = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * Tên miền có nhận email không: tra bản ghi MX trong DNS (như các app khác vẫn làm).
+   *  - Tên miền không tồn tại, không có MX, hoặc MX rỗng "." (vd gmail.co tự khai báo không nhận mail) → false.
+   *  - Không tra được (mất mạng, DNS chậm) → null = cho qua, để không chặn nhầm người dùng; OTP vẫn là bước xác minh cuối.
+   * Chỉ biết được tên miền có hộp thư hay không; hộp thư cụ thể có tồn tại không thì chỉ OTP mới xác nhận được.
+   */
+  private static Boolean receivesMail(String domain) {
+    var env = new java.util.Hashtable<String, String>();
+    env.put("java.naming.factory.initial", "com.sun.jndi.dns.DnsContextFactory");
+    env.put("com.sun.jndi.dns.timeout.initial", "2000");
+    env.put("com.sun.jndi.dns.timeout.retries", "1");
+    try {
+      var ctx = new javax.naming.directory.InitialDirContext(env);
+      try {
+        var mx = ctx.getAttributes(domain, new String[] {"MX"}).get("MX");
+        if (mx == null) return false;
+        for (int i = 0; i < mx.size(); i++) {
+          String[] parts = String.valueOf(mx.get(i)).trim().split("\\s+");
+          String host = parts[parts.length - 1];
+          if (!host.equals(".") && !host.isEmpty()) return true;
+        }
+        return false;
+      } finally {
+        ctx.close();
+      }
+    } catch (javax.naming.NameNotFoundException notFound) {
+      return false;
+    } catch (javax.naming.NamingException unreachable) {
+      return null;
+    }
+  }
+
   public static String optionalEmail(String value) {
     return value == null || value.isBlank() ? null : email(value);
   }
@@ -68,5 +125,18 @@ public final class ContactNormalizer {
     if (n == null || n.isBlank() || n.trim().length() > 100)
       throw new ApiException(400, "NAME", "Họ tên cần 1–100 ký tự.");
     return n.trim();
+  }
+
+  // Họ tên khi khách tự ĐĂNG KÝ (kiểm tra lần 2, sau Yup ở frontend): 2–100 ký tự, chỉ chữ cái
+  // (có dấu tiếng Việt). Khoảng trắng thừa giữa các chữ tự gộp còn 1, không báo lỗi.
+  // Google/Facebook/tài khoản nội bộ vẫn dùng name().
+  public static String personName(String n) {
+    String v = n == null ? "" : n.replaceAll("\\s+", " ").trim();
+    if (v.isEmpty()) throw new ApiException(400, "NAME", "Nhập họ tên.");
+    if (v.length() < 2) throw new ApiException(400, "NAME", "Họ tên cần ít nhất 2 ký tự.");
+    if (v.length() > 100) throw new ApiException(400, "NAME", "Họ tên tối đa 100 ký tự.");
+    if (!v.matches("[\\p{L}\\p{M} ]+"))
+      throw new ApiException(400, "NAME", "Họ tên chỉ gồm chữ cái, không có số hay ký tự đặc biệt.");
+    return v;
   }
 }
