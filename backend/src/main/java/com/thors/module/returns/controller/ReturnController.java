@@ -72,6 +72,25 @@ public class ReturnController {
     }
 
     // ==========================================
+    // KHÁCH (ĐÃ ĐĂNG NHẬP): BIÊN LAI CƯỚC GỬI HÀNG TRẢ VỀ
+    // ==========================================
+
+    /** Thông tin gửi hàng trả về của đơn (mã vận đơn, cước, ảnh biên lai); {} nếu đơn chưa có yêu cầu trả hàng. */
+    @GetMapping("/mine/orders/{orderId}/shipping-receipt")
+    public ResponseEntity<Map<String, Object>> getMyShippingReceipt(@PathVariable int orderId) {
+        return ResponseEntity.ok(returnService.getMyShippingReceipt(orderId));
+    }
+
+    /** Khách báo đã gửi hàng trả về sau khi cửa hàng duyệt. */
+    @PutMapping("/mine/orders/{orderId}/shipping-receipt")
+    public ResponseEntity<Map<String, Object>> submitMyShippingReceipt(
+            @PathVariable int orderId,
+            @RequestBody com.thors.module.returns.dto.ShippingReceiptRequest request
+    ) {
+        return ResponseEntity.ok(returnService.submitMyShippingReceipt(orderId, request));
+    }
+
+    // ==========================================
     // RETURN REQUEST LIST & DETAIL
     // ==========================================
 
@@ -103,6 +122,15 @@ public class ReturnController {
     // ==========================================
     // PROCESS RETURN REQUEST (WORKFLOW)
     // ==========================================
+
+    /** Nhân viên sửa thông tin nhận tiền hoàn khi khách nhập sai (ghi audit_log). */
+    @PutMapping("/{id}/refund-info")
+    public ResponseEntity<ReturnRequestResponse> updateRefundInfo(
+            @PathVariable int id,
+            @RequestBody com.thors.module.returns.dto.UpdateRefundInfoRequest request
+    ) {
+        return ResponseEntity.ok(returnService.updateRefundInfo(id, request));
+    }
 
     @PostMapping("/{id}/process")
     public ResponseEntity<ReturnRequestResponse> processReturnRequest(

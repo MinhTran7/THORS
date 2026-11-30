@@ -9,6 +9,32 @@ export const RETURN_DAYS = 7;
  */
 export const hasReturn = (returnStatus) => Boolean(returnStatus) && returnStatus !== 'REJECTED';
 
+// Trạng thái yêu cầu trả hàng (bảng return_request) hiển thị cho khách: label ngắn (danh sách đơn, đầu trang chi tiết),
+// hint là câu hướng dẫn dài hơn dưới thanh tiến trình ở trang chi tiết đơn
+export const RETURN_STATUS = {
+  PENDING: {
+    label: 'Đã gửi yêu cầu trả hàng, chờ cửa hàng duyệt',
+    tone: 'warning',
+    hint: 'Bạn đã gửi yêu cầu trả hàng. Cửa hàng sẽ xem xét và phản hồi trong vòng 24 giờ.'
+  },
+  APPROVED: {
+    label: 'Cửa hàng đã chấp nhận trả hàng, vui lòng gửi hàng về',
+    tone: 'neutral',
+    hint: 'Cửa hàng đã chấp nhận trả hàng. Vui lòng đóng gói và gửi về Kho THORS, Số 123 Đường Cầu Giấy, P. Quan Hoa, Q. Cầu Giấy, Hà Nội (SĐT 038.686.8686).'
+  },
+  RECEIVED: {
+    label: 'Cửa hàng đã nhận hàng trả, đang xử lý hoàn tiền',
+    tone: 'neutral',
+    hint: 'Cửa hàng đã nhận hàng trả và đang kiểm hàng, sau đó sẽ chuyển khoản hoàn tiền cho bạn.'
+  },
+  COMPLETED: { label: 'Trả hàng hoàn tất', tone: 'success', hint: 'Trả hàng hoàn tất. Cửa hàng đã chuyển khoản hoàn tiền vào tài khoản bạn đăng ký.' },
+  REJECTED: {
+    label: 'Yêu cầu trả hàng bị từ chối',
+    tone: 'danger',
+    hint: 'Yêu cầu trả hàng không được chấp nhận. Lý do đã gửi trong thông báo của bạn; liên hệ cửa hàng nếu cần hỗ trợ.'
+  }
+};
+
 /**
  * Khách còn được gửi yêu cầu trả hàng: đơn đã giao / hoàn thành, chưa quá RETURN_DAYS ngày kể từ lúc giao
  * thành công, và chưa có yêu cầu trả hàng nào (trừ yêu cầu đã bị từ chối).

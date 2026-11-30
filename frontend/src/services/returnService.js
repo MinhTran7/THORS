@@ -25,6 +25,22 @@ export async function createReturnRequest(data) {
   return post('/returns', data);
 }
 
+// Nhân viên sửa thông tin nhận tiền hoàn khi khách nhập sai (backend ghi audit_log)
+export async function updateRefundInfo(id, data) {
+  return api(`/returns/${id}/refund-info`, { method: 'PUT', body: data });
+}
+
+// Khách: thông tin gửi hàng trả về của đơn mình ({} nếu đơn chưa có yêu cầu trả hàng)
+export async function getMyShippingReceipt(orderId) {
+  const data = await api(`/returns/mine/orders/${orderId}/shipping-receipt`);
+  return data?.returnRequestId ? data : null;
+}
+
+// Khách báo đã gửi hàng trả về: { trackingCode, shippingFee, receiptUrl }
+export async function submitShippingReceipt(orderId, data) {
+  return api(`/returns/mine/orders/${orderId}/shipping-receipt`, { method: 'PUT', body: data });
+}
+
 export async function processReturnRequest(id, data) {
   return post(`/returns/${id}/process`, data);
 }

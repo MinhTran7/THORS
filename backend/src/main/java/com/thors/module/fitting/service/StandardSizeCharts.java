@@ -96,16 +96,45 @@ public final class StandardSizeCharts {
                 });
                 continue;
             }
-            // Quần size số 26-40 = vòng eo (inch) -> cm, cho phép lệch +-1.3 cm (khoảng nửa inch)
+            // Quần size số 26-40 = vòng eo (inch) -> cm, cho phép lệch +-1.3 cm (khoảng nửa inch).
+            // Kèm ước lượng chiều cao / cân nặng / vòng hông phổ biến ở VN để "Điền theo bảng size chuẩn" không bỏ trống
+            // (shop hay tư vấn quần theo cân nặng + chiều cao); Owner vẫn sửa lại theo form hàng của mình.
             if (kind == Kind.BOTTOM && size.trim().matches("\\d{2}")) {
                 int inch = Integer.parseInt(size.trim());
                 if (inch >= 24 && inch <= 44) {
                     double cm = inch * 2.54;
-                    rows.add(row(size, order++, N, N, N, N, N, N, cm - 1.3, cm + 1.3, N, N));
+                    double[] est = numericBottomEstimate(inch, cm, women);
+                    rows.add(row(size, order++, est[0], est[1], est[2], est[3], N, N, cm - 1.3, cm + 1.3, est[4], est[5]));
                 }
             }
         }
         return rows;
+    }
+
+    /**
+     * Ước lượng cho quần size số (vòng eo inch): [cao min, max, nặng min, max, hông min, max].
+     * Nam: size 28 ~ cao 158-165, nặng 48-53, hông 86-89; mỗi size lên ~ +2 cm cao, +4 kg, +2.5 cm hông.
+     * Nữ: size 26 ~ cao 150-158, nặng 45-50, hông 87-90; mỗi size lên ~ +1.5 cm cao, +4 kg, +2.5 cm hông.
+     */
+    static double[] numericBottomEstimate(int inch, double waistCm, boolean women) {
+        double heightMin;
+        double weightMin;
+        double hipMin;
+        if (women) {
+            heightMin = clamp(150 + (inch - 26) * 1.5, 145, 165);
+            weightMin = Math.max(35, 45 + (inch - 26) * 4.0);
+            hipMin = Math.round(waistCm + 21);
+        } else {
+            heightMin = clamp(158 + (inch - 28) * 2.0, 150, 175);
+            weightMin = Math.max(38, 48 + (inch - 28) * 4.0);
+            hipMin = Math.round(waistCm + 15);
+        }
+        double heightMax = heightMin + (women ? 8 : 7);
+        return new double[] {heightMin, heightMax, weightMin, weightMin + 5, hipMin, hipMin + 3};
+    }
+
+    private static double clamp(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
     }
 
     /**

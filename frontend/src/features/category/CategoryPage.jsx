@@ -30,6 +30,7 @@ import {
 } from '@mui/material';
 import { FilterResetButton, Pager } from 'features/account/components/Blocks';
 import StatusCard from 'components/StatusCard';
+import AutoDismissAlert from 'components/AutoDismissAlert';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 
 import {
@@ -832,14 +833,11 @@ export default function CategoryPage() {
         </Alert>
       )}
 
+      {/* Thông báo thành công tự tắt sau 4 giây (thanh thời gian ở đáy, rê chuột để tạm dừng) */}
       {success && (
-        <Alert
-          severity="success"
-          onClose={() => setSuccess('')}
-          sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}
-        >
+        <AutoDismissAlert severity="success" onClose={() => setSuccess('')} sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}>
           {success}
-        </Alert>
+        </AutoDismissAlert>
       )}
 
       {/* THẺ TRẠNG THÁI kiêm bộ lọc trạng thái (giống trang Danh sách sản phẩm): Tất cả → Đang hoạt động → Đã ngưng */}

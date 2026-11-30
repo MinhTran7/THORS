@@ -26,6 +26,7 @@ import { brand, cardSx as panelSx } from 'features/account/tokens';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import { SearchOutlined, PlusOutlined } from '@ant-design/icons';
 import { StatusPill } from 'features/account/components/Chips';
+import AutoDismissAlert from 'components/AutoDismissAlert';
 import { getReturnRequests, getReturnRequestById } from '../../services/returnService';
 import CreateReturnDialog from './CreateReturnDialog';
 import ReturnDetailDialog from './ReturnDetailDialog';
@@ -42,6 +43,9 @@ const COLORS = {
 };
 
 const PAGE_SIZE = 8;
+
+// Thông báo trên trang: cùng kiểu trang Danh mục
+const alertSx = { mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 };
 
 const cardSx = {
   border: `1px solid ${COLORS.border}`,
@@ -219,16 +223,18 @@ export default function ReturnsPage() {
       </Stack>
 
       {/* ALERTS */}
+      {/* Cùng kiểu trang Danh mục: chữ 13.5 đậm vừa, bo góc; lỗi đứng yên tới khi đóng,
+          thành công tự tắt sau 4 giây (thanh thời gian ở đáy, rê chuột để tạm dừng) */}
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+        <Alert severity="error" sx={alertSx} onClose={() => setError('')}>
           {error}
         </Alert>
       )}
 
       {success && (
-        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>
+        <AutoDismissAlert severity="success" sx={alertSx} onClose={() => setSuccess('')}>
           {success}
-        </Alert>
+        </AutoDismissAlert>
       )}
 
       {/* TAB TRẠNG THÁI: cùng kiểu trang Đơn hàng online (thẻ trắng, gạch chân cyan, các tab giãn đều) */}

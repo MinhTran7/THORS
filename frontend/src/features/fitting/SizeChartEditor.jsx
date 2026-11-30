@@ -15,6 +15,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography
 } from '@mui/material';
 import { getProducts } from 'services/productService';
@@ -23,15 +24,64 @@ import { applySizeChartToCategory, copySizeChart, getSizeChart, getStandardSizeC
 
 // Các cặp số đo trong bảng size (khớp cột product_size_chart)
 // Quần áo: số đo cơ thể; giày dép: chiều dài bàn chân
+// how: cách đo (hiện trong khung hướng dẫn và tooltip tiêu đề cột)
 const BODY_MEASURES = [
-  { key: 'height', label: 'Chiều cao', unit: 'cm' },
-  { key: 'weight', label: 'Cân nặng', unit: 'kg' },
-  { key: 'chest', label: 'Vòng ngực', unit: 'cm' },
-  { key: 'waist', label: 'Vòng eo', unit: 'cm' },
-  { key: 'hip', label: 'Vòng hông', unit: 'cm' }
+  { key: 'height', label: 'Chiều cao', unit: 'cm', how: 'Đứng thẳng, đo từ gót chân tới đỉnh đầu' },
+  { key: 'weight', label: 'Cân nặng', unit: 'kg', how: 'Cân nặng cơ thể của người mặc vừa size này' },
+  { key: 'chest', label: 'Vòng ngực', unit: 'cm', how: 'Đo vòng quanh chỗ rộng nhất của ngực' },
+  { key: 'waist', label: 'Vòng eo', unit: 'cm', how: 'Đo vòng quanh chỗ nhỏ nhất của eo (quần: chỗ cạp quần)' },
+  { key: 'hip', label: 'Vòng hông', unit: 'cm', how: 'Đo vòng quanh chỗ rộng nhất của mông' }
 ];
-const FOOT_MEASURES = [{ key: 'foot', label: 'Chiều dài bàn chân', unit: 'cm' }];
+const FOOT_MEASURES = [
+  { key: 'foot', label: 'Chiều dài bàn chân', unit: 'cm', how: 'Đứng lên tờ giấy, đo từ gót tới đầu ngón chân dài nhất' }
+];
+
+// Tên + màu + mẹo riêng theo loại hàng (kind từ bảng size chuẩn của backend, suy ra theo danh mục)
+const KIND_INFO = {
+  TOP: { name: 'Áo', tint: '#E0F2FE', color: '#0369A1' },
+  DRESS: { name: 'Váy / đầm', tint: '#FCE7F3', color: '#9D174D' },
+  BOTTOM: {
+    name: 'Quần',
+    tint: '#EDE9FE',
+    color: '#5B21B6',
+    tip: 'Quần size số (28, 29, 30…) là vòng eo tính theo inch: 1 inch ≈ 2,54 cm, vd size 30 ≈ eo 76 cm.'
+  },
+  SHOES: {
+    name: 'Giày dép',
+    tint: '#FEF3C7',
+    color: '#92400E',
+    tip: 'Size giày EU ≈ 1,5 × (chiều dài bàn chân + 1,5 cm), vd size 38 ≈ bàn chân 23,8 cm.'
+  }
+};
+const UNKNOWN_KIND = { name: 'Chưa rõ loại', tint: '#F1F5F9', color: '#475569' };
 const MEASURES = [...BODY_MEASURES, ...FOOT_MEASURES];
+
+// Cột theo loại hàng, khớp bảng size chuẩn ở backend (StandardSizeCharts):
+// áo: cao, nặng, ngực, eo · váy / đầm: cao, nặng, ngực, eo, hông · quần: cao, nặng, eo, hông · giày: bàn chân.
+// Cân nặng thêm cho quần / váy (shop hay tư vấn size theo cân nặng); bảng size chuẩn không điền cột này, shop tự nhập.
+// Không rõ loại thì hiện đủ 5 cột cơ thể. Số đo của cột bị ẩn vẫn giữ nguyên khi lưu (không xoá dữ liệu cũ).
+const pick = (...keys) => BODY_MEASURES.filter((m) => keys.includes(m.key));
+const MEASURES_BY_KIND = {
+  TOP: pick('height', 'weight', 'chest', 'waist'),
+  DRESS: pick('height', 'weight', 'chest', 'waist', 'hip'),
+  BOTTOM: pick('height', 'weight', 'waist', 'hip'),
+  SHOES: FOOT_MEASURES
+};
+
+// Xếp size: size chữ theo thứ tự XS < S < M < L < XL…, size số tăng dần (quần 28, 29, 30…), còn lại theo chữ cái
+const LETTER_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', 'FREESIZE', 'FREE SIZE'];
+function compareSize(a, b) {
+  const ka = String(a).trim().toUpperCase();
+  const kb = String(b).trim().toUpperCase();
+  const la = LETTER_ORDER.indexOf(ka);
+  const lb = LETTER_ORDER.indexOf(kb);
+  if (la >= 0 && lb >= 0) return la - lb;
+  const na = Number(ka.replace(',', '.'));
+  const nb = Number(kb.replace(',', '.'));
+  if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+  if (la >= 0 !== lb >= 0) return la >= 0 ? -1 : 1;
+  return ka.localeCompare(kb, 'vi', { numeric: true });
+}
 
 const cellInputSx = {
   width: 54,
@@ -68,7 +118,9 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   const [hasSaved, setHasSaved] = useState(false);
   const [confirmApply, setConfirmApply] = useState(false);
 
-  const sizeKey = sizes.join('|');
+  // Size theo đúng thứ tự (28, 29, 30… / S, M, L…), không theo thứ tự tạo biến thể
+  const sortedSizes = [...sizes].sort(compareSize);
+  const sizeKey = sortedSizes.join('|');
 
   // Một dòng nguồn (đã lưu / bảng chuẩn) -> dòng trong form (ô trống = '')
   const toFormRow = (size, source) =>
@@ -77,7 +129,7 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   // Ghép dữ liệu đã lưu vào danh sách size hiện có của sản phẩm (size mới thêm -> dòng trống)
   const fill = (saved) => {
     const bySize = Object.fromEntries((saved || []).map((r) => [r.sizeLabel, r]));
-    setRows(sizes.map((s) => toFormRow(s, bySize[s])));
+    setRows(sortedSizes.map((s) => toFormRow(s, bySize[s])));
     setHasSaved(Boolean(saved?.length));
   };
 
@@ -123,7 +175,8 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   const noBodySize = standard?.kind === 'NONE' && !hasSaved;
   // Cột hiển thị theo loại hàng: giày dép chỉ có chiều dài bàn chân
   const shoes = standard?.kind === 'SHOES';
-  const shownMeasures = shoes ? FOOT_MEASURES : BODY_MEASURES;
+  const shownMeasures = shoes ? FOOT_MEASURES : MEASURES_BY_KIND[standard?.kind] || BODY_MEASURES;
+  const kindInfo = KIND_INFO[standard?.kind] || UNKNOWN_KIND;
 
   useEffect(() => {
     if (!canEdit) return;
@@ -174,22 +227,41 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
 
   return (
     <Card sx={{ ...cardSx, p: { xs: 2.5, sm: 3.5 }, mt: 2.5 }}>
-      <Typography sx={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>Bảng size</Typography>
-      {/* Hàng không cần size: chỉ hiện dòng giải thích bên dưới, không cần mô tả cách nhập */}
-      {!noBodySize && (
-        <Typography sx={{ fontSize: 13, color: C.muted, mt: 0.5, mb: 2 }}>
-          {shoes ? (
-            <>
-              <strong>Chiều dài bàn chân</strong> phù hợp với từng size giày (từ - đến, cm). Dùng để gợi ý size giày cho khách trên cửa
-              hàng.
-            </>
-          ) : (
-            <>
-              Số đo <strong>cơ thể</strong> phù hợp với từng size (từ - đến). Dùng để gợi ý size cho khách trên cửa hàng. Bỏ trống số đo
-              không áp dụng (vd. áo không cần vòng hông).
-            </>
-          )}
-        </Typography>
+      {/* Tiêu đề + nhãn loại hàng (Áo / Quần / Váy, đầm / Giày dép) để biết ngay bảng này cho loại nào */}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+        <Typography sx={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>Bảng size</Typography>
+        {!noBodySize && !loading && (
+          <Box
+            component="span"
+            sx={{ px: 1.25, height: 24, display: 'inline-flex', alignItems: 'center', borderRadius: '999px', fontSize: 12.5, fontWeight: 700, bgcolor: kindInfo.tint, color: kindInfo.color }}
+          >
+            {kindInfo.name}
+          </Box>
+        )}
+      </Box>
+
+      {/* Hướng dẫn theo loại hàng: cần nhập số đo nào, đo thế nào (hàng không cần size thì chỉ hiện dòng giải thích bên dưới) */}
+      {!noBodySize && !loading && sizes.length > 0 && (
+        <Box sx={{ mt: 1.5, mb: 2.5, p: 2, borderRadius: 2.5, bgcolor: '#F8FAFC', border: `1px solid ${C.border}` }}>
+          <Typography sx={{ fontSize: 13.5, color: C.text }}>
+            <strong>{kindInfo.name}</strong>: nhập khoảng số đo <strong>cơ thể người mặc</strong> (từ – đến) vừa với từng size. Dùng để gợi ý size
+            cho khách trên cửa hàng.
+          </Typography>
+          <Box
+            component="ul"
+            sx={{ m: 0, mt: 1.25, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }, gap: 0.75 }}
+          >
+            {shownMeasures.map((m) => (
+              <Box component="li" key={m.key} sx={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>
+                <Box component="strong" sx={{ color: C.text }}>
+                  {m.label} ({m.unit})
+                </Box>
+                : {m.how}
+              </Box>
+            ))}
+          </Box>
+          {kindInfo.tip && <Typography sx={{ fontSize: 12.5, color: kindInfo.color, fontWeight: 600, mt: 1.25 }}>💡 {kindInfo.tip}</Typography>}
+        </Box>
       )}
 
       {loading ? (
@@ -211,7 +283,11 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
                 <TableCell>SIZE</TableCell>
                 {shownMeasures.map((m) => (
                   <TableCell key={m.key} align="center">
-                    {m.label.toUpperCase()} ({m.unit})
+                    <Tooltip title={m.how}>
+                      <span style={{ cursor: 'help', borderBottom: '1px dashed #CBD5E1' }}>
+                        {m.label.toUpperCase()} ({m.unit})
+                      </span>
+                    </Tooltip>
                   </TableCell>
                 ))}
               </TableRow>

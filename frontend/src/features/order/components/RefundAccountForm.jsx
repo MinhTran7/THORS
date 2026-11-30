@@ -13,9 +13,42 @@ export function isLikelyIntermediaryAccount(account) {
   return INTERMEDIARY_KEYWORDS.some((kw) => name.includes(kw));
 }
 
+// Một số ngân hàng (vd TPBank) qua PayOS chỉ gửi mã CITAD 8 số (2 số tỉnh + 3 số ngân hàng + 3 số chi nhánh, vd 01358001)
+// thay cho BIN 970xxx, kèm số tài khoản nội bộ liên ngân hàng (không phải TK cá nhân). Bảng mã 3 số ngân hàng -> BIN.
+const CITAD_BANK_TO_BIN = {
+  201: '970415', // VietinBank
+  202: '970418', // BIDV
+  203: '970436', // Vietcombank
+  204: '970405', // Agribank
+  302: '970426', // MSB
+  303: '970403', // Sacombank
+  307: '970416', // ACB
+  309: '970432', // VPBank
+  310: '970407', // Techcombank
+  311: '970422', // MB
+  314: '970441', // VIB
+  321: '970437', // HDBank
+  333: '970448', // OCB
+  348: '970443', // SHB
+  357: '970449', // LPBank
+  358: '970423' // TPBank
+};
+
+/** Ngân hàng (trong VIETNAMESE_BANKS) của tài khoản PayOS gửi về: theo BIN, hoặc theo mã CITAD. viaCitad = true khi chỉ có mã CITAD. */
+export function payerBankOf(account) {
+  const code = String(account?.bankBin || '').trim();
+  const byBin = VIETNAMESE_BANKS.find((b) => b.bin === code);
+  if (byBin) return { bank: byBin, viaCitad: false };
+  const bin = /^\d{8}$/.test(code) ? CITAD_BANK_TO_BIN[code.slice(2, 5)] : null;
+  const byCitad = bin ? VIETNAMESE_BANKS.find((b) => b.bin === bin) : null;
+  return byCitad ? { bank: byCitad, viaCitad: true } : null;
+}
+
 export function isUsableRefundAccount(account) {
   return Boolean(
     account?.bankBin &&
+      // BIN 6 số; mã CITAD 8 số đi kèm số TK nội bộ liên ngân hàng -> không phải TK cá nhân, không dùng được
+      /^\d{6}$/.test(String(account.bankBin).trim()) &&
       /^\d{6,19}$/.test(String(account.accountNumber || '').replace(/\s/g, '')) &&
       String(account.accountName || '').trim() &&
       !isLikelyIntermediaryAccount(account)

@@ -15,85 +15,9 @@ import { useCrumbs } from 'layouts/crumbs';
 import { StoreAccountShell } from 'features/account/components/StoreAccount';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from 'features/shippingaddress/theme';
 import { deleteBodyProfile, getBodyProfile, saveBodyProfile } from './api';
+import { BASIC_FIELDS, Choice, DETAIL_FIELDS, EMPTY, FIELDS, FITS, GENDERS, inputSx, toNumber, validate } from './bodyProfileForm';
 
-// Khoảng hợp lệ: giống hệt BodyProfileService (backend) để báo lỗi ngay khi gõ, không phải đợi máy chủ
-const FIELDS = [
-  { key: 'heightCm', label: 'Chiều cao', unit: 'cm', min: 120, max: 220, required: true },
-  { key: 'weightKg', label: 'Cân nặng', unit: 'kg', min: 30, max: 200, required: true },
-  { key: 'chestCm', label: 'Vòng ngực', unit: 'cm', min: 60, max: 150, hint: 'Đo vòng quanh chỗ rộng nhất của ngực' },
-  { key: 'waistCm', label: 'Vòng eo', unit: 'cm', min: 50, max: 150, hint: 'Đo vòng quanh chỗ nhỏ nhất của eo' },
-  { key: 'hipCm', label: 'Vòng hông', unit: 'cm', min: 60, max: 160, hint: 'Đo vòng quanh chỗ rộng nhất của mông' },
-  // Dùng để gợi ý size giày dép
-  {
-    key: 'footLengthCm',
-    label: 'Chiều dài bàn chân',
-    unit: 'cm',
-    min: 9,
-    max: 35,
-    hint: 'Đứng lên tờ giấy, đo từ gót tới đầu ngón chân dài nhất'
-  }
-];
-const BASIC_FIELDS = FIELDS.filter((f) => f.required);
-const DETAIL_FIELDS = FIELDS.filter((f) => !f.required);
-
-const GENDERS = [
-  ['MALE', 'Nam'],
-  ['FEMALE', 'Nữ']
-];
-const FITS = [
-  ['SLIM', 'Ôm'],
-  ['REGULAR', 'Vừa'],
-  ['LOOSE', 'Rộng']
-];
-const EMPTY = { gender: '', heightCm: '', weightKg: '', chestCm: '', waistCm: '', hipCm: '', footLengthCm: '', fitPreference: 'REGULAR' };
-
-const inputSx = (hasError) => ({
-  '& .MuiOutlinedInput-root': {
-    borderRadius: '14px',
-    bgcolor: '#FAFDFD',
-    '& fieldset': { borderWidth: '1.5px', borderColor: hasError ? C.error : C.border },
-    '&:hover fieldset, &.Mui-focused fieldset': { borderColor: hasError ? C.error : C.cyan }
-  }
-});
-
-// Nhóm nút chọn một (giới tính, kiểu mặc).
-// color="inherit": StorefrontLayout ép chữ đỏ cho nút màu primary (html body .MuiButton-text.MuiButton-colorPrimary),
-// mạnh hơn sx nên phải tránh màu primary thì sx mới có tác dụng.
-function Choice({ options, value, onChange }) {
-  return (
-    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-      {options.map(([key, label]) => (
-        <Button
-          key={key}
-          color="inherit"
-          aria-pressed={value === key}
-          onClick={() => onChange(key)}
-          sx={{ ...outlineButtonSx, height: 40, px: 2.5, ...(value === key && { bgcolor: C.cyan, borderColor: C.cyan, color: C.cyanInk }) }}
-        >
-          {label}
-        </Button>
-      ))}
-    </Box>
-  );
-}
-
-// "170,5" hoặc "170.5" -> 170.5 ; ô trống -> null
-const toNumber = (text) => (String(text).trim() === '' ? null : Number(String(text).replace(',', '.')));
-
-function validate(form) {
-  const errors = {};
-  if (!form.gender) errors.gender = 'Vui lòng chọn giới tính.';
-  FIELDS.forEach(({ key, label, unit, min, max, required }) => {
-    const n = toNumber(form[key]);
-    if (n === null) {
-      if (required) errors[key] = `${label} là bắt buộc.`;
-    } else if (Number.isNaN(n) || n < min || n > max) {
-      errors[key] = `${label} phải từ ${min} đến ${max} ${unit}.`;
-    }
-  });
-  return errors;
-}
-
+// Trường, kiểm tra hợp lệ, nút chọn: dùng chung với hộp thoại nhập số đo trên trang sản phẩm
 /** Khách nhập / sửa / xóa số đo cơ thể (dùng cho gợi ý size và phối đồ). */
 export default function BodyProfilePage() {
   useCrumbs(['Tài khoản', 'Số đo của tôi']);

@@ -128,6 +128,9 @@ public class SecurityConfig {
                                                 // màn quản lý của chủ shop. track/public/upload-evidence đã permitAll ở trên.
                                                 .requestMatchers(HttpMethod.POST, "/api/returns")
                                                 .hasAnyRole("CUSTOMER", "OWNER")
+                                                // Khách báo biên lai cước gửi hàng trả về cho đơn của mình
+                                                .requestMatchers("/api/returns/mine/**")
+                                                .hasRole("CUSTOMER")
                                                 .requestMatchers("/api/returns", "/api/returns/**")
                                                 .hasRole("OWNER")
                                                 // Danh mục bản quản trị (cửa hàng dùng /api/shop/categories)
