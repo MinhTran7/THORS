@@ -83,6 +83,14 @@ export const lostLine = (i) =>
   Number(i.scanned_quantity) < Number(i.quantity);
 // Số thực sự đã vào kho (đã dán tem) của một dòng phiếu nhập đã xác nhận.
 export const stockedQty = (i) => (lostLine(i) ? Number(i.scanned_quantity) : Number(i.quantity));
+// Phiếu nhập đã nhập kho: đã xếp hết lên kệ chưa (mọi dòng có hàng vào kho đều không còn hàng "chưa xếp vị trí").
+// Cùng cách tính với nhãn "Đã xếp hết" trên từng dòng phiếu. variants = danh sách biến thể trong snapshot kho.
+export const receiptShelved = (d, variants) =>
+  (d.items || []).every((i) => {
+    if (!stockedQty(i)) return true;
+    const v = (variants || []).find((x) => x.detail_id === i.detail_id);
+    return !v || Number(v.unassigned_quantity || 0) <= 0;
+  });
 // Còn được trả NCC: theo số thực nhận với NCC (quantity) trừ số đã trả.
 export const returnableQty = (i) => Math.max(0, Number(i.quantity) - Number(i.handled_quantity || 0));
 // Số của một dòng phiếu nhập đang nằm trong phiếu trả chưa xuất (nháp / chờ duyệt / chờ xuất trả).

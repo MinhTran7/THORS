@@ -40,8 +40,6 @@ function exportColumns(owner) {
     { header: 'Size', key: 'size', width: 8 },
     { header: 'Mã vạch', key: 'barcode', width: 14 },
     { header: 'Tổng tồn', key: 'stock_quantity', width: 10 },
-    { header: 'Đã xếp', key: 'assigned_quantity', width: 9 },
-    { header: 'Chưa xếp', key: 'unassigned_quantity', width: 9 },
     { header: 'Đang giữ cho đơn', key: 'held_quantity', width: 12 },
     { header: 'Đang đặt chưa nhận', key: 'incoming_quantity', width: 13 },
     { header: 'Ngưỡng tối thiểu', key: 'threshold', width: 13 },
@@ -161,7 +159,7 @@ export default function InventoryPage() {
           barcode: r.barcode || '',
           threshold: r.min_stock_quantity ?? 'Chưa thiết lập',
           state: stockStateLabel[r.stock_state],
-          places: r.locations.map((l) => `${l.label} (${l.quantity})`).join(', '),
+          places: r.locations.map((l) => l.label).join(', '),
           unit_cost: owner ? (r.stock_value == null ? 'Chưa rõ giá nhập' : r.unit_cost == null ? '' : Number(r.unit_cost)) : undefined,
           stock_value: owner ? (r.stock_value == null ? 'Chưa rõ giá nhập' : Number(r.stock_value)) : undefined
         })),
@@ -461,19 +459,6 @@ export default function InventoryPage() {
                   )
               },
               { key: 'stock_quantity', label: 'Tổng tồn', align: 'right', render: (r) => <b>{number(r.stock_quantity)}</b> },
-              {
-                key: 'placed',
-                label: 'Đã xếp / Chưa xếp',
-                align: 'right',
-                render: (r) => (
-                  <>
-                    {number(r.assigned_quantity)} /{' '}
-                    <Typography component="span" color={r.unassigned_quantity > 0 ? 'warning.main' : 'inherit'}>
-                      {number(Math.max(0, Number(r.unassigned_quantity)))}
-                    </Typography>
-                  </>
-                )
-              },
               { key: 'held_quantity', label: 'Đang giữ', align: 'right', render: (r) => number(r.held_quantity) },
               { key: 'incoming_quantity', label: 'Đang đặt', align: 'right', render: (r) => number(r.incoming_quantity) },
               {
@@ -508,10 +493,10 @@ export default function InventoryPage() {
               {
                 key: 'locations',
                 label: 'Vị trí',
-                // Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
+                // Chỉ ghi tên vị trí (không ghi số lượng). Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
                 render: (r) => {
                   if (!r.locations.length) return '—';
-                  const text = (l) => `${l.label} (${number(l.quantity)})`;
+                  const text = (l) => l.label;
                   const shown = r.locations.slice(0, 2).map(text).join(', ');
                   if (r.locations.length <= 2) return shown;
                   return (

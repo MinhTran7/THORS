@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -20,6 +21,7 @@ import BarcodePrintDialog from './BarcodePrintDialog';
 import CameraScanDialog from './CameraScanDialog';
 import useBarcodeScanner from './useBarcodeScanner';
 import { docCode, money, number, productCode, variantLabel } from './model';
+import { pendingReceiveKey } from './ReceivePlacement';
 
 /** Lý do ghi sẵn theo cách xử lý phần thừa đã chọn (người dùng sửa hoặc xóa được). */
 const surplusReason = (lines, choice) =>
@@ -85,6 +87,7 @@ function CountInput({ line, disabled, onSave }) {
  */
 export default function ReceiptCheck({ doc, readOnly }) {
   const { reload, owner } = useWarehouse();
+  const navigate = useNavigate();
   const [code, setCode] = useState('');
   const [notice, setNotice] = useState(null);
   // Mọi thông báo (thành công lẫn lỗi) tự ẩn sau 3 giây
@@ -109,6 +112,18 @@ export default function ReceiptCheck({ doc, readOnly }) {
   const shortLines = lines.filter((i) => scannedOf(i) < Number(i.quantity));
   const shortOnly = scanned > 0 && shortLines.length > 0 && !surplusLines.length;
   const canConfirm = scanned > 0 && (differences.length === 0 || (owner && shortOnly));
+  // Bước tiếp theo: sang sơ đồ kho chọn tầng cho từng màu/size, xác nhận ở đó mới nhập kho.
+  // Lý do thiếu / cách xử lý thừa (nếu có) giữ tạm để gửi cùng lúc xác nhận trên sơ đồ.
+  const goPlace = (pending) => {
+    try {
+      sessionStorage.setItem(pendingReceiveKey(doc.receipt_id), JSON.stringify(pending || {}));
+    } catch {
+      // không lưu được thì vẫn sang sơ đồ; lý do sẽ phải nhập lại
+    }
+    navigate(`/warehouse/locations?receive=${doc.receipt_id}`);
+  };
+  // Khớp phiếu, không có gì cần hỏi: sang thẳng sơ đồ. Có thiếu/thừa: hỏi lý do / cách xử lý trước.
+  const openClosing = () => (shortOnly || surplusLines.length ? setClosing(true) : goPlace({}));
   const [surplus, setSurplus] = useState({});
 
   // Scans are sent one after another so fast scanning never loses a count.
@@ -288,7 +303,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
             variant="contained"
             // Khớp phiếu thì ai cũng nhập kho được; đếm thiếu thì chỉ Owner, và phải ghi lý do thiếu
             disabled={sending || pending || !canConfirm}
-            onClick={() => setClosing(true)}
+            onClick={openClosing}
           >
             Xác nhận nhập kho
           </Button>
@@ -316,29 +331,17 @@ export default function ReceiptCheck({ doc, readOnly }) {
             shortOnly
               ? `Nhập kho ${number(scanned)} sản phẩm đã đếm. Thiếu ${number(expected - scanned)} sản phẩm so với phiếu (${shortLines
                   .map((i) => `${variantLabel(i)}: thiếu ${number(Number(i.quantity) - scannedOf(i))}`)
-                  .join('; ')}). Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên. Nhập lý do vì sao thiếu:`
-              : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay (phần chưa xếp vị trí).`
+                  .join('; ')}). Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên. Nhập lý do vì sao thiếu, rồi chọn kệ trên sơ đồ kho:`
+              : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay và hàng được cất lên kệ/tầng chọn bên dưới.${
+                  owner ? '' : ' Vị trí sẽ được cập nhật khi chủ cửa hàng xác nhận.'
+                }`
           }
           onClose={() => {
             setClosing(false);
             setSurplus({});
           }}
           onConfirm={async (reason) => {
-            const result = await api(`/warehouse/documents/${doc.receipt_id}/receive`, {
-              method: 'POST',
-              body: { reason: reason || null, surplus: surplusLines.length ? surplus : null, lost: shortOnly }
-            });
-            setClosing(false);
-            const returnId = result?.surplus_return_id;
-            setNotice({
-              severity: 'success',
-              text: shortOnly
-                ? 'Đã nhập kho số đã đếm, lý do thiếu đã được ghi lại.'
-                : returnId
-                ? `Đã xác nhận nhập kho. Đã tự lập phiếu trả ${docCode({ receipt_type: 'SUPPLIER_RETURN', receipt_id: returnId })} cho phần thừa (Chờ xuất trả): báo nhà cung cấp, rồi vào trang Trả hàng nhà cung cấp bấm "Xác nhận xuất trả" khi giao hàng đi.`
-                : 'Đã xác nhận nhập kho, tồn kho đã cập nhật.'
-            });
-            await reload();
+            goPlace({ reason: reason || null, surplus: surplusLines.length ? surplus : null, lost: shortOnly });
           }}
         >
           {surplusLines.map((i) => {

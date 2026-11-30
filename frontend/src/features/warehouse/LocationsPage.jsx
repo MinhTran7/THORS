@@ -53,6 +53,7 @@ import {
   MAX_COORDINATE
 } from './rackLayout';
 import MoveRequestsPanel from './MoveRequestsPanel';
+import ReceivePlacement, { canHold, receiveLines } from './ReceivePlacement';
 
 function RackForm({ rack, tier, rackId, onClose }) {
   const { data, run } = useWarehouse();
@@ -820,7 +821,7 @@ function MetadataForm({ location, onClose }) {
 }
 
 export default function LocationsPage() {
-  const { data, owner, busy, run } = useWarehouse();
+  const { data, owner, busy, run, documents } = useWarehouse();
   // Bố cục kho không còn là trang riêng: chủ cửa hàng bấm "Sửa bố cục kho" ngay trên trang này.
   const [editLayout, setEditLayout] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -843,7 +844,38 @@ export default function LocationsPage() {
     [data.racks, data.tiers]
   );
 
-  const selectedVariant = Number(params.get('variant')) || '';
+  // ?receive=<mã phiếu nhập>: bước cất hàng khi xác nhận nhập kho (chọn tầng trên sơ đồ cho từng màu/size)
+  const receiveId = Number(params.get('receive')) || null;
+  const receiveDoc = receiveId ? (documents || []).find((d) => d.receipt_id === receiveId) : null;
+  const [receivePlaces, setReceivePlaces] = useState({}); // detail_id -> [{ shelfId, quantity }]
+  const [receiveCurrent, setReceiveCurrent] = useState(null); // màu/size đang chọn để đặt
+  const [receiveHint, setReceiveHint] = useState('');
+  useAutoHide(receiveHint, () => setReceiveHint(''));
+  const receiving = Boolean(receiveDoc && receiveDoc.status === 'APPROVED' && !editLayout);
+  // Vào trang: chọn sẵn màu/size đầu tiên
+  useEffect(() => {
+    if (receiving && receiveCurrent == null) setReceiveCurrent(receiveLines(receiveDoc)[0]?.detail_id ?? null);
+  }, [receiving, receiveDoc, receiveCurrent]);
+  // Bấm vào tầng khi đang cất hàng: đặt phần còn lại của màu/size đang chọn vào tầng đó
+  const placeOnTier = (t) => {
+    const lines = receiveLines(receiveDoc);
+    const line = lines.find((i) => i.detail_id === receiveCurrent);
+    if (!line) return setReceiveHint('Chọn một màu/size trong khung "Cất hàng" trước.');
+    if (!canHold(data, t)) return setReceiveHint('Tầng này đang đầy, bảo trì hoặc tạm khóa. Chọn tầng khác.');
+    const rows = receivePlaces[line.detail_id] || [];
+    const left = line.need - rows.reduce((n, r) => n + Number(r.quantity || 0), 0);
+    if (left <= 0) return setReceiveHint(`${variantLabel(line)} đã đặt đủ. Sửa số ở từng tầng nếu muốn chia lại.`);
+    const next = rows.some((r) => r.shelfId === t.shelf_level_id)
+      ? rows.map((r) => (r.shelfId === t.shelf_level_id ? { ...r, quantity: Number(r.quantity || 0) + left } : r))
+      : [...rows, { shelfId: t.shelf_level_id, quantity: left }];
+    const all = { ...receivePlaces, [line.detail_id]: next };
+    setReceivePlaces(all);
+    // Đặt đủ dòng này thì tự chuyển sang dòng tiếp theo còn thiếu
+    const pendingLine = lines.find((i) => (all[i.detail_id] || []).reduce((n, r) => n + Number(r.quantity || 0), 0) < i.need);
+    if (pendingLine) setReceiveCurrent(pendingLine.detail_id);
+  };
+
+  const selectedVariant = (receiving && receiveCurrent) || Number(params.get('variant')) || '';
   // ?back=... : trang chi tiết đã mở trang này (vd Tồn kho → Chi tiết). Chỉ nhận đường dẫn nội bộ của kho.
   const back = params.get('back');
   const backTo = back && back.startsWith('/warehouse/') ? back : null;
@@ -1187,6 +1219,18 @@ export default function LocationsPage() {
 
       {!editLayout && <MoveRequestsPanel />}
 
+      {/* Bước cất hàng khi xác nhận nhập kho: chọn tầng trên sơ đồ bên dưới */}
+      {receiveId && !editLayout && (
+        <ReceivePlacement
+          doc={receiveDoc}
+          places={receivePlaces}
+          setPlaces={setReceivePlaces}
+          current={receiveCurrent}
+          setCurrent={setReceiveCurrent}
+          hint={receiveHint}
+        />
+      )}
+
       <Box
         sx={{
           display: 'grid',
@@ -1477,12 +1521,16 @@ export default function LocationsPage() {
                         // Đang chọn một trạng thái: tầng khớp được viền đậm, tầng khác mờ đi
                         const picked = statusPick && t.status === statusPick;
                         const dimmed = statusPick && !picked;
+                        // Đang cất hàng: tầng đã chọn cho màu/size đang đặt được tô xanh lá
+                        const chosenHere =
+                          receiving && (receivePlaces[receiveCurrent] || []).some((p) => p.shelfId === t.shelf_level_id);
 
                         return (
                           <Button
                             key={t.shelf_level_id}
                             onClick={() => {
                               setSelected(t.shelf_level_id);
+                              if (receiving) placeOnTier(t);
                               // Đang sửa bố cục: bấm vào tầng là sửa tên / số / trạng thái của tầng đó.
                               if (editLayout && owner)
                                 setRackForm({ tier: t, rackId: t.rack_id });
@@ -1498,18 +1546,21 @@ export default function LocationsPage() {
                               overflow: 'hidden',
                               justifyContent: 'space-between',
                               border:
-                                selected === t.shelf_level_id || hit || picked
+                                selected === t.shelf_level_id || hit || picked || chosenHere
                                   ? '2px solid'
                                   : '1px solid',
-                              borderColor: picked
+                              borderColor: chosenHere
+                                ? 'success.main'
+                                : picked
                                 ? { AVAILABLE: 'success.main', FULL: 'error.main', MAINTENANCE: 'warning.main' }[t.status] ||
                                   'grey.700'
                                 : selected === t.shelf_level_id || hit
                                   ? 'primary.main'
                                   : 'divider',
-                              boxShadow: picked ? 3 : 'none',
-                              bgcolor:
-                                t.status === 'FULL'
+                              boxShadow: picked || chosenHere ? 3 : 'none',
+                              bgcolor: chosenHere
+                                ? 'success.lighter'
+                                : t.status === 'FULL'
                                   ? 'error.lighter'
                                   : t.status === 'MAINTENANCE'
                                     ? 'warning.lighter'
