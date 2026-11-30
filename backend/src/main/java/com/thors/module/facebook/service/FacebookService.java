@@ -251,6 +251,9 @@ public class FacebookService {
                     msgRecord.put("senderName", customerName);
                     msgRecord.put("senderAvatar", customerAvatar);
                     msgRecord.put("text", text);
+                    // Nhãn dán / ảnh khách gửi: lấy link ảnh trong attachments để hiện đúng hình (không chỉ chữ thay thế)
+                    String imageUrl = webhookImageUrl(message);
+                    if (imageUrl != null) msgRecord.put("imageUrl", imageUrl);
                     msgRecord.put("timestamp",
                             LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy")));
                     msgRecord.put("from", "CUSTOMER");
@@ -526,8 +529,11 @@ public class FacebookService {
                 // Tải tin nhắn của cuộc trò chuyện này
                 try {
                     String msgUrl = "https://graph.facebook.com/v21.0/" + convId
-                            + "/messages?fields=id,created_time,from,message&limit=50&access_token=" + pageToken;
-                    Map<String, Object> msgResp = restTemplate.getForObject(msgUrl, Map.class);
+                            // sticker: link ảnh nhãn dán; attachments: ảnh khách / shop gửi (image_data.url)
+                            // Dấu { } phải mã hoá sẵn (%7B %7D) và gửi dạng URI: getForObject(String) coi {…} là biến mẫu -> lỗi
+                            + "/messages?fields=id,created_time,from,message,sticker,attachments%7Bimage_data,mime_type,file_url%7D"
+                            + "&limit=50&access_token=" + pageToken;
+                    Map<String, Object> msgResp = restTemplate.getForObject(java.net.URI.create(msgUrl), Map.class);
                     if (msgResp != null && msgResp.containsKey("data")) {
                         List<Map<String, Object>> msgList = (List<Map<String, Object>>) msgResp.get("data");
                         if (msgList != null) {
@@ -536,8 +542,16 @@ public class FacebookService {
 
                             for (Map<String, Object> m : chronologicalList) {
                                 String mid = String.valueOf(m.get("id"));
-                                if (existingMids.contains(mid))
+                                if (existingMids.contains(mid)) {
+                                    // Tin đã có nhưng trước đây chưa lấy ảnh (nhãn dán / hình): bổ sung link ảnh
+                                    String img = graphImageUrl(m);
+                                    if (img != null) {
+                                        recentMessages.stream()
+                                                .filter(r -> mid.equals(r.get("mid")) && r.get("imageUrl") == null)
+                                                .forEach(r -> r.put("imageUrl", img));
+                                    }
                                     continue;
+                                }
 
                                 String text = m.get("message") != null ? String.valueOf(m.get("message")) : "";
                                 Map<String, Object> fromObj = (Map<String, Object>) m.get("from");
@@ -563,6 +577,8 @@ public class FacebookService {
                                 record.put("senderName", isShop ? "THORS" : finalCustomerName);
                                 record.put("senderAvatar", isShop ? "" : finalCustomerAvatar);
                                 record.put("text", text);
+                                String graphImage = graphImageUrl(m);
+                                if (graphImage != null) record.put("imageUrl", graphImage);
                                 record.put("rawTime", rawTime);
                                 record.put("timestamp", formatFacebookTime(rawTime));
                                 record.put("from", isShop ? "SHOP" : "CUSTOMER");
@@ -582,6 +598,48 @@ public class FacebookService {
         } catch (Exception e) {
             log.error("Lỗi khi đồng bộ hội thoại từ Facebook Graph API: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * Link ảnh của tin nhắn webhook: message.attachments[].payload.url (nhãn dán cũng là type "image" kèm sticker_id).
+     * null nếu tin không có ảnh (chỉ chữ, hoặc video / tệp).
+     */
+    static String webhookImageUrl(Map<String, Object> message) {
+        if (message == null || !(message.get("attachments") instanceof List<?> list)) return null;
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> att)) continue;
+            Object type = att.get("type");
+            if (type != null && !"image".equals(String.valueOf(type))) continue;
+            if (att.get("payload") instanceof Map<?, ?> payload && payload.get("url") != null) {
+                String url = String.valueOf(payload.get("url"));
+                if (url.startsWith("http")) return url;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Link ảnh của tin nhắn lấy qua Graph API: trường sticker (link nhãn dán), hoặc attachments.data[].image_data.url
+     * (ảnh; không có url thì preview_url). null nếu không có ảnh.
+     */
+    static String graphImageUrl(Map<String, Object> m) {
+        if (m == null) return null;
+        Object sticker = m.get("sticker");
+        if (sticker != null && String.valueOf(sticker).startsWith("http")) return String.valueOf(sticker);
+        if (m.get("attachments") instanceof Map<?, ?> attachments && attachments.get("data") instanceof List<?> data) {
+            for (Object item : data) {
+                if (!(item instanceof Map<?, ?> att)) continue;
+                if (att.get("image_data") instanceof Map<?, ?> img) {
+                    Object url = img.get("url") != null ? img.get("url") : img.get("preview_url");
+                    if (url != null && String.valueOf(url).startsWith("http")) return String.valueOf(url);
+                }
+                Object mime = att.get("mime_type");
+                if (mime != null && String.valueOf(mime).startsWith("image/") && att.get("file_url") != null) {
+                    return String.valueOf(att.get("file_url"));
+                }
+            }
+        }
+        return null;
     }
 
     public String formatFacebookTime(Object timeObj) {

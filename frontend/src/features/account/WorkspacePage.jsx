@@ -151,6 +151,8 @@ function SummaryCard({ label, value, note, icon, highlight, warn, loading, to })
       hintTitle={to ? `Bấm để mở: ${label}` : undefined}
       loading={loading}
       onClick={to ? () => navigate(to) : undefined}
+      // Số tiền dài (7.754.000 đ): cỡ 20 để không rớt chữ đ xuống dòng
+      valueSize={20}
     />
   );
 }

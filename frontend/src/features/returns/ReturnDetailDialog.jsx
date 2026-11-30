@@ -66,7 +66,7 @@ const COLORS = {
 
 // Lý do từ chối hay gặp (bấm để điền nhanh, vẫn sửa được)
 const REJECT_REASONS = [
-  'Quá thời hạn 7 ngày trả hàng',
+  'Quá thời hạn 3 ngày trả hàng',
   'Sản phẩm đã qua sử dụng, giặt tẩy hoặc mất tem mác',
   'Ảnh / video không thấy lỗi như mô tả',
   'Không liên hệ được khách để xác nhận'
