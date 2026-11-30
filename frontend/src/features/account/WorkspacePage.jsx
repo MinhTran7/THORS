@@ -44,7 +44,7 @@ import {
 
 import { useAuth } from 'features/auth/AuthProvider';
 import { getDashboardSummary } from '../../services/dashboardService';
-import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
+import PaymentShareChart from 'features/sales/components/PaymentShareChart';import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 
@@ -849,6 +849,14 @@ function StoreDashboard({ account }) {
 
         <Grid size={{ xs: 12, lg: 4 }}>
           <Stack spacing={2.5}>
+            {/* TIỀN MẶT / CHUYỂN KHOẢN TẠI QUẦY — cùng khoảng ngày đang lọc */}
+            <DashboardCard
+              title={owner ? 'Thu tiền tại quầy' : 'Thu tiền tại quầy của bạn'}
+              subtitle={`Tiền mặt và chuyển khoản trong ${rangeLabel}`}
+            >
+              <PaymentShareChart from={range.from} to={range.to} />
+            </DashboardCard>
+
             {/* QUICK ACTIONS */}
             <DashboardCard title="Thao tác nhanh">
               <Stack spacing={1.5}>

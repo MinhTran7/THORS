@@ -20,8 +20,29 @@ export const C = {
   yellowBorder: '#FDE047',
   yellowText: '#854D0E',
   green: '#10B981',
-  error: '#EF4444'
+  greenLight: '#ECFDF5',
+  greenBorder: '#A7F3D0',
+  greenText: '#065F46',
+  error: '#EF4444',
+  errorLight: '#FEF2F2',
+  errorText: '#991B1B'
 };
+
+// Thông báo nổi: thành công nền xanh lá nhạt, lỗi nền đỏ nhạt; vuông góc, không viền
+export const noticeSx = (error) => ({
+  width: '100%',
+  minWidth: { sm: 380 },
+  maxWidth: 480,
+  py: 1.25,
+  px: 2,
+  fontSize: 15,
+  fontWeight: 600,
+  borderRadius: 0,
+  '& .MuiAlert-icon': { fontSize: 24, color: error ? C.error : C.green },
+  bgcolor: error ? C.errorLight : C.greenLight,
+  color: error ? C.errorText : C.greenText,
+  boxShadow: '0 4px 12px rgba(15,23,42,0.08)'
+});
 
 // Lớp CSS tắt hiệu ứng bấm của MUI trên màn bán hàng
 export const NO_EFFECTS = 'pos-no-effects';

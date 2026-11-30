@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSaleListItem;
+import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
 import com.thors.module.sales.entity.SaleVariant;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -255,7 +256,7 @@ public class InStoreSalesRepository {
 
     // Ảnh của màu đã bán theo phần gắn màu cho ảnh ở trang Sửa sản phẩm (imageColors trong mô tả, như imagesForColor
     // ở frontend). Màu chưa có ảnh riêng thì lấy ảnh chính. images: ảnh đang dùng, ảnh chính đứng đầu.
-    static String colorImage(List<String> images, String description, String color) {
+    public static String colorImage(List<String> images, String description, String color) {
         if (images.isEmpty()) return null;
         String raw = description == null ? "" : description.trim();
         if (raw.startsWith("{")) {
@@ -302,6 +303,33 @@ public class InStoreSalesRepository {
                 },
                 productId);
         return result;
+    }
+
+    // Tiền thu tại quầy theo cách thanh toán, cùng cách tính doanh thu thuần của bảng điều khiển:
+    // đơn đã thu tiền, trừ tiền đã hoàn, lọc theo ngày đặt đơn [from, to). sellerId: chỉ đơn của người bán này (null = tất cả).
+    // Đơn cũ không lưu cách thanh toán tính là tiền mặt
+    public PaymentSummary paymentSummary(LocalDateTime from, LocalDateTime to, Integer sellerId) {
+        List<Object> args = new ArrayList<>(List.of(Timestamp.valueOf(from), Timestamp.valueOf(to)));
+        if (sellerId != null) args.add(sellerId);
+        BigDecimal[] amount = {BigDecimal.ZERO, BigDecimal.ZERO}; // [tiền mặt, chuyển khoản]
+        long[] orders = {0, 0};
+        jdbc.query("""
+                        SELECT COALESCE(o.payment_method, 'CASH') = 'ONLINE' AS transfer, COUNT(*) AS orders,
+                               COALESCE(SUM(o.total_amount - COALESCE(rf.refunded, 0)), 0) AS amount
+                        FROM orders o
+                        LEFT JOIN (SELECT order_id, SUM(refunded_amount) AS refunded FROM payment GROUP BY order_id) rf
+                          ON rf.order_id = o.order_id
+                        WHERE o.order_type = 'In-Store'
+                          AND o.payment_status IN ('PAID', 'REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED')
+                          AND o.order_date >= ? AND o.order_date < ?
+                        """ + (sellerId == null ? "" : " AND o.created_by = ?") + " GROUP BY transfer",
+                rs -> {
+                    int i = rs.getBoolean("transfer") ? 1 : 0;
+                    amount[i] = rs.getBigDecimal("amount");
+                    orders[i] = rs.getLong("orders");
+                },
+                args.toArray());
+        return new PaymentSummary(amount[0], orders[0], amount[1], orders[1]);
     }
 
     // ---- Tiện ích ----

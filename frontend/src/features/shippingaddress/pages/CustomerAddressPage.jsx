@@ -117,6 +117,7 @@ export default function CustomerAddressPage() {
               <AddressCard
                 key={a.addressId}
                 address={a}
+                onOpen={() => navigate(`/addresses/${a.addressId}`)}
                 onDefault={() => setPending({ action: 'default', address: a })}
                 onEdit={() => navigate(`/addresses/${a.addressId}/edit`)}
                 onDelete={() => handleDelete(a)}

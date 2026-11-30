@@ -114,7 +114,8 @@ export const toForm = (p, productIds) => ({
 });
 
 // Form -> body gửi backend; chỉ mã giảm giá online có đơn tối thiểu, lượt dùng và mức giảm tối đa (khi giảm %)
-export const toRequest = (form, kind, allSelected) => {
+// openedAt: lúc mở form; backend kiểm tra giờ bắt đầu không trước mốc này
+export const toRequest = (form, kind, allSelected, openedAt) => {
   const voucher = kind === 'ORDER';
   const percent = form.discountType === 'PERCENT';
   return {
@@ -129,7 +130,8 @@ export const toRequest = (form, kind, allSelected) => {
     applyScope: voucher || allSelected ? 'ALL' : 'SELECTED',
     productIds: voucher || allSelected ? [] : form.productIds.map(Number),
     startDate: form.startDate,
-    endDate: form.endDate
+    endDate: form.endDate,
+    openedAt
   };
 };
 
@@ -153,17 +155,19 @@ export function validateAdjust(form, kind, initial) {
   return errors;
 }
 
-// minStart: bây giờ lúc mở form; giữ nguyên ngày bắt đầu cũ thì không bắt buộc từ bây giờ
+// minStart: lúc mở form; giờ bắt đầu giữ đúng giờ đã điền, chỉ cần không trước lúc mở form.
+// Giữ nguyên ngày bắt đầu cũ thì không bắt buộc
 export function validatePromotion(form, kind, minStart, initialStart) {
   const errors = {};
   const value = Number(form.discountValue);
   const minOrder = Number(form.minOrderValue);
   if (!form.name.trim()) errors.name = 'Vui lòng nhập tên chương trình.';
   if (!form.startDate) errors.startDate = 'Vui lòng chọn thời gian bắt đầu.';
-  else if (form.startDate !== initialStart && form.startDate < minStart) errors.startDate = 'Thời gian bắt đầu phải từ hiện tại trở đi.';
+  else if (form.startDate !== initialStart && form.startDate < minStart) errors.startDate = 'Bạn không thể đặt thời gian bắt đầu trước thời gian tạo mã.';
   if (!form.endDate) errors.endDate = 'Vui lòng chọn thời gian kết thúc.';
   else if (form.startDate && new Date(form.endDate) <= new Date(form.startDate))
     errors.endDate = 'Thời gian kết thúc phải sau thời gian bắt đầu.';
+  else if (form.endDate <= toInputDateTime()) errors.endDate = 'Thời gian kết thúc đã qua, vui lòng chọn lại.';
   if (!form.discountValue) errors.discountValue = 'Vui lòng nhập mức giảm.';
   else if (!(value > 0)) errors.discountValue = 'Mức giảm phải lớn hơn 0.';
   else if (form.discountType === 'PERCENT' && value > 100) errors.discountValue = 'Mức giảm theo phần trăm tối đa là 100%.';

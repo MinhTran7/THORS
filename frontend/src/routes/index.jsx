@@ -63,6 +63,7 @@ import ChatSettingsPage from 'features/chat/ChatSettingsPage';
 import CustomerAddressPage from 'features/shippingaddress/pages/CustomerAddressPage';
 import AddAddressPage from 'features/shippingaddress/pages/AddAddressPage';
 import EditAddressPage from 'features/shippingaddress/pages/EditAddressPage';
+import AddressDetailPage from 'features/shippingaddress/pages/AddressDetailPage';
 // Số đo cơ thể (gợi ý size / thử đồ ảo)
 import BodyProfilePage from 'features/fitting/BodyProfilePage';
 import TryOnHistoryPage from 'features/tryon/TryOnHistoryPage';
@@ -151,6 +152,7 @@ export default createBrowserRouter([
             children: [
               { path: '/addresses', element: <CustomerAddressPage /> },
               { path: '/addresses/new', element: <AddAddressPage /> },
+              { path: '/addresses/:id', element: <AddressDetailPage /> },
               { path: '/addresses/:id/edit', element: <EditAddressPage /> },
               { path: '/body-profile', element: <BodyProfilePage /> },
               // Ảnh mặc thử bằng AI đã tạo (module tryon)
