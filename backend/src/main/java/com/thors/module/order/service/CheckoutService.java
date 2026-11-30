@@ -12,6 +12,8 @@ import com.thors.module.promotion.service.PricingService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -23,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class CheckoutService {
@@ -30,6 +33,18 @@ public class CheckoutService {
     private static final BigDecimal SHIPPING_FEE = BigDecimal.ZERO;
     /** Đơn thanh toán online (chuyển khoản / PayOS) chỉ giữ hàng trong ngần này phút, quá hạn tự hủy. */
     public static final int ONLINE_PAYMENT_HOLD_MINUTES = 10;
+
+    /** Giữ kết quả của mỗi mã chống gửi trùng (requestId) trong ngần này phút. */
+    private static final long REQUEST_TTL_MILLIS = 10 * 60 * 1000L;
+
+    /**
+     * userId:requestId -> kết quả đơn đã tạo. Trang Đặt hàng gửi lại cùng requestId (bấm 2 lần, mạng tự gửi lại)
+     * thì trả về đúng đơn đã tạo thay vì tạo đơn thứ hai. Kết hợp với khóa theo khách nên hai yêu cầu chạy lần lượt.
+     */
+    private final Map<String, PlacedOrder> placedRequests = new ConcurrentHashMap<>();
+
+    private record PlacedOrder(Map<String, Object> result, long at) {
+    }
 
     private final CheckoutRepository checkoutRepository;
     private final CartRepository cartRepository;
@@ -60,6 +75,19 @@ public class CheckoutService {
 
     @Transactional
     public Map<String, Object> placeOrder(int userId, CreateOrderRequest request) {
+        // Câu lệnh đầu tiên: khóa theo khách, các lần đặt của cùng một khách chạy lần lượt (xem lockCustomer)
+        checkoutRepository.lockCustomer(userId);
+
+        String requestKey = requestKey(userId, request.requestId());
+        if (requestKey != null) {
+            long now = System.currentTimeMillis();
+            placedRequests.values().removeIf(p -> now - p.at() > REQUEST_TTL_MILLIS);
+            PlacedOrder placed = placedRequests.get(requestKey);
+            if (placed != null) {
+                return placed.result(); // yêu cầu gửi trùng: trả lại đơn đã tạo
+            }
+        }
+
         String paymentMethod = "ONLINE".equalsIgnoreCase(request.paymentMethod()) ? "ONLINE" : "COD";
 
         Receiver receiver = resolveReceiver(userId, request);
@@ -181,7 +209,36 @@ public class CheckoutService {
             result.put("discountAmount", promotionDiscount);
             result.put("promotionName", promotionName);
         }
+        rememberRequest(requestKey, result);
         return result;
+    }
+
+    private static String requestKey(int userId, String requestId) {
+        if (requestId == null || requestId.isBlank() || requestId.length() > 100) {
+            return null;
+        }
+        return userId + ":" + requestId.trim();
+    }
+
+    /**
+     * Ghi nhớ kết quả ngay (trước khi commit) để yêu cầu trùng đang chờ khóa thấy được ngay khi được chạy;
+     * nếu transaction bị rollback (đặt hàng lỗi) thì xóa đi, lần bấm lại được đặt như bình thường.
+     */
+    private void rememberRequest(String requestKey, Map<String, Object> result) {
+        if (requestKey == null) {
+            return;
+        }
+        placedRequests.put(requestKey, new PlacedOrder(result, System.currentTimeMillis()));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        placedRequests.remove(requestKey);
+                    }
+                }
+            });
+        }
     }
 
     private Line loadLine(int detailId, int quantity) {
@@ -221,7 +278,8 @@ public class CheckoutService {
             throw new IllegalArgumentException("Họ tên chỉ được gồm chữ cái và khoảng trắng (không số, ký tự đặc biệt, emoji).");
         }
         com.thors.module.address.service.AddressService.requireNameLength(name);
-        String phone = required(in.phone(), "Vui lòng nhập số điện thoại.");
+        String phone = com.thors.module.address.service.AddressService.normalizePhone(
+                required(in.phone(), "Vui lòng nhập số điện thoại."));
         // Số mới: 0xxxxxxxxx; số +84… chỉ được khi đã có sẵn (số tài khoản / địa chỉ đã lưu)
         com.thors.module.address.service.AddressService.requirePhone(phone, addressRepository.knownPhones(userId));
         String province = required(in.provinceName(), "Vui lòng chọn tỉnh / thành phố.");
