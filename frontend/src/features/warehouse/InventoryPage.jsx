@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import useSWR from 'swr';
 import MainCard from 'components/MainCard';
@@ -8,26 +8,26 @@ import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { FilterResetButton } from 'features/account/components/Blocks';
-import { ActionDialog, DataTable, Metrics, Title } from './components';
+import { brand, cardSx } from 'features/account/tokens';
+import { ActionDialog, DataTable, Metrics, Title, useAutoHide } from './components';
 import { money, number, stockStateColor, stockStateLabel, tierName, variantLabel, warehouseCategories } from './model';
 import { exportSheet } from './excelWorkbook';
 import BarcodePrintDialog from './BarcodePrintDialog';
 import BarcodeScannerDialog from './BarcodeScannerDialog';
 import useBarcodeScanner from './useBarcodeScanner';
 import InventoryDetail from './InventoryDetail';
+import { PhotoDialog, Thumb } from './VariantPicker';
 
 // Every filter, the page and the opened variant live in the URL, so opening a detail (or another
 // page) and coming back keeps the list exactly where it was.
 const FILTERS = ['q', 'color', 'size', 'categoryId', 'shelfId', 'state', 'slowDays', 'sort', 'page', 'pageSize'];
 
 const stateOptions = [
-  ['', 'Tất cả trạng thái'],
+  ['', 'Tất cả'],
   ['in', 'Còn hàng'],
   ['out', 'Hết hàng'],
-  ['low', 'Sắp hết (chạm ngưỡng)'],
-  ['unassigned', 'Có hàng chưa xếp'],
-  ['noThreshold', 'Chưa thiết lập ngưỡng'],
-  ['slow', 'Không bán trong N ngày']
+  ['low', 'Sắp hết'],
+  ['unassigned', 'Có hàng chưa xếp']
 ];
 
 function exportColumns(owner) {
@@ -43,7 +43,6 @@ function exportColumns(owner) {
     { header: 'Đã xếp', key: 'assigned_quantity', width: 9 },
     { header: 'Chưa xếp', key: 'unassigned_quantity', width: 9 },
     { header: 'Đang giữ cho đơn', key: 'held_quantity', width: 12 },
-    { header: 'Có thể bán', key: 'available_quantity', width: 11 },
     { header: 'Đang đặt chưa nhận', key: 'incoming_quantity', width: 13 },
     { header: 'Ngưỡng tối thiểu', key: 'threshold', width: 13 },
     { header: 'Trạng thái', key: 'state', width: 12 },
@@ -66,12 +65,14 @@ export default function InventoryPage() {
   const [selected, setSelected] = useState({});
   // Variants open in the print dialog: the selected rows, or the one row whose "In tem" was clicked.
   const [printing, setPrinting] = useState(null);
+  const [photoOf, setPhotoOf] = useState(null); // ảnh sản phẩm đang xem to
   const [deleting, setDeleting] = useState(null); // variant row waiting for "Xóa" confirmation
   const [scanning, setScanning] = useState(false);
   // A code read by a USB/Bluetooth scanner anywhere on this page: opens the lookup with that code.
   const [scanRequest, setScanRequest] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  useAutoHide(exportError, () => setExportError('')); // báo lỗi tự ẩn sau 3 giây
 
   const value = (key) => params.get(key) || '';
   const update = (patch) => {
@@ -97,15 +98,14 @@ export default function InventoryPage() {
   const rows = products.flatMap((p) => p.variants || []);
   const m = data?.metrics || {};
   const state = value('state');
-  const slowDays = Number(value('slowDays')) || 30;
   const filtered = FILTERS.some((k) => !['page', 'pageSize', 'sort'].includes(k) && value(k));
-  // Đang lọc/tìm thì mở sẵn các sản phẩm để thấy ngay biến thể khớp; flip = các sản phẩm người dùng bấm đổi trạng thái.
+  // Mặc định thu gọn mọi sản phẩm (kể cả khi đang lọc); flip = các sản phẩm người dùng bấm mở ra.
   const [flip, setFlip] = useState(() => new Set());
   const filterKey = FILTERS.filter((k) => !['page', 'pageSize', 'sort'].includes(k))
     .map((k) => value(k))
     .join('|');
   useEffect(() => setFlip(new Set()), [filterKey]);
-  const isOpen = (id) => filtered !== flip.has(id);
+  const isOpen = (id) => flip.has(id);
   const toggleOpen = (id) =>
     setFlip((prev) => {
       const next = new Set(prev);
@@ -167,7 +167,7 @@ export default function InventoryPage() {
         })),
         notes: [
           `Xuất lúc ${new Date().toLocaleString('vi-VN')}, ${result.total} biến thể theo bộ lọc hiện tại (toàn bộ kết quả, không chỉ trang đang xem).`,
-          'Có thể bán = Tổng tồn − Đang giữ cho đơn. Hàng đang đặt không cộng vào tồn.',
+          'Hàng đang đặt không cộng vào tồn.',
           ...(owner
             ? [
                 'Giá vốn = giá nhập trung bình, tính lại sau mỗi lần nhập hàng. Hàng không rõ giá nhập ghi "Chưa rõ giá nhập" và không tính vào giá trị tồn.'
@@ -219,6 +219,40 @@ export default function InventoryPage() {
             : [])
         ]}
       />
+      {/* Trạng thái tồn dạng tab phía trên (giống trang Đặt hàng nhập) */}
+      <Box sx={{ ...cardSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
+        <Tabs
+          value={stateOptions.some(([v]) => v === state) && state ? state : 'ALL'}
+          onChange={(_, v) => update({ state: v === 'ALL' ? '' : v })}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+          sx={{
+            minHeight: 44,
+            '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
+            '& .MuiTab-root': {
+              minHeight: 44,
+              py: 1.25,
+              px: { xs: 1.5, sm: 2 },
+              textTransform: 'none',
+              fontWeight: 600,
+              fontSize: 14,
+              color: brand.muted,
+              '&.Mui-selected': { color: brand.ink, fontWeight: 700 },
+              '&:hover': { color: brand.ink }
+            }
+          }}
+        >
+          {stateOptions.map(([v, l]) => (
+            <Tab
+              key={v || 'ALL'}
+              value={v || 'ALL'}
+              label={l}
+              sx={{ flex: 1, minWidth: { xs: 100, sm: 110 } }}
+            />
+          ))}
+        </Tabs>
+      </Box>
       <MainCard>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1, alignItems: { sm: 'center' } }}>
           <Tooltip describeChild title="Có máy quét USB/Bluetooth: không cần bấm, cứ bóp cò quét tem trên trang này là ra kết quả.">
@@ -281,35 +315,6 @@ export default function InventoryPage() {
               ))}
             </TextField>
           ))}
-          <TextField
-            select
-            size="small"
-            value={state}
-            onChange={(e) => update({ state: e.target.value })}
-            sx={{ minWidth: 190 }}
-            slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Trạng thái tồn' } } }}
-          >
-            {stateOptions.map(([v, l]) => (
-              <MenuItem key={v} value={v}>
-                {v === 'slow' ? `Không bán ≥ ${slowDays} ngày` : l}
-              </MenuItem>
-            ))}
-          </TextField>
-          {state === 'slow' && (
-            <TextField
-              select
-              size="small"
-              value={slowDays}
-              onChange={(e) => update({ slowDays: e.target.value })}
-              slotProps={{ select: { inputProps: { 'aria-label': 'Số ngày không bán' } } }}
-            >
-              {[30, 60, 90, 180, 365].map((d) => (
-                <MenuItem key={d} value={d}>
-                  {d} ngày
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
           <TextField
             select
             size="small"
@@ -408,6 +413,8 @@ export default function InventoryPage() {
                       <Box component="span" sx={{ color: 'text.secondary', fontSize: 12, width: 12 }} aria-hidden>
                         {r._expanded ? <DownOutlined /> : <RightOutlined />}
                       </Box>
+                      {/* Ảnh của dòng sản phẩm là ảnh biến thể đầu, xem to thì ghi đúng màu/size đó */}
+                      <Thumb row={r} onOpen={() => setPhotoOf(r.variants[0])} />
                       <Box>
                         <Typography variant="subtitle2">{r.product_name}</Typography>
                         <Typography variant="caption" color="text.secondary">
@@ -419,6 +426,7 @@ export default function InventoryPage() {
                   ) : r._kind === 'single' ? (
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                       <Box component="span" sx={{ width: 12 }} aria-hidden />
+                      <Thumb row={r} onOpen={setPhotoOf} />
                       <Box>
                         <Typography variant="subtitle2">{r.product_name}</Typography>
                         <Typography variant="caption" color="text.secondary">
@@ -427,12 +435,15 @@ export default function InventoryPage() {
                       </Box>
                     </Stack>
                   ) : (
-                    <Box sx={{ pl: 3.5 }}>
-                      <Typography variant="body2">{r.barcode || 'Chưa có mã vạch'}</Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        Bấm để xem chi tiết
-                      </Typography>
-                    </Box>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', pl: 2.5 }}>
+                      <Thumb row={r} onOpen={setPhotoOf} />
+                      <Box>
+                        <Typography variant="body2">{r.barcode || 'Chưa có mã vạch'}</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          Bấm để xem chi tiết
+                        </Typography>
+                      </Box>
+                    </Stack>
                   )
               },
               {
@@ -464,11 +475,11 @@ export default function InventoryPage() {
                 )
               },
               { key: 'held_quantity', label: 'Đang giữ', align: 'right', render: (r) => number(r.held_quantity) },
-              { key: 'available_quantity', label: 'Có thể bán', align: 'right', render: (r) => number(r.available_quantity) },
               { key: 'incoming_quantity', label: 'Đang đặt', align: 'right', render: (r) => number(r.incoming_quantity) },
               {
                 key: 'state',
                 label: 'Trạng thái',
+                sx: { pl: 4 }, // cách xa cột Đang đặt cho dễ nhìn
                 // Luôn một chip trên một dòng để các dòng cao bằng nhau; ngưỡng tồn xem khi rê chuột hoặc trong chi tiết.
                 render: (r) => {
                   if (r._kind === 'product') {
@@ -569,11 +580,17 @@ export default function InventoryPage() {
                           </Button>
                         </span>
                       </Tooltip>
-                      {owner && (
-                        <Button size="small" color="error" onClick={(e) => (e.stopPropagation(), setDeleting(r))}>
-                          Xóa
-                        </Button>
-                      )}
+                      {/* Chỉ hiện Xóa khi xóa được: hết tồn và không giữ cho đơn nào; không thì giữ chỗ (ẩn) cho thẳng cột */}
+                      {owner &&
+                        (Number(r.stock_quantity) === 0 && Number(r.held_quantity) === 0 ? (
+                          <Button size="small" color="error" onClick={(e) => (e.stopPropagation(), setDeleting(r))}>
+                            Xóa
+                          </Button>
+                        ) : (
+                          <Button size="small" tabIndex={-1} aria-hidden sx={{ visibility: 'hidden' }}>
+                            Xóa
+                          </Button>
+                        ))}
                     </Stack>
                   );
                 }
@@ -583,6 +600,7 @@ export default function InventoryPage() {
         )}
       </MainCard>
       {detail && <InventoryDetail id={detail} onClose={() => update({ detail: '', page: value('page') })} onChanged={() => mutate()} />}
+      {photoOf && <PhotoDialog row={photoOf} onClose={() => setPhotoOf(null)} />}
       {deleting && (
         <ActionDialog
           title={`Xóa ${variantLabel(deleting)}?`}

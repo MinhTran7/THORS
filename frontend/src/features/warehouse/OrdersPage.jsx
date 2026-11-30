@@ -6,8 +6,9 @@ import {
   Box,
   Button,
   Chip,
-  MenuItem,
   Stack,
+  Tab,
+  Tabs,
   Table,
   TableBody,
   TableCell,
@@ -17,8 +18,10 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import { Pager } from 'features/account/components/Blocks';
 import MainCard from 'components/MainCard';
+import { brand, cardSx } from 'features/account/tokens';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { Title } from './components';
@@ -59,6 +62,12 @@ export default function OrdersPage() {
   if (state) qs.set('state', state);
   const { data, error, isLoading } = useSWR(`/warehouse/orders?${qs}`, api, { keepPreviousData: true });
   const rows = data?.items || [];
+  // Giữ số đếm cũ trong lúc tải lại để thanh tab không nhấp nháy
+  const [counts, setCounts] = useState({});
+  useEffect(() => {
+    if (data?.state_counts) setCounts(data.state_counts);
+  }, [data]);
+  const allCount = Object.values(counts).reduce((n, c) => n + c, 0);
 
   return (
     <>
@@ -71,6 +80,72 @@ export default function OrdersPage() {
           </Button>
         }
       />
+      {/* Thanh trạng thái dạng tab phía trên (giống trang Đơn hàng online), kèm số phiếu mỗi trạng thái */}
+      <Box sx={{ ...cardSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
+        <Tabs
+          value={state || 'ALL'}
+          onChange={(_, v) => {
+            setState(v === 'ALL' ? '' : v);
+            setPage(0);
+          }}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+          sx={{
+            minHeight: 44,
+            '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
+            '& .MuiTab-root': {
+              minHeight: 44,
+              py: 1.25,
+              px: { xs: 1.5, sm: 2 },
+              textTransform: 'none',
+              fontWeight: 600,
+              fontSize: 14,
+              color: brand.muted,
+              '&.Mui-selected': { color: brand.ink, fontWeight: 700 },
+              '&:hover': { color: brand.ink }
+            }
+          }}
+        >
+          {[['ALL', 'Tất cả', allCount], ...Object.entries(orderStateLabel)
+              // Chủ cửa hàng không có tab "Chờ xác nhận"/"Từ chối" (đã gộp vào Nháp/Đã hủy)
+              .filter(([k]) => !owner || !['PENDING_CONFIRMATION', 'REJECTED'].includes(k))
+              .map(([k, v]) => [k, v, counts[k] || 0])].map(
+            ([value, label, count]) => (
+              <Tab
+                key={value}
+                value={value}
+                sx={{ flex: 1, minWidth: { xs: 100, sm: 110 } }}
+                label={
+                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+                    <span>{label}</span>
+                    {count > 0 && (
+                      <Box
+                        component="span"
+                        sx={{
+                          minWidth: 20,
+                          height: 20,
+                          px: 0.75,
+                          borderRadius: '10px',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: brand.ink,
+                          bgcolor: brand.neutralBg
+                        }}
+                      >
+                        {count}
+                      </Box>
+                    )}
+                  </Box>
+                }
+              />
+            )
+          )}
+        </Tabs>
+      </Box>
       <MainCard>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} useFlexGap flexWrap="wrap" sx={{ mb: 2 }}>
           <TextField
@@ -81,24 +156,6 @@ export default function OrdersPage() {
             sx={{ minWidth: 280, flex: 1 }}
             slotProps={{ htmlInput: { 'aria-label': 'Tìm phiếu đặt' } }}
           />
-          <TextField
-            size="small"
-            select
-            value={state}
-            onChange={(e) => {
-              setState(e.target.value);
-              setPage(0);
-            }}
-            sx={{ minWidth: 200 }}
-            slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Lọc trạng thái' } } }}
-          >
-            <MenuItem value="">Mọi trạng thái</MenuItem>
-            {Object.entries(orderStateLabel).map(([k, v]) => (
-              <MenuItem key={k} value={k}>
-                {v}
-              </MenuItem>
-            ))}
-          </TextField>
         </Stack>
         {error && <Alert severity="error">{error.message}</Alert>}
         <TableContainer sx={{ opacity: isLoading ? 0.6 : 1 }}>
@@ -112,8 +169,9 @@ export default function OrdersPage() {
                 <TableCell>Nhà cung cấp</TableCell>
                 <TableCell>Ngày đặt</TableCell>
                 <TableCell align="right">Tổng tiền</TableCell>
-                <TableCell>Trạng thái</TableCell>
-                <TableCell align="right">Đã nhập / Đặt</TableCell>
+                <TableCell sx={{ pl: 4 }}>Trạng thái</TableCell>
+                <TableCell align="right">Đã đặt</TableCell>
+                <TableCell align="right">Đã nhập</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -130,9 +188,11 @@ export default function OrdersPage() {
                   <TableCell>{d.manufacturer_name}</TableCell>
                   <TableCell>{when(d.receipt_date)}</TableCell>
                   <TableCell align="right">{money(d.total_amount)}</TableCell>
-                  <TableCell>
+                  {/* Cách cột Tổng tiền một khoảng; nhãn trạng thái cùng độ rộng, chữ canh giữa */}
+                  <TableCell sx={{ pl: 4 }}>
                     <Chip
                       size="small"
+                      sx={{ width: 136, justifyContent: 'center' }}
                       // Family chỉ lập và gửi phiếu; phiếu Family đã gửi chờ chủ cửa hàng xác nhận thì ghi "Nháp - Từ Family".
                       label={
                         d.status === 'PENDING_CONFIRMATION' && d.creator_role === 'FAMILY_MEMBER'
@@ -142,24 +202,14 @@ export default function OrdersPage() {
                       color={orderStateColor[orderState(d)] || 'default'}
                     />
                   </TableCell>
-                  <TableCell align="right">
-                    {number(d.fulfilled_quantity)} / {number(d.ordered_quantity)}
-                    {d.over_quantity > 0 && (
-                      <Typography variant="caption" component="div" color="warning.main">
-                        Vượt {number(d.over_quantity)}
-                      </Typography>
-                    )}
-                    {d.pending_receipt_quantity > 0 && (
-                      <Typography variant="caption" component="div" color="text.secondary">
-                        Chờ duyệt nhập {number(d.pending_receipt_quantity)}
-                      </Typography>
-                    )}
-                  </TableCell>
+                  <TableCell align="right">{number(d.ordered_quantity)}</TableCell>
+                  {/* Đã nhập = số thực nhận (kể cả nhận thừa và phiếu nhập đang kiểm ở trang Nhập hàng) */}
+                  <TableCell align="right">{number(Number(d.received_quantity) + Number(d.checking_quantity || 0))}</TableCell>
                 </TableRow>
               ))}
               {!rows.length && !isLoading && (
                 <TableRow>
-                  <TableCell colSpan={7} sx={{ py: 5, textAlign: 'center', color: 'text.secondary' }}>
+                  <TableCell colSpan={8} sx={{ py: 5, textAlign: 'center', color: 'text.secondary' }}>
                     Chưa có phiếu đặt phù hợp.
                   </TableCell>
                 </TableRow>
@@ -182,9 +232,9 @@ export default function OrdersPage() {
       </MainCard>
       {!owner && (
         <Box sx={{ mt: 2 }}>
-          <Alert severity="info">
+          <FlashAlert severity="info">
             Lập phiếu rồi bấm “Gửi chủ cửa hàng xác nhận”. Hàng chưa có trong hệ thống thì ghi vào ghi chú.
-          </Alert>
+          </FlashAlert>
         </Box>
       )}
       {detail && (

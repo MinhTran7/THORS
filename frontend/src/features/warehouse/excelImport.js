@@ -2,26 +2,25 @@ export const MAX_IMPORT_ROWS = 2000;
 export const MAX_DOCUMENT_LINES = 200;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
+// Hàng được nhận ra bằng Tên sản phẩm + Màu + Size (file Excel không còn cột mã biến thể / mã sản phẩm).
+// Danh mục và Giá bán chỉ dùng cho HÀNG MỚI chưa có trong THORS (phiếu đặt hàng); hàng đã có bỏ qua 2 cột này.
 export const IMPORT_FIELDS = [
-  ['detailId', 'Mã biến thể'],
-  ['productId', 'Mã sản phẩm trong hệ thống'],
   ['productName', 'Tên sản phẩm'],
   ['color', 'Màu'],
   ['size', 'Size'],
+  ['category', 'Danh mục (hàng mới)'],
   ['quantity', 'Số lượng'],
-  ['unitPrice', 'Đơn giá'],
+  ['unitPrice', 'Giá nhập'],
+  ['salePrice', 'Giá bán (không bắt buộc)'],
   ['manufacturer', 'Nhà sản xuất / nhà cung cấp']
 ];
 
+// Các trường chỉ có ở phiếu đặt hàng
+export const ORDER_ONLY_FIELDS = ['unitPrice', 'salePrice', 'category', 'manufacturer'];
+
 const aliases = {
-  detailId: [
-    'ma bien the',
-    'detail id',
-    'detail_id',
-    'variant id',
-    'variant_id'
-  ],
-  productId: ['ma san pham', 'product id', 'product_id'],
+  category: ['danh muc', 'danh muc san pham', 'loai hang', 'category'],
+  salePrice: ['gia ban', 'gia ban le', 'gia ban khong bat buoc', 'sale price', 'sale_price'],
   productName: [
     'ten san pham',
     'ten hang',
@@ -45,6 +44,7 @@ const aliases = {
     'don gia',
     'don gia nhap',
     'gia nhap',
+    'gia von',
     'unit price',
     'unit_price'
   ],
@@ -57,6 +57,25 @@ const aliases = {
     'manufacturer'
   ]
 };
+
+/**
+ * Danh mục con đang hoạt động (danh mục cuối, gắn được sản phẩm) từ GET /categories.
+ * categoryName = đường dẫn đầy đủ "Nữ > Áo > Áo thun" để không nhầm các danh mục con trùng tên.
+ */
+export function leafCategoryList(categories = []) {
+  const active = categories.filter((c) => !c.status || c.status === 'ACTIVE');
+  const byId = new Map(active.map((c) => [c.categoryId, c]));
+  const hasChild = new Set(active.map((c) => c.parentId).filter((id) => id != null));
+  const path = (c) => {
+    const names = [];
+    for (let x = c, guard = 0; x && guard < 10; x = byId.get(x.parentId), guard++) names.unshift(String(x.categoryName || '').trim());
+    return names.join(' > ');
+  };
+  return active
+    .filter((c) => !hasChild.has(c.categoryId))
+    .map((c) => ({ categoryId: c.categoryId, categoryName: path(c), leafName: String(c.categoryName || '').trim() }))
+    .sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'vi'));
+}
 
 export const matchText = (v) =>
   String(v ?? '')
@@ -144,7 +163,9 @@ export function checkImport(
     manufacturer = '',
     mergeDuplicates = false,
     existingMode = '',
-    priceMode = ''
+    priceMode = '',
+    // Danh mục con đang hoạt động [{categoryId, categoryName}] — để nhận cột Danh mục của hàng mới
+    leafCategories = []
   }
 ) {
   const issues = [];
@@ -155,7 +176,7 @@ export function checkImport(
       column !== '' &&
       !(
         type !== 'PURCHASE_ORDER' &&
-        ['unitPrice', 'manufacturer'].includes(key)
+        ORDER_ONLY_FIELDS.includes(key)
       )
   );
 
@@ -171,14 +192,8 @@ export function checkImport(
     issues.push('Chọn cột Số lượng.');
   }
 
-  if (
-    mapping.detailId === '' &&
-    mapping.productId === '' &&
-    mapping.productName === ''
-  ) {
-    issues.push(
-      'Chọn cột mã biến thể, mã sản phẩm hoặc tên sản phẩm.'
-    );
+  if (mapping.productName === '') {
+    issues.push('Chọn cột Tên sản phẩm.');
   }
 
   if (!selected.length) {
@@ -259,6 +274,52 @@ export function checkImport(
 
       if (found.length === 1) {
         variant = found[0];
+      } else if (found.length === 0 && type === 'PURCHASE_ORDER') {
+        // Chưa có trong THORS → hàng mới: cần đủ Tên + Màu + Size; Danh mục chỉ cần khi tên sản phẩm cũng mới.
+        const productName = String(name).trim().replace(/\s+/g, ' ');
+        const colorText = String(color).trim().replace(/\s+/g, ' ');
+        const sizeText = String(size).trim().replace(/\s+/g, ' ');
+        const sameName = variants.filter((v) => matchText(v.product_name) === matchText(productName));
+        const productIds = [...new Set(sameName.map((v) => v.product_id))];
+        const categoryText = String(read(row, mapping, 'category')).trim();
+        // Khớp theo đường dẫn đầy đủ "Cha > Con" (như ô chọn trong file mẫu), hoặc tên danh mục con nếu chỉ có một
+        const byLeaf = leafCategories.filter((c) => matchText(c.leafName) === matchText(categoryText));
+        const category =
+          leafCategories.find((c) => matchText(c.categoryName) === matchText(categoryText)) ||
+          (byLeaf.length === 1 ? byLeaf[0] : undefined);
+        const salePriceText = String(read(row, mapping, 'salePrice')).trim();
+        const newErrors = [];
+        if (!productName || !colorText || !sizeText) newErrors.push('Hàng mới cần đủ Tên sản phẩm, Màu và Size.');
+        if (colorText.length > 30) newErrors.push('Màu tối đa 30 ký tự.');
+        if (sizeText.length > 10) newErrors.push('Size tối đa 10 ký tự.');
+        if (productName.length > 200) newErrors.push('Tên sản phẩm tối đa 200 ký tự.');
+        if (productIds.length > 1) newErrors.push('Có nhiều sản phẩm cùng tên trong THORS. Hãy chọn lại biến thể.');
+        if (!productIds.length && !categoryText) newErrors.push('Hàng mới cần Danh mục. Chọn trong danh sách của cột Danh mục.');
+        else if (!productIds.length && !category)
+          newErrors.push(`Danh mục “${categoryText}” không có trong THORS. Chọn trong danh sách của cột Danh mục.`);
+        let salePrice = null;
+        if (salePriceText) {
+          try {
+            salePrice = integer(salePriceText, 'Giá bán VNĐ', 0, 999999999999);
+          } catch (e) {
+            newErrors.push(e.message);
+          }
+        }
+        if (newErrors.length) errors.push(...newErrors);
+        else {
+          errors.push('Hàng mới chưa có trong THORS. Bấm “Tạo hàng mới” phía trên để tạo.');
+          row = {
+            ...row,
+            newItem: {
+              productName,
+              color: colorText,
+              size: sizeText,
+              productId: productIds[0] ?? null,
+              categoryId: productIds.length ? null : category.categoryId,
+              salePrice
+            }
+          };
+        }
       } else {
         errors.push(
           found.length > 1
@@ -532,6 +593,17 @@ export function checkImport(
       0
     ),
     errorCount: errorRows.length,
+    // Dòng hàng mới đủ thông tin, chờ bấm "Tạo hàng mới" (trùng Tên + Màu + Size chỉ tạo một lần)
+    newItems: [
+      ...new Map(
+        inspected
+          .filter((r) => !r.skipped && r.newItem)
+          .map((r) => [
+            `${matchText(r.newItem.productName)}\u0000${matchText(r.newItem.color)}\u0000${matchText(r.newItem.size)}`,
+            r.newItem
+          ])
+      ).values()
+    ],
     valid:
       issues.length === 0 &&
       errorRows.length === 0

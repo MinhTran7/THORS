@@ -8,6 +8,8 @@ import com.thors.module.account.repository.AccountRepository;
 import com.thors.module.account.repository.PasswordChangeRequirementRepository;
 import com.thors.module.auth.dto.AuthRequests.*;
 import com.thors.module.auth.entity.OtpChallenge;
+import com.thors.module.auth.entity.PendingRegistration;
+import com.thors.module.auth.repository.OtpRepository;
 import com.thors.module.auth.service.*;
 import com.thors.security.*;
 import jakarta.servlet.http.*;
@@ -27,6 +29,7 @@ public class AuthController {
   private final OtpSender sender;
   private final Settings settings;
   private final PasswordChangeRequirementRepository passwordChanges;
+  private final OtpRepository codes;
 
   public AuthController(
           AuthService auth,
@@ -35,7 +38,9 @@ public class AuthController {
           SessionAccess sessions,
           OtpSender sender,
           Settings settings,
-          PasswordChangeRequirementRepository passwordChanges) {
+          PasswordChangeRequirementRepository passwordChanges,
+          OtpRepository codes) {
+    this.codes = codes;
     this.auth = auth;
     this.otp = otp;
     this.users = users;
@@ -78,9 +83,20 @@ public class AuthController {
 
   @PostMapping("/register")
   Object register(@Valid @RequestBody Register r, HttpServletRequest req) {
-    var c = auth.register(r);
+    // Chưa ghi DB: giữ thông tin đăng ký trong session, gửi OTP. Nhập đúng OTP (otp/verify) mới tạo tài khoản.
+    var p = auth.startRegistration(r);
+    var c = otp.issueRegistration(p);
+    req.getSession().removeAttribute("RESET_GRANT");
+    req.getSession().setAttribute("PENDING_REGISTRATION", p);
     req.getSession().setAttribute("OTP_CHALLENGE", c);
-    return challenge(c);
+    return challenge(c, req);
+  }
+
+  private PendingRegistration pendingRegistration(HttpServletRequest req) {
+    var p = (PendingRegistration) req.getSession().getAttribute("PENDING_REGISTRATION");
+    if (p == null)
+      throw new ApiException(400, "OTP_CONTEXT", "Yêu cầu OTP không còn hiệu lực. Vui lòng bắt đầu lại.");
+    return p;
   }
 
   /**
@@ -115,25 +131,30 @@ public class AuthController {
 
   @PostMapping("/activation")
   Object activation(@Valid @RequestBody Activation r, HttpServletRequest req) {
+    // Email sai định dạng → báo lỗi ngay, không gửi OTP kích hoạt
+    ContactNormalizer.newEmail(r.identifier());
     var a = auth.authenticate(r.identifier(), r.password());
     if (!a.pending())
       throw new ApiException(400, "ALREADY_ACTIVE", "Tài khoản không cần kích hoạt.");
     var c = otp.issue(a.id(), "ACTIVATE", "EMAIL", false);
     req.getSession().setAttribute("OTP_CHALLENGE", c);
-    return challenge(c);
+    return challenge(c, req);
   }
 
   @PostMapping("/forgot-password")
   Object forgot(@Valid @RequestBody Forgot r, HttpServletRequest req) {
     String channel = "EMAIL";
-    ContactNormalizer.email(r.identifier());
+    // Email sai định dạng → báo lỗi ngay, không tạo bước OTP
+    String email = ContactNormalizer.newEmail(r.identifier());
     req.getSession().removeAttribute("RESET_GRANT");
     req.getSession().removeAttribute("OTP_CHALLENGE");
     // A placeholder gives missing/ineligible accounts the same public OTP page.
     req.getSession().setAttribute("OTP_CHALLENGE",
             new OtpChallenge(UUID.randomUUID().toString(), 0, "RESET_" + channel, channel, "", 0, "RESET"));
+    // Bắt đầu đếm mới: 0 lần sai, không khóa, vừa gửi lúc này
+    req.getSession().setAttribute("RESET_TRACK", new long[] {0, 0, System.currentTimeMillis()});
     try {
-      var a = users.byIdentifier(ContactNormalizer.email(r.identifier()));
+      var a = users.byIdentifier(email);
       if (a.isPresent()
               && a.get().active()
               && !"ADMIN".equals(a.get().role())
@@ -155,35 +176,82 @@ public class AuthController {
   @GetMapping("/otp/context")
   Object context(HttpServletRequest req) {
     var c = getChallenge(req);
-    return challenge(c);
+    return challenge(c, req);
   }
 
   @PostMapping("/otp/resend")
   Object resend(HttpServletRequest req) {
     var old = getChallenge(req);
+    // Đăng ký (chưa có tài khoản trong DB): gửi lại mã từ thông tin trong session
+    if ("REGISTER".equals(old.context()) && old.userId() == 0) {
+      var p = pendingRegistration(req);
+      var c = otp.issueRegistration(p);
+      req.getSession().setAttribute("PENDING_REGISTRATION", p);
+      req.getSession().setAttribute("OTP_CHALLENGE", c);
+      return challenge(c, req);
+    }
     if ("RESET".equals(old.context())) {
+      // Khóa / chờ 60 giây tính trong session, giống nhau cho email có / không có tài khoản
+      long now = System.currentTimeMillis();
+      long[] t = resetTrack(req);
+      if (t[1] > now)
+        throw new ApiException(429, "OTP_LOCKED", "Đã nhập sai OTP 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5 rồi gửi mã mới.");
+      if (t[2] + settings.auth().resendSeconds() * 1000L > now)
+        throw new ApiException(429, "OTP_COOLDOWN", "Vui lòng đợi 60 giây trước khi gửi lại OTP.");
+      req.getSession().setAttribute("RESET_TRACK", new long[] {0, 0, now});
       if (old.userId() != 0) {
         try {
           var c = otp.issue(old.userId(), old.context(), old.channel(), true);
           req.getSession().setAttribute("OTP_CHALLENGE", c);
-          return challenge(c);
+          return challenge(c, req);
         } catch (ApiException e) {
           if (!Set.of("OTP_LOCKED", "OTP_COOLDOWN", "OTP_LIMIT", "DELIVERY_NOT_CONFIGURED",
                   "DELIVERY_FAILED", "CONTACT_UNVERIFIED", "ACCOUNT_BLOCKED", "ACCOUNT_NOT_FOUND").contains(e.code)) throw e;
         }
       }
-      return challenge(old);
+      return challenge(old, req);
     }
     var c = otp.issue(old.userId(), old.context(), old.channel(), "RESET".equals(old.context()));
     req.getSession().setAttribute("OTP_CHALLENGE", c);
-    return challenge(c);
+    return challenge(c, req);
   }
 
   @PostMapping("/otp/verify")
   Object verify(@Valid @RequestBody Code r, HttpServletRequest req) {
     var c = getChallenge(req);
-    if ("RESET".equals(c.context()) && c.userId() == 0)
-      throw resetOtpError();
+    // Quên mật khẩu: đếm số lần sai trong session như nhau cho email có / không có tài khoản
+    if ("RESET".equals(c.context())) {
+      long now = System.currentTimeMillis();
+      long[] t = resetTrack(req);
+      if (t[1] > now || t[0] >= 5)
+        throw new ApiException(429, "OTP_LOCKED", "Đã nhập sai OTP 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5 rồi gửi mã mới.");
+      boolean ok = c.userId() != 0 && otp.verify(c, r.code()).success();
+      if (!ok) {
+        t[0]++;
+        if (t[0] >= 5) t[1] = now + 15 * 60_000L;
+        req.getSession().setAttribute("RESET_TRACK", t);
+        if (t[0] >= 5)
+          throw new ApiException(429, "OTP_LOCKED", "Đã nhập sai OTP 5 lần. Mã đã bị hủy; vui lòng đợi 15 phút rồi gửi mã mới.");
+        throw resetOtpError();
+      }
+      req.getSession().removeAttribute("OTP_CHALLENGE");
+      req.getSession().removeAttribute("RESET_TRACK");
+      req.getSession().setAttribute("RESET_GRANT",
+              new ResetGrant(c.userId(), c.authVersion(), System.currentTimeMillis() + 600000));
+      return Map.of("context", c.context(), "message", "Xác minh thành công.");
+    }
+    // Đăng ký: nhập đúng OTP → lúc này mới tạo tài khoản trong DB
+    if ("REGISTER".equals(c.context()) && c.userId() == 0) {
+      var p = pendingRegistration(req);
+      var check = otp.verifyRegistration(p, r.code());
+      // Ghi lại vào session để lưu số lần nhập sai / khóa 15 phút
+      req.getSession().setAttribute("PENDING_REGISTRATION", p);
+      if (!check.success()) throw new ApiException(400, check.code(), check.message());
+      auth.completeRegistration(p);
+      req.getSession().removeAttribute("PENDING_REGISTRATION");
+      req.getSession().removeAttribute("OTP_CHALLENGE");
+      return Map.of("context", c.context(), "message", check.message());
+    }
     var check = otp.verify(c, r.code());
     if (!check.success() && "RESET".equals(c.context())) throw resetOtpError();
     if (!check.success()) throw new ApiException(400, check.code(), check.message());
@@ -225,7 +293,7 @@ public class AuthController {
   Object contact(@Valid @RequestBody Channel r, HttpServletRequest req) {
     var c = otp.issue(sessions.current().id(), "CONTACT", r.channel(), false);
     req.getSession().setAttribute("OTP_CHALLENGE", c);
-    return challenge(c);
+    return challenge(c, req);
   }
 
   @PostMapping("/google/link")
@@ -249,23 +317,73 @@ public class AuthController {
     return c;
   }
 
-  private Object challenge(OtpChallenge c) {
+  private Object challenge(OtpChallenge c, HttpServletRequest req) {
     String d = c.destination();
     String masked =
             "RESET".equals(c.context()) ? "liên hệ đã xác minh" : "EMAIL".equals(c.channel())
                     ? d.substring(0, 1) + "***" + d.substring(d.indexOf('@'))
                     : "***" + d.substring(Math.max(0, d.length() - 4));
+    var body = new HashMap<String, Object>();
+    body.put("context", c.context());
+    body.put("channel", c.channel());
+    body.put("destination", masked);
+    body.put("otpSeconds", settings.auth().otpSeconds());
+    body.put("resendSeconds", settings.auth().resendSeconds());
+    body.putAll(otpState(c, req));
+    return body;
+  }
+
+  /**
+   * Trạng thái cho trang nhập mã (F5 cũng đúng, KHÔNG gửi mã mới):
+   *   attemptsLeft: còn mấy lần nhập (0 khi mã hết hạn / bị hủy / đang khóa)
+   *   lockSeconds : còn bao nhiêu giây bị khóa do nhập sai 5 lần (0 = không khóa)
+   *   resendIn    : còn bao nhiêu giây mới được bấm "Gửi lại mã"
+   *   codeActive  : mã hiện tại còn dùng được không
+   */
+  private Map<String, Object> otpState(OtpChallenge c, HttpServletRequest req) {
+    long now = System.currentTimeMillis();
+    long resendMs = settings.auth().resendSeconds() * 1000L;
+    int used;
+    long lockUntil;
+    long lastSent;
+    boolean active;
+    if ("REGISTER".equals(c.context()) && c.userId() == 0) {
+      // Đăng ký: chưa có tài khoản, mọi thứ nằm trong session
+      var p = pendingRegistration(req);
+      used = p.attempts;
+      lockUntil = p.lockedUntil;
+      lastSent = p.sentAt.isEmpty() ? 0 : p.sentAt.get(p.sentAt.size() - 1);
+      active = p.codeHash != null && p.expiresAt > now;
+    } else if ("RESET".equals(c.context())) {
+      // Quên mật khẩu: đếm trong session cho cả email có / không có tài khoản → không lộ email nào có tài khoản
+      long[] t = resetTrack(req);
+      used = (int) t[0];
+      lockUntil = t[1];
+      lastSent = t[2];
+      active = lockUntil <= now && used < 5 && lastSent + settings.auth().otpSeconds() * 1000L > now;
+    } else {
+      // Kích hoạt / xác minh email hồ sơ: đọc từ DB
+      var s = codes.state(c.userId());
+      used = s.attempts();
+      var lock = codes.lastLock(c.userId());
+      lockUntil = lock == null ? 0 : lock.plusMinutes(15).toInstant(java.time.ZoneOffset.UTC).toEpochMilli();
+      var sent = codes.lastSent(c.userId());
+      lastSent = sent == null ? 0 : sent.toInstant(java.time.ZoneOffset.UTC).toEpochMilli();
+      active = s.active();
+    }
+    long lockMs = Math.max(0, lockUntil - now);
+    long resendWait = Math.max(lockMs, Math.max(0, lastSent + resendMs - now));
     return Map.of(
-            "context",
-            c.context(),
-            "channel",
-            c.channel(),
-            "destination",
-            masked,
-            "otpSeconds",
-            settings.auth().otpSeconds(),
-            "resendSeconds",
-            settings.auth().resendSeconds());
+            "attemptsLeft", lockMs > 0 || !active ? 0 : Math.max(0, 5 - used),
+            "lockSeconds", (lockMs + 999) / 1000,
+            "resendIn", (resendWait + 999) / 1000,
+            "codeActive", active && lockMs == 0);
+  }
+
+  // Quên mật khẩu: [số lần nhập sai, khóa tới (ms), lần gửi gần nhất (ms)] trong session
+  private long[] resetTrack(HttpServletRequest req) {
+    var t = (long[]) req.getSession().getAttribute("RESET_TRACK");
+    return t != null ? t : new long[] {0, 0, 0};
   }
 
   private ApiException resetOtpError() {

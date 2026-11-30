@@ -64,7 +64,7 @@ public class FacebookAccountService {
         if (p.actor() != null) {
             a = actor(p);
         } else {
-            String email = ContactNormalizer.email(enteredEmail);
+            String email = ContactNormalizer.newEmail(enteredEmail);
             var found = users.byIdentifier(email);
             if (found.isPresent()) {
                 a = users.lock(found.get().id());

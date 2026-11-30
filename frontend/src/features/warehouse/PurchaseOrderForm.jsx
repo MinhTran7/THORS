@@ -22,13 +22,13 @@ import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { getCategories } from 'services/categoryService';
 import { useWarehouse } from './WarehouseContext';
-import { Field, DialogClose } from './components';
+import { Field, DialogClose, MoneyInput, useAutoHide } from './components';
 import { docCode, money, number, supplierKey, variantLabel } from './model';
 import VariantPicker from './VariantPicker';
 import QuickCreateDialog from './QuickCreateDialog';
 import ExcelImportDialog from './ExcelImportDialog';
 import { downloadImportTemplate } from './excelWorkbook';
-import { MAX_DOCUMENT_LINES } from './excelImport';
+import { MAX_DOCUMENT_LINES, leafCategoryList, matchText } from './excelImport';
 
 // Quick-created rows carry order_quantity / order_unit_price (purchase price for the order line).
 const lineFrom = (v) => ({
@@ -64,7 +64,9 @@ export default function PurchaseOrderForm({ document, onClose }) {
   const [excelBusy, setExcelBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [message, setMessage] = useState('');
+  useAutoHide(message, () => setMessage(''));
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
@@ -84,6 +86,52 @@ export default function PurchaseOrderForm({ document, onClose }) {
     return [...known.values()];
   }, [data.variants, created]);
   const variantById = useMemo(() => new Map(variants.map((v) => [v.detail_id, v])), [variants]);
+  // Danh mục con đang hoạt động: ô chọn Danh mục trong file Excel mẫu + nhận cột Danh mục của hàng mới
+  const leafCategories = useMemo(() => leafCategoryList(categories), [categories]);
+
+  /**
+   * Tạo trong catalog các hàng mới đọc từ Excel (chủ cửa hàng). Gom theo sản phẩm:
+   *  - tên đã có trong THORS → thêm màu/size vào sản phẩm đó;
+   *  - tên mới → tạo sản phẩm mới trong danh mục đã chọn.
+   * Giá bán (nếu có) chỉ ghi cho hàng mới tạo. Hàng mới: tồn 0, chưa bán online.
+   */
+  const createFromExcel = async (newItems) => {
+    const groups = new Map();
+    for (const item of newItems) {
+      const key = item.productId ? `p${item.productId}` : `n${matchText(item.productName)}\u0000${item.categoryId}`;
+      if (!groups.has(key)) groups.set(key, { ...item, variants: [] });
+      groups.get(key).variants.push({ color: item.color, size: item.size, salePrice: item.salePrice ?? null });
+    }
+    const made = [];
+    try {
+      for (const g of groups.values()) {
+        let productId = g.productId;
+        // API nhận tối đa 50 màu/size mỗi lần
+        for (let i = 0; i < g.variants.length; i += 50) {
+          const chunk = g.variants.slice(i, i + 50);
+          const result = productId
+            ? await api(`/warehouse/catalog/products/${productId}/variants`, { method: 'POST', body: { variants: chunk } })
+            : await api('/warehouse/catalog/products', {
+                method: 'POST',
+                body: { categoryId: Number(g.categoryId), productName: g.productName, variants: chunk, allowSimilar: false }
+              });
+          productId = result.product_id;
+          const rows = (result.variants || []).map((v) => ({ ...v, product_id: v.product_id ?? productId, product_name: v.product_name ?? result.product_name }));
+          made.push(...rows.filter((r) => !r.already_existed));
+          // Ghi nhận ngay từng lần tạo: lần sau bị lỗi thì phần đã tạo vẫn khớp được và vẫn được cảnh báo khi bỏ phiếu
+          setCreated((old) => [...old, ...rows.filter((r) => !old.some((o) => o.detail_id === r.detail_id))]);
+        }
+      }
+    } finally {
+      reload().catch(() => {});
+      if (made.length)
+        setMessage(
+          `Đã tạo trong catalog ${made.length} màu/size mới (tồn 0, chưa bán online): ${made
+            .map((r) => `${r.product_name} · ${r.color} · ${r.size}`)
+            .join('; ')}.`
+        );
+    }
+  };
   const existingIds = useMemo(() => new Set(items.map((i) => i.detailId)), [items]);
 
   // Returns an error message, or '' when the rows were added.
@@ -285,7 +333,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                     onClick={async () => {
                       setExcelBusy(true);
                       try {
-                        await downloadImportTemplate({ type: 'PURCHASE_ORDER', variants, sourceItems: [], manufacturer: supplier });
+                        await downloadImportTemplate({ type: 'PURCHASE_ORDER', variants, sourceItems: [], manufacturer: supplier, categories: leafCategories });
                       } catch (e) {
                         setError(e.message || 'Không tạo được file mẫu Excel.');
                       } finally {
@@ -354,12 +402,18 @@ export default function PurchaseOrderForm({ document, onClose }) {
                           />
                         </TableCell>
                         <TableCell>
-                          <TextField
-                            size="small"
+                          <MoneyInput
+                            fullWidth={false}
                             value={item.unitPrice}
                             placeholder="Nhập giá"
-                            onChange={(e) => update(idx, { unitPrice: e.target.value.replace(/[^\d]/g, '') })}
-                            slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': `Đơn giá nhập ${label}` } }}
+                            onChange={(v) => update(idx, { unitPrice: v })}
+                            slotProps={{
+                              htmlInput: {
+                                inputMode: 'numeric',
+                                maxLength: 15,
+                                'aria-label': `Đơn giá nhập ${label}`
+                              }
+                            }}
                           />
                         </TableCell>
                         <TableCell align="right">{money(Number(item.quantity || 0) * Number(item.unitPrice || 0))}</TableCell>
@@ -500,6 +554,8 @@ export default function PurchaseOrderForm({ document, onClose }) {
           manufacturer={supplier}
           onClose={() => setExcelOpen(false)}
           onQuickCreate={owner ? (initial, assign) => setQuick({ initial, assign }) : undefined}
+          leafCategories={leafCategories}
+          onCreateNew={owner ? createFromExcel : undefined}
           onApply={(report) => {
             setItems(report.items.map((i) => ({ ...i, info: i.info || variantById.get(i.detailId) })));
             setMessage(`Đã điền ${report.imports.length} biến thể từ Excel. Kiểm tra rồi lưu phiếu nháp.`);

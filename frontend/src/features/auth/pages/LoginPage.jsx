@@ -9,7 +9,7 @@ import { useCapabilities } from '../components/ChannelPicker';
 import { useAuth } from '../AuthProvider';
 import { identity, landingAfterLogin, safeReturn } from '../validation';
 import { post } from 'services/http';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 /**
  * MÀN HÌNH ĐĂNG NHẬP (đường dẫn /login, khai báo ở routes/index.jsx).
  *
@@ -50,6 +50,21 @@ export default function LoginPage() {
   const params = new URLSearchParams(location.search);
   // safeReturn (validation.js) chỉ nhận đường dẫn nội bộ an toàn, sai thì về /workspace
   const returnTo = safeReturn(params.get('returnTo'));
+  // Thông báo thành công chỉ hiện một lần: giữ lại trong state rồi xoá khỏi URL, F5 sẽ không hiện lại
+  const [message, setMessage] = useState(() => params.get('message'));
+  // Thông báo thành công chỉ hiện khoảng 3 giây rồi tự ẩn
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 3000);
+    return () => clearTimeout(timer);
+  }, [message]);
+  useEffect(() => {
+    if (!params.has('message')) return;
+    params.delete('message');
+    const rest = params.toString();
+    navigate({ pathname: location.pathname, search: rest ? '?' + rest : '' }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * Chạy khi bấm "Đăng nhập" VÀ dữ liệu đã qua kiểm tra (FieldsForm chỉ gọi hàm này khi không còn lỗi).
@@ -83,7 +98,7 @@ export default function LoginPage() {
       title={pending ? 'Xác minh tài khoản' : 'Đăng nhập'}
       subtitle={pending ? 'Xác minh email trước khi sử dụng tài khoản.' : 'Đăng nhập để tiếp tục trải nghiệm mua sắm của bạn.'}
     >
-      {params.get('message') && <Alert severity="success">{params.get('message')}</Alert>}
+      {message && <Alert severity="success">{message}</Alert>}
       {params.get('error') && (
         <Alert severity="error">{googleMessages[params.get('error')] || 'Chưa thể đăng nhập. Vui lòng thử lại.'}</Alert>
       )}

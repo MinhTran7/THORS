@@ -22,16 +22,18 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Choice, Field, DialogClose } from './components';
+import { Choice, Field, DialogClose, MoneyInput, useAutoHide } from './components';
 import {
   docCode,
   money,
   number,
   plainText,
+  reservedReturnQty,
   returnableQty,
   textMatches,
   typeLabel,
@@ -63,10 +65,12 @@ function SourceDocumentForm({
   const isReceipt = type === 'RECEIPT';
 
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [variant, setVariant] = useState('');
   const [excelOpen, setExcelOpen] = useState(false);
   const [excelBusy, setExcelBusy] = useState(false);
   const [importMessage, setImportMessage] = useState('');
+  useAutoHide(importMessage, () => setImportMessage(''));
   // Supplier return: which button was pressed. 'draft' only saves; 'approve' (owner) saves and
   // approves at once; 'submit' (family) saves and sends to the owner.
   const returnIntent = useRef('draft');
@@ -84,7 +88,8 @@ function SourceDocumentForm({
     documents.find((d) => d.receipt_id === i.receipt_id)?.receipt_type === 'SUPPLIER_RETURN';
   const open = (i) =>
     isReturn
-      ? returnableQty(i)
+      ? // Trừ cả số đã nằm trong phiếu trả khác chưa xuất, để không lập trùng
+        Math.max(0, returnableQty(i) - reservedReturnQty(documents, i.receipt_item_id, document?.receipt_id))
       : (exchangeLine(i) ? Number(i.exchanged_quantity) : i.quantity) - i.handled_quantity;
 
   const sources = documents.filter(
@@ -179,6 +184,11 @@ function SourceDocumentForm({
     onSubmit: async (values) => {
       setError('');
       const intent = type === 'SUPPLIER_RETURN' ? (owner ? returnIntent.current : 'submit') : 'draft';
+      if (mismatch && !values.note.trim()) {
+        f.setFieldTouched('note', true, false);
+        setError(`Số nhận thực tế khác đơn đặt (${mismatch} sản phẩm). Nhập lý do.`);
+        return;
+      }
       if (intent !== 'draft' && !values.note.trim()) {
         f.setFieldTouched('note', true, false);
         setError(owner ? 'Nhập lý do trả hàng trước khi xác nhận phiếu.' : 'Nhập lý do trả hàng trước khi gửi chủ cửa hàng duyệt.');
@@ -207,13 +217,14 @@ function SourceDocumentForm({
         const line = (sourceDocument?.items || []).find(
           (x) => x.receipt_item_id === i.sourceItemId
         );
-        return line && Number(i.quantity) > open(line);
+        // Nhận theo đơn đặt được nhận nhiều hơn số đặt; chỉ hàng đổi và phiếu trả mới bị chặn vượt.
+        return line && Number(i.quantity) > open(line) && (type !== 'RECEIPT' || exchangeLine(line));
       });
 
       if (over) {
         setError(
           type === 'RECEIPT'
-            ? 'Có dòng nhập vượt lượng còn thiếu. Nhận vượt cần Owner duyệt kèm giá và lý do; schema hiện tại chưa lưu được nên hãy nhập tối đa lượng còn thiếu và ghi nhận phần dư ngoài hệ thống.'
+            ? 'Có dòng nhận vượt số hàng đổi còn chờ nhận.'
             : 'Có dòng trả vượt số lượng còn được trả.'
         );
         return;
@@ -319,13 +330,22 @@ function SourceDocumentForm({
     (d) => d.receipt_id === Number(f.values.sourceId)
   );
 
-  const canImport =
-    type === 'PURCHASE_ORDER' ||
-    (
-      type === 'RECEIPT' &&
-      sourceDocument?.status === 'CONFIRMED' &&
-      sourceDocument?.receipt_type === 'PURCHASE_ORDER'
-    );
+  const canImport = type === 'PURCHASE_ORDER';
+  // Nhận theo đơn đặt mà khác số còn chờ nhận (thiếu hoặc thừa): bắt buộc ghi lý do (kiểm hàng diễn ra ở bước này).
+  // Nhận đủ đúng số thì không cần.
+  const [shortBy, overBy] =
+    type === 'RECEIPT' && sourceDocument?.receipt_type === 'PURCHASE_ORDER'
+      ? (sourceDocument.items || []).reduce(
+          ([lack, extra], line) => {
+            const got = f.values.items
+              .filter((i) => i.sourceItemId === line.receipt_item_id)
+              .reduce((m, i) => m + Number(i.quantity || 0), 0);
+            return [lack + Math.max(0, open(line) - got), extra + Math.max(0, got - open(line))];
+          },
+          [0, 0]
+        )
+      : [0, 0];
+  const mismatch = [shortBy > 0 && `thiếu ${shortBy}`, overBy > 0 && `thừa ${overBy}`].filter(Boolean).join(', ');
 
   const total = f.values.items.reduce(
     (n, i) => n + Number(i.quantity || 0),
@@ -340,7 +360,7 @@ function SourceDocumentForm({
         fullWidth
         maxWidth="lg"
       >
-        <Box component="form" onSubmit={f.handleSubmit}>
+        <Box component="form" onSubmit={f.handleSubmit} sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <DialogTitle>
             {isReceipt
               ? `Nhận hàng${document ? ` · ${docCode(document)}` : ''}${
@@ -357,11 +377,11 @@ function SourceDocumentForm({
           <DialogContent>
             <Stack spacing={2.5} sx={{ pt: 1 }}>
               {type !== 'PURCHASE_ORDER' && (
-                <Alert severity="info">
+                <FlashAlert severity="info">
                   {type === 'RECEIPT'
                     ? `Đã điền sẵn số còn thiếu, sửa lại theo số hàng thực nhận đợt này.${owner ? '' : ' Phiếu sẽ gửi chủ cửa hàng duyệt.'}`
                     : 'Tồn kho chỉ giảm khi xác nhận xuất trả.'}
-                </Alert>
+                </FlashAlert>
               )}
 
               {type === 'PURCHASE_ORDER' ? (
@@ -386,8 +406,11 @@ function SourceDocumentForm({
               ) : (
                 <SourcePicker
                   label={
+                    // Ghi rõ loại phiếu nguồn, không ghi chung chung
                     type === 'RECEIPT'
-                      ? 'Phiếu nguồn (đơn đặt hàng, hoặc phiếu trả chờ hàng đổi)'
+                      ? sourceDocument?.receipt_type === 'SUPPLIER_RETURN'
+                        ? 'Phiếu trả chờ hàng đổi'
+                        : 'Đơn đặt hàng'
                       : 'Phiếu nhập hàng nguồn'
                   }
                   placeholder={
@@ -397,7 +420,8 @@ function SourceDocumentForm({
                   }
                   options={sources}
                   value={f.values.sourceId}
-                  disabled={Boolean(document)}
+                  // Nhận hàng từ một đơn cụ thể: nhà cung cấp và phiếu nguồn đã cố định, chỉ hiện để xem
+                  disabled={Boolean(document || source)}
                   onChange={(id) => {
                     setImportMessage('');
                     f.setFieldValue('sourceId', id);
@@ -449,16 +473,23 @@ function SourceDocumentForm({
                 label={
                   type === 'SUPPLIER_RETURN'
                     ? 'Lý do trả hàng'
-                    : 'Ghi chú'
+                    : mismatch
+                      ? (
+                          <Box component="span" sx={{ color: f.values.note.trim() ? 'inherit' : 'error.main' }}>
+                            {`Lý do nhận ${shortBy && overBy ? 'thiếu/thừa' : shortBy ? 'thiếu' : 'thừa'} (${mismatch} sản phẩm)`}
+                          </Box>
+                        )
+                      : 'Ghi chú'
                 }
                 name="note"
                 value={f.values.note}
                 onChange={f.handleChange}
                 multiline
                 minRows={2}
+                // Thiếu/thừa mà chưa ghi lý do: ô bôi đỏ ngay
                 error={
-                  f.touched.note &&
-                  Boolean(f.errors.note)
+                  Boolean(mismatch && type === 'RECEIPT' && !f.values.note.trim()) ||
+                  (f.touched.note && Boolean(f.errors.note))
                 }
                 helperText={
                   f.touched.note &&
@@ -469,10 +500,8 @@ function SourceDocumentForm({
                 }}
               />
 
-              {[
-                'PURCHASE_ORDER',
-                'RECEIPT'
-              ].includes(type) && (
+              {/* Phiếu nhập không dùng Excel: chỉ sửa số lượng nhận thực tế ngay trên bảng */}
+              {type === 'PURCHASE_ORDER' && (
                 <Box
                   sx={{
                     border: '1px solid',
@@ -650,12 +679,12 @@ function SourceDocumentForm({
 
                       {type === 'RECEIPT' && (
                         <TableCell align="right">
-                          Còn thiếu
+                          Số lượng
                         </TableCell>
                       )}
 
                       <TableCell sx={{ minWidth: 120 }}>
-                        Số lượng
+                        {type === 'RECEIPT' ? 'Số lượng nhận thực tế' : 'Số lượng'}
                       </TableCell>
 
                       <TableCell sx={{ minWidth: 150 }}>
@@ -730,12 +759,15 @@ function SourceDocumentForm({
                               size="small"
                               type="number"
                               value={item.quantity}
-                              onChange={(e) =>
-                                f.setFieldValue(
-                                  `items.${idx}.quantity`,
-                                  e.target.value
-                                )
-                              }
+                              onChange={(e) => {
+                                // Phiếu trả: gõ quá số còn được trả thì tự giảm về đúng số đó
+                                const limit = type === 'SUPPLIER_RETURN' && sourceLine ? open(sourceLine) : null;
+                                const value =
+                                  limit != null && e.target.value !== '' && Number(e.target.value) > limit
+                                    ? String(limit)
+                                    : e.target.value;
+                                f.setFieldValue(`items.${idx}.quantity`, value);
+                              }}
                               slotProps={{
                                 htmlInput: {
                                   min:
@@ -743,7 +775,7 @@ function SourceDocumentForm({
                                       ? 1
                                       : 0,
                                   step: 1,
-                                  max: 1000000,
+                                  max: type === 'SUPPLIER_RETURN' && sourceLine ? open(sourceLine) : 1000000,
                                   'aria-label':
                                     `Số lượng ${
                                       v
@@ -755,35 +787,42 @@ function SourceDocumentForm({
                             />
                             {sourceLine &&
                               Number(item.quantity) > open(sourceLine) && (
-                                <Typography variant="caption" color="error" component="div" sx={{ maxWidth: 260 }}>
+                                <Typography
+                                  variant="caption"
+                                  color={type === 'RECEIPT' && !exchangeLine(sourceLine) ? 'warning.main' : 'error'}
+                                  component="div"
+                                  sx={{ maxWidth: 260 }}
+                                >
                                   {type === 'RECEIPT' && exchangeLine(sourceLine)
                                     ? `Vượt số hàng đổi còn chờ nhận (${number(open(sourceLine))}).`
                                     : type === 'RECEIPT'
-                                    ? `Nhận vượt: đặt ${number(sourceLine.quantity)} · đã nhập ${number(sourceLine.handled_quantity)} · còn thiếu ${number(sourceLine.quantity - sourceLine.handled_quantity)} · lần này ${number(item.quantity)} · vượt ${number(Number(item.quantity) - (sourceLine.quantity - sourceLine.handled_quantity))}. Chưa ghi nhận được phần vượt (cần bổ sung schema).`
+                                    ? `Thừa ${number(Number(item.quantity) - open(sourceLine))} sản phẩm.`
                                     : `Vượt số lượng còn được trả (${number(open(sourceLine))}).`}
+                                </Typography>
+                              )}
+                            {/* Nhận thiếu so với đơn đặt: báo số thiếu giống dòng "Quá" */}
+                            {sourceLine &&
+                              type === 'RECEIPT' &&
+                              !exchangeLine(sourceLine) &&
+                              item.quantity !== '' &&
+                              Number(item.quantity) < open(sourceLine) && (
+                                <Typography variant="caption" color="warning.main" component="div" sx={{ maxWidth: 260 }}>
+                                  {`Thiếu ${number(open(sourceLine) - Number(item.quantity))} sản phẩm.`}
                                 </Typography>
                               )}
                           </TableCell>
 
                           <TableCell>
-                            <TextField
-                              size="small"
-                              type="number"
+                            <MoneyInput
+                              fullWidth={false}
+                              sx={{ minWidth: 150 }}
                               value={item.unitPrice}
-                              disabled={
-                                type !== 'PURCHASE_ORDER'
-                              }
-                              onChange={(e) =>
-                                f.setFieldValue(
-                                  `items.${idx}.unitPrice`,
-                                  e.target.value
-                                )
-                              }
+                              disabled={type !== 'PURCHASE_ORDER'}
+                              onChange={(v) => f.setFieldValue(`items.${idx}.unitPrice`, v)}
                               slotProps={{
                                 htmlInput: {
-                                  min: 0,
-                                  step: 1,
-                                  max: 999999999999,
+                                  inputMode: 'numeric',
+                                  maxLength: 15,
                                   'aria-label': isReturn ? 'Đơn giá trả' : 'Đơn giá nhập'
                                 }
                               }}
@@ -865,7 +904,6 @@ function SourceDocumentForm({
           </DialogContent>
 
           <DialogActions>
-
             {isReturn && owner ? (
               <>
                 <Button
@@ -964,6 +1002,27 @@ function SourcePicker({ label, placeholder, options, value, onChange, disabled, 
   const [supplierKey, setSupplierKey] = useState(selected ? plain(supplierName(selected)) : '');
   const supplier = suppliers.find((s) => s.key === supplierKey) || null;
   const receipts = supplier ? sorted.filter((d) => plain(supplierName(d)) === supplier.key) : [];
+
+  // Đã cố định (nhận hàng từ một đơn, hoặc sửa phiếu): mỗi ô chỉ hiện đúng thông tin của nó, không xổ danh sách.
+  if (disabled && selected)
+    return (
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Field
+            label="1. Nhà cung cấp"
+            value={supplierName(selected)}
+            slotProps={{ input: { readOnly: true }, htmlInput: { 'aria-label': 'Nhà cung cấp' } }}
+          />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Field
+            label={`2. ${label}`}
+            value={`${docCode(selected)} · ${shortDate(sourceDate(selected))}`}
+            slotProps={{ input: { readOnly: true }, htmlInput: { 'aria-label': label } }}
+          />
+        </Box>
+      </Stack>
+    );
 
   const chooseSupplier = (s) => {
     setSupplierKey(s ? s.key : '');

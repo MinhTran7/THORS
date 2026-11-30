@@ -34,6 +34,26 @@ public class OtpRepository {
             .stream().findFirst().orElse(null);
   }
 
+  /** Mã đang có của tài khoản (để trang nhập mã hiện số lần còn lại): còn dùng được không + số lần đã nhập sai. */
+  public record State(boolean active, int attempts) {}
+  public State state(int user) {
+    return db.query("SELECT verification_code_hash,verification_expires_at,verification_attempt_count"
+                    + " FROM `user` WHERE user_id=?",
+            (row, i) -> {
+              var expires = row.getObject("verification_expires_at", LocalDateTime.class);
+              boolean active = row.getString("verification_code_hash") != null
+                      && expires != null && expires.isAfter(LocalDateTime.now(java.time.Clock.systemUTC()));
+              return new State(active, row.getInt("verification_attempt_count"));
+            }, user).stream().findFirst().orElse(new State(false, 0));
+  }
+
+  /** Lần bị khóa OTP gần nhất (giờ UTC), chưa từng bị khóa → null. */
+  public LocalDateTime lastLock(int user) {
+    return db.query("SELECT performed_at FROM audit_log WHERE entity_affected='user'"
+                    + " AND entity_id=? AND action_type='OTP_LOCK' ORDER BY log_id DESC LIMIT 1",
+            (row, i) -> row.getObject(1, LocalDateTime.class), user).stream().findFirst().orElse(null);
+  }
+
   /** Persist an OTP lock via audit_log so it survives a server restart. */
   public boolean otpCoolingDown(int user) {
     var last = db.query("SELECT performed_at FROM audit_log WHERE entity_affected='user'"
