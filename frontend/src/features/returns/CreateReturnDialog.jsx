@@ -182,7 +182,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
 
       handleClose();
       if (onSuccess) {
-        onSuccess(`Cửa hàng đã hoàn tất đổi trả & tự động cộng lại tồn kho cho đơn ${orderData.orderNumber}!`);
+        onSuccess(`Cửa hàng đã hoàn tất trả hàng & tự động cộng lại tồn kho cho đơn ${orderData.orderNumber}!`);
       }
     } catch (err) {
       console.error('Submit return request failed:', err);
@@ -195,7 +195,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
       <DialogTitle sx={{ fontWeight: 700, color: COLORS.text }}>
-        Tạo phiếu đổi trả trực tiếp tại quầy
+        Tạo phiếu trả hàng trực tiếp tại quầy
       </DialogTitle>
 
       <DialogContent dividers>
@@ -252,7 +252,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
             {/* PROCESSING BANNER */}
             <Paper sx={{ p: 1.5, mb: 2, bgcolor: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 2 }}>
               <Typography fontSize={12} fontWeight={700} color={COLORS.green}>
-                ⚡ Đổi trả trực tiếp tại quầy (In-Store Retail Return)
+                ⚡ Trả hàng trực tiếp tại quầy (In-Store Retail Return)
               </Typography>
               <Typography fontSize={11} color={COLORS.muted} sx={{ mt: 0.25 }}>
                 Khách mang sản phẩm đến quầy. Nhân viên kiểm tra hàng thực tế, hoàn tiền trực tiếp và hệ thống sẽ tự động cộng lại tồn kho.

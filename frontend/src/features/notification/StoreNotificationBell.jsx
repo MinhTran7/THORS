@@ -3,7 +3,7 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import { Box, Popover } from '@mui/material';
 import { parseUtc } from 'features/account/format';
-import { C, SANS, SERIF, focusRing, iconBtnSx, Icon } from 'features/shop/storeTheme';
+import { C, SANS, SERIF, countBadgeSx, focusRing, iconBtnSx, Icon } from 'features/shop/storeTheme';
 import { customerNotificationPath, notificationsApi, POPOVER_KEY, refreshNotifications, UNREAD_KEY } from './api';
 
 /**
@@ -109,25 +109,7 @@ export default function StoreNotificationBell() {
           <path d="M10 20a2 2 0 0 0 4 0" />
         </Icon>
         {unreadCount > 0 && (
-          <Box
-            component="span"
-            aria-hidden="true"
-            sx={{
-              position: 'absolute',
-              top: 6,
-              right: 4,
-              minWidth: 18,
-              height: 18,
-              px: '5px',
-              borderRadius: '9px',
-              bgcolor: C.accent,
-              color: '#FFFFFF',
-              fontSize: 11,
-              fontWeight: 600,
-              lineHeight: '18px',
-              textAlign: 'center'
-            }}
-          >
+          <Box component="span" aria-hidden="true" sx={countBadgeSx}>
             {unreadCount > 99 ? '99+' : unreadCount}
           </Box>
         )}
