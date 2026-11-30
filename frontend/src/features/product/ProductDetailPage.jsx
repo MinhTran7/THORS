@@ -29,7 +29,7 @@ import {
 } from '@ant-design/icons';
 
 import { getProductById, setVariantOnline } from '../../services/productService';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 import { useAuth } from 'features/auth/AuthProvider';
 import SizeChartEditor from 'features/fitting/SizeChartEditor';
 import { C, cardSx, primaryButtonSx } from '../shippingaddress/theme';
@@ -348,15 +348,7 @@ export default function ProductDetailPage() {
               Chi tiết sản phẩm
             </Typography>
 
-            <Typography
-              sx={{
-                ...pageSubtitleSx,
-                color: C.muted,
-                mt: 0.5
-              }}
-            >
-              Xem toàn bộ thông tin giá bán, hình ảnh, ma trận biến thể và tồn kho của sản phẩm
-            </Typography>
+            {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
           </Box>
 
           <Button

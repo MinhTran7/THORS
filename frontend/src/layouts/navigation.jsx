@@ -25,7 +25,7 @@ import {
   ShoppingCartOutlined,
   ShoppingOutlined,
   SkinOutlined,
-  SwapOutlined,
+  UndoOutlined,
   TagOutlined,
   TeamOutlined,
   UnorderedListOutlined,
@@ -59,7 +59,7 @@ const OWNER_MENU = [
       { to: '/in-store-sales/history', label: 'Đơn hàng tại quầy', icon: <FileDoneOutlined /> },
       { to: '/orders', label: 'Đơn hàng online', icon: <MobileOutlined /> },
       { to: '/facebook-orders', label: 'Đơn hàng Facebook', icon: <FacebookOutlined /> },
-      { to: '/returns', label: 'Đổi trả', icon: <SwapOutlined /> },
+      { to: '/returns', label: 'Trả hàng', icon: <UndoOutlined /> }, // mũi tên một chiều: khách trả hàng về shop
       { to: '/warehouse/defects', label: 'Xử lý hàng lỗi', icon: <WarningOutlined /> }
     ]
   },

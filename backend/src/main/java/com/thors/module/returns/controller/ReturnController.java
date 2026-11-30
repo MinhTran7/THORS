@@ -98,10 +98,14 @@ public class ReturnController {
     public ResponseEntity<Map<String, Object>> getReturnRequests(
             @RequestParam(required = false, defaultValue = "ALL") String status,
             @RequestParam(required = false, defaultValue = "") String search,
+            // Kênh: IN_STORE / WEB / FACEBOOK; ngày gửi yêu cầu yyyy-MM-dd (gồm cả hai đầu)
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate dateFrom,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate dateTo,
             @RequestParam(required = false, defaultValue = "1") int page,
             @RequestParam(required = false, defaultValue = "10") int pageSize
     ) {
-        return ResponseEntity.ok(returnService.getReturnRequests(status, search, page, pageSize));
+        return ResponseEntity.ok(returnService.getReturnRequests(status, search, channel, dateFrom, dateTo, page, pageSize));
     }
 
     @GetMapping("/{id}")

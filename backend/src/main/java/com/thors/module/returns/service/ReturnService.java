@@ -73,6 +73,26 @@ public class ReturnService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.thors.module.notification.service.NotificationPublisher notifications;
 
+    // Nhắn Messenger cho khách đơn Facebook khi phiếu đổi trạng thái (tuỳ chọn như email: test dựng bằng constructor thì không có)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    /**
+     * Phiếu trả hàng của đơn Facebook vừa đổi trạng thái (APPROVED / REJECTED / RECEIVED / COMPLETED).
+     * FacebookService nghe sự kiện này sau khi lưu xong để nhắn Messenger cho khách (khách Facebook không có tài khoản
+     * nên không nhận được thông báo trong hệ thống).
+     */
+    public record FacebookReturnStatusEvent(
+            int returnRequestId, String orderNumber, String psid, String status, String reason, BigDecimal refundAmount) {}
+
+    private void publishFacebookReturnStatus(ReturnRequestResponse returnReq, String status, String reason, BigDecimal refundAmount) {
+        if (events == null || returnReq == null) return;
+        String psid = returnRepository.facebookPsid(returnReq.getOrderId());
+        if (psid == null) return; // không phải đơn Facebook
+        events.publishEvent(new FacebookReturnStatusEvent(
+                returnReq.getReturnRequestId(), returnReq.getOrderNumber(), psid, status, reason, refundAmount));
+    }
+
     public ReturnService(ReturnRepository returnRepository, SessionAccess sessionAccess) {
         this(returnRepository, sessionAccess, null);
     }
@@ -99,10 +119,11 @@ public class ReturnService {
 
         String status = order.getOrderStatus();
         if (!"DELIVERED".equalsIgnoreCase(status) && !"COMPLETED".equalsIgnoreCase(status)) {
+            // Không hiện mã trạng thái (COMPLETED / DELIVERED / AWAITING_PICKUP...) cho nhân viên
             throw new ApiException(
                 400,
                 "ORDER_NOT_RETURNABLE",
-                "Chỉ có thể hoàn hàng cho đơn hàng đã hoàn tất hoặc giao thành công (COMPLETED hoặc DELIVERED). Trạng thái hiện tại: " + status
+                "Chỉ có thể hoàn hàng cho đơn hàng đã hoàn tất hoặc giao thành công."
             );
         }
 
@@ -119,6 +140,13 @@ public class ReturnService {
      * +84). Trước đây so "endsWith" hai chiều nên nhập 1 chữ số trùng số cuối, hoặc đơn không có SĐT, cũng
      * được xác thực và xem được SĐT, địa chỉ đầy đủ.
      */
+    /** Che SĐT cho người chưa xác thực: giữ tối đa 4 số đầu, luôn che hết 4 số cuối. Rỗng thì trả về rỗng. */
+    static String maskPhone(String digits) {
+        if (digits == null || digits.isEmpty()) return digits;
+        int keep = Math.max(0, Math.min(4, digits.length() - 4));
+        return digits.substring(0, keep) + "*".repeat(digits.length() - keep);
+    }
+
     static boolean phoneMatches(String orderPhone, String input) {
         String expected = orderPhone == null ? "" : orderPhone.replaceAll("[^0-9]", "");
         String entered = input == null ? "" : input.replaceAll("[^0-9]", "");
@@ -169,10 +197,9 @@ public class ReturnService {
         order.setVerified(isVerified);
 
         if (!isVerified) {
-            // Che bớt SĐT: 0566***971
-            if (rawPhone.length() >= 7) {
-                order.setCustomerPhone(rawPhone.substring(0, 4) + "***" + rawPhone.substring(rawPhone.length() - 3));
-            }
+            // Che bớt SĐT: 0566****** — phải che hết 4 số cuối vì 4 số cuối chính là mã mở khóa
+            // (trước đây hiện "0566***971" lộ sẵn 3/4 số, chỉ cần đoán 1 chữ số là mở được)
+            order.setCustomerPhone(maskPhone(rawPhone));
             // Che bớt địa chỉ
             String addr = order.getDeliveryAddress();
             if (addr != null && addr.length() > 10) {
@@ -372,12 +399,19 @@ public class ReturnService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getReturnRequests(String status, String search, int page, int pageSize) {
+        return getReturnRequests(status, search, null, null, null, page, pageSize);
+    }
+
+    /** Danh sách có lọc kênh (IN_STORE / WEB / FACEBOOK) và khoảng ngày gửi yêu cầu. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getReturnRequests(String status, String search, String channel,
+                                                 java.time.LocalDate dateFrom, java.time.LocalDate dateTo, int page, int pageSize) {
         int safePage = Math.max(1, page);
         int safeSize = Math.min(100, Math.max(1, pageSize));
         int offset = (safePage - 1) * safeSize;
 
-        List<ReturnRequestResponse> content = returnRepository.findReturnRequests(status, search, offset, safeSize);
-        int totalElements = returnRepository.countReturnRequests(status, search);
+        List<ReturnRequestResponse> content = returnRepository.findReturnRequests(status, search, channel, dateFrom, dateTo, offset, safeSize);
+        int totalElements = returnRepository.countReturnRequests(status, search, channel, dateFrom, dateTo);
         int totalPages = Math.max(1, (int) Math.ceil((double) totalElements / safeSize));
 
         return Map.of(
@@ -434,6 +468,7 @@ public class ReturnService {
                     throw new ApiException(400, "INVALID_STATE", "Chỉ có thể phê duyệt yêu cầu ở trạng thái Chờ xử lý (PENDING).");
                 }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "APPROVED", currentUser.id(), now);
+                publishFacebookReturnStatus(returnReq, "APPROVED", null, null);
             }
 
             case "REJECT" -> {
@@ -447,6 +482,7 @@ public class ReturnService {
                 }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "REJECTED", currentUser.id(), now);
                 returnRepository.audit(currentUser.id(), "RETURN_REJECTED", returnRequestId, rejectReason);
+                publishFacebookReturnStatus(returnReq, "REJECTED", rejectReason, null);
                 Integer customerId = returnRepository.orderOwnerId(returnReq.getOrderId());
                 if (customerId != null && notifications != null) {
                     notifications.toUser(customerId, "RETURN_REQUEST", "Yêu cầu trả hàng không được chấp nhận",
@@ -480,6 +516,7 @@ public class ReturnService {
                     }
                 }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "RECEIVED", currentUser.id(), now);
+                publishFacebookReturnStatus(returnReq, "RECEIVED", null, null);
             }
 
             case "COMPLETE" -> {
@@ -576,12 +613,18 @@ public class ReturnService {
                     }
                 }
 
+                // Chuyển phiếu sang COMPLETED TRƯỚC rồi mới cập nhật trạng thái tiền của đơn: updatePaymentRefund cộng
+                // tiền hoàn của các phiếu COMPLETED, làm ngược lại thì phiếu này chưa được tính nên đơn trả hết tiền
+                // vẫn bị ghi "Đã hoàn tiền một phần" (giống luồng tại quầy ở trên).
+                returnRepository.updateReturnRequestStatus(returnRequestId, "COMPLETED", currentUser.id(), now);
+
                 if (totalRefund.compareTo(BigDecimal.ZERO) > 0) {
                     returnRepository.updatePaymentRefund(returnReq.getOrderId(), totalRefund);
                 }
-
-                returnRepository.updateReturnRequestStatus(returnRequestId, "COMPLETED", currentUser.id(), now);
                 logger.info("Completed return request {} with total refund {}", returnRequestId, totalRefund);
+                // Số tiền báo khách = tiền hàng + phí ship shop hoàn (nếu nhân viên có nhập)
+                BigDecimal shipBack = request.getReturnShippingFee() != null ? request.getReturnShippingFee() : BigDecimal.ZERO;
+                publishFacebookReturnStatus(returnReq, "COMPLETED", null, totalRefund.add(shipBack));
 
                 // Báo khách qua email (gửi sau khi lưu xong, chạy ngầm; lỗi email không làm hỏng việc hoàn tất)
                 if (returnMailService != null) {

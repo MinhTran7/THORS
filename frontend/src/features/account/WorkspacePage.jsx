@@ -46,7 +46,7 @@ import { useAuth } from 'features/auth/AuthProvider';
 import { getDashboardSummary } from '../../services/dashboardService';
 import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 
 // Màu bổ sung theo Design System (PromotionPage.jsx)
 const T = {
@@ -376,7 +376,6 @@ function StoreDashboard({ account }) {
     };
   }, [range.from, range.to, monthly, load]);
 
-  const firstName = account?.fullName?.trim().split(/\s+/).slice(-1)[0] || 'bạn';
   // "7 ngày", "tháng này"… hoặc "khoảng 01/11/2026 – 15/11/2026" khi chọn tay
   const presetHit = DATE_PRESETS.find((p) => {
     const r = presetRange(p.key);
@@ -550,10 +549,7 @@ function StoreDashboard({ account }) {
           <Typography variant="h3" sx={{ ...pageTitleSx, color: T.title }}>
             Bảng điều khiển tổng quan
           </Typography>
-          <Typography sx={{ ...pageSubtitleSx, color: C.muted, mt: 0.5, lineHeight: 1.6 }}>
-            Xin chào, <strong>{firstName}</strong>! {owner ? 'Số liệu toàn cửa hàng' : 'Số liệu các đơn do bạn tạo (tại quầy, Facebook)'}{' '}
-            trong {rangeLabel}.
-          </Typography>
+          {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
         </Box>
 
         {/* Ô lọc ngày dùng chung: Hôm nay / 7 ngày / 30 ngày / Tháng này hoặc Từ ngày – Đến ngày */}
@@ -975,7 +971,7 @@ export default function WorkspacePage() {
       <Typography variant="h3" sx={{ ...pageTitleSx, color: T.title, mb: 1 }}>
         Xin chào, {account?.fullName || 'Người dùng'}
       </Typography>
-      <Typography sx={{ ...pageSubtitleSx, color: C.muted, mb: 3 }}>Bạn đã đăng nhập thành công vào hệ thống quản lý THORS.</Typography>
+      {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
 
       <Card sx={cardSx}>
         <CardContent sx={{ p: { xs: 2.5, sm: 4 } }}>

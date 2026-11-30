@@ -41,7 +41,7 @@ import {
 } from '../../services/categoryService';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
-import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { pageTitleSx } from 'themes/pageType';
 import ProductDescriptionFields from './ProductDescriptionFields';
 import ImageCropDialog from './ImageCropDialog';
 import { formatPriceInput, parsePriceInput } from './priceInput';
@@ -576,15 +576,7 @@ export default function AddProductPage() {
               Thêm sản phẩm mới
             </Typography>
 
-            <Typography
-              sx={{
-                ...pageSubtitleSx,
-                color: C.muted,
-                mt: 0.5
-              }}
-            >
-              Nhập thông tin sản phẩm, tải ảnh minh họa và thiết lập bảng biến thể kích thước / màu sắc
-            </Typography>
+            {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
           </Box>
 
           {hasChanges && (

@@ -64,7 +64,7 @@ import {
 } from 'services/categoryService';
 
 import { C, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 
 const PAGE_SIZE = 5;
 
@@ -808,9 +808,7 @@ export default function CategoryPage() {
           >
             Danh mục sản phẩm
           </Typography>
-          <Typography sx={{ ...pageSubtitleSx, color: C.muted, mt: 0.5 }}>
-            Tổ chức và quản lý danh mục giúp khách hàng dễ dàng tìm kiếm sản phẩm
-          </Typography>
+          {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
         </Box>
 
         <Button

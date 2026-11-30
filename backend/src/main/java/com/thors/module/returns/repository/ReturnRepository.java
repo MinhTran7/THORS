@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,7 +44,9 @@ public class ReturnRepository {
             SELECT 
                 order_id,
                 user_id,
-                order_number,
+                -- Đơn tại quầy hiện mã hóa đơn INV- (mã in cho khách); tạo phiếu bằng mã này vẫn tra lại được
+                CASE WHEN order_type = 'In-Store' THEN COALESCE((SELECT i.invoice_number FROM invoice i WHERE i.order_id = orders.order_id LIMIT 1), order_number)
+                     ELSE order_number END AS order_number,
                 order_status,
                 payment_status,
                 delivery_name,
@@ -54,9 +57,15 @@ public class ReturnRepository {
                 shipment_status,
                 order_date,
                 total_amount,
-                shipment_delivered_at
+                shipment_delivered_at,
+                -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (giống bộ lọc nguồn ở trang Đơn hàng)
+                (order_type <> 'In-Store' AND NOT EXISTS (
+                    SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
+                    WHERE su.user_id = orders.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order
             FROM orders
             WHERE order_number = ?
+               -- Đơn bán tại quầy: nhân viên cầm hóa đơn nên nhập mã hóa đơn (INV-...), mã đơn POS-... không in cho khách
+               OR order_id = (SELECT i.order_id FROM invoice i WHERE i.invoice_number = ? LIMIT 1)
             """;
 
         try {
@@ -81,8 +90,10 @@ public class ReturnRepository {
                     res.setTotalAmount(rs.getBigDecimal("total_amount"));
                     // Giữ nguyên giờ UTC trong DB (getTimestamp().toLocalDateTime() đổi sang giờ máy, lệch 7 tiếng)
                     res.setDeliveredAt(rs.getObject("shipment_delivered_at", java.time.LocalDateTime.class));
+                    res.setFacebookOrder(rs.getBoolean("facebook_order"));
                     return res;
                 },
+                orderNumber,
                 orderNumber
             );
 
@@ -97,14 +108,14 @@ public class ReturnRepository {
                     ORDER BY return_request_id DESC LIMIT 1
                     """;
                 try {
+                    // RowCallbackHandler: Spring đã đặt con trỏ vào từng dòng, KHÔNG gọi rrs.next() (trước đây gọi next()
+                    // nên bỏ qua dòng đầu -> đơn chỉ có 1 phiếu thì trang tra cứu không thấy phiếu trả hàng)
                     jdbcTemplate.query(retSql, rrs -> {
-                        if (rrs.next()) {
-                            order.setActiveReturnId(rrs.getInt("return_request_id"));
-                            order.setActiveReturnStatus(rrs.getString("status"));
-                            order.setActiveReturnReason(rrs.getString("reason"));
-                            Timestamp rts = rrs.getTimestamp("requested_at");
-                            order.setActiveReturnCreatedAt(rts != null ? rts.toLocalDateTime() : null);
-                        }
+                        order.setActiveReturnId(rrs.getInt("return_request_id"));
+                        order.setActiveReturnStatus(rrs.getString("status"));
+                        order.setActiveReturnReason(rrs.getString("reason"));
+                        Timestamp rts = rrs.getTimestamp("requested_at");
+                        order.setActiveReturnCreatedAt(rts != null ? rts.toLocalDateTime() : null);
                     }, order.getOrderId());
                 } catch (Exception ignored) {}
             }
@@ -297,11 +308,21 @@ public class ReturnRepository {
     // ==========================================
 
     public List<ReturnRequestResponse> findReturnRequests(String status, String search, int offset, int limit) {
+        return findReturnRequests(status, search, null, null, null, offset, limit);
+    }
+
+    /**
+     * Danh sách phiếu đổi trả có lọc. channel: IN_STORE (tại quầy), WEB (khách tự đặt trên website), FACEBOOK
+     * (đơn nhân viên tạo qua Messenger); null = tất cả. dateFrom / dateTo: ngày gửi yêu cầu, gồm cả hai đầu.
+     */
+    public List<ReturnRequestResponse> findReturnRequests(String status, String search, String channel,
+                                                          LocalDate dateFrom, LocalDate dateTo, int offset, int limit) {
         StringBuilder sql = new StringBuilder("""
             SELECT 
                 rr.return_request_id,
                 rr.order_id,
-                o.order_number,
+                CASE WHEN o.order_type = 'In-Store' THEN COALESCE((SELECT i.invoice_number FROM invoice i WHERE i.order_id = o.order_id LIMIT 1), o.order_number)
+                     ELSE o.order_number END AS order_number,
                 rr.user_id,
                 rr.customer_name,
                 rr.customer_phone,
@@ -323,6 +344,10 @@ public class ReturnRepository {
                 rr.evidence_urls,
                 rr.customer_shipping_fee,
                 rr.shipping_receipt_url,
+                -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
+                (o.order_type <> 'In-Store' AND NOT EXISTS (
+                    SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
+                    WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order,
                 (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
                    AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
@@ -341,9 +366,10 @@ public class ReturnRepository {
         }
 
         if (search != null && !search.isBlank()) {
-            sql.append(" AND (o.order_number LIKE ? OR rr.customer_name LIKE ? OR rr.customer_phone LIKE ? OR rr.return_request_id = ?) ");
+            sql.append(" AND (o.order_number LIKE ? OR EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.order_id AND i.invoice_number LIKE ?) OR rr.customer_name LIKE ? OR rr.customer_phone LIKE ? OR rr.return_request_id = ?) ");
             String searchPattern = "%" + search.trim() + "%";
             params.add(searchPattern);
+            params.add(searchPattern); // mã hóa đơn INV-
             params.add(searchPattern);
             params.add(searchPattern);
             try {
@@ -352,6 +378,7 @@ public class ReturnRepository {
                 params.add(-1);
             }
         }
+        appendChannelAndDate(sql, params, channel, dateFrom, dateTo);
 
         sql.append(" ORDER BY rr.requested_at DESC LIMIT ? OFFSET ? ");
         params.add(limit);
@@ -393,6 +420,7 @@ public class ReturnRepository {
             res.setEvidenceUrls(rs.getString("evidence_urls"));
             res.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
             res.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
+            res.setFacebookOrder(rs.getBoolean("facebook_order"));
             res.setRejectReason(rs.getString("reject_reason"));
             return res;
         }, params.toArray());
@@ -405,6 +433,10 @@ public class ReturnRepository {
     }
 
     public int countReturnRequests(String status, String search) {
+        return countReturnRequests(status, search, null, null, null);
+    }
+
+    public int countReturnRequests(String status, String search, String channel, LocalDate dateFrom, LocalDate dateTo) {
         StringBuilder sql = new StringBuilder("""
             SELECT COUNT(*)
             FROM return_request rr
@@ -420,9 +452,10 @@ public class ReturnRepository {
         }
 
         if (search != null && !search.isBlank()) {
-            sql.append(" AND (o.order_number LIKE ? OR rr.customer_name LIKE ? OR rr.customer_phone LIKE ? OR rr.return_request_id = ?) ");
+            sql.append(" AND (o.order_number LIKE ? OR EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.order_id AND i.invoice_number LIKE ?) OR rr.customer_name LIKE ? OR rr.customer_phone LIKE ? OR rr.return_request_id = ?) ");
             String searchPattern = "%" + search.trim() + "%";
             params.add(searchPattern);
+            params.add(searchPattern); // mã hóa đơn INV-
             params.add(searchPattern);
             params.add(searchPattern);
             try {
@@ -431,9 +464,37 @@ public class ReturnRepository {
                 params.add(-1);
             }
         }
+        appendChannelAndDate(sql, params, channel, dateFrom, dateTo);
 
         Integer count = jdbcTemplate.queryForObject(sql.toString(), Integer.class, params.toArray());
         return count != null ? count : 0;
+    }
+
+    /**
+     * Lọc theo kênh bán và ngày gửi yêu cầu (dùng chung cho danh sách và đếm).
+     * Bảng orders không lưu nguồn web / Facebook nên suy như trang Đơn hàng: đơn online do khách tự đặt thì
+     * user_id là tài khoản CUSTOMER, đơn Facebook do nhân viên tạo thì không.
+     * requested_at được ghi bằng Timestamp.valueOf(LocalDateTime.now()) nên so sánh cũng truyền Timestamp
+     * theo cùng cách (0h ngày đầu đến trước 0h ngày sau ngày cuối) để khớp múi giờ.
+     */
+    private static void appendChannelAndDate(StringBuilder sql, List<Object> params, String channel,
+                                             LocalDate dateFrom, LocalDate dateTo) {
+        if ("IN_STORE".equalsIgnoreCase(channel)) {
+            sql.append(" AND o.order_type = 'In-Store' ");
+        } else if ("WEB".equalsIgnoreCase(channel) || "FACEBOOK".equalsIgnoreCase(channel)) {
+            sql.append(" AND o.order_type <> 'In-Store' AND ")
+                    .append("WEB".equalsIgnoreCase(channel) ? "EXISTS" : "NOT EXISTS")
+                    .append(" (SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id")
+                    .append(" WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER') ");
+        }
+        if (dateFrom != null) {
+            sql.append(" AND rr.requested_at >= ? ");
+            params.add(Timestamp.valueOf(dateFrom.atStartOfDay()));
+        }
+        if (dateTo != null) {
+            sql.append(" AND rr.requested_at < ? ");
+            params.add(Timestamp.valueOf(dateTo.plusDays(1).atStartOfDay()));
+        }
     }
 
     public Optional<ReturnRequestResponse> findReturnRequestById(int returnRequestId) {
@@ -441,7 +502,8 @@ public class ReturnRepository {
             SELECT 
                 rr.return_request_id,
                 rr.order_id,
-                o.order_number,
+                CASE WHEN o.order_type = 'In-Store' THEN COALESCE((SELECT i.invoice_number FROM invoice i WHERE i.order_id = o.order_id LIMIT 1), o.order_number)
+                     ELSE o.order_number END AS order_number,
                 rr.user_id,
                 rr.customer_name,
                 rr.customer_phone,
@@ -463,6 +525,10 @@ public class ReturnRepository {
                 rr.evidence_urls,
                 rr.customer_shipping_fee,
                 rr.shipping_receipt_url,
+                -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
+                (o.order_type <> 'In-Store' AND NOT EXISTS (
+                    SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
+                    WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order,
                 (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
                    AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
@@ -510,6 +576,7 @@ public class ReturnRepository {
                 r.setEvidenceUrls(rs.getString("evidence_urls"));
                 r.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
                 r.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
+                r.setFacebookOrder(rs.getBoolean("facebook_order"));
                 r.setRejectReason(rs.getString("reject_reason"));
                 return r;
             }, returnRequestId);
@@ -723,6 +790,18 @@ public class ReturnRepository {
     }
 
     /** Chủ tài khoản của đơn (null nếu đơn khách vãng lai / Facebook). */
+    /** PSID Messenger của đơn Facebook (null nếu không phải đơn Facebook / chưa có cột facebook_psid). */
+    public String facebookPsid(int orderId) {
+        try {
+            List<String> rows = jdbcTemplate.query("SELECT facebook_psid FROM orders WHERE order_id = ?",
+                    (rs, i) -> rs.getString(1), orderId);
+            if (rows.isEmpty() || rows.get(0) == null || rows.get(0).isBlank()) return null;
+            return rows.get(0).trim();
+        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
+            return null;
+        }
+    }
+
     public Integer orderOwnerId(int orderId) {
         List<Integer> ids = jdbcTemplate.query("SELECT user_id FROM orders WHERE order_id = ?", (rs, i) -> {
             int id = rs.getInt(1);

@@ -49,7 +49,7 @@ import { formatPriceInput, parsePriceInput } from './priceInput';
 import ProductDescriptionFields from './ProductDescriptionFields';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import ImageCropDialog from './ImageCropDialog';
-import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { pageTitleSx } from 'themes/pageType';
 import { getImageColors, sameColor, setImageColor } from './productDescription';
 
 const inputSx = (hasError) => ({
@@ -458,9 +458,7 @@ export default function EditProductPage() {
               Chỉnh sửa sản phẩm
             </Typography>
 
-            <Typography sx={{ ...pageSubtitleSx, color: C.muted, mt: 0.5 }}>
-              Cập nhật thông tin chi tiết, danh mục và bảng giá các biến thể sản phẩm
-            </Typography>
+            {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
           </Box>
 
           <Box sx={{ display: 'flex', gap: 1.5 }}>
