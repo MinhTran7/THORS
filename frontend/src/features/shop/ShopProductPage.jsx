@@ -10,7 +10,7 @@ import PendingCartHandler from './PendingCartHandler';
 import SizeAdvisor from 'features/fitting/SizeAdvisor';
 import ShopProductDescription from './ShopProductDescription';
 import TryOnDialog from 'features/tryon/TryOnDialog';
-import { getImageColors, imagesForColor } from 'features/product/productDescription';
+import { getImageColors, imagesForColor, sameColor } from 'features/product/productDescription';
 import { savePending } from './pendingCart';
 import { C, SERIF } from './storeTheme';
 import { ProductCard } from './ShopPage';
@@ -57,7 +57,13 @@ export default function ShopProductPage() {
   const [loadError, setLoadError] = useState('');
 
   // Chọn màu khác thì về ảnh đầu tiên của màu đó
-  useEffect(() => setImageIndex(0), [color]);
+  // Chọn màu: ảnh lớn nhảy tới ảnh đầu tiên của màu đó; các ảnh nhỏ bên dưới vẫn giữ đủ mọi màu
+  useEffect(() => {
+    if (!color || !data) return;
+    const tagged = getImageColors(data.product?.description);
+    const index = (data.images || []).findIndex((url) => sameColor(tagged[url], color));
+    if (index >= 0) setImageIndex(index);
+  }, [color, data]);
 
   // Đường dẫn trên header chung (khi đã đăng nhập)
   useCrumbs(['Trang chủ', data?.product?.productName ?? 'Chi tiết sản phẩm']);
@@ -158,7 +164,7 @@ export default function ShopProductPage() {
       productId: Number(data?.product?.productId || productId),
       variantId: variant.detailId,
       productName: data.product.productName,
-      imageUrl: shownImages[0] ?? data.images?.[0],
+      imageUrl: colorImages[0] ?? data.images?.[0],
       size: variant.size,
       color: variant.color,
       unitPrice: variant.price,
@@ -202,7 +208,9 @@ export default function ShopProductPage() {
   }
 
   // Mua ngay: đăng nhập/đăng ký xong quay về trang đặt hàng; Thêm vào giỏ: về như cũ
-  const authPath = (path) => (needLogin === 'buy' ? `${path}?returnTo=${encodeURIComponent('/checkout')}` : path);
+  // Đăng nhập / đăng ký xong: "Mua ngay" vào trang đặt hàng, "Thêm vào giỏ" vào thẳng giỏ hàng
+  // (sản phẩm đang chọn được PendingCartHandler thêm vào giỏ ngay sau khi đăng nhập)
+  const authPath = (path) => `${path}?returnTo=${encodeURIComponent(needLogin === 'buy' ? '/checkout' : '/cart')}`;
 
   const chipSx = (selected) => ({
     bgcolor: selected ? C.primary : 'transparent',
@@ -212,7 +220,9 @@ export default function ShopProductPage() {
   });
 
   // Ảnh theo màu đang chọn (chủ shop gắn màu cho ảnh ở trang Sửa sản phẩm); màu chưa có ảnh riêng thì hiện tất cả
-  const shownImages = data ? imagesForColor(data.images || [], getImageColors(data.product?.description), color) : [];
+  // Ảnh nhỏ: luôn hiện đủ ảnh của mọi màu. colorImages: ảnh của màu đang chọn (ảnh đại diện khi thêm vào giỏ)
+  const shownImages = data?.images || [];
+  const colorImages = data ? imagesForColor(shownImages, getImageColors(data.product?.description), color) : [];
 
   return (
     // Header + footer do StorefrontLayout lo

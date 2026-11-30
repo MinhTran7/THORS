@@ -212,6 +212,13 @@ export default function CartPage({ onCheckout }) {
     load(false);
   }, [load]);
 
+  // Giỏ thay đổi từ nơi khác (vd vừa đăng nhập xong, PendingCartHandler thêm sản phẩm đã chọn) -> tải lại
+  useEffect(() => {
+    const refresh = () => load(true);
+    window.addEventListener('thors:cart-changed', refresh);
+    return () => window.removeEventListener('thors:cart-changed', refresh);
+  }, [load]);
+
   // Mã sản phẩm của từng món (API giỏ chưa có thì tìm theo tên) để mở trang chi tiết và đổi phân loại
   const [productIds, setProductIds] = useState(() => new Map());
   useEffect(() => {
@@ -412,11 +419,13 @@ export default function CartPage({ onCheckout }) {
                   </div>
 
                   <div className="thc-c thc-sub" data-label="Thành tiền">
-                    {money(item.salePrice * item.qty)}
-                    {/* Đang có khuyến mãi: dòng nhỏ "Giảm xx%" dưới thành tiền */}
-                    {item.salePrice < item.price && item.price > 0 && (
-                      <span className="thc-off">Giảm {Math.round((1 - item.salePrice / item.price) * 100)}%</span>
-                    )}
+                    <span className="thc-subval">
+                      {money(item.salePrice * item.qty)}
+                      {/* Đang có khuyến mãi: dòng nhỏ "Giảm xx%" dưới thành tiền */}
+                      {item.salePrice < item.price && item.price > 0 && (
+                        <span className="thc-off">Giảm {Math.round((1 - item.salePrice / item.price) * 100)}%</span>
+                      )}
+                    </span>
                   </div>
 
                   <div className="thc-c">
@@ -586,6 +595,7 @@ transform:rotate(45deg) translate(-1px,-1px)}
 .thc-row-head{display:none}
 .thc-row{grid-template-columns:28px 1fr;row-gap:10px}
 .thc-row .thc-c{grid-column:2;display:flex;justify-content:space-between;align-items:center;text-align:left}
+  .thc-row .thc-subval{text-align:right}
 .thc-row .thc-c[data-label]::before{content:attr(data-label);color:var(--mute);font-size:13px;font-weight:400}
 }
 @media (prefers-reduced-motion:no-preference){.thc-dialog{animation:thcIn .15s ease-out}}

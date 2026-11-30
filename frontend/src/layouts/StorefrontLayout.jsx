@@ -558,7 +558,8 @@ function StoreHeader({ categories }) {
           ) : (
             <Box
               component={RouterLink}
-              to="/login"
+              // Đăng nhập xong quay lại đúng trang đang xem (trang chủ thì không cần)
+              to={pathname === '/' ? '/login' : `/login?returnTo=${encodeURIComponent(pathname + search)}`}
               sx={{ ...linkSx, display: 'flex', alignItems: 'center', height: 44, px: 1, fontSize: 14, fontWeight: 500 }}
             >
               Đăng nhập
