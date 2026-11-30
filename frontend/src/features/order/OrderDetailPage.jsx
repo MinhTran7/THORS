@@ -343,7 +343,8 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
   const hint = customerHint(order);
   // Chỉ được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công
   const canReturn = withinReturnWindow(order);
-  const canPay = order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !closed;
+  // Chỉ khi chưa trả được đồng nào (chưa trả / trả lỗi); đã trả, chờ hoàn hay đã hoàn tiền thì không cho tạo mã nữa.
+  const canPay = order.paymentMethod === 'ONLINE' && ['UNPAID', 'FAILED'].includes(order.paymentStatus ?? 'UNPAID') && !closed;
 
   return (
     <Box>
@@ -543,7 +544,6 @@ function StaffView({
   onAction,
   actionError,
   back,
-  onPayNow,
   payLoading,
   payError,
   onCheckPayOS,
@@ -669,6 +669,8 @@ function StaffView({
                 </Box>
               </Box>
             )}
+            {/* Không có nút tạo mã thanh toán ở đây: đơn online do khách tự thanh toán trong trang đơn của khách.
+                Cửa hàng chỉ kiểm tra trạng thái PayOS hoặc xác nhận đã thu tiền. */}
             {order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !CLOSED.includes(order.orderStatus) && (
               <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px dashed ${brand.line}`, display: 'grid', gap: 1 }}>
                 {payError && (
@@ -681,22 +683,6 @@ function StaffView({
                     {payCheckMsg.text}
                   </Alert>
                 )}
-                <Button
-                  fullWidth
-                  variant="contained"
-                  startIcon={payLoading ? <CircularProgress size={16} color="inherit" /> : <QrcodeOutlined />}
-                  disabled={payLoading || payChecking || confirmPaidBusy}
-                  onClick={onPayNow}
-                  sx={{
-                    bgcolor: '#16a34a',
-                    '&:hover': { bgcolor: '#15803d' },
-                    textTransform: 'none',
-                    fontWeight: 600,
-                    py: 0.75
-                  }}
-                >
-                  {payLoading ? 'Đang tạo mã…' : 'Tạo mã thanh toán PayOS / VietQR'}
-                </Button>
                 <Button
                   fullWidth
                   variant="outlined"

@@ -109,15 +109,15 @@ const without = (menu, hidden) =>
     .filter((item) => (item.children ? item.children.length > 0 : !hidden.has(item.to)));
 
 export const NAVIGATION = {
+  // Admin và thành viên gia đình không có mục "Tổng quan" trong menu.
   ADMIN: [
-    dashboard,
     { to: '/accounts', label: 'Accounts', icon: <IdcardOutlined /> },
     { to: '/system-log', label: 'System Log', icon: <HistoryOutlined /> },
     profile
   ],
   OWNER: OWNER_MENU,
 
-  FAMILY_MEMBER: without(OWNER_MENU, OWNER_ONLY),
+  FAMILY_MEMBER: without(OWNER_MENU, new Set([...OWNER_ONLY, dashboard.to])),
   CUSTOMER: [
     // Trang chủ của khách hàng: mở thẳng trang cửa hàng (ShopPage, đường dẫn '/')
     { to: '/', label: 'Trang chủ', icon: <HomeOutlined /> },

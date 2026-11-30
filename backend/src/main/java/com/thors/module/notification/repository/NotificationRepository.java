@@ -1,6 +1,7 @@
 package com.thors.module.notification.repository;
 
 import com.thors.module.notification.dto.NotificationViews.Item;
+import com.thors.module.notification.service.NotificationTypes;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -28,6 +30,16 @@ public class NotificationRepository {
     }
 
     public record Slice(List<Item> items, long total) {}
+
+    /**
+     * Admin chỉ thấy thông báo tài khoản/bảo mật (NotificationTypes.ADMIN_TYPES); thông báo cửa hàng gửi
+     * nhầm hoặc từ trước vẫn ẩn. Cần alias un (user_notification) và n (notification).
+     */
+    private static final String VISIBLE =
+            " AND (n.type IN ("
+                    + NotificationTypes.ADMIN_TYPES.stream().sorted().map(t -> "'" + t + "'").collect(Collectors.joining(","))
+                    + ") OR NOT EXISTS (SELECT 1 FROM `user` au JOIN `role` ar ON ar.role_id = au.role_id"
+                    + " WHERE au.user_id = un.user_id AND ar.role_name = 'ADMIN'))";
 
     private static LocalDateTime time(ResultSet rs, String column) throws SQLException {
         // Đọc nguyên giá trị UTC trong DB, không đổi theo múi giờ của máy chạy backend
@@ -49,11 +61,15 @@ public class NotificationRepository {
                             time(rs, "created_at"));
 
     public Slice findByUser(int userId, boolean unreadOnly, int page, int size) {
-        String where = " WHERE un.user_id = ?" + (unreadOnly ? " AND un.is_read = 0" : "");
+        String where = " WHERE un.user_id = ?" + (unreadOnly ? " AND un.is_read = 0" : "") + VISIBLE;
 
         Long total =
                 db.queryForObject(
-                        "SELECT COUNT(*) FROM user_notification un" + where, Long.class, userId);
+                        "SELECT COUNT(*) FROM user_notification un"
+                                + " JOIN notification n ON n.notification_id = un.notification_id"
+                                + where,
+                        Long.class,
+                        userId);
 
         List<Object> args = new ArrayList<>();
         args.add(userId);
@@ -88,7 +104,8 @@ public class NotificationRepository {
                         FROM user_notification un
                         JOIN notification n ON n.notification_id = un.notification_id
                         WHERE un.user_notification_id = ? AND un.user_id = ?
-                        """,
+                        """
+                                + VISIBLE,
                         mapper,
                         userNotificationId,
                         userId)
@@ -99,10 +116,24 @@ public class NotificationRepository {
     public long countUnread(int userId) {
         Long n =
                 db.queryForObject(
-                        "SELECT COUNT(*) FROM user_notification WHERE user_id = ? AND is_read = 0",
+                        "SELECT COUNT(*) FROM user_notification un"
+                                + " JOIN notification n ON n.notification_id = un.notification_id"
+                                + " WHERE un.user_id = ? AND un.is_read = 0"
+                                + VISIBLE,
                         Long.class,
                         userId);
         return n == null ? 0 : n;
+    }
+
+    /** Những người trong danh sách là Admin (không nhận thông báo của cửa hàng). */
+    public List<Integer> adminsAmong(Collection<Integer> userIds) {
+        if (userIds.isEmpty()) return List.of();
+        String marks = String.join(",", java.util.Collections.nCopies(userIds.size(), "?"));
+        return db.queryForList(
+                "SELECT u.user_id FROM `user` u JOIN `role` r ON r.role_id = u.role_id"
+                        + " WHERE r.role_name = 'ADMIN' AND u.user_id IN (" + marks + ")",
+                Integer.class,
+                userIds.toArray());
     }
 
     /** Thông báo có thuộc về người dùng này không. */

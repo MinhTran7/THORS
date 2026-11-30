@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Alert, CircularProgress, Stack } from '@mui/material';
 import { useAuth } from './AuthProvider';
+import { homeFor } from './validation';
 export default function RequireAuth({ roles }) {
   const { account, loading, failure } = useAuth();
   const location = useLocation();
@@ -18,12 +19,10 @@ export default function RequireAuth({ roles }) {
   return <Outlet />;
 }
 
-// Trang chủ theo vai trò: khách về cửa hàng, các vai trò quản trị về Bảng điều khiển
-const homeFor = (role) => (role === 'CUSTOMER' ? '/' : '/workspace');
 
 /**
  * Trang cửa hàng công khai (trang chủ, sản phẩm, phối đồ, tra cứu đơn): người chưa đăng nhập và khách hàng xem được;
- * tài khoản quản trị (chủ shop, người nhà, admin…) đã đăng nhập thì không vào trang của khách, đưa về Bảng điều khiển.
+ * tài khoản quản trị (chủ shop, người nhà, admin…) đã đăng nhập thì không vào trang của khách, đưa về trang chủ của vai trò.
  */
 export function GuestOrCustomer() {
   const { account, loading } = useAuth();
@@ -33,6 +32,6 @@ export function GuestOrCustomer() {
         <CircularProgress />
       </Stack>
     );
-  if (account && account.role !== 'CUSTOMER') return <Navigate to="/workspace" replace />;
+  if (account && account.role !== 'CUSTOMER') return <Navigate to={homeFor(account.role)} replace />;
   return <Outlet />;
 }

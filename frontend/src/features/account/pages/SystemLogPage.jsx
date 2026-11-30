@@ -132,13 +132,12 @@ export default function SystemLogPage() {
       const rows = await fetchAll((paging) => logsApi.list({ q: search, status, from, to, offset, ...paging }));
       downloadCsv(
         'system-log.csv',
-        ['Thời gian (UTC)', 'Người dùng', 'Hành động', 'Chi tiết', 'Địa chỉ IP', 'Trạng thái'],
+        ['Thời gian (UTC)', 'Người dùng', 'Hành động', 'Chi tiết', 'Trạng thái'],
         rows.map((item) => [
           parseUtc(item.performedAt)?.toISOString() ?? '',
           item.actorName ?? 'Hệ thống',
           actionLabel(item),
           subtitle(item),
-          item.ip ?? '',
           LOG_STATUS[item.status]?.label ?? item.status
         ])
       );
@@ -183,7 +182,7 @@ export default function SystemLogPage() {
 
       <Toolbar alignEnd>
         <Box sx={{ flex: 1 }}>
-          <SearchField placeholder="Tìm người dùng, hành động hoặc địa chỉ IP" value={q} onChange={filter(setQ)} />
+          <SearchField placeholder="Tìm người dùng hoặc hành động" value={q} onChange={filter(setQ)} />
         </Box>
         <FilterSelect label="Lọc theo trạng thái" value={status} onChange={filter(setStatus)} options={STATUS_OPTIONS} minWidth={180} />
         <DateRangeFilter from={from} to={to} height={40} onChange={filter(setRange)} />
@@ -206,7 +205,6 @@ export default function SystemLogPage() {
                   ['Thời gian', 230],
                   ['Người dùng', 200],
                   ['Hành động', undefined],
-                  ['Địa chỉ IP', 190],
                   ['Trạng thái', 150]
                 ].map(([label, width]) => (
                   <TableCell key={label} align={label === 'STT' ? 'center' : undefined} sx={{ ...headCellSx, width }}>
@@ -249,17 +247,12 @@ export default function SystemLogPage() {
                       </Typography>
                     </TableCell>
                     <TableCell sx={cellSx}>
-                      <Typography noWrap title={item.ip ?? ''} sx={{ fontSize: PAGE_TYPE.td }}>
-                        {item.ip ?? '—'}
-                      </Typography>
-                    </TableCell>
-                    <TableCell sx={cellSx}>
                       <StatusPill tone={meta.tone} label={meta.label} />
                     </TableCell>
                   </TableRow>
                 );
               })}
-              {!list.isLoading && items.length === 0 && <EmptyRow colSpan={6}>Không có sự kiện nào khớp với bộ lọc.</EmptyRow>}
+              {!list.isLoading && items.length === 0 && <EmptyRow colSpan={5}>Không có sự kiện nào khớp với bộ lọc.</EmptyRow>}
             </TableBody>
           </Table>
         </Box>

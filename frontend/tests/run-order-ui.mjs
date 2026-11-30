@@ -317,7 +317,7 @@ try {
   assert.equal(categoryPosts.length, 0);
   await quick.getByLabel('Tên danh mục mới').fill('Áo   khoác');
   await quick.getByRole('button', { name: 'Lưu danh mục', exact: true }).dblclick();
-  await quick.getByRole('combobox', { name: 'Danh mục' }).getByText('Áo khoác', { exact: true }).waitFor();
+  await quick.getByRole('button', { name: 'Danh mục: Áo khoác', exact: true }).waitFor();
   assert.deepEqual(categoryPosts, ['Áo khoác'], 'category created once, with normalised spacing');
   assert.equal(await quick.getByLabel('Tên sản phẩm').inputValue(), 'Áo len', 'form data kept after adding a category');
 

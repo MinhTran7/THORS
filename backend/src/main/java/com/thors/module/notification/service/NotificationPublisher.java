@@ -65,6 +65,15 @@ public class NotificationPublisher {
                     targets = left;
                 }
             }
+            if (!NotificationTypes.ADMIN_TYPES.contains(type)) {
+                // Việc của cửa hàng (đơn hàng...) không gửi cho Admin.
+                var admins = repository.adminsAmong(targets);
+                if (!admins.isEmpty()) {
+                    var left = new HashSet<>(targets);
+                    admins.forEach(left::remove);
+                    targets = left;
+                }
+            }
             if (targets.isEmpty()) return;
             int id = repository.insert(type, title, message, entityType, entityId);
             repository.linkUsers(id, targets);
@@ -79,6 +88,7 @@ public class NotificationPublisher {
      */
     public void toRole(
             String roleName, String type, String title, String message, String entityType, Integer entityId) {
+        if ("ADMIN".equals(roleName) && !NotificationTypes.ADMIN_TYPES.contains(type)) return;
         try {
             int id = repository.insert(type, title, message, entityType, entityId);
             repository.linkRole(id, roleName, skipMuted(type) ? type : null);

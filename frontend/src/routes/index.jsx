@@ -5,6 +5,7 @@ import WarehousePage, { warehouseRoutes } from 'features/warehouse/WarehousePage
 // Authentication
 import RequireAuth, { GuestOrCustomer } from 'features/auth/RequireAuth';
 import { useAuth } from 'features/auth/AuthProvider';
+import { homeFor } from 'features/auth/validation';
 import OptionalLayout from 'layouts/OptionalLayout';
 import LoginPage from 'features/auth/pages/LoginPage';
 import RegisterPage from 'features/auth/pages/RegisterPage';
@@ -77,11 +78,12 @@ import CartPage from 'features/cart/CartPage';
 import CheckoutPage from 'features/cart/CheckoutPage';
 import OrderSuccessPage from 'features/cart/OrderSuccessPage';
 
-// Sau khi đăng nhập mọi người đều vào /workspace: khách hàng được chuyển thẳng sang trang shop,
-// các vai trò khác (chủ cửa hàng, nhân viên, admin) vẫn thấy trang Dashboard như cũ.
+// Bảng điều khiển chỉ dành cho chủ cửa hàng. Vai trò khác gõ /workspace thì về trang chủ của vai trò
+// (khách → cửa hàng, admin → tài khoản, thành viên gia đình → bán tại quầy).
 function WorkspaceEntry() {
   const { account } = useAuth();
-  return account?.role === 'CUSTOMER' ? <Navigate to="/" replace /> : <WorkspacePage />;
+  const home = homeFor(account?.role);
+  return account && home !== '/workspace' ? <Navigate to={home} replace /> : <WorkspacePage />;
 }
 
 export default createBrowserRouter([

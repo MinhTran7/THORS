@@ -413,7 +413,7 @@ export default function AddProductPage() {
     }
 
     if (filledVariants.length === 0) {
-      return 'Sản phẩm phải có ít nhất một biến thể (size, màu và giá bán).';
+      return 'Sản phẩm phải có ít nhất một biến thể (size và màu).';
     }
 
     const combinations = new Set();
@@ -424,8 +424,9 @@ export default function AddProductPage() {
       const color = variant.color.trim();
       const price = Number(variant.price);
 
-      if (!size || !color || variant.price === '') {
-        return 'Biến thể đang điền dở: hãy nhập đủ size, màu và giá bán (hoặc xóa dòng đó).';
+      // Giá bán không bắt buộc (để trống = chưa có giá, chưa bán online được)
+      if (!size || !color) {
+        return 'Biến thể đang điền dở: hãy nhập đủ size và màu (hoặc xóa dòng đó).';
       }
 
       if (size.length > 10) {
@@ -437,9 +438,8 @@ export default function AddProductPage() {
       }
 
       if (
-        !Number.isSafeInteger(price) ||
-        price <= 0 ||
-        price > 999999999999
+        variant.price !== '' &&
+        (!Number.isSafeInteger(price) || price <= 0 || price > 999999999999)
       ) {
         return 'Giá bán phải là số nguyên lớn hơn 0 (VNĐ).';
       }
@@ -486,7 +486,7 @@ export default function AddProductPage() {
       variants: filledVariants.map((variant) => ({
         size: variant.size.trim(),
         color: variant.color.trim(),
-        price: Number(variant.price)
+        price: variant.price === '' ? null : Number(variant.price)
       }))
     };
 
@@ -1020,7 +1020,7 @@ export default function AddProductPage() {
                         fullWidth
                         size="small"
                         // Hiển thị dạng tiền ngay trong ô (250.000), lưu chuỗi chữ số (250000)
-                        placeholder="Ví dụ: 250.000"
+                        placeholder="Để trống nếu chưa có giá"
                         value={formatPriceInput(variant.price)}
                         disabled={saving}
                         onChange={(event) =>
