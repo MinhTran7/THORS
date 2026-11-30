@@ -15,7 +15,8 @@ const C = {
 // hint (tùy chọn): dòng chữ nhỏ mô tả thẻ, nằm dưới số lớn (vd "Màu/size tồn = 0"); hintTitle: tooltip giải thích thêm.
 // display (tùy chọn): giá trị hiện thay cho count (vd số tiền đã định dạng). tab.bar = null: không vẽ thanh tỷ lệ.
 // Không truyền onClick: thẻ chỉ để xem (div, không hover/bấm).
-export default function StatusCard({ tab, count, total, selected, loading, disabled, noun = 'mục', hint, hintTitle, display, onClick }) {
+// valueSize (tùy chọn): cỡ chữ số lớn, mặc định 24 (Bảng điều khiển dùng nhỏ hơn cho số tiền dài).
+export default function StatusCard({ tab, count, total, selected, loading, disabled, noun = 'mục', hint, hintTitle, display, onClick, valueSize = 24 }) {
   const { label, Icon, tint, color, bar } = tab;
   const clickable = Boolean(onClick);
   // Thanh tỷ lệ so với tổng (không ghi số %, chỉ để nhìn)
@@ -62,9 +63,9 @@ export default function StatusCard({ tab, count, total, selected, loading, disab
       </Typography>
       <Box component="span" sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, lineHeight: 1.1 }}>
         {loading ? (
-          <Skeleton variant="text" width={40} sx={{ fontSize: 24 }} />
+          <Skeleton variant="text" width={40} sx={{ fontSize: valueSize }} />
         ) : (
-          <Box component="span" sx={{ fontSize: 24, fontWeight: 800, color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>
+          <Box component="span" sx={{ fontSize: valueSize, fontWeight: 800, color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>
             {shown}
           </Box>
         )}
@@ -114,5 +115,6 @@ StatusCard.propTypes = {
   hint: PropTypes.node,
   hintTitle: PropTypes.string,
   display: PropTypes.node,
-  onClick: PropTypes.func
+  onClick: PropTypes.func,
+  valueSize: PropTypes.number
 };

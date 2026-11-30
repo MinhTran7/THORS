@@ -32,6 +32,16 @@ public class ReturnRequestResponse {
     // Biên lai cước khách gửi hàng trả về: tiền cước khách khai đã trả + ảnh biên lai
     private BigDecimal customerShippingFee;
     private String shippingReceiptUrl;
+    // Phiếu của đơn Facebook: phí ship do nhân viên thỏa thuận với khách qua Messenger, không dùng biên lai cước
+    private boolean facebookOrder;
+
+    public boolean isFacebookOrder() {
+        return facebookOrder;
+    }
+
+    public void setFacebookOrder(boolean facebookOrder) {
+        this.facebookOrder = facebookOrder;
+    }
     // Lý do cửa hàng từ chối (lấy từ audit_log RETURN_REJECTED, không có cột riêng)
     private String rejectReason;
     // Đơn gốc có tài khoản vai trò Khách hàng (đơn Facebook gắn tài khoản nhân viên thì không tính): khách tự báo gửi hàng (mã vận đơn) được, nên cửa hàng phải chờ báo gửi

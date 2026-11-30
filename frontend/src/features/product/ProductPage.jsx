@@ -51,7 +51,7 @@ import { getProducts, changeProductStatus, setProductOnline } from '../../servic
 import { getCategories, sortCategoriesAsTree } from '../../services/categoryService';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import StatusCard from 'components/StatusCard';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 import { primaryButtonSx, outlineButtonSx } from '../shippingaddress/theme';
 import ProductExcelDialog from './ProductExcelDialog';
 import { useAuth } from 'features/auth/AuthProvider';
@@ -567,9 +567,7 @@ export default function ProductPage() {
           >
             Danh sách sản phẩm
           </Typography>
-          <Typography sx={{ ...pageSubtitleSx, color: C.muted, mt: 0.5 }}>
-            Quản lý tồn kho, giá bán và trạng thái mở bán online cho các sản phẩm
-          </Typography>
+          {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
         </Box>
 
         <Stack direction="row" spacing={1.5} alignItems="center">

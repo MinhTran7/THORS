@@ -7,10 +7,14 @@ export async function getReturnableOrder(orderNumber) {
   return api(`/returns/orders/${encodeURIComponent(orderNumber.trim())}`);
 }
 
-export async function getReturnRequests({ status = 'ALL', search = '', page = 1, pageSize = 10 } = {}) {
+export async function getReturnRequests({ status = 'ALL', search = '', channel = '', dateFrom = '', dateTo = '', page = 1, pageSize = 10 } = {}) {
   const query = new URLSearchParams();
   if (status && status !== 'ALL') query.set('status', status);
   if (search && search.trim()) query.set('search', search.trim());
+  // Kênh: IN_STORE / WEB / FACEBOOK; ngày gửi yêu cầu yyyy-MM-dd
+  if (channel) query.set('channel', channel);
+  if (dateFrom) query.set('dateFrom', dateFrom);
+  if (dateTo) query.set('dateTo', dateTo);
   query.set('page', String(page));
   query.set('pageSize', String(pageSize));
 

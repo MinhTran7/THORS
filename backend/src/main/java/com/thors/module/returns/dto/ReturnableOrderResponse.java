@@ -36,6 +36,20 @@ public class ReturnableOrderResponse {
         this.deliveredAt = deliveredAt;
     }
 
+    /**
+     * Đơn bán qua Facebook (nhân viên tạo, không phải khách tự đặt trên web). Phí ship của đơn Facebook do nhân viên
+     * thỏa thuận với khách qua Messenger nên khi trả hàng không áp quy định cước / biên lai của đơn web.
+     */
+    private boolean facebookOrder;
+
+    public boolean isFacebookOrder() {
+        return facebookOrder;
+    }
+
+    public void setFacebookOrder(boolean facebookOrder) {
+        this.facebookOrder = facebookOrder;
+    }
+
     public static class OrderItemDetail {
         private int orderItemId;
         private int detailId;

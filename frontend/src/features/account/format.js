@@ -18,12 +18,12 @@ export const initials = (name = '') =>
     .join('') || '?';
 
 export const formatDate = (value) =>
-  parseUtc(value)?.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' }) ?? '—';
+  parseUtc(value)?.toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit', year: 'numeric' }) ?? '—'; // ngày/tháng/năm: 30/11/2026
 
 export const formatMonthYear = (value) => parseUtc(value)?.toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' }) ?? '—';
 
 export const formatLogDate = (value) =>
-  parseUtc(value)?.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' }) ?? '—';
+  parseUtc(value)?.toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit', year: 'numeric' }) ?? '—'; // ngày/tháng/năm
 
 export const formatTime = (value) =>
   parseUtc(value)?.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) ?? '';

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { pageTitleSx } from 'themes/pageType';
 import {
   Alert,
   Box,
@@ -65,6 +65,7 @@ export function Status({ value, type }) {
     />
   );
 }
+// eslint-disable-next-line no-unused-vars
 export function Title({ title, subtitle, action }) {
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', gap: 2, mb: 3 }}>
@@ -72,11 +73,7 @@ export function Title({ title, subtitle, action }) {
         <Typography variant="h3" sx={pageTitleSx}>
           {title}
         </Typography>
-        {subtitle && (
-          <Typography color="text.secondary" sx={{ ...pageSubtitleSx, mt: 0.75 }}>
-            {subtitle}
-          </Typography>
-        )}
+        {/* Không hiện dòng mô tả nhỏ dưới tiêu đề (thừa); prop subtitle giữ lại để các trang đang truyền không lỗi */}
       </Box>
       {action && <Box>{action}</Box>}
     </Stack>

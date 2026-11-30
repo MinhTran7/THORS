@@ -135,7 +135,8 @@ class ReturnServiceUnitTest {
         ReturnableOrderResponse res = service.trackOrder(NUMBER, "0000");
 
         assertFalse(res.isVerified());
-        assertEquals("0566***971", res.getCustomerPhone());
+        // Che hết 4 số cuối (là mã mở khóa), không lộ "971" như trước
+        assertEquals("0566******", res.getCustomerPhone());
         assertEquals("12 Ngu******", res.getDeliveryAddress());
     }
 

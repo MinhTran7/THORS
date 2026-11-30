@@ -46,7 +46,7 @@ import { useAuth } from 'features/auth/AuthProvider';
 import { getDashboardSummary } from '../../services/dashboardService';
 import PaymentShareChart from 'features/sales/components/PaymentShareChart';import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 
 // Màu bổ sung theo Design System (PromotionPage.jsx)
 const T = {
@@ -151,6 +151,8 @@ function SummaryCard({ label, value, note, icon, highlight, warn, loading, to })
       hintTitle={to ? `Bấm để mở: ${label}` : undefined}
       loading={loading}
       onClick={to ? () => navigate(to) : undefined}
+      // Số tiền dài (7.754.000 đ): cỡ 20 để không rớt chữ đ xuống dòng
+      valueSize={20}
     />
   );
 }
@@ -374,7 +376,6 @@ function StoreDashboard({ account }) {
     };
   }, [range.from, range.to, monthly, load]);
 
-  const firstName = account?.fullName?.trim().split(/\s+/).slice(-1)[0] || 'bạn';
   // "7 ngày", "tháng này"… hoặc "khoảng 01/11/2026 – 15/11/2026" khi chọn tay
   const presetHit = DATE_PRESETS.find((p) => {
     const r = presetRange(p.key);
@@ -548,10 +549,7 @@ function StoreDashboard({ account }) {
           <Typography variant="h3" sx={{ ...pageTitleSx, color: T.title }}>
             Bảng điều khiển tổng quan
           </Typography>
-          <Typography sx={{ ...pageSubtitleSx, color: C.muted, mt: 0.5, lineHeight: 1.6 }}>
-            Xin chào, <strong>{firstName}</strong>! {owner ? 'Số liệu toàn cửa hàng' : 'Số liệu các đơn do bạn tạo (tại quầy, Facebook)'}{' '}
-            trong {rangeLabel}.
-          </Typography>
+          {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
         </Box>
 
         {/* Ô lọc ngày dùng chung: Hôm nay / 7 ngày / 30 ngày / Tháng này hoặc Từ ngày – Đến ngày */}
@@ -595,6 +593,7 @@ function StoreDashboard({ account }) {
       )}
 
       {/* SUMMARY CARDS */}
+      {/* Số cột theo số thẻ (main đã thêm thẻ doanh thu / thuế theo năm), khung CSS grid như trước */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${summaryStats.length}, minmax(0, 1fr))` }, gap: 1.5 }}>
         {summaryStats.map((stat) => (
           <SummaryCard key={stat.label} {...stat} loading={loading && !data} />
@@ -980,7 +979,7 @@ export default function WorkspacePage() {
       <Typography variant="h3" sx={{ ...pageTitleSx, color: T.title, mb: 1 }}>
         Xin chào, {account?.fullName || 'Người dùng'}
       </Typography>
-      <Typography sx={{ ...pageSubtitleSx, color: C.muted, mb: 3 }}>Bạn đã đăng nhập thành công vào hệ thống quản lý THORS.</Typography>
+      {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
 
       <Card sx={cardSx}>
         <CardContent sx={{ p: { xs: 2.5, sm: 4 } }}>

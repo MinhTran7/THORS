@@ -66,7 +66,7 @@ const COLORS = {
 
 // Lý do từ chối hay gặp (bấm để điền nhanh, vẫn sửa được)
 const REJECT_REASONS = [
-  'Quá thời hạn 7 ngày trả hàng',
+  'Quá thời hạn 3 ngày trả hàng',
   'Sản phẩm đã qua sử dụng, giặt tẩy hoặc mất tem mác',
   'Ảnh / video không thấy lỗi như mô tả',
   'Không liên hệ được khách để xác nhận'
@@ -422,6 +422,24 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
               <Typography fontSize={13} color={COLORS.muted}>
                 Mã đơn hàng: <strong style={{ color: '#0E7A88' }}>{data.orderNumber}</strong>
               </Typography>
+              {/* Đơn Facebook: không có biên lai cước, phí ship thỏa thuận với khách qua Messenger */}
+              {data.facebookOrder && (
+                <Box
+                  sx={{
+                    display: 'inline-block',
+                    mt: 0.75,
+                    px: 1.25,
+                    py: 0.4,
+                    borderRadius: '999px',
+                    bgcolor: '#E7F0FF',
+                    color: '#1D4ED8',
+                    fontSize: 12,
+                    fontWeight: 700
+                  }}
+                >
+                  Đơn Facebook – phí ship thỏa thuận qua Messenger
+                </Box>
+              )}
               <Typography fontSize={13} color={COLORS.muted} sx={{ mt: 0.5 }}>
                 Khách hàng: <strong>{data.customerName || 'Khách vãng lai'}</strong> — SĐT: {data.customerPhone || '—'}
               </Typography>
@@ -905,7 +923,9 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
                         value={Number(shippingReimbursement) ? Number(shippingReimbursement).toLocaleString('vi-VN') : ''}
                         onChange={(e) => setShippingReimbursement(Number(e.target.value.replace(/\D/g, '').slice(0, 9)) || 0)}
                         helperText={
-                          data.returnShippingPayer === 'SHOP'
+                          data.facebookOrder
+                            ? 'Đơn Facebook: nhập tiền ship đã hứa hoàn cho khách khi nhắn tin (nếu có), không thì để trống.'
+                            : data.returnShippingPayer === 'SHOP'
                             ? data.customerShippingFee != null
                               ? `Lỗi do Shop: đã điền sẵn cước khách khai (${formatPrice(data.customerShippingFee)}). Đối chiếu biên lai, sai thì sửa.`
                               : 'Lỗi do Shop: nhập tiền cước khách đã trả để bồi hoàn (nếu có).'
