@@ -25,6 +25,8 @@ const toUi = (r) => ({
   size: r.size,
   color: r.color,
   price: Number(r.price),
+  // Giá sau khuyến mãi sản phẩm (backend tính sẵn, cùng giá lúc đặt hàng); không có khuyến mãi thì bằng giá gốc
+  salePrice: Number(r.salePrice ?? r.price),
   qty: Number(r.quantity),
   stock: Number(r.stock),
   imageUrl: r.imageUrl,
@@ -245,7 +247,7 @@ export default function CartPage({ onCheckout }) {
   const buyable = items.filter(canBuy);
   const allChecked = buyable.length > 0 && buyable.every((i) => selected.has(i.id));
   const picked = useMemo(() => items.filter((i) => selected.has(i.id)), [items, selected]);
-  const total = picked.reduce((sum, i) => sum + i.price * i.qty, 0);
+  const total = picked.reduce((sum, i) => sum + i.salePrice * i.qty, 0);
   const pickedQty = picked.reduce((sum, i) => sum + i.qty, 0);
 
   const toggle = (id) =>
@@ -409,7 +411,13 @@ export default function CartPage({ onCheckout }) {
                     </div>
                   </div>
 
-                  <div className="thc-c thc-sub" data-label="Thành tiền">{money(item.price * item.qty)}</div>
+                  <div className="thc-c thc-sub" data-label="Thành tiền">
+                    {money(item.salePrice * item.qty)}
+                    {/* Đang có khuyến mãi: dòng nhỏ "Giảm xx%" dưới thành tiền */}
+                    {item.salePrice < item.price && item.price > 0 && (
+                      <span className="thc-off">Giảm {Math.round((1 - item.salePrice / item.price) * 100)}%</span>
+                    )}
+                  </div>
 
                   <div className="thc-c">
                     <button className="thc-link-danger" onClick={() => setConfirmIds([item.id])}>Xóa</button>
@@ -527,6 +535,7 @@ border:1px solid var(--line);box-shadow:0 14px 36px rgba(0,0,0,.14);padding:16px
 .thc-low{display:inline-block;margin-top:6px;font-size:12px;background:var(--warn);border:1px solid var(--warn-l);
 padding:2px 8px}
 .thc-price{font-size:14px;color:var(--mute)}
+.thc-off{display:block;margin-top:2px;font-size:12px;font-weight:500;color:var(--accent,#8A2B2B)}
 .thc-sub{font-weight:700;color:var(--ink)}
 .thc-qty{display:inline-flex;border:1px solid var(--line);overflow:hidden;background:#fff}
 .thc-qty button{width:32px;height:34px;border:0;background:#fff;font-size:17px;color:var(--ink)}

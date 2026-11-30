@@ -448,13 +448,18 @@ export default function CheckoutPage() {
 
   const submit = async () => {
     setSubmitError('');
+    // Bắt buộc có địa chỉ nhận hàng trước khi đặt. Form nhập địa chỉ chỉ nằm trong hộp thoại, nên khách chưa có
+    // địa chỉ nào (hoặc chưa chọn) thì báo lỗi rõ ràng và mở luôn hộp thoại; trước đây bấm Đặt hàng không có phản hồi.
+    if (!chosen) {
+      setSubmitError(addresses.length ? 'Vui lòng chọn địa chỉ nhận hàng.' : 'Vui lòng thêm địa chỉ nhận hàng trước khi đặt hàng.');
+      setIsCreatingAddress(addresses.length === 0);
+      setOpenAddressDialog(true);
+      return;
+    }
     if (isNew) {
       const found = validateAddress(addr);
       setErrors(found);
       if (Object.keys(found).length) return;
-    } else if (!chosen) {
-      setSubmitError('Vui lòng chọn địa chỉ nhận hàng');
-      return;
     }
 
     setSubmitting(true);
