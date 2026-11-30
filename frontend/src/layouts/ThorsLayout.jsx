@@ -14,6 +14,7 @@ import {
 import { Stack } from 'features/account/components/Flex';
 import { DownOutlined } from '@ant-design/icons';
 import { useAuth } from 'features/auth/AuthProvider';
+import { homeFor } from 'features/auth/validation';
 import { ROLE_LABEL, STORE_NAME } from 'features/account/constants';
 import { brand } from 'features/account/tokens';
 import UserAvatar from 'features/account/components/UserAvatar';
@@ -145,8 +146,8 @@ export default function ThorsLayout() {
       {/* Logo giống trang Đăng nhập và màn khách hàng */}
       <Stack
         component={Link}
-        to="/workspace"
-        aria-label={`${STORE_NAME} — Dashboard`}
+        to={homeFor(account.role)}
+        aria-label={`${STORE_NAME} — Trang chủ`}
         direction="row"
         alignItems="center"
         spacing={1.25}

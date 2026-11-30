@@ -15,6 +15,12 @@ public final class NotificationTypes {
      */
     public static final java.util.Set<String> MUTABLE = java.util.Set.of(PROMOTION);
 
+    /**
+     * Admin chỉ quản lý tài khoản, không liên quan việc của cửa hàng: chỉ nhận / chỉ thấy các loại này
+     * (bảo mật tài khoản, Owner xin đặt lại mật khẩu). Đơn hàng, kho, khuyến mãi... không gửi cho Admin.
+     */
+    public static final java.util.Set<String> ADMIN_TYPES = java.util.Set.of(ACCOUNT_SECURITY, PASSWORD_RESET_REQUEST);
+
     // notification.related_entity_type
     public static final String ENTITY_USER = "USER";
     public static final String ENTITY_ORDER = "ORDER";

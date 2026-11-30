@@ -281,9 +281,10 @@ export default function EditProductPage() {
         return;
       }
 
+      // Giá bán không bắt buộc (để trống = chưa có giá, biến thể không bán online được)
       if (
-        !/^\d+$/.test(priceText) ||
-        Number(priceText) > 999999999999
+        priceText !== '' &&
+        (!/^\d+$/.test(priceText) || Number(priceText) > 999999999999)
       ) {
         setError('Giá bán phải là số nguyên dương hợp lệ (VNĐ).');
         return;
@@ -310,7 +311,7 @@ export default function EditProductPage() {
         detailId: variant.detailId,
         size: variant.size.trim(),
         color: variant.color.trim(),
-        price: Number(variant.price)
+        price: String(variant.price).trim() === '' ? null : Number(variant.price)
       }))
     };
 
@@ -731,10 +732,9 @@ export default function EditProductPage() {
                         </Typography>
                         <TextField
                           fullWidth
-                          required
                           size="small"
                           // Hiển thị dạng tiền ngay trong ô (250.000), lưu chuỗi chữ số (250000)
-                          placeholder="Ví dụ: 250.000"
+                          placeholder="Để trống nếu chưa có giá"
                           value={formatPriceInput(variant.price)}
                           onChange={(event) =>
                             updateVariantField(

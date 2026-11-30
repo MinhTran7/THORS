@@ -331,7 +331,8 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
   const hint = customerHint(order);
   // Chỉ được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công
   const canReturn = withinReturnWindow(order);
-  const canPay = order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !closed;
+  // Chỉ khi chưa trả được đồng nào (chưa trả / trả lỗi); đã trả, chờ hoàn hay đã hoàn tiền thì không cho tạo mã nữa.
+  const canPay = order.paymentMethod === 'ONLINE' && ['UNPAID', 'FAILED'].includes(order.paymentStatus ?? 'UNPAID') && !closed;
 
   return (
     <Box>
@@ -523,7 +524,7 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
 
 /* ------------------------------------------------------------------ Chủ shop và người xử lý đơn */
 
-function StaffView({ order, status, actions, busy, onAction, actionError, back, onPayNow, payLoading, payError, onMarkRefunded, refundBusy, canRefund, onSaveRefund }) {
+function StaffView({ order, status, actions, busy, onAction, actionError, back, onMarkRefunded, refundBusy, canRefund, onSaveRefund }) {
   const payment = orderPaymentMeta(order);
   const prep = order.preparationStatus && order.preparationStatus !== 'NOT_STARTED' ? preparationMeta(order.preparationStatus) : null;
   const staffView = Boolean(order.customer);
@@ -630,31 +631,7 @@ function StaffView({ order, status, actions, busy, onAction, actionError, back, 
                 </Box>
               </Box>
             )}
-            {order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !CLOSED.includes(order.orderStatus) && (
-              <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px dashed ${brand.line}` }}>
-                {payError && (
-                  <Alert severity="error" sx={{ mb: 1, fontSize: 13 }}>
-                    {payError}
-                  </Alert>
-                )}
-                <Button
-                  fullWidth
-                  variant="contained"
-                  startIcon={payLoading ? <CircularProgress size={16} color="inherit" /> : <QrcodeOutlined />}
-                  disabled={payLoading}
-                  onClick={onPayNow}
-                  sx={{
-                    bgcolor: '#16a34a',
-                    '&:hover': { bgcolor: '#15803d' },
-                    textTransform: 'none',
-                    fontWeight: 600,
-                    py: 0.75
-                  }}
-                >
-                  {payLoading ? 'Đang tạo mã…' : 'Tạo mã thanh toán PayOS / VietQR'}
-                </Button>
-              </Box>
-            )}
+            {/* Không có nút tạo mã thanh toán ở đây: đơn online do khách tự thanh toán trong trang đơn của khách. */}
             {order.confirmedAt && (
               <Info label="Xác nhận lúc">
                 {dateTime(order.confirmedAt)}

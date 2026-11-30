@@ -33,6 +33,13 @@ public class AuditLogRepository {
     public static final List<String> FAILED = List.of("LOGIN_FAILED", "LOGIN_FAILURE", "LOGIN_LOCK");
 
     /**
+     * System Log của Admin chỉ gồm việc liên quan tài khoản (đăng nhập, đăng nhập sai, đổi/đặt lại mật
+     * khẩu, khóa/mở khóa, tạo/sửa tài khoản...): các dòng này đều ghi entity_affected = 'user'. Việc của
+     * cửa hàng (phiếu kho, kiểm kê, hàng lỗi... ghi 'warehouse') không thuộc phạm vi của Admin.
+     */
+    private static final String ACCOUNT_ONLY = "l.entity_affected = 'user'";
+
+    /**
      * Các dòng đăng nhập do hệ thống ghi (user_id NULL). Khi hiển thị, người thực hiện là chính tài
      * khoản bị đăng nhập sai chứ không phải "System".
      */
@@ -93,7 +100,7 @@ public class AuditLogRepository {
     }
 
     public Page search(Filter f, int page, int size) {
-        var where = new StringBuilder(" WHERE l.action_type NOT IN (" + marks(HIDDEN.size()) + ")");
+        var where = new StringBuilder(" WHERE " + ACCOUNT_ONLY + " AND l.action_type NOT IN (" + marks(HIDDEN.size()) + ")");
         List<Object> args = new ArrayList<>(HIDDEN);
 
         if (f.action() != null) {
@@ -153,7 +160,7 @@ public class AuditLogRepository {
      * không giới hạn phía đó; cả hai null là toàn bộ lịch sử.
      */
     public Summary summary(LocalDate from, LocalDate to, int offset) {
-        var where = new StringBuilder(" WHERE action_type NOT IN (" + marks(HIDDEN.size()) + ")");
+        var where = new StringBuilder(" WHERE entity_affected = 'user' AND action_type NOT IN (" + marks(HIDDEN.size()) + ")");
         List<Object> args = new ArrayList<>(HIDDEN);
         dateRange(where, args, "performed_at", from, to, offset);
         Map<String, Long> counts = new HashMap<>();
@@ -173,7 +180,7 @@ public class AuditLogRepository {
     /** Danh sách action_type đang có trong log, dùng cho dropdown lọc ở giao diện. */
     public List<String> actions() {
         return db.queryForList(
-                "SELECT DISTINCT action_type FROM audit_log WHERE action_type NOT IN ("
+                "SELECT DISTINCT action_type FROM audit_log WHERE entity_affected = 'user' AND action_type NOT IN ("
                         + marks(HIDDEN.size())
                         + ") ORDER BY action_type",
                 String.class,
