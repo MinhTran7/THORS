@@ -416,6 +416,19 @@ public class ChatRepository {
                 RECENT_ORDER_SELECT + " ORDER BY o.order_date DESC LIMIT ?", (rs, i) -> recentOrder(rs), customerId, limit);
     }
 
+    /** Đơn online của khách có trạng thái thuộc statuses, mới nhất trước, tối đa limit đơn. */
+    public List<RecentOrder> ordersWithStatus(int customerId, Collection<String> statuses, int limit) {
+        if (statuses.isEmpty()) return List.of();
+        String in = String.join(", ", java.util.Collections.nCopies(statuses.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(customerId);
+        args.addAll(statuses);
+        args.add(limit);
+        return db.query(
+                RECENT_ORDER_SELECT + " AND o.order_status IN (" + in + ") ORDER BY o.order_date DESC LIMIT ?",
+                (rs, i) -> recentOrder(rs), args.toArray());
+    }
+
     /** Đơn online có mã orderNumber CỦA CHÍNH khách customerId; đơn của người khác trả empty như không có. */
     public Optional<RecentOrder> ownOrder(int customerId, String orderNumber) {
         return db.query(RECENT_ORDER_SELECT + " AND o.order_number = ?", (rs, i) -> recentOrder(rs), customerId, orderNumber)
