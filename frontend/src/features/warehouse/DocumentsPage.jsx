@@ -43,6 +43,7 @@ import {
   reservedReturnQty,
   returnableQty,
   statusText,
+  receiptShelved,
   stockedQty,
   totalQty,
   typeLabel,
@@ -158,7 +159,17 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ pr: 7 }}>
-        {docCode(d)} · {typeLabel[d.receipt_type]} <Status value={d.status} type={d.receipt_type} />
+        {docCode(d)} · {typeLabel[d.receipt_type]}{' '}
+        {/* Phiếu nhập đã nhập kho: Chờ xếp kệ (còn hàng chưa xếp) hoặc Hoàn tất (đã xếp hết lên kệ) */}
+        {d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED' ? (
+          receiptShelved(d, data.variants) ? (
+            <Chip size="small" color="success" label="Hoàn tất" />
+          ) : (
+            <Chip size="small" color="warning" label="Chờ xếp kệ" />
+          )
+        ) : (
+          <Status value={d.status} type={d.receipt_type} />
+        )}
         <IconButton aria-label="Đóng" onClick={onClose} sx={{ position: 'absolute', right: 12, top: 12 }}>
           <CloseOutlined />
         </IconButton>
@@ -356,7 +367,17 @@ function ReturnDetail({ d, onClose, onEdit, onAction, readOnly, backTo }) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ pr: 7 }}>
-        {docCode(d)} · {typeLabel[d.receipt_type]} <Status value={d.status} type={d.receipt_type} />
+        {docCode(d)} · {typeLabel[d.receipt_type]}{' '}
+        {/* Phiếu nhập đã nhập kho: Chờ xếp kệ (còn hàng chưa xếp) hoặc Hoàn tất (đã xếp hết lên kệ) */}
+        {d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED' ? (
+          receiptShelved(d, data.variants) ? (
+            <Chip size="small" color="success" label="Hoàn tất" />
+          ) : (
+            <Chip size="small" color="warning" label="Chờ xếp kệ" />
+          )
+        ) : (
+          <Status value={d.status} type={d.receipt_type} />
+        )}
         <IconButton aria-label="Đóng" onClick={onClose} sx={{ position: 'absolute', right: 12, top: 12 }}>
           <CloseOutlined />
         </IconButton>
@@ -547,7 +568,7 @@ export function DocumentAction({ action, onClose, onDone }) {
 const STATUS_CHIP_SX = { width: 124, justifyContent: 'center' };
 
 export default function DocumentsPage({ type }) {
-  const { documents, owner, account } = useWarehouse();
+  const { documents, owner, account, data } = useWarehouse();
   const [params] = useSearchParams();
   // ?back=... : mở từ chi tiết đơn đặt hàng; chỉ nhận đường dẫn nội bộ của kho.
   const back = params.get('back');
@@ -602,16 +623,19 @@ export default function DocumentsPage({ type }) {
       .includes(search.toLocaleLowerCase('vi'));
   // Receipts page groups document statuses into the three that matter: waiting, received, cancelled.
   // Family: chủ cửa hàng xác nhận phiếu nhập là Family thấy "Đã nhận" luôn (bước kiểm hàng do chủ cửa hàng lo).
-  const receiptGroup = (s) =>
-    s === 'CONFIRMED' || (s === 'APPROVED' && !owner)
-      ? 'RECEIVED'
-      : s === 'APPROVED'
+  // Nhóm trạng thái phiếu nhập. Đã nhập kho thì tách: Chờ xếp kệ (còn hàng chưa xếp) / Hoàn tất (đã xếp hết).
+  const receiptGroup = (d) =>
+    d.status === 'CONFIRMED'
+      ? receiptShelved(d, data?.variants)
+        ? 'DONE'
+        : 'SHELVING'
+      : d.status === 'APPROVED'
         ? 'CHECKING'
-        : ['CANCELLED', 'REJECTED'].includes(s)
+        : ['CANCELLED', 'REJECTED'].includes(d.status)
           ? 'CANCELLED'
           : 'WAITING';
   const statusMatches = (d) =>
-    !status || (isReceipt ? receiptGroup(d.status) === status : isReturn ? returnStage(d) === status : d.status === status);
+    !status || (isReceipt ? receiptGroup(d) === status : isReturn ? returnStage(d) === status : d.status === status);
   const filtered = [
     ...waiting.filter((d) => (!status || status === 'WAITING') && matches(d)),
     ...docs.filter((d) => statusMatches(d) && matches(d))
@@ -630,10 +654,11 @@ export default function DocumentsPage({ type }) {
   const statusTabs = isReceipt
     ? [
         ['ALL', 'Tất cả', waiting.length + docs.length],
-        ['WAITING', 'Chờ nhập hàng', waiting.length + docs.filter((d) => receiptGroup(d.status) === 'WAITING').length],
-        ['CHECKING', 'Nhập kho', docs.filter((d) => receiptGroup(d.status) === 'CHECKING').length],
-        ['RECEIVED', 'Đã nhận', docs.filter((d) => receiptGroup(d.status) === 'RECEIVED').length],
-        ['CANCELLED', 'Đã hủy', docs.filter((d) => receiptGroup(d.status) === 'CANCELLED').length]
+        ['WAITING', 'Chờ nhập hàng', waiting.length + docs.filter((d) => receiptGroup(d) === 'WAITING').length],
+        ['CHECKING', 'Nhập kho', docs.filter((d) => receiptGroup(d) === 'CHECKING').length],
+        ['SHELVING', 'Chờ xếp kệ', docs.filter((d) => receiptGroup(d) === 'SHELVING').length],
+        ['DONE', 'Hoàn tất', docs.filter((d) => receiptGroup(d) === 'DONE').length],
+        ['CANCELLED', 'Đã hủy', docs.filter((d) => receiptGroup(d) === 'CANCELLED').length]
       ]
     : isReturn
       ? [
@@ -684,10 +709,14 @@ export default function DocumentsPage({ type }) {
                 isReceipt
                   ? [
                       'Chờ nhận / kiểm hàng',
-                      waiting.length + docs.filter((d) => ['WAITING', 'CHECKING'].includes(receiptGroup(d.status))).length,
+                      waiting.length + docs.filter((d) => ['WAITING', 'CHECKING'].includes(receiptGroup(d))).length,
                       `${number(docs.filter((d) => d.status === 'APPROVED').length)} phiếu đang chờ quét tem`
                     ]
                   : ['Chờ xác nhận', docs.filter((d) => d.status === 'PENDING_CONFIRMATION').length, 'Cần chủ cửa hàng xử lý'],
+                // Nhắc phiếu đã nhập kho nhưng chưa xếp hết hàng lên kệ
+                ...(isReceipt
+                  ? [['Chờ xếp kệ', docs.filter((d) => receiptGroup(d) === 'SHELVING').length, 'Phiếu còn hàng chưa xếp lên kệ']]
+                  : []),
                 [
                   type === 'PURCHASE_ORDER' ? 'Còn thiếu' : 'Số lượng đã nhận',
                   docs
@@ -869,7 +898,8 @@ export default function DocumentsPage({ type }) {
                       const [, label, color] = returnStages.find(([v]) => v === stage) || [stage, stage, 'default'];
                       return (
                         <>
-                          <Chip size="small" variant="outlined" color={color} label={label} />
+                          {/* Cùng một độ rộng cho mọi trạng thái để các ô thẳng hàng */}
+                          <Chip size="small" variant="outlined" color={color} label={label} sx={{ width: 160 }} />
                           {['UNPAID', 'PARTIAL'].includes(stage) && (
                             <Typography variant="caption" color="text.secondary" component="div">
                               Còn nợ {money(d.unsettled_amount)}
@@ -936,14 +966,14 @@ export default function DocumentsPage({ type }) {
                               color={
                                 ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status)
                                   ? 'default'
-                                  : { WAITING: 'warning', CHECKING: 'info', RECEIVED: 'success', CANCELLED: 'default' }[receiptGroup(d.status)]
+                                  : { WAITING: 'warning', CHECKING: 'info', SHELVING: 'warning', DONE: 'success', CANCELLED: 'default' }[receiptGroup(d)]
                               }
                               // Phiếu nhập Family gửi (và phiếu đang nhập dở) đều là "Nháp", không có bước "chờ duyệt nhập"
                               label={
                                 ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status)
                                   ? 'Nháp'
-                                  : { WAITING: 'Chờ nhập hàng', CHECKING: 'Nhập kho', RECEIVED: 'Đã nhận', CANCELLED: 'Đã hủy' }[
-                                      receiptGroup(d.status)
+                                  : { WAITING: 'Chờ nhập hàng', CHECKING: 'Nhập kho', SHELVING: 'Chờ xếp kệ', DONE: 'Hoàn tất', CANCELLED: 'Đã hủy' }[
+                                      receiptGroup(d)
                                     ]
                               }
                             />
