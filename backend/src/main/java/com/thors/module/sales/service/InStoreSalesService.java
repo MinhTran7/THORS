@@ -8,6 +8,7 @@ import com.thors.module.promotion.service.PricingService;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
+import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
 import com.thors.module.sales.dto.VariantSale;
 import com.thors.module.sales.entity.SaleVariant;
@@ -21,6 +22,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,9 +63,10 @@ public class InStoreSalesService {
                     "Có sản phẩm trong hóa đơn không còn tồn tại. Vui lòng xóa sản phẩm đó và thêm lại."));
             variants.put(detailId, variant.withDefective(warehouse.units().openDefects(detailId)));
         }
+        String paymentMethod = validator.paymentMethod(request.paymentMethod());
         var existing = repository.findOrderIdByRequest(requestId);
         if (existing.isPresent()) {
-            return findSale(existing.get());
+            return previousSale(existing.get(), quantities, paymentMethod);
         }
 
         BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
@@ -77,7 +80,6 @@ public class InStoreSalesService {
         validator.samePrice(request.expectedSubtotal(), subtotal);
 
         BigDecimal discount = validator.discount(request.discountAmount(), subtotal, seller);
-        String paymentMethod = validator.paymentMethod(request.paymentMethod());
         BigDecimal total = subtotal.subtract(discount);
         validator.transferAmount(paymentMethod, total);
 
@@ -92,10 +94,15 @@ public class InStoreSalesService {
         return findSale(orderId);
     }
 
+    // Hủy hóa đơn chờ chuyển khoản. Kiểm tra là hóa đơn tại quầy trước khi gọi PayOS;
+    // hóa đơn đã thanh toán hoặc đã hủy (bấm hủy lại) thì trả về nguyên trạng
     @Transactional
     public InStoreSaleDetailResponse cancel(Account seller, int orderId) {
-        if (!payOS.cancelPaymentLink(seller, orderId)) {
-            completer.lockAwaiting(orderId);
+        InStoreSaleDetailResponse sale = findSale(orderId);
+        if (!"AWAITING_PAYMENT".equals(sale.orderStatus())) {
+            return sale;
+        }
+        if (!payOS.cancelPaymentLink(seller, orderId) && completer.lockIfAwaiting(orderId)) {
             repository.failPendingPayments(orderId, "Người bán hủy hóa đơn");
             repository.releaseItems(orderId);
             repository.markCancelled(orderId, "Người bán hủy hóa đơn", LocalDateTime.now());
@@ -126,6 +133,17 @@ public class InStoreSalesService {
         return findSale(orderId);
     }
 
+    // Biểu đồ tiền mặt / chuyển khoản ở bảng điều khiển: cùng khoảng ngày với bảng điều khiển (mặc định hôm nay).
+    // Owner xem cả cửa hàng, Family Member chỉ xem đơn do mình bán (như bảng điều khiển)
+    @Transactional(readOnly = true)
+    public PaymentSummary paymentSummary(Account viewer, LocalDate fromDate, LocalDate toDate) {
+        LocalDate to = toDate != null ? toDate : LocalDate.now();
+        LocalDate from = fromDate != null ? fromDate : to;
+        validator.dateRange(from, to);
+        Integer sellerId = "OWNER".equals(viewer.role()) ? null : viewer.id();
+        return repository.paymentSummary(from.atStartOfDay(), to.plusDays(1).atStartOfDay(), sellerId);
+    }
+
     public List<SellerOption> listSellers() {
         return repository.findSellers();
     }
@@ -141,6 +159,19 @@ public class InStoreSalesService {
     }
 
     // ---- Tiện ích ----
+
+    // Gửi lại cùng requestId (bấm lại sau khi mất kết nối): đúng hóa đơn cũ thì trả về hóa đơn đó,
+    // giỏ hàng hoặc cách thanh toán đã khác thì báo để người bán kiểm tra lịch sử, tránh mất món vừa thêm
+    private InStoreSaleDetailResponse previousSale(int orderId, Map<Integer, Integer> quantities, String paymentMethod) {
+        InStoreSaleDetailResponse sale = findSale(orderId);
+        Map<Integer, Integer> saved = new HashMap<>();
+        repository.findOrderLines(orderId).forEach(line -> saved.put(line.detailId(), line.quantity()));
+        if (!saved.equals(quantities) || !paymentMethod.equals(sale.paymentMethod())) {
+            throw new ApiException(409, "SALE_ALREADY_CREATED", "Hóa đơn " + sale.orderNumber()
+                    + " đã được tạo từ lần bấm trước. Vui lòng kiểm tra lịch sử bán hàng.");
+        }
+        return sale;
+    }
 
     private InStoreSaleDetailResponse findSale(int orderId) {
         return repository.findSale(orderId)

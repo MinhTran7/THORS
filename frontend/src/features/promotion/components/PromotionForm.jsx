@@ -157,7 +157,7 @@ export default function PromotionForm({
     }
     setSaving(true);
     try {
-      await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, allSelected));
+      await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, allSelected, minStart));
     } catch (err) {
       setError(err.message || 'Không thể lưu khuyến mãi. Vui lòng thử lại.');
       setSaving(false);

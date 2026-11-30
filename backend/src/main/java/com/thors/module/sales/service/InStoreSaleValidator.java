@@ -14,6 +14,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Component
 public class InStoreSaleValidator {
@@ -61,9 +63,10 @@ public class InStoreSaleValidator {
             throw invalid("Giá bán của sản phẩm không hợp lệ: " + v.productName());
         }
         if (quantity > v.available()) {
-            throw invalid("Không đủ hàng cho " + v.productName() + " (tồn " + v.stockQuantity()
-                    + ", đang giữ cho đơn khác " + v.held() + (v.defective() > 0 ? ", đang báo lỗi " + v.defective() : "")
-                    + ", cần " + quantity + ").");
+            String label = Stream.of(v.productName(), v.color(), v.size())
+                    .filter(s -> s != null && !s.isBlank())
+                    .collect(Collectors.joining(" · "));
+            throw invalid(label + (v.available() > 0 ? ": chỉ còn " + v.available() + " sản phẩm." : ": đã hết hàng."));
         }
     }
 

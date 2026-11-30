@@ -5,7 +5,7 @@ import { C } from '../theme';
 import { money } from '../utils';
 
 // Các dòng hàng của hóa đơn đang mở
-export default function CartLines({ cart, locked, otherTabsQty, onInfo, onEdit, onStep, onSetQuantity, onRemove }) {
+export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemove }) {
   const [qtyDraft, setQtyDraft] = useState({});
 
   function commitQuantity(line) {
@@ -98,7 +98,7 @@ export default function CartLines({ cart, locked, otherTabsQty, onInfo, onEdit, 
                   border: `1px solid ${C.border}`
                 }}
               />
-              <Box onClick={() => !locked && onEdit(line)} sx={{ flex: 1, minWidth: 0, cursor: locked ? 'default' : 'pointer' }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography
                   sx={{
                     fontSize: 13,
@@ -123,6 +123,10 @@ export default function CartLines({ cart, locked, otherTabsQty, onInfo, onEdit, 
                     </Typography>
                   )}
                   <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: C.body }}>{money(line.price)}</Typography>
+                  {/* Số còn bán được giảm sau khi thêm vào giỏ (đơn khác vừa giữ hàng): báo để người bán giảm số lượng */}
+                  {line.quantity > line.stock && (
+                    <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.error }}>• Chỉ còn {Math.max(0, line.stock)}</Typography>
+                  )}
                 </Box>
               </Box>
               <Box
@@ -133,7 +137,7 @@ export default function CartLines({ cart, locked, otherTabsQty, onInfo, onEdit, 
                   '& .MuiIconButton-root': { visibility: locked ? 'hidden' : 'visible' }
                 }}
               >
-                <IconButton size="small" onClick={() => onStep(line.key, -1)} sx={{ p: 0.5 }}>
+                <IconButton size="small" onClick={() => onSetQuantity(line, line.quantity - 1)} sx={{ p: 0.5 }}>
                   <MinusOutlined style={{ fontSize: 10, color: C.body }} />
                 </IconButton>
                 <Box
@@ -161,12 +165,7 @@ export default function CartLines({ cart, locked, otherTabsQty, onInfo, onEdit, 
                     p: 0
                   }}
                 />
-                <IconButton
-                  size="small"
-                  disabled={line.quantity >= line.stock - otherTabsQty(line.key)}
-                  onClick={() => onStep(line.key, 1)}
-                  sx={{ p: 0.5 }}
-                >
+                <IconButton size="small" onClick={() => onSetQuantity(line, line.quantity + 1)} sx={{ p: 0.5 }}>
                   <PlusOutlined style={{ fontSize: 10, color: C.body }} />
                 </IconButton>
               </Box>

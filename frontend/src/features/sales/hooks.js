@@ -21,7 +21,8 @@ const blankOrder = (id, label) => ({
   discount: '',
   discountType: 'amount',
   customerPaid: '',
-  transfer: null
+  transfer: null, // đang chờ chuyển khoản
+  paid: null // đã thanh toán, chờ mở tab để in hóa đơn: { sale, received }
 });
 
 function loadSaved(key) {
@@ -101,7 +102,7 @@ export function usePosOrders(accountId, codes) {
 
   // Hóa đơn chờ mở lại từ trình duyệt: giá có thể đã đổi do khuyến mãi
   useEffect(() => {
-    saved?.orders.filter((o) => o.cart.length && !o.transfer).forEach((o) => refreshPrices(o.id));
+    saved?.orders.filter((o) => o.cart.length && !o.transfer && !o.paid).forEach((o) => refreshPrices(o.id));
   }, [saved, refreshPrices]);
 
   useEffect(() => {
@@ -123,7 +124,7 @@ export function usePosOrders(accountId, codes) {
   // Số lượng cùng biến thể đang nằm ở các hóa đơn chờ khác
   const otherTabsQty = (key) =>
     ordersRef.current.reduce(
-      (sum, o) => (o.id === activeOrder.id || o.transfer ? sum : sum + (o.cart.find((l) => l.key === key)?.quantity ?? 0)),
+      (sum, o) => (o.id === activeOrder.id || o.transfer || o.paid ? sum : sum + (o.cart.find((l) => l.key === key)?.quantity ?? 0)),
       0
     );
 
@@ -161,36 +162,15 @@ export function usePosOrders(accountId, codes) {
 
   const reopenOrder = (id) => updateOrder(id, { transfer: null, requestId: newRequestId() });
 
+  // Hóa đơn đã thanh toán: giữ tab đến khi người bán mở ra in hóa đơn
+  const markPaid = (id, sale, received = Number(sale.totalAmount)) => updateOrder(id, { transfer: null, paid: { sale, received } });
+
   // ---- Dòng hàng ----
-
-  // Thêm hoặc sửa dòng: gộp vào dòng cùng biến thể nếu có, nếu không thì thay đúng vị trí dòng đang sửa
-  function putLine(newLine, editingKey) {
-    syncStock(newLine.key, newLine.stock);
-    setCart((current) => {
-      const existing = current.find((line) => line.key === newLine.key && line.key !== editingKey);
-      const rest = current.filter((line) => line.key !== editingKey);
-      if (existing)
-        return rest.map((line) => (line.key === newLine.key ? { ...line, quantity: existing.quantity + newLine.quantity } : line));
-      return editingKey ? current.map((line) => (line.key === editingKey ? newLine : line)) : [...current, newLine];
-    });
-  }
-
-  function stepLine(key, delta) {
-    setCart((current) =>
-      current
-        .map((line) => {
-          if (line.key !== key) return line;
-          const quantity = line.quantity + delta;
-          if (quantity <= 0) return null;
-          return { ...line, quantity: delta > 0 ? Math.min(quantity, line.stock - otherTabsQty(key)) : quantity };
-        })
-        .filter(Boolean)
-    );
-  }
 
   const removeLine = (key) => setCart((current) => current.filter((line) => line.key !== key));
 
-  // Đặt số lượng; vượt số bán được thì giữ ở mức tối đa và trả về thông báo
+  // Đặt số lượng (nút +/− hoặc gõ số); về 0 thì xóa dòng.
+  // Vượt số bán được thì lấy mức tối đa nhưng không tự giảm dưới số đang có, và trả về thông báo
   function setLineQuantity(line, qty) {
     if (qty === 0) {
       removeLine(line.key);
@@ -198,8 +178,11 @@ export function usePosOrders(accountId, codes) {
     }
     const others = otherTabsQty(line.key);
     const max = Math.max(1, line.stock - others);
-    setCart((current) => current.map((item) => (item.key === line.key ? { ...item, quantity: Math.min(qty, max) } : item)));
-    return qty > max ? `${lineLabel(line)}: chỉ còn ${line.stock} trong kho${others ? `, hóa đơn chờ khác đang giữ ${others}` : ''}.` : '';
+    const next = qty > max ? Math.min(qty, Math.max(max, line.quantity)) : qty;
+    setCart((current) => current.map((item) => (item.key === line.key ? { ...item, quantity: next } : item)));
+    return qty > max
+      ? `${lineLabel(line)}: chỉ bán được tối đa ${max}${others ? `, ${others} sản phẩm đang thuộc hóa đơn khác` : ''}.`
+      : '';
   }
 
   // Dòng hóa đơn của một mã (thông tin biến thể + giá sau khuyến mãi + số còn bán được).
@@ -225,11 +208,12 @@ export function usePosOrders(accountId, codes) {
   async function addScanned(code) {
     const line = await loadLine(code);
     syncStock(line.key, line.stock);
+    if (line.stock <= 0) throw new Error(`${lineLabel(line)}: không thêm được. Số còn lại đang được giữ cho đơn chưa thanh toán.`);
     const current = ordersRef.current.find((o) => o.id === activeOrder.id).cart;
     const inThis = current.find((item) => item.key === line.key)?.quantity ?? 0;
     const others = otherTabsQty(line.key);
     if (others && inThis + others >= line.stock)
-      throw new Error(`${lineLabel(line)}: đã đủ ${line.stock} (hết tồn kho), hóa đơn chờ khác đang giữ ${others}.`);
+      throw new Error(`${lineLabel(line)}: ${others} sản phẩm đang thuộc hóa đơn khác.`);
     const result = addScannedLine(current, { ...line }); // bản sao: dữ liệu tải sẵn còn dùng lại cho lần quét sau
     if (result.error) throw new Error(result.error);
     ordersRef.current = ordersRef.current.map((o) => (o.id === activeOrder.id ? { ...o, cart: result.cart } : o));
@@ -242,14 +226,12 @@ export function usePosOrders(accountId, codes) {
     cart,
     setActiveOrderId,
     updateActiveOrder,
-    otherTabsQty,
     addOrder,
     removeOrder,
     clearActiveOrder,
     setTransfer,
     reopenOrder,
-    putLine,
-    stepLine,
+    markPaid,
     removeLine,
     setLineQuantity,
     addScanned,

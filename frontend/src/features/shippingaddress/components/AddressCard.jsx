@@ -50,9 +50,11 @@ function ActionButton({ tone, icon, children, ...props }) {
   );
 }
 
-export default function AddressCard({ address: a, onDefault, onEdit, onDelete }) {
+export default function AddressCard({ address: a, onOpen, onDefault, onEdit, onDelete }) {
   return (
     <Box
+      // Bấm vào thẻ (trừ các nút trong thẻ) để xem chi tiết địa chỉ
+      onClick={(e) => !e.target.closest('button') && onOpen()}
       sx={{
         bgcolor: C.surface,
         borderRadius: '18px',
@@ -60,7 +62,8 @@ export default function AddressCard({ address: a, onDefault, onEdit, onDelete })
         p: { xs: 2, sm: 2.5 },
         display: 'flex',
         flexDirection: 'column',
-        gap: 2
+        gap: 2,
+        cursor: 'pointer'
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>

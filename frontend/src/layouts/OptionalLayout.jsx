@@ -32,6 +32,7 @@ const CUSTOMER_STOREFRONT_PATHS = [
   '/notifications/:id',
   '/addresses',
   '/addresses/new',
+  '/addresses/:id',
   '/addresses/:id/edit',
   '/body-profile',
   '/try-on-history',

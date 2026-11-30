@@ -17,6 +17,9 @@ export const getSales = (params) => api(`/sales/in-store${query(params)}`);
 
 export const getSellers = () => api('/sales/in-store/sellers');
 
+// { cash, cashOrders, transfer, transferOrders }: tiền thu tại quầy theo cách thanh toán, from/to 'YYYY-MM-DD'
+export const getPaymentSummary = ({ from, to }) => api(`/sales/in-store/payment-summary${query({ from, to })}`);
+
 // { [detailId]: { price, available } }: giá sau khuyến mãi và số còn bán được
 export const getVariantSales = (productId) => api(`/sales/in-store/prices/${productId}`);
 

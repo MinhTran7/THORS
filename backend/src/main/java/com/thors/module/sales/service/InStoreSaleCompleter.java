@@ -27,8 +27,13 @@ public class InStoreSaleCompleter {
         finish(lockAwaiting(orderId), paymentMethod);
     }
 
+    // Khóa hóa đơn trước khi hủy; false nếu hóa đơn đã thanh toán hoặc đã hủy
     @Transactional
-    public PendingSale lockAwaiting(int orderId) {
+    public boolean lockIfAwaiting(int orderId) {
+        return lockSale(orderId).filter(PendingSale::awaitingPayment).isPresent();
+    }
+
+    private PendingSale lockAwaiting(int orderId) {
         PendingSale sale = lockSale(orderId)
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy hóa đơn bán hàng tại quầy."));
         if (!sale.awaitingPayment()) {

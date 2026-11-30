@@ -19,8 +19,8 @@ public record PromotionOrderDetail(
         BigDecimal totalAmount,
         List<Line> items
 ) {
-    // promoted: dòng hàng được giảm bởi chính khuyến mãi đang xem
+    // promoted: dòng hàng được giảm bởi chính khuyến mãi đang xem; imageUrl: ảnh đúng màu đã bán
     public record Line(String productName, String size, String color, int quantity, BigDecimal originalPrice,
-                       BigDecimal unitPrice, boolean promoted) {
+                       BigDecimal unitPrice, boolean promoted, String imageUrl) {
     }
 }

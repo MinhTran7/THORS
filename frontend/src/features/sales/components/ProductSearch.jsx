@@ -1,21 +1,58 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, ClickAwayListener, IconButton, InputAdornment, TextField, Typography } from '@mui/material';
 import { ScanOutlined, SearchOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { C } from '../theme';
-import { BARCODE_PATTERN, normalizeCode } from '../utils';
+import { BARCODE_PATTERN, normalizeCode, searchText } from '../utils';
 
-// Ô tìm theo mã sản phẩm (mã vạch biến thể TH…): nhập đúng mã mới hiện sản phẩm; chọn hoặc Enter là thêm thẳng vào hóa đơn
+const MAX_RESULTS = 50; // hiện khoảng 8 dòng, còn lại cuộn
+const MIN_CHARS = 2;
+const TYPING_CODE = /^TH\d*$/; // "TH", "TH000…": đang gõ mã, chưa đủ mã thì không gợi ý theo tên
+
+const wordsOf = (value) =>
+  searchText(value)
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+// Mỗi từ khóa phải là đầu của một từ trong tên/màu/size ("dep" khớp "Dép")
+function matches(entry, keywords) {
+  const words = wordsOf(`${entry.productName} ${entry.color} ${entry.size}`);
+  return keywords.every((key) => words.some((word) => word.startsWith(key)));
+}
+
+// Biến thể khớp theo tên/màu/size, còn hàng xếp trước.
+// Mã vạch phải gõ đúng cả mã mới ra biến thể đó (không tìm theo một phần mã)
+function findCodes(codes, search) {
+  const code = normalizeCode(search);
+  const exact = codes.find((entry) => entry.code === code);
+  if (exact) return [exact];
+  if (TYPING_CODE.test(code)) return [];
+  const keywords = wordsOf(search);
+  if (keywords.join('').length < MIN_CHARS) return [];
+  return codes
+    .filter((entry) => matches(entry, keywords))
+    .sort((a, b) => (b.stock > 0) - (a.stock > 0))
+    .slice(0, MAX_RESULTS);
+}
+
+// Ô tìm sản phẩm theo tên hoặc mã vạch biến thể (TH…): bấm chọn hoặc ↑ ↓ + Enter là thêm thẳng vào hóa đơn
 export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
-  const keyword = normalizeCode(search);
+  const [active, setActive] = useState(0);
+  const listRef = useRef(null);
 
-  const match = keyword ? codes.find((entry) => entry.code === keyword) : null;
+  const results = useMemo(() => findCodes(codes, search), [codes, search]);
+  const current = results[active];
 
-  // Vừa gõ đúng mã là tải sẵn giá và tồn, để bấm chọn hoặc Enter là vào hóa đơn ngay
+  // ↑ ↓ tới dòng ngoài vùng nhìn thấy thì cuộn danh sách theo
   useEffect(() => {
-    if (match) onPrefetch(match.code, match.productId);
-  }, [match, onPrefetch]);
+    listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+  }, [active, open]);
+
+  // Biến thể đang chọn: tải sẵn giá và tồn, để bấm chọn hoặc Enter là vào hóa đơn ngay
+  useEffect(() => {
+    if (current) onPrefetch(current.code, current.productId);
+  }, [current, onPrefetch]);
 
   async function add(code) {
     const result = await onScan(code);
@@ -25,11 +62,21 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
     }
   }
 
-  // Enter: mã có trong danh sách, hoặc mã đầy đủ dạng TH… (máy quét / mã vừa tạo chưa tải về)
-  function onEnter(e) {
-    if (e.key !== 'Enter' || !(match || BARCODE_PATTERN.test(keyword))) return;
-    e.preventDefault();
-    add(keyword);
+  function onKeyDown(e) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setActive((i) => (results.length ? (i + step + results.length) % results.length : 0));
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    } else if (e.key === 'Enter') {
+      // Biến thể đang chọn, hoặc mã đầy đủ dạng TH… chưa có trong danh sách (mã vừa tạo chưa tải về)
+      const keyword = normalizeCode(search);
+      const code = current?.code ?? (BARCODE_PATTERN.test(keyword) ? keyword : null);
+      if (!code) return;
+      e.preventDefault();
+      add(code);
+    }
   }
 
   return (
@@ -39,14 +86,15 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
           <TextField
             fullWidth
             size="small"
-            placeholder="Nhập hoặc quét mã sản phẩm, ví dụ TH000051"
+            placeholder="Tìm theo tên hoặc quét mã sản phẩm"
             value={search}
             onFocus={() => setOpen(true)}
             onChange={(e) => {
               setSearch(e.target.value);
+              setActive(0);
               setOpen(true);
             }}
-            onKeyDown={onEnter}
+            onKeyDown={onKeyDown}
             slotProps={{
               htmlInput: { maxLength: 40, autoComplete: 'off', spellCheck: false },
               input: {
@@ -80,8 +128,9 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
             }}
           />
 
-          {open && match && (
+          {open && results.length > 0 && (
             <Box
+              ref={listRef}
               sx={{
                 position: 'absolute',
                 top: 48,
@@ -92,10 +141,19 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
                 border: `1px solid ${C.border}`,
                 borderRadius: 2.5,
                 boxShadow: '0 10px 24px rgba(15, 23, 42, 0.12)',
-                py: 0.5
+                maxHeight: 460,
+                overflowY: 'auto'
               }}
             >
-              <CodeOption entry={match} onClick={() => add(match.code)} />
+              {results.map((entry, index) => (
+                <CodeOption
+                  key={entry.code}
+                  entry={entry}
+                  selected={index === active}
+                  onHover={() => setActive(index)}
+                  onClick={() => add(entry.code)}
+                />
+              ))}
             </Box>
           )}
         </Box>
@@ -104,14 +162,24 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
   );
 }
 
-// Sản phẩm của mã vừa nhập: ảnh, tên, mã · màu · size, số có thể bán
-function CodeOption({ entry, onClick }) {
+// Một biến thể trong gợi ý: ảnh, tên, mã · màu · size, số có thể bán; hết hàng thì mờ
+function CodeOption({ entry, selected, onHover, onClick }) {
   const isOut = entry.stock <= 0;
 
   return (
     <Box
       onClick={onClick}
-      sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1, cursor: 'pointer', opacity: isOut ? 0.55 : 1 }}
+      onMouseMove={selected ? undefined : onHover}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.25,
+        px: 1.5,
+        py: 1,
+        cursor: 'pointer',
+        opacity: isOut ? 0.55 : 1,
+        bgcolor: selected ? C.borderLight : 'transparent'
+      }}
     >
       <Box
         sx={{
