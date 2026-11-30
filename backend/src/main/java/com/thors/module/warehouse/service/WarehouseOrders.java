@@ -68,6 +68,8 @@ public class WarehouseOrders {
         String orderStatus, supplier;
         Object orderDate;
         long exact, substitute, pending, returned;
+        // Số lượng trên phiếu nhập đã duyệt, đang chờ kiểm hàng (chưa vào kho)
+        long checking;
 
         long received() {
             return exact + substitute;
@@ -145,6 +147,7 @@ public class WarehouseOrders {
                 else l.substitute += qty;
                 l.returned += returned.getOrDefault(num(row, "receipt_item_id"), 0L);
             } else if (Set.of("DRAFT", "PENDING_CONFIRMATION").contains(status)) l.pending += qty;
+            else if ("APPROVED".equals(status)) l.checking += qty;
         }
         return states;
     }
@@ -199,11 +202,21 @@ public class WarehouseOrders {
         row.put("pending_receipt_quantity", lines.stream().mapToLong(l -> l.pending).sum());
         row.put("progress", progress((String) doc.get("status"), lines));
         row.put("state", state((String) doc.get("status"), (String) row.get("progress"), (Long) row.get("fulfilled_quantity")));
+        // Đặt hàng chỉ theo dõi đến lúc nhận hàng: đã lập phiếu nhập (đang kiểm ở trang Nhập hàng) là đơn xong,
+        // tính theo số thực nhận trên phiếu: đủ/dư = Đã nhận đủ, ít hơn = Đã nhận thiếu. Kiểm hàng là việc của trang Nhập hàng.
+        long checking = lines.stream().mapToLong(l -> l.checking).sum();
+        row.put("checking_quantity", checking);
+        if ("WAITING".equals(row.get("state")) && checking > 0) {
+            long got = (Long) row.get("received_quantity") + checking;
+            String done = got >= (Long) row.get("ordered_quantity") ? "RECEIVED" : "CLOSED_SHORT";
+            row.put("state", done);
+            row.put("progress", done); // nhãn tiến độ trong chi tiết đơn khớp với danh sách
+        }
         return row;
     }
 
     private List<Map<String, Object>> orderHeaders() {
-        return s.jdbc()
+        var rows = s.jdbc()
                 .queryForList(
                         """
             SELECT r.receipt_id,r.manufacturer_name,r.receipt_date,r.status,r.created_by,r.note,
@@ -214,6 +227,10 @@ public class WarehouseOrders {
             LEFT JOIN `user` c ON c.user_id=r.confirmed_by
             WHERE r.receipt_type='PURCHASE_ORDER' ORDER BY r.receipt_id DESC
             """);
+        // DB ghi giờ UTC: đổi sang giờ cửa hàng (Việt Nam) trước khi trả về, như kiểm kê/hàng lỗi đã làm
+        var offset = s.clockOffset();
+        for (var r : rows) storeTime(r, offset, "receipt_date", "confirmed_at", "closed_at");
+        return rows;
     }
 
     /** Paged purchase-order list; search/filter run on backend data, not on the open page. */
@@ -232,23 +249,32 @@ public class WarehouseOrders {
         String query = searchKey(q);
         String supplierFilter = supplierKey(supplier);
         var rows = new ArrayList<Map<String, Object>>();
+        // Số phiếu theo từng trạng thái (cho thanh tab), tính trước khi lọc theo trạng thái.
+        var stateCounts = new LinkedHashMap<String, Integer>();
+        boolean owner = "OWNER".equals(a.role());
         for (var doc : orderHeaders()) {
             var row = summary(doc, byOrder.getOrDefault(num(doc, "receipt_id"), List.of()));
+            // Chủ cửa hàng: phiếu Family gửi lên (chờ xác nhận) xếp vào Nháp, phiếu bị từ chối xếp vào Đã hủy.
+            // Family vẫn thấy riêng "Chờ xác nhận" và "Từ chối".
+            if (owner && "PENDING_CONFIRMATION".equals(row.get("state"))) row.put("state", "DRAFT");
+            if (owner && "REJECTED".equals(row.get("state"))) row.put("state", "CANCELLED");
             if (status != null && !status.isBlank() && !status.equals(row.get("status"))) continue;
             if (progress != null && !progress.isBlank() && !List.of(progress.split(",")).contains(row.get("progress"))) continue;
-            if (state != null && !state.isBlank() && !state.equals(row.get("state"))) continue;
             if (!supplierFilter.isEmpty() && !supplierFilter.equals(supplierKey(row.get("manufacturer_name"))))
                 continue;
             if (!query.isEmpty()
                     && !searchKey(row.get("code") + " " + row.get("receipt_id") + " "
                                     + row.get("manufacturer_name") + " " + row.get("creator_name"))
                             .contains(query)) continue;
+            stateCounts.merge(String.valueOf(row.get("state")), 1, Integer::sum);
+            if (state != null && !state.isBlank() && !state.equals(row.get("state"))) continue;
             rows.add(row);
         }
         int from = Math.min(rows.size(), pageNo * pageSize);
         var result = new LinkedHashMap<String, Object>();
         result.put("items", rows.subList(from, Math.min(rows.size(), from + pageSize)));
         result.put("total", rows.size());
+        result.put("state_counts", stateCounts);
         result.put("page", pageNo);
         result.put("size", pageSize);
         return result;
@@ -315,6 +341,8 @@ public class WarehouseOrders {
                 """,
                                 id,
                                 id);
+        var relatedOffset = s.clockOffset();
+        for (var r : receipts) storeTime(r, relatedOffset, "receipt_date", "confirmed_at");
         var result = copy(summary(doc, lines));
         result.put("note", doc.get("note"));
         result.put("confirmed_at", doc.get("confirmed_at"));
@@ -330,7 +358,8 @@ public class WarehouseOrders {
                         && receipts.stream()
                                 .noneMatch(
                                         r -> "RECEIPT".equals(r.get("receipt_type"))
-                                                && Set.of("DRAFT", "PENDING_CONFIRMATION", "CONFIRMED")
+                                                // APPROVED = phiếu nhập đang kiểm hàng (đơn đã nhận hàng): không hủy đơn được nữa
+                                                && Set.of("DRAFT", "PENDING_CONFIRMATION", "APPROVED", "CONFIRMED")
                                                         .contains(r.get("status"))));
         return result;
     }
@@ -472,7 +501,7 @@ public class WarehouseOrders {
      * (bên Sản phẩm lưu trong mô tả, trường imageColors = { đường dẫn ảnh: tên màu }); màu đó chưa có ảnh riêng thì
      * dùng ảnh chính, không có ảnh chính thì ảnh đầu tiên.
      */
-    private void attachImages(List<Map<String, Object>> items) {
+    void attachImages(List<Map<String, Object>> items) {
         var productIds = items.stream().map(r -> num(r, "product_id")).distinct().toList();
         var images = new HashMap<Integer, List<String>>();
         var colorOf = new HashMap<String, String>(); // đường dẫn ảnh -> màu đã chuẩn hóa

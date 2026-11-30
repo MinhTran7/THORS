@@ -193,6 +193,32 @@ public class WarehouseCatalog {
         return result(productId, variants, existing);
     }
 
+    /**
+     * Owner nhập giá bán trước khi in tem. Chỉ ghi cột product_detail.price của các biến thể được gửi lên;
+     * trả về detail_id và giá mới để màn hình in tem cập nhật ngay.
+     */
+    public List<Map<String, Object>> setSalePrices(Account a, SalePrices r) {
+        policy.owner(a);
+        var seen = new HashSet<Integer>();
+        for (var p : r.prices())
+            if (!seen.add(p.detailId()))
+                throw new ApiException(400, "PRICE_INVALID", "Một mẫu bị nhập giá hai lần trong cùng một lần lưu.");
+        var rows = new ArrayList<Map<String, Object>>();
+        for (var p : r.prices()) {
+            int changed =
+                    s.jdbc()
+                            .update(
+                                    "UPDATE product_detail SET price=? WHERE detail_id=? AND status<>'DELETED'",
+                                    p.price(),
+                                    p.detailId());
+            if (changed == 0)
+                throw new ApiException(404, "NOT_FOUND", "Không tìm thấy mẫu cần nhập giá. Tải lại trang rồi thử lại.");
+            rows.add(new LinkedHashMap<>(Map.of("detail_id", p.detailId(), "price", p.price())));
+        }
+        s.audit(a.id(), "SALE_PRICE_SET", r.prices().get(0).detailId(), "set sale price for " + rows.size() + " variants");
+        return rows;
+    }
+
     private Map<String, Object> result(int productId, List<QuickVariant> asked, Set<String> existing) {
         var product =
                 s.one(

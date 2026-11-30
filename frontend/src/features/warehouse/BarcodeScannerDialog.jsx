@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import { api } from 'services/http';
 import { number, variantLabel } from './model';
+import { useAutoHide } from './components';
 
 function cameraError(error) {
   if (error.name === 'NotAllowedError' || error.name === 'SecurityError')
@@ -46,6 +47,7 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
   const [scanning, setScanning] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [result, setResult] = useState(null);
 
   const releaseCamera = useCallback(() => {

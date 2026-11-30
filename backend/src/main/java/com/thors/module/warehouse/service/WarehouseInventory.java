@@ -349,7 +349,7 @@ public class WarehouseInventory {
     private static boolean inState(Map<String, Object> r, String state, int slowDays) {
         int stock = (int) r.get("stock_quantity");
         return switch (state) {
-            case "in" -> stock > 0;
+            case "in" -> "IN".equals(r.get("stock_state")); // còn hàng, không tính các mẫu sắp hết (đã có tab riêng)
             case "out" -> stock == 0;
             case "low" -> "LOW".equals(r.get("stock_state"));
             case "unassigned" -> (int) r.get("unassigned_quantity") > 0;
@@ -472,7 +472,9 @@ public class WarehouseInventory {
         int pageNo = all ? 0 : Math.max(0, page);
         int from = Math.min(lines.size(), pageNo * size2);
         var result = new LinkedHashMap<String, Object>();
-        result.put("items", lines.subList(from, Math.min(lines.size(), from + size2)));
+        var pageItems = lines.subList(from, Math.min(lines.size(), from + size2));
+        if (!all) attachImages(pageItems);
+        result.put("items", pageItems);
         result.put("total", lines.size());
         result.put("total_variants", rows.size());
         result.put("page", pageNo);
@@ -485,6 +487,19 @@ public class WarehouseInventory {
         result.put("sizes", everything.stream().map(r -> (String) r.get("size")).distinct().sorted().toList());
         result.put("categories", categoriesTask.get());
         return result;
+    }
+
+    /** Ảnh nhỏ cho các dòng của trang đang xem (giống bảng chọn hàng bên đặt hàng); dòng sản phẩm lấy ảnh biến thể đầu. */
+    @SuppressWarnings("unchecked")
+    private void attachImages(List<Map<String, Object>> items) {
+        var variants = new ArrayList<Map<String, Object>>();
+        for (var r : items)
+            if (r.get("variants") instanceof List<?> list) variants.addAll((List<Map<String, Object>>) list);
+            else variants.add(r);
+        orders.attachImages(variants);
+        for (var r : items)
+            if (r.get("variants") instanceof List<?> list && !list.isEmpty())
+                r.put("image_url", ((Map<String, Object>) list.get(0)).get("image_url"));
     }
 
     /**

@@ -113,19 +113,23 @@ public class WarehouseSettlements {
                 LEFT JOIN stock_receipt p ON p.receipt_id=r.source_receipt_id WHERE r.receipt_id=?
                 """,
                         receipt);
-        if (!is(doc, "receipt_type", "RECEIPT") || !is(doc, "status", "CONFIRMED"))
+        // Thanh toán được từ lúc phiếu nhập Chờ kiểm hàng: số lượng và tiền đã chốt ở bước nhận hàng.
+        if (!is(doc, "receipt_type", "RECEIPT") || !(is(doc, "status", "CONFIRMED") || is(doc, "status", "APPROVED")))
             throw invalid("Chỉ ghi thanh toán/đối trừ cho phiếu nhập đã xác nhận.");
         if (!is(doc, "source_type", "PURCHASE_ORDER"))
             throw invalid("Phiếu nhập hàng đổi không phát sinh công nợ.");
         var value = value(receipt);
         var paid = sum("target_receipt_id=? AND settlement_type='PAYMENT'", receipt);
         var offset = sum("target_receipt_id=? AND settlement_type IN ('DEBT_OFFSET','CREDIT_USE')", receipt);
+        // Phiếu mới đang Chờ kiểm hàng: chưa trả gì trước khi theo dõi (giống lúc nhập kho xong)
+        Object paidBefore = doc.get("paid_before_tracking");
+        if (paidBefore == null && is(doc, "status", "APPROVED")) paidBefore = BigDecimal.ZERO;
         var result = new LinkedHashMap<String, Object>();
         result.put("value", value);
-        result.put("paid_before_tracking", doc.get("paid_before_tracking"));
+        result.put("paid_before_tracking", paidBefore);
         result.put("paid_amount", paid);
         result.put("offset_amount", offset);
-        result.put("debt_amount", debt(value, doc.get("paid_before_tracking"), paid.add(offset)));
+        result.put("debt_amount", debt(value, paidBefore, paid.add(offset)));
         return result;
     }
 
@@ -331,7 +335,9 @@ public class WarehouseSettlements {
         var result = new LinkedHashMap<String, Object>();
         result.put("entries", entries);
         result.put("supplier_credit", credit(supplierOf(id)));
-        if (is(doc, "receipt_type", "RECEIPT") && is(doc, "status", "CONFIRMED") && is(doc, "source_type", "PURCHASE_ORDER"))
+        if (is(doc, "receipt_type", "RECEIPT")
+                && (is(doc, "status", "CONFIRMED") || is(doc, "status", "APPROVED"))
+                && is(doc, "source_type", "PURCHASE_ORDER"))
             result.put("debt", purchase(id));
         return result;
     }
@@ -373,12 +379,14 @@ public class WarehouseSettlements {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT r.receipt_id,r.paid_before_tracking,TRIM(p.manufacturer_name) AS supplier_name,
+                SELECT r.receipt_id,
+                  CASE WHEN r.status='APPROVED' THEN COALESCE(r.paid_before_tracking,0) ELSE r.paid_before_tracking END
+                    AS paid_before_tracking,TRIM(p.manufacturer_name) AS supplier_name,
                   (SELECT COALESCE(SUM(i.quantity*i.unit_price),0) FROM stock_receipt_item i WHERE i.receipt_id=r.receipt_id) AS receipt_value,
                   (SELECT COALESCE(SUM(x.amount),0) FROM supplier_settlement x
                     WHERE x.target_receipt_id=r.receipt_id AND x.voided_at IS NULL) AS reductions
                 FROM stock_receipt r JOIN stock_receipt p ON p.receipt_id=r.source_receipt_id
-                WHERE r.receipt_type='RECEIPT' AND r.status='CONFIRMED' AND p.receipt_type='PURCHASE_ORDER'
+                WHERE r.receipt_type='RECEIPT' AND r.status IN ('CONFIRMED','APPROVED') AND p.receipt_type='PURCHASE_ORDER'
                 """)) {
             var m = of.apply(row.get("supplier_name"));
             var debt = debt((BigDecimal) row.get("receipt_value"), row.get("paid_before_tracking"), (BigDecimal) row.get("reductions"));

@@ -63,12 +63,16 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
   const hasSub = d.items.some((i) => i.received_substitute > 0);
   const hasReturn = d.items.some((i) => i.returned_quantity > 0);
   const mine = raw?.created_by === account?.id;
+  // Chủ cửa hàng: phiếu Family gửi lên hiện là Nháp, phiếu bị từ chối hiện là Đã hủy (Family vẫn thấy Chờ xác nhận / Từ chối)
+  const shownStatus = owner ? { PENDING_CONFIRMATION: 'DRAFT', REJECTED: 'CANCELLED' }[d.status] || d.status : d.status;
   const act = (kind) => onAction({ ...(raw || {}), ...d, receipt_type: 'PURCHASE_ORDER' }, kind);
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="xl">
       <DialogTitle sx={{ pr: 7 }}>
-        {orderCode(d.receipt_id)} · Phiếu đặt hàng nhập <Status value={d.status} /> <Progress value={d.progress} />
+        {orderCode(d.receipt_id)} · Phiếu đặt hàng nhập <Status value={shownStatus} />{' '}
+        {/* "Chưa áp dụng" không cho thêm thông tin gì (Nháp, Chờ xác nhận, Đã hủy…) nên không hiện */}
+        {d.progress !== 'NOT_APPLICABLE' && <Progress value={d.progress} />}
         <IconButton aria-label="Đóng" onClick={onClose} sx={{ position: 'absolute', right: 12, top: 12 }}>
           <CloseOutlined />
         </IconButton>
@@ -76,18 +80,26 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
       <DialogContent>
         <Stack spacing={2}>
           <Typography>
-            Nhà cung cấp: <b>{d.manufacturer_name}</b> · Ngày đặt: {when(d.receipt_date)} · Người lập: {d.creator_name}
-            {d.confirmed_at && ` · Xác nhận: ${d.confirmer_name} · ${when(d.confirmed_at)}`}
+            Nhà cung cấp: <b>{d.manufacturer_name}</b>
           </Typography>
+          <Typography>
+            Người lập: {d.creator_name} · {when(d.receipt_date)}
+          </Typography>
+          {d.confirmed_at && (
+            <Typography>
+              Xác nhận: {d.confirmer_name} · {when(d.confirmed_at)}
+            </Typography>
+          )}
           {d.note && <Typography>Ghi chú: {d.note}</Typography>}
           {d.rejection_reason && (
             <Alert severity="warning">
-              {d.status === 'CANCELLED' ? 'Lý do hủy' : 'Lý do từ chối'}: {d.rejection_reason}
+              {shownStatus === 'CANCELLED' ? 'Lý do hủy' : 'Lý do từ chối'}: {d.rejection_reason}
             </Alert>
           )}
           {d.close_reason && (
             <Alert severity="info">
-              Đóng phần còn thiếu ({number(d.closed_short_quantity)} sản phẩm): {d.close_reason} · {when(d.closed_at)}
+              Đã đóng đơn{d.closed_short_quantity > 0 ? `, nhận thiếu ${number(d.closed_short_quantity)} sản phẩm` : ''}: {d.close_reason} ·{' '}
+              {when(d.closed_at)}
             </Alert>
           )}
           
@@ -105,7 +117,6 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                   {hasSub && <TableCell align="right">Nhận thay thế</TableCell>}
                   {hasOver && <TableCell align="right">Nhận vượt</TableCell>}
                   <TableCell align="right">{d.status === 'CLOSED' ? 'Đã đóng thiếu' : 'Còn thiếu'}</TableCell>
-                  <TableCell align="right">Chờ duyệt nhập</TableCell>
                   {hasReturn && <TableCell align="right">Đã trả NCC</TableCell>}
                   <TableCell align="right">Thành tiền đặt</TableCell>
                 </TableRow>
@@ -123,7 +134,6 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                     {hasSub && <TableCell align="right">{dash(i.received_substitute)}</TableCell>}
                     {hasOver && <TableCell align="right">{dash(i.over_quantity)}</TableCell>}
                     <TableCell align="right">{shortfall(d, i)}</TableCell>
-                    <TableCell align="right">{dash(i.pending_receipt_quantity)}</TableCell>
                     {hasReturn && <TableCell align="right">{dash(i.returned_quantity)}</TableCell>}
                     <TableCell align="right">{money(i.ordered_quantity * i.unit_price)}</TableCell>
                   </TableRow>
@@ -137,7 +147,6 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
             tiền đặt {money(d.total_amount)}
           </Typography>
           
-          <Typography variant="subtitle2">Phiếu nhập và phiếu trả liên quan (chỉ xem; lập phiếu nhập tại trang Nhập hàng)</Typography>
           {!d.related.length && <Typography color="text.secondary">Chưa có phiếu nhập nào.</Typography>}
           {d.related.map((r) => (
             <Typography key={r.receipt_id}>
@@ -182,17 +191,7 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
             {d.status === 'CONFIRMED' ? 'Hủy đơn' : 'Hủy phiếu'}
           </Button>
         )}
-        {/* Chưa nhận được gì thì là hủy đơn; đã nhận một phần mới đóng phần còn thiếu. */}
-        {owner && d.status === 'CONFIRMED' && d.remaining_quantity > 0 && !d.can_cancel_confirmed && (
-          <Button color="warning" disabled={busy} onClick={() => act('close')}>
-            Đóng phần còn thiếu
-          </Button>
-        )}
-        {owner && d.status === 'CONFIRMED' && d.remaining_quantity === 0 && (
-          <Button disabled={busy} onClick={() => act('close')}>
-            Đóng đơn đã nhận đủ
-          </Button>
-        )}
+        {/* Không có nút đóng đơn: nhận thiếu thì đơn tự đóng; nhận đủ thì đơn đã hiện "Đã nhận đủ", đóng thêm không có tác dụng. */}
         {owner && (
           <Button disabled={busy} onClick={() => act('copy')}>
             Sao chép thành phiếu nháp

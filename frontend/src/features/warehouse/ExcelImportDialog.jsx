@@ -19,16 +19,18 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import { Pager } from 'features/account/components/Blocks';
 
-import { Choice, DialogClose } from './components';
+import { Choice, DialogClose, useAutoHide } from './components';
 import { number, variantLabel } from './model';
 
 import {
   checkImport,
   IMPORT_FIELDS,
   inferMapping,
-  mappedValue
+  mappedValue,
+  ORDER_ONLY_FIELDS
 } from './excelImport';
 
 import {
@@ -45,8 +47,12 @@ export default function ExcelImportDialog({
   manufacturer,
   onApply,
   onClose,
-  onQuickCreate
+  onQuickCreate,
+  // Phiếu đặt hàng: danh mục con đang hoạt động + hàm tạo hàng mới trong catalog (chỉ chủ cửa hàng)
+  leafCategories = [],
+  onCreateNew
 }) {
+  const [creating, setCreating] = useState(false);
   const [sheets, setSheets] = useState([]);
   const [sheetIndex, setSheetIndex] = useState(0);
   const [header, setHeader] = useState(0);
@@ -55,7 +61,8 @@ export default function ExcelImportDialog({
   const [mergeDuplicates, setMergeDuplicates] = useState(false);
   const [existingMode, setExistingMode] = useState('');
   const [priceMode, setPriceMode] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [fileName, setFileName] = useState('');
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(0);
@@ -73,9 +80,11 @@ export default function ExcelImportDialog({
         manufacturer,
         mergeDuplicates,
         existingMode,
-        priceMode
+        priceMode,
+        leafCategories
       }),
     [
+      leafCategories,
       existingMode,
       priceMode,
       rows,
@@ -150,8 +159,22 @@ export default function ExcelImportDialog({
   const fields = IMPORT_FIELDS.filter(
     ([key]) =>
       type === 'PURCHASE_ORDER' ||
-      !['unitPrice', 'manufacturer'].includes(key)
+      !ORDER_ONLY_FIELDS.includes(key)
   );
+
+  // Tạo trong catalog các hàng mới (chưa có trong THORS) của file; xong thì các dòng tự khớp lại.
+  const createNew = async () => {
+    if (creating || !onCreateNew) return;
+    setCreating(true);
+    setError('');
+    try {
+      await onCreateNew(report.newItems);
+    } catch (e) {
+      setError(e.message || 'Chưa tạo được hàng mới. Vui lòng thử lại.');
+    } finally {
+      setCreating(false);
+    }
+  };
 
   return (
     <Dialog
@@ -166,12 +189,12 @@ export default function ExcelImportDialog({
 
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <Alert severity="info">
+          <FlashAlert severity="info">
             {type === 'PURCHASE_ORDER'
               ? 'Đọc sản phẩm, màu/size, số lượng đặt và đơn giá từ file.'
               : 'Đối chiếu hàng thực nhận với phiếu đặt đã chọn. Đơn giá lấy từ phiếu đặt.'}
             {' '}Kiểm tra bảng xem trước rồi bấm áp dụng.
-          </Alert>
+          </FlashAlert>
 
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
@@ -326,11 +349,28 @@ export default function ExcelImportDialog({
                     variant="caption"
                     color="text.secondary"
                   >
-                    Mã biến thể/mã sản phẩm phải là mã trong THORS.
-                    Có thể đối chiếu bằng tên sản phẩm, màu và size.
+                    Hàng được nhận ra bằng Tên sản phẩm + Màu + Size.
                     Đổi sheet, dòng tiêu đề hoặc ghép cột sẽ đặt lại
                     các chỉnh sửa ở bảng xem trước.
                   </Typography>
+
+                  {type === 'PURCHASE_ORDER' && report.newItems.length > 0 && (
+                    <Alert
+                      severity="warning"
+                      action={
+                        onCreateNew ? (
+                          <Button color="inherit" size="small" variant="outlined" disabled={creating} onClick={createNew}>
+                            {creating ? 'Đang tạo…' : `Tạo ${number(report.newItems.length)} hàng mới`}
+                          </Button>
+                        ) : undefined
+                      }
+                    >
+                      {number(report.newItems.length)} màu/size chưa có trong THORS.{' '}
+                      {onCreateNew
+                        ? 'Bấm “Tạo hàng mới” để tạo trong catalog (tồn 0, chưa bán online), các dòng sẽ tự khớp lại.'
+                        : 'Chỉ chủ cửa hàng tạo được hàng mới.'}
+                    </Alert>
+                  )}
 
                   {report.issues.map((message) => (
                     <Alert key={message} severity="warning">

@@ -22,10 +22,11 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import { CloseOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { createCategory, getCategories } from 'services/categoryService';
-import { Choice, Field, DialogClose } from './components';
+import { Choice, Field, DialogClose, moneyDigits, useAutoHide } from './components';
 import { money, number } from './model';
 
 const MAX_MONEY = 999999999999;
@@ -122,13 +123,13 @@ function QuantityField({ value, onChange, label, error, disabled }) {
 }
 
 /**
- * VND input: raw text while focused, thousand separators when not; −/+ step 1.000đ, never negative.
- * When empty and allowEmpty (sale price), −/+ are disabled so nothing is filled in automatically.
+ * VND input (chuẩn chung của module Kho): chỉ nhận chữ số, dấu chấm hàng nghìn hiện ngay khi gõ, có "đ" ở cuối;
+ * −/+ step 1.000đ, never negative. When empty and allowEmpty (sale price), −/+ are disabled so nothing is filled in.
  */
 function MoneyField({ value, onChange, label, error, disabled, allowEmpty, emptyHint }) {
-  const [focused, setFocused] = useState(false);
   const parsed = parseMoney(value);
-  const shown = focused || parsed.value == null ? value : formatMoney(parsed.value);
+  const digits = moneyDigits(value);
+  const shown = digits === '' ? '' : formatMoney(Number(digits));
   const stepDisabled = disabled || parsed.invalid || (parsed.empty && allowEmpty);
   const base = parsed.value ?? 0;
   return (
@@ -137,16 +138,11 @@ function MoneyField({ value, onChange, label, error, disabled, allowEmpty, empty
       fullWidth
       value={shown}
       disabled={disabled}
-      onFocus={() => setFocused(true)}
-      onBlur={() => {
-        setFocused(false);
-        if (parsed.value != null) onChange(String(parsed.value));
-      }}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => onChange(moneyDigits(e.target.value))}
       error={Boolean(error)}
-      helperText={error || (parsed.value != null ? `${formatMoney(parsed.value)} ₫` : parsed.empty ? emptyHint || ' ' : ' ')}
+      helperText={error || (parsed.empty ? emptyHint || ' ' : ' ')}
       slotProps={{
-        htmlInput: { inputMode: 'numeric', 'aria-label': label, style: { textAlign: 'right' } },
+        htmlInput: { inputMode: 'numeric', maxLength: 15, 'aria-label': label, style: { textAlign: 'right' } },
         input: {
           startAdornment: (
             <InputAdornment position="start">
@@ -155,7 +151,7 @@ function MoneyField({ value, onChange, label, error, disabled, allowEmpty, empty
           ),
           endAdornment: (
             <InputAdornment position="end">
-              {stepper(`Tăng ${label}`, () => onChange(String(Math.min(MAX_MONEY, base + PRICE_STEP))), stepDisabled, 'plus')}
+              đ{stepper(`Tăng ${label}`, () => onChange(String(Math.min(MAX_MONEY, base + PRICE_STEP))), stepDisabled, 'plus')}
             </InputAdornment>
           )
         }
@@ -212,6 +208,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const [allowSimilar, setAllowSimilar] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const created = useRef(null);
@@ -354,9 +351,9 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
       <DialogClose onClick={onClose} disabled={busy} />
       <DialogContent dividers>
         <Stack spacing={2}>
-          <Alert severity="info">
+          <FlashAlert severity="info">
             Hàng mới tạo chưa có tồn kho và chưa bán online.
-          </Alert>
+          </FlashAlert>
           <>
             <Field
               id="quick-name"

@@ -162,9 +162,9 @@ export default function ShopAuthShell({ variant = 'login', title, subtitle, chil
 export function ShopField({ form, name, label, icon, type = 'text', hint, ...props }) {
   // visible: ô mật khẩu đang hiện chữ thật hay dấu chấm
   const [visible, setVisible] = useState(false);
-  // Chỉ HIỆN lỗi sau khi đã bấm nút gửi ít nhất 1 lần (submitCount > 0), để không báo đỏ khi người dùng mới gõ dở.
-  // Sau lần bấm đầu, lỗi cập nhật ngay mỗi khi sửa chữ trong ô.
-  const error = form.submitCount > 0 && form.errors[name];
+  // Lỗi hiện riêng theo từng ô: ô nào người dùng đã rời đi (touched) thì mới báo lỗi ô đó,
+  // ô chưa đụng tới không bị báo đỏ. Bấm nút gửi thì mọi ô đều được kiểm tra.
+  const error = (form.touched[name] || form.submitCount > 0) && form.errors[name];
   const isPassword = type === 'password';
 
   return (

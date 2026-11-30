@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  InputAdornment,
   Stack,
   Table,
   TableBody,
@@ -28,6 +29,15 @@ import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { CloseOutlined } from '@ant-design/icons';
 export const active = (v) => Boolean(Number(v));
+/** Thông báo thành công (màu xanh) tự ẩn sau 3 giây. value: nội dung đang hiện; clear: hàm xóa nó. */
+export function useAutoHide(value, clear, ms = 3000) {
+  useEffect(() => {
+    if (!value) return undefined;
+    const timer = setTimeout(clear, ms);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, ms]);
+}
 /** Nút X góc trên bên phải hộp thoại (thay cho nút "Quay lại"). Đặt ngay sau DialogTitle. */
 export function DialogClose({ onClick, disabled }) {
   return (
@@ -63,9 +73,11 @@ export function Title({ title, subtitle, action }) {
         <Typography variant="h3" sx={pageTitleSx}>
           {title}
         </Typography>
-        <Typography color="text.secondary" sx={{ ...pageSubtitleSx, mt: 0.75 }}>
-          {subtitle}
-        </Typography>
+        {subtitle && (
+          <Typography color="text.secondary" sx={{ ...pageSubtitleSx, mt: 0.75 }}>
+            {subtitle}
+          </Typography>
+        )}
       </Box>
       {action && <Box>{action}</Box>}
     </Stack>
@@ -106,6 +118,37 @@ export function Metrics({ items, columns, loading = false }) {
     </Box>
   );
 }
+/** Chuỗi chữ số của số tiền VNĐ (tối đa 12 chữ số, bỏ số 0 thừa ở đầu): "1.500.000 đ" → "1500000", 120000 → "120000". */
+export function moneyDigits(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? String(Math.max(0, Math.trunc(value))) : '';
+  return String(value ?? '')
+    .replace(/\D/g, '')
+    .slice(0, 12)
+    .replace(/^0+(?=\d)/, '');
+}
+
+/**
+ * Ô nhập tiền VNĐ dùng chung cho cả module Kho: chỉ nhận chữ số, tự thêm dấu chấm hàng nghìn ngay khi gõ,
+ * có chữ "đ" ở cuối. value / onChange là chuỗi chữ số thuần ("1500000"), hiển thị "1.500.000 đ".
+ */
+export function MoneyInput({ value, onChange, slotProps, ...props }) {
+  const digits = moneyDigits(value);
+  return (
+    <TextField
+      size="small"
+      fullWidth
+      {...props}
+      value={digits === '' ? '' : Number(digits).toLocaleString('vi-VN')}
+      onChange={(e) => onChange(moneyDigits(e.target.value))}
+      slotProps={{
+        ...slotProps,
+        input: { endAdornment: <InputAdornment position="end">đ</InputAdornment>, ...slotProps?.input },
+        htmlInput: { inputMode: 'numeric', maxLength: 15, ...slotProps?.htmlInput }
+      }}
+    />
+  );
+}
+
 export function Field({ label, children, ...props }) {
   return (
     <Stack spacing={0.75}>
@@ -152,7 +195,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
                 STT
               </TableCell>
               {columns.map((c) => (
-                <TableCell key={c.key} align={c.align}>
+                <TableCell key={c.key} align={c.align} sx={c.sx}>
                   {c.label}
                 </TableCell>
               ))}
@@ -178,7 +221,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
                     {numbers[index]}
                   </TableCell>
                   {columns.map((c) => (
-                    <TableCell key={c.key} align={c.align}>
+                    <TableCell key={c.key} align={c.align} sx={c.sx}>
                       {c.render ? c.render(row) : row[c.key]}
                     </TableCell>
                   ))}
@@ -208,6 +251,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
 export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh thực tế tại vị trí (JPG/PNG, tối đa 5 MB/ảnh)' }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const { owner } = useWarehouse();
   return (
     <Stack spacing={1}>
@@ -272,6 +316,7 @@ export function ActionDialog({ title, text, reason = false, onConfirm, onClose, 
     if (!value.trim() || value === lastSuggestion) setValue(suggestedReason);
   }
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [waiting, setWaiting] = useState(false);
   return (
     <Dialog open onClose={() => !waiting && onClose()} maxWidth="sm" fullWidth>

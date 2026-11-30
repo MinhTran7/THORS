@@ -55,7 +55,8 @@ public final class WarehouseRequests {
      * "Chốt nhận hàng": reason is required when the scanned counts differ from the receipt.
      * surplus: với dòng quét nhiều hơn phiếu, receipt_item_id -> BUY (mua thêm), GIFT (NCC tặng), RETURN (trả lại NCC).
      */
-    public record Receive(@Size(max = 255) String reason, java.util.Map<Integer, String> surplus) {}
+    // lost=true: nhập kho số đã đếm, phần thiếu là hàng mất trong cửa hàng (phiếu nhập và công nợ giữ nguyên)
+    public record Receive(@Size(max = 255) String reason, java.util.Map<Integer, String> surplus, Boolean lost) {}
 
     /**
      * SUPPLIER_RETURN dispatch: how many units of one return line are physically taken from one
@@ -117,6 +118,17 @@ public final class WarehouseRequests {
 
     public record QuickVariants(
             @NotEmpty @Size(max = 50) List<@NotNull @Valid QuickVariant> variants) {}
+
+    /** Giá bán của một biến thể, nhập khi in tem. Bắt buộc, lớn hơn 0, số tiền VNĐ nguyên. */
+    public record SalePrice(
+            @NotNull @Positive Integer detailId,
+            @NotNull
+            @DecimalMin(value = "0", inclusive = false)
+            @DecimalMax("999999999999")
+            @Digits(integer = 12, fraction = 0)
+            BigDecimal price) {}
+
+    public record SalePrices(@NotEmpty @Size(max = 500) List<@NotNull @Valid SalePrice> prices) {}
 
     public record Rack(
             @NotBlank

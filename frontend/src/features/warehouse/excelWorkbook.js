@@ -151,25 +151,19 @@ export async function downloadImportTemplate({
   type,
   variants,
   sourceItems = [],
-  manufacturer = ''
+  manufacturer = '',
+  // Danh mục con đang hoạt động [{categoryName}] — làm ô chọn sổ xuống cho cột Danh mục (phiếu đặt hàng)
+  categories = []
 }) {
   const Excel = await excel();
   const book = new Excel.Workbook();
   book.creator = 'THORS';
+  const order = type === 'PURCHASE_ORDER';
 
   const sheet = book.addWorksheet('DuLieu');
 
+  // Không còn cột mã: hàng được nhận ra bằng Tên sản phẩm + Màu + Size
   sheet.columns = [
-    {
-      header: 'Mã biến thể',
-      key: 'detail',
-      width: 16
-    },
-    {
-      header: 'Mã sản phẩm',
-      key: 'product',
-      width: 17
-    },
     {
       header: 'Tên sản phẩm',
       key: 'name',
@@ -185,20 +179,31 @@ export async function downloadImportTemplate({
       key: 'size',
       width: 12
     },
+    ...(order
+      ? [
+          {
+            header: 'Danh mục',
+            key: 'category',
+            width: 34
+          }
+        ]
+      : []),
     {
-      header:
-        type === 'PURCHASE_ORDER'
-          ? 'Số lượng đặt'
-          : 'Số lượng thực nhận',
+      header: order ? 'Số lượng đặt' : 'Số lượng thực nhận',
       key: 'qty',
       width: 22
     },
-    ...(type === 'PURCHASE_ORDER'
+    ...(order
       ? [
           {
-            header: 'Đơn giá',
+            header: 'Giá nhập',
             key: 'price',
-            width: 20
+            width: 18
+          },
+          {
+            header: 'Giá bán (không bắt buộc)',
+            key: 'salePrice',
+            width: 26
           },
           {
             header: 'Nhà cung cấp',
@@ -213,19 +218,10 @@ export async function downloadImportTemplate({
     { state: 'frozen', ySplit: 1 }
   ];
 
-  const catalog = book.addWorksheet('DanhMuc');
+  // Danh sách hàng đã có trong THORS để chép sang DuLieu
+  const catalog = book.addWorksheet('HangDaCo');
 
   catalog.columns = [
-    {
-      header: 'Mã biến thể',
-      key: 'detail',
-      width: 16
-    },
-    {
-      header: 'Mã sản phẩm',
-      key: 'product',
-      width: 17
-    },
     {
       header: 'Tên sản phẩm',
       key: 'name',
@@ -277,8 +273,6 @@ export async function downloadImportTemplate({
     }
 
     catalog.addRow({
-      detail: String(v.detail_id),
-      product: String(v.product_id),
       name: v.product_name,
       color: v.color,
       size: v.size,
@@ -293,7 +287,27 @@ export async function downloadImportTemplate({
     });
   }
 
-  for (const s of [sheet, catalog]) {
+  // Phiếu đặt hàng: sheet DanhMuc liệt kê danh mục con, cột Danh mục ở DuLieu là ô chọn sổ xuống
+  const categorySheet = order ? book.addWorksheet('DanhMuc') : null;
+  if (categorySheet) {
+    categorySheet.columns = [{ header: 'Danh mục', key: 'name', width: 40 }];
+    categories.forEach((c) => categorySheet.addRow({ name: c.categoryName }));
+    const categoryColumn = sheet.getColumn('category').letter;
+    const last = Math.max(2, categories.length + 1);
+    for (let r = 2; r <= MAX_IMPORT_ROWS + 1; r++) {
+      sheet.getCell(`${categoryColumn}${r}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: [`DanhMuc!$A$2:$A$${last}`],
+        showErrorMessage: true,
+        errorStyle: 'stop',
+        errorTitle: 'Danh mục không hợp lệ',
+        error: 'Chọn danh mục trong danh sách (sheet DanhMuc).'
+      };
+    }
+  }
+
+  for (const s of [sheet, catalog, ...(categorySheet ? [categorySheet] : [])]) {
     s.getRow(1).font = {
       bold: true,
       color: { argb: 'FFFFFFFF' }
@@ -327,22 +341,44 @@ export async function downloadImportTemplate({
     ],
     [
       'Cách điền',
-      'Chép các biến thể cần dùng từ DanhMuc vào DuLieu, rồi điền số lượng. Mỗi dòng là một màu/size.'
+      order
+        ? 'Mỗi dòng là một màu/size. Hàng đã có: chép Tên sản phẩm, Màu, Size từ sheet HangDaCo. Hàng mới: gõ Tên, Màu, Size và chọn Danh mục.'
+        : 'Chép các hàng cần nhập từ sheet HangDaCo vào DuLieu, rồi điền số lượng thực nhận. Mỗi dòng là một màu/size.'
     ],
     [
-      'Định danh',
-      'Mã biến thể và mã sản phẩm là mã trong THORS. Không đổi mã theo mã riêng của nhà cung cấp.'
+      'Nhận ra hàng',
+      'Ứng dụng nhận ra hàng bằng Tên sản phẩm + Màu + Size, phải gõ đúng như trong THORS (không phân biệt hoa thường).'
     ],
+    ...(order
+      ? [
+          [
+            'Danh mục',
+            'Chỉ cần cho hàng mới chưa có trong THORS. Chọn trong ô sổ xuống (danh sách ở sheet DanhMuc). Hàng đã có thì để trống.'
+          ],
+          [
+            'Hàng mới',
+            'Khi tải file lên, chủ cửa hàng bấm “Tạo hàng mới” để tạo trong catalog. Hàng mới có tồn 0 và chưa bán online.'
+          ]
+        ]
+      : []),
     [
       'Số lượng',
-      'Số nguyên dương. Tối đa 1000000 mỗi biến thể.'
+      'Số nguyên dương. Tối đa 1000000 mỗi màu/size.'
     ],
     [
-      'Đơn giá',
-      type === 'PURCHASE_ORDER'
-        ? 'Điền đơn giá VNĐ nguyên, từ 0. Không dùng dấu phân cách hàng nghìn hoặc công thức.'
-        : 'Ứng dụng lấy đơn giá từ phiếu đặt. Không cần nhập đơn giá trong DuLieu.'
+      'Giá nhập',
+      order
+        ? 'Bắt buộc. Điền giá VNĐ nguyên, từ 0. Không dùng dấu phân cách hàng nghìn hoặc công thức.'
+        : 'Ứng dụng lấy giá nhập từ phiếu đặt. Không cần nhập giá trong DuLieu.'
     ],
+    ...(order
+      ? [
+          [
+            'Giá bán',
+            'Không bắt buộc, chỉ áp dụng cho hàng mới. Hàng đã có giữ nguyên giá bán hiện tại.'
+          ]
+        ]
+      : []),
     [
       'Nhà cung cấp',
       type === 'PURCHASE_ORDER'

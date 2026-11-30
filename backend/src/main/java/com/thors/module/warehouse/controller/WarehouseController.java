@@ -200,6 +200,12 @@ public class WarehouseController {
         return catalog.addVariants(sessions.current(), id, r);
     }
 
+    /** Owner nhập giá bán cho các mẫu chưa có giá, ngay trong hộp thoại in tem. */
+    @PatchMapping("/catalog/prices")
+    public Object salePrices(@Valid @RequestBody SalePrices r) {
+        return catalog.setSalePrices(sessions.current(), r);
+    }
+
     @PostMapping("/documents/{id}/copy")
     public Object copy(@PathVariable int id) {
         return docs.copy(sessions.current(), id);
@@ -292,7 +298,12 @@ public class WarehouseController {
     /** "Chốt nhận hàng": stock increases by the scanned quantities only. */
     @PostMapping("/documents/{id}/receive")
     public Object receive(@PathVariable int id, @Valid @RequestBody(required = false) Receive r) {
-        return docs.receive(sessions.current(), id, r == null ? null : r.reason(), r == null ? null : r.surplus());
+        return docs.receive(
+                sessions.current(),
+                id,
+                r == null ? null : r.reason(),
+                r == null ? null : r.surplus(),
+                r != null && Boolean.TRUE.equals(r.lost()));
     }
 
     /** Owner approves a supplier return (waits for dispatch; stock unchanged). */

@@ -26,9 +26,9 @@ export const typeLabel = { PURCHASE_ORDER: 'Phiếu đặt hàng', RECEIPT: 'Phi
 const returnStatusLabel = { PENDING_CONFIRMATION: 'Chờ duyệt', APPROVED: 'Chờ xuất trả', CONFIRMED: 'Đã xuất trả' };
 // Receipts: only what matters on the receiving page – waiting, received, cancelled.
 const receiptStatusLabel = {
-  DRAFT: 'Chờ nhận hàng',
+  DRAFT: 'Chờ nhập hàng',
   PENDING_CONFIRMATION: 'Chờ chủ cửa hàng xác nhận',
-  APPROVED: 'Chờ kiểm hàng',
+  APPROVED: 'Nhập kho',
   CONFIRMED: 'Đã nhận',
   REJECTED: 'Đã hủy',
   CANCELLED: 'Đã hủy'
@@ -75,7 +75,29 @@ export const settlementTypeLabel = {
 };
 export const paymentMethodLabel = { CASH: 'Tiền mặt', BANK_TRANSFER: 'Chuyển khoản' };
 // Only dispatched returns (handled_quantity) reduce it; approved returns waiting for dispatch do not.
+// Dòng phiếu nhập đã nhập kho thiếu (hàng mất trong cửa hàng): phiếu giữ số và tiền theo phiếu (quantity),
+// kho chỉ cộng số đã đếm (scanned_quantity). Chỉ dùng cho phiếu nhập đã xác nhận.
+export const lostLine = (i) =>
+  i.expected_quantity != null &&
+  Number(i.expected_quantity) === Number(i.quantity) &&
+  Number(i.scanned_quantity) < Number(i.quantity);
+// Số thực sự đã vào kho (đã dán tem) của một dòng phiếu nhập đã xác nhận.
+export const stockedQty = (i) => (lostLine(i) ? Number(i.scanned_quantity) : Number(i.quantity));
+// Còn được trả NCC: theo số thực nhận với NCC (quantity) trừ số đã trả.
 export const returnableQty = (i) => Math.max(0, Number(i.quantity) - Number(i.handled_quantity || 0));
+// Số của một dòng phiếu nhập đang nằm trong phiếu trả chưa xuất (nháp / chờ duyệt / chờ xuất trả).
+// exceptId: bỏ qua phiếu trả đang sửa. Dùng để không lập phiếu trả trùng cho cùng số hàng.
+export const reservedReturnQty = (documents, sourceItemId, exceptId) =>
+  documents
+    .filter(
+      (d) =>
+        d.receipt_type === 'SUPPLIER_RETURN' &&
+        ['DRAFT', 'PENDING_CONFIRMATION', 'APPROVED'].includes(d.status) &&
+        d.receipt_id !== exceptId
+    )
+    .flatMap((d) => d.items || [])
+    .filter((i) => i.source_receipt_item_id === sourceItemId)
+    .reduce((n, i) => n + Number(i.quantity || 0), 0);
 export const money = (v) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(Number(v || 0));
 export const number = (v) => new Intl.NumberFormat('vi-VN').format(Number(v || 0));
 export const variantLabel = (v) => `${v.product_name} · ${v.color} · ${v.size}`;
@@ -99,7 +121,13 @@ export const textMatches = (text, input) => {
     .filter(Boolean)
     .every((w) => hay.includes(w));
 };
-export const when = (v) => (v ? new Date(v).toLocaleString('vi-VN') : '—');
+// Giờ:phút ngày/tháng/năm, không hiện giây (vd 17:18 29/11/2026)
+export const when = (v) => {
+  if (!v) return '—';
+  const d = new Date(v);
+  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `${time} ${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
+};
 /** Tên tầng chủ cửa hàng đặt; chưa đặt thì mã kệ + số tầng (vd A2). */
 export const tierName = (rack, tier) => tier?.level_name?.trim() || `${rack?.rack_code || '?'}${tier?.level_number ?? ''}`;
 export const locationLabel = (data, id) => {
@@ -113,7 +141,7 @@ export const progressLabel = {
   NOT_RECEIVED: 'Chưa nhận',
   PARTIAL: 'Nhận một phần',
   RECEIVED: 'Đã nhận đủ',
-  CLOSED_SHORT: 'Đã đóng phần còn thiếu'
+  CLOSED_SHORT: 'Đã nhận thiếu'
 };
 export const progressColor = {
   NOT_APPLICABLE: 'default',
@@ -127,7 +155,7 @@ export const progressColor = {
 export const orderStateLabel = {
   WAITING: 'Chờ nhận hàng',
   RECEIVED: 'Đã nhận đủ',
-  CLOSED_SHORT: 'Đã đóng phần còn thiếu',
+  CLOSED_SHORT: 'Đã nhận thiếu',
   CANCELLED: 'Đã hủy',
   DRAFT: 'Nháp',
   PENDING_CONFIRMATION: 'Chờ xác nhận',
