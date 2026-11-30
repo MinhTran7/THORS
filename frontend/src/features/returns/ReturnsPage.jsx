@@ -24,12 +24,9 @@ import { FilterField, FilterResetButton, filterInputSx, Pager, Toolbar } from 'f
 import { useDebounced } from 'features/account/hooks';
 import { brand, cardSx as panelSx } from 'features/account/tokens';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
-import {
-  SearchOutlined,
-  PlusOutlined,
-  AuditOutlined,
-  DollarCircleOutlined
-} from '@ant-design/icons';
+import { SearchOutlined, PlusOutlined } from '@ant-design/icons';
+import { StatusPill } from 'features/account/components/Chips';
+import AutoDismissAlert from 'components/AutoDismissAlert';
 import { getReturnRequests, getReturnRequestById } from '../../services/returnService';
 import CreateReturnDialog from './CreateReturnDialog';
 import ReturnDetailDialog from './ReturnDetailDialog';
@@ -47,6 +44,9 @@ const COLORS = {
 
 const PAGE_SIZE = 8;
 
+// Thông báo trên trang: cùng kiểu trang Danh mục
+const alertSx = { mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 };
+
 const cardSx = {
   border: `1px solid ${COLORS.border}`,
   borderRadius: 2,
@@ -59,22 +59,48 @@ function formatPrice(val) {
   return `${Number(val).toLocaleString('vi-VN')} ₫`;
 }
 
+// Nhãn trạng thái cùng kiểu trang Thành viên gia đình (StatusPill: viên tròn, chữ 13px, cao 26px).
+// StatusPill chỉ có 4 tông (xanh lá / vàng / đỏ / xám) nên "Đã duyệt", "Đã nhận hàng" dùng viên cùng kích thước, màu xanh ngọc / xanh dương.
+const pillSx = (bg, color) => ({ bgcolor: bg, color, fontWeight: 600, fontSize: 13, height: 26, borderRadius: '999px' });
+
 function getStatusChip(status) {
   switch (status) {
     case 'PENDING':
-      return <Chip size="small" label="Chờ xử lý" sx={{ bgcolor: '#FFF7E6', color: COLORS.yellow, fontWeight: 700, fontSize: 11 }} />;
+      return <StatusPill tone="warning" label="Chờ xử lý" />;
     case 'APPROVED':
-      return <Chip size="small" label="Đã duyệt" sx={{ bgcolor: '#EAFBFD', color: '#0E7A88', fontWeight: 700, fontSize: 11 }} />;
+      return <Chip size="small" label="Đã duyệt" sx={pillSx('#CFFAFE', '#0E7490')} />;
     case 'RECEIVED':
-      return <Chip size="small" label="Đã nhận hàng" sx={{ bgcolor: '#E8F6F0', color: COLORS.green, fontWeight: 700, fontSize: 11 }} />;
+      return <Chip size="small" label="Đã nhận hàng" sx={pillSx('#DBEAFE', '#1E40AF')} />;
     case 'COMPLETED':
-      return <Chip size="small" label="Đã hoàn tất" sx={{ bgcolor: '#E8F6F0', color: COLORS.green, fontWeight: 700, fontSize: 11 }} />;
+      return <StatusPill tone="success" label="Đã hoàn tất" />;
     case 'REJECTED':
-      return <Chip size="small" label="Đã từ chối" sx={{ bgcolor: '#FCECEC', color: COLORS.red, fontWeight: 700, fontSize: 11 }} />;
+      return <StatusPill tone="danger" label="Đã từ chối" />;
     default:
-      return <Chip size="small" label={status} sx={{ fontSize: 11 }} />;
+      return <StatusPill tone="neutral" label={status} />;
   }
 }
+
+// Loại yêu cầu: viên màu như nhãn vai trò (tránh xanh lá / vàng / đỏ đã dành cho trạng thái)
+const TYPE_TONES = {
+  RETURN: ['#E0E7FF', '#3730A3'], // chàm
+  EXCHANGE: ['#FBCFE8', '#831843'] // hồng
+};
+
+// Nút thao tác dạng chữ, giống nút "Xem" ở trang Thành viên gia đình.
+// Việc cần làm tiếp có màu để nổi lên (Duyệt: xanh ngọc, Nhập kho: xanh lá), "Xem" giữ màu chữ thường.
+const ACTION_COLOR = { PENDING: '#0E7490', APPROVED: '#168B70', RECEIVED: '#168B70' };
+const actionButtonSx = (status) => {
+  const color = ACTION_COLOR[status];
+  return {
+    color: color || brand.ink,
+    fontWeight: color ? 700 : 600,
+    minWidth: 0,
+    px: 1.25,
+    textTransform: 'none',
+    whiteSpace: 'nowrap',
+    '&:hover': { bgcolor: color ? `${color}14` : 'rgba(15,23,42,0.04)' }
+  };
+};
 
 export default function ReturnsPage() {
   const [returnList, setReturnList] = useState([]);
@@ -160,14 +186,13 @@ export default function ReturnsPage() {
   ];
 
   return (
-    <Box sx={{ maxWidth: 1440, mx: 'auto', p: { xs: 2, sm: 3 } }}>
+    // Không thêm lề / maxWidth riêng: dùng lề của layout để mép tiêu đề, tab, bảng trùng các trang Đơn hàng
+    <Box>
       {/* HEADER */}
       <Stack
         direction={{ xs: 'column', sm: 'row' }}
-        justifyContent="space-between"
-        alignItems={{ xs: 'flex-start', sm: 'center' }}
         spacing={2}
-        sx={{ mb: 2.5 }}
+        sx={{ mb: 2.5, justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'flex-start' } }}
       >
         <Box>
           <Typography variant="h3" sx={{ ...pageTitleSx, color: COLORS.text }}>
@@ -187,6 +212,8 @@ export default function ReturnsPage() {
             color: COLORS.text,
             textTransform: 'none',
             fontWeight: 700,
+            flexShrink: 0,
+            whiteSpace: 'nowrap',
             boxShadow: 'none',
             '&:hover': { bgcolor: '#6DDDE9', boxShadow: 'none' }
           }}
@@ -196,16 +223,18 @@ export default function ReturnsPage() {
       </Stack>
 
       {/* ALERTS */}
+      {/* Cùng kiểu trang Danh mục: chữ 13.5 đậm vừa, bo góc; lỗi đứng yên tới khi đóng,
+          thành công tự tắt sau 4 giây (thanh thời gian ở đáy, rê chuột để tạm dừng) */}
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+        <Alert severity="error" sx={alertSx} onClose={() => setError('')}>
           {error}
         </Alert>
       )}
 
       {success && (
-        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>
+        <AutoDismissAlert severity="success" sx={alertSx} onClose={() => setSuccess('')}>
           {success}
-        </Alert>
+        </AutoDismissAlert>
       )}
 
       {/* TAB TRẠNG THÁI: cùng kiểu trang Đơn hàng online (thẻ trắng, gạch chân cyan, các tab giãn đều) */}
@@ -289,7 +318,7 @@ export default function ReturnsPage() {
                   <TableCell
                     key={label}
                     align={label === 'Thao tác' || label === 'STT' ? 'center' : label === 'Tiền hoàn' ? 'right' : 'left'}
-                    sx={{ fontSize: PAGE_TYPE.th, fontWeight: 600, color: COLORS.muted, py: 1.75, ...(label === 'STT' ? { width: 56 } : {}) }}
+                    sx={{ fontSize: PAGE_TYPE.th, fontWeight: 600, color: COLORS.muted, py: 1.75, whiteSpace: 'nowrap', ...(label === 'STT' ? { width: 56 } : {}) }}
                   >
                     {label.toUpperCase()}
                   </TableCell>
@@ -355,7 +384,7 @@ export default function ReturnsPage() {
                     </TableCell>
 
                     <TableCell>
-                      <Typography fontSize={PAGE_TYPE.td} fontWeight={600} color="#0E7A88">
+                      <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.text} noWrap>
                         {row.orderNumber}
                       </Typography>
                     </TableCell>
@@ -381,13 +410,13 @@ export default function ReturnsPage() {
                       <Chip
                         label={row.requestType === 'EXCHANGE' ? 'Đổi hàng' : 'Trả hàng'}
                         size="small"
-                        variant="outlined"
-                        sx={{ fontSize: 10, height: 22 }}
+                        sx={pillSx(...(TYPE_TONES[row.requestType] ?? TYPE_TONES.RETURN))}
                       />
                     </TableCell>
 
                     <TableCell align="right">
-                      <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.green}>
+                      {/* nowrap: không để "₫" rơi xuống dòng riêng */}
+                      <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.green} noWrap>
                         {formatPrice(row.totalRefundAmount)}
                       </Typography>
                     </TableCell>
@@ -401,43 +430,10 @@ export default function ReturnsPage() {
                     <TableCell>{getStatusChip(row.status)}</TableCell>
 
                     <TableCell align="center" onClick={(e) => e.stopPropagation()}>
-                      {row.status === 'PENDING' ? (
-                        <Button
-                          size="small"
-                          variant="contained"
-                          startIcon={<AuditOutlined />}
-                          onClick={() => handleOpenDetail(row)}
-                          sx={{
-                            textTransform: 'none',
-                            fontSize: 11,
-                            fontWeight: 700,
-                            bgcolor: '#0E7A88',
-                            color: '#FFFFFF',
-                            boxShadow: 'none',
-                            '&:hover': { bgcolor: '#095B66' }
-                          }}
-                        >
-                          Duyệt đơn
-                        </Button>
-                      ) : row.status === 'APPROVED' || row.status === 'RECEIVED' ? (
-                        <Button
-                          size="small"
-                          variant="contained"
-                          startIcon={<DollarCircleOutlined />}
-                          onClick={() => handleOpenDetail(row)}
-                          sx={{
-                            textTransform: 'none',
-                            fontSize: 11,
-                            fontWeight: 700,
-                            bgcolor: COLORS.green,
-                            color: '#FFFFFF',
-                            boxShadow: 'none',
-                            '&:hover': { bgcolor: '#1E6B55' }
-                          }}
-                        >
-                          Nhập kho
-                        </Button>
-                      ) : null}
+                      {/* Mỗi dòng một nút chữ: việc cần làm tiếp (Duyệt / Nhập kho), xong rồi thì Xem */}
+                      <Button size="small" onClick={() => handleOpenDetail(row)} sx={actionButtonSx(row.status)}>
+                        {row.status === 'PENDING' ? 'Duyệt' : row.status === 'APPROVED' || row.status === 'RECEIVED' ? 'Nhập kho' : 'Xem'}
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}

@@ -37,7 +37,7 @@ import { CUSTOMER_ACTIONS, OWNER_ACTIONS, carrierLabel, ownerActionsFor } from '
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
-import { customerActionsFor, formatVnd, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta, shipmentStatusLabel, withinReturnWindow } from './constants';
+import { RETURN_STATUS, customerActionsFor, formatVnd, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta, shipmentStatusLabel, withinReturnWindow } from './constants';
 import PayOSPaymentModal from './components/PayOSPaymentModal';
 import RefundAccountForm, {
   initialRefundAccount,
@@ -46,6 +46,9 @@ import RefundAccountForm, {
   validateRefundAccount
 } from './components/RefundAccountForm';
 import { generateVietQrUrl } from 'utils/vietqr';
+import { post } from 'services/http';
+import AutoDismissAlert from 'components/AutoDismissAlert';
+import ShippingReceiptPanel from 'features/returns/ShippingReceiptPanel';
 
 // "Vietcombank · 0123456789 · NGUYEN VAN A"
 const accountText = (a) => [a?.bankName || a?.bankBin, a?.accountNumber, a?.accountName].filter(Boolean).join(' · ');
@@ -226,6 +229,10 @@ const dateTime = (value) => (value ? `${formatLogDate(value)} · ${formatTime(va
 const STEP_LABELS = ['Đặt hàng', 'Xác nhận', 'Vận chuyển', 'Đã giao', 'Hoàn thành'];
 const COMPLETED_STEPS = { AWAITING_PAYMENT: 0, PENDING_CONFIRMATION: 1, AWAITING_PICKUP: 2, SHIPPING: 3, DELIVERED: 4, COMPLETED: 5 };
 const CLOSED = ['CANCELLED', 'REJECTED', 'EXPIRED'];
+// Đã trả tiền hoặc đã sang hoàn tiền (huỷ / trả hàng): không hiện nút thanh toán, không tự kiểm tra PayOS nữa
+// (trước đây chỉ so với PAID nên đơn đã hoàn tiền bị PayOS ghi đè lại thành "Đã thanh toán")
+const SETTLED_PAYMENT = ['PAID', 'REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED'];
+const isSettledPayment = (status) => SETTLED_PAYMENT.includes(status);
 
 // Nhãn của bước đang chờ, để khách không hiểu nhầm là bước đó đã xong
 const CURRENT_STEP_LABEL = {
@@ -237,6 +244,8 @@ const CURRENT_STEP_LABEL = {
 };
 
 function customerHint(order) {
+  // Đơn đã có yêu cầu trả hàng: hướng dẫn theo trạng thái trả hàng (giống dòng trạng thái ở danh sách đơn)
+  if (order.returnStatus && RETURN_STATUS[order.returnStatus]) return RETURN_STATUS[order.returnStatus].hint;
   const self = order.shipment?.carrier === 'SELF';
   switch (order.orderStatus) {
     case 'AWAITING_PAYMENT':
@@ -341,10 +350,39 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
   const shipment = order.shipment;
   const times = [order.orderDate, order.confirmedAt, shipment?.pickedUpAt, shipment?.deliveredAt, null];
   const hint = customerHint(order);
+  const returnMeta = order.returnStatus ? RETURN_STATUS[order.returnStatus] ?? { label: order.returnStatus, tone: 'neutral' } : null;
   // Chỉ được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công
   const canReturn = withinReturnWindow(order);
-  // Chỉ khi chưa trả được đồng nào (chưa trả / trả lỗi); đã trả, chờ hoàn hay đã hoàn tiền thì không cho tạo mã nữa.
-  const canPay = order.paymentMethod === 'ONLINE' && ['UNPAID', 'FAILED'].includes(order.paymentStatus ?? 'UNPAID') && !closed;
+  const canPay = order.paymentMethod === 'ONLINE' && !isSettledPayment(order.paymentStatus) && !closed;
+
+  // Mua lại: thêm lại các sản phẩm của đơn vào giỏ (đúng biến thể, số lượng) rồi mở giỏ (giống nút ở danh sách đơn)
+  const navigate = useNavigate();
+  const [rebuying, setRebuying] = useState(false);
+  const [rebuyError, setRebuyError] = useState('');
+  const rebuyLines = (order.lines ?? []).filter((line) => line.detailId);
+  const canRebuy = rebuyLines.length > 0 && (order.orderStatus === 'COMPLETED' || closed);
+  const rebuy = async () => {
+    setRebuying(true);
+    setRebuyError('');
+    let added = 0;
+    const failed = [];
+    for (const line of rebuyLines) {
+      try {
+        await post('/cart/items', { detailId: line.detailId, quantity: line.quantity });
+        added += 1;
+      } catch (e) {
+        failed.push(`${line.productName}: ${e.message || 'không thêm được'}`);
+      }
+    }
+    setRebuying(false);
+    if (added) window.dispatchEvent(new Event('thors:cart-changed'));
+    // Có sản phẩm không thêm được (hết hàng, ngừng bán...): ở lại báo rõ cho khách đọc
+    if (failed.length) {
+      setRebuyError(`${added ? `Đã thêm ${added} sản phẩm vào giỏ, còn` : 'Không thêm được'} ${failed.length} sản phẩm. ${failed.join('; ')}`);
+      return;
+    }
+    navigate('/cart');
+  };
 
   return (
     <Box>
@@ -359,7 +397,11 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
             Đơn hàng #{order.orderNumber}
           </Box>
         </Box>
-        <StatusText tone={status.tone} label={status.label} sx={{ fontSize: 13 }} />
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: { xs: 'flex-start', sm: 'flex-end' }, gap: 0.75 }}>
+          <StatusText tone={status.tone} label={status.label} sx={{ fontSize: 13 }} />
+          {/* Trạng thái trả hàng (nếu có), cùng chữ với danh sách đơn */}
+          {returnMeta && <StatusText tone={returnMeta.tone} label={returnMeta.label} sx={{ fontSize: 11, whiteSpace: 'normal', textAlign: { sm: 'right' } }} />}
+        </Box>
       </Box>
 
       {/* Tiến trình đơn */}
@@ -431,23 +473,62 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
         )}
       </Box>
 
+      {/* Trái: sản phẩm, địa chỉ + thanh toán, minh chứng giao hàng. Phải: tóm tắt tiền + các nút (dính khi cuộn) */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 7fr) minmax(0, 5fr)' }, gap: 3, alignItems: 'start' }}>
-        {/* Sản phẩm trong đơn */}
-        <StorePanel title={`Sản phẩm (${order.lines.length})`}>
-          {order.lines.map((line, index) => (
-            <Box key={line.orderItemId} sx={{ display: 'flex', gap: { xs: 1.5, sm: 2.5 }, py: 2.5, borderTop: index > 0 ? `1px solid ${C.line}` : 'none', pt: index === 0 ? 0 : 2.5 }}>
-              <StoreThumb src={line.imageUrl} name={line.productName} width={88} />
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Box sx={{ fontSize: 15, fontWeight: 500, lineHeight: 1.4 }}>{line.productName}</Box>
-                <Box sx={{ fontSize: 13, color: C.muted, mt: 0.75 }}>{[line.size, line.color].filter(Boolean).join(' · ') || '—'}</Box>
-                <Box sx={{ fontSize: 13, color: C.muted, mt: 0.5 }}>Số lượng: {line.quantity}</Box>
+        <Box sx={{ display: 'grid', gap: 3, minWidth: 0 }}>
+          {/* Sản phẩm trong đơn */}
+          <StorePanel title={`Sản phẩm (${order.lines.length})`}>
+            {order.lines.map((line, index) => (
+              <Box key={line.orderItemId} sx={{ display: 'flex', gap: { xs: 1.5, sm: 2.5 }, pb: index === order.lines.length - 1 ? 0 : 2.5, borderTop: index > 0 ? `1px solid ${C.line}` : 'none', pt: index === 0 ? 0 : 2.5 }}>
+                <StoreThumb src={line.imageUrl} name={line.productName} width={88} />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Box sx={{ fontSize: 15, fontWeight: 500, lineHeight: 1.4 }}>{line.productName}</Box>
+                  <Box sx={{ fontSize: 13, color: C.muted, mt: 0.75 }}>{[line.size, line.color].filter(Boolean).join(' · ') || '—'}</Box>
+                  <Box sx={{ fontSize: 13, color: C.muted, mt: 0.5 }}>Số lượng: {line.quantity}</Box>
+                </Box>
+                <Box sx={{ fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap' }}>{formatVnd(line.lineTotal)}</Box>
               </Box>
-              <Box sx={{ fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap' }}>{formatVnd(line.lineTotal)}</Box>
-            </Box>
-          ))}
-        </StorePanel>
+            ))}
+          </StorePanel>
 
-        <Box sx={{ display: 'grid', gap: 3 }}>
+          {/* Trả hàng đã được duyệt: khách báo mã vận đơn, tiền cước, ảnh biên lai cước */}
+          <ShippingReceiptPanel order={order} />
+
+          {/* Địa chỉ nhận hàng + Thanh toán: hai thẻ ngắn đặt cạnh nhau */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 3, alignItems: 'stretch' }}>
+            <StorePanel title="Địa chỉ nhận hàng">
+              <Box sx={{ fontSize: 15, fontWeight: 600 }}>{order.deliveryName || '—'}</Box>
+              <Box sx={{ fontSize: 14, color: C.muted, mt: 0.5 }}>{order.deliveryPhone || '—'}</Box>
+              <Box sx={{ fontSize: 14, mt: 1.25, lineHeight: 1.6, whiteSpace: 'pre-line' }}>{order.deliveryAddress || '—'}</Box>
+            </StorePanel>
+
+            <StorePanel title="Thanh toán">
+              <StoreRow label="Phương thức">{paymentMethodLabel(order.paymentMethod)}</StoreRow>
+              <StoreRow label="Trạng thái">
+                <StatusText tone={payment.tone} label={payment.label} />
+              </StoreRow>
+              {order.orderStatus === 'AWAITING_PAYMENT' && order.paymentExpiresAt && <StoreRow label="Hạn thanh toán">{dateTime(order.paymentExpiresAt)}</StoreRow>}
+              {canPay && (
+                <Box sx={{ mt: 2 }}>
+                  {payError && (
+                    <Alert severity="error" sx={{ mb: 1.5, borderRadius: '14px', fontSize: 13 }}>
+                      {payError}
+                    </Alert>
+                  )}
+                  <Box component="button" type="button" disabled={payLoading} onClick={onPayNow} sx={{ ...storeBtnSx('dark'), width: '100%' }}>
+                    {payLoading ? <CircularProgress size={14} color="inherit" /> : <QrcodeOutlined />}
+                    {payLoading ? 'ĐANG TẠO MÃ…' : 'THANH TOÁN QUA VIETQR'}
+                  </Box>
+                </Box>
+              )}
+            </StorePanel>
+          </Box>
+
+          {/* Ảnh người giao chụp lúc giao hàng */}
+          <DeliveryProofView order={order} render={(content) => <StorePanel title="Minh chứng giao hàng">{content}</StorePanel>} />
+        </Box>
+
+        <Box sx={{ display: 'grid', gap: 3, position: { md: 'sticky' }, top: { md: 128 } }}>
           {/* Tổng tiền */}
           <StorePanel title="Tóm tắt đơn hàng">
             <StoreRow label="Tổng tiền hàng">{formatVnd(order.itemsAmount)}</StoreRow>
@@ -463,44 +544,10 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
                 {formatVnd(order.totalAmount)}
               </StoreRow>
             </Box>
-          </StorePanel>
 
-          {/* Thanh toán */}
-          <StorePanel title="Thanh toán">
-            <StoreRow label="Phương thức">{paymentMethodLabel(order.paymentMethod)}</StoreRow>
-            <StoreRow label="Trạng thái">
-              <StatusText tone={payment.tone} label={payment.label} />
-            </StoreRow>
-            {order.orderStatus === 'AWAITING_PAYMENT' && order.paymentExpiresAt && <StoreRow label="Hạn thanh toán">{dateTime(order.paymentExpiresAt)}</StoreRow>}
-            {canPay && (
-              <Box sx={{ mt: 2 }}>
-                {payError && (
-                  <Alert severity="error" sx={{ mb: 1.5, borderRadius: '14px', fontSize: 13 }}>
-                    {payError}
-                  </Alert>
-                )}
-                <Box component="button" type="button" disabled={payLoading} onClick={onPayNow} sx={{ ...storeBtnSx('dark'), width: '100%' }}>
-                  {payLoading ? <CircularProgress size={14} color="inherit" /> : <QrcodeOutlined />}
-                  {payLoading ? 'ĐANG TẠO MÃ…' : 'THANH TOÁN QUA VIETQR'}
-                </Box>
-              </Box>
-            )}
-          </StorePanel>
-
-          {/* Địa chỉ nhận hàng */}
-          <StorePanel title="Địa chỉ nhận hàng">
-            <Box sx={{ fontSize: 15, fontWeight: 600 }}>{order.deliveryName || '—'}</Box>
-            <Box sx={{ fontSize: 14, color: C.muted, mt: 0.5 }}>{order.deliveryPhone || '—'}</Box>
-            <Box sx={{ fontSize: 14, mt: 1.25, lineHeight: 1.6, whiteSpace: 'pre-line' }}>{order.deliveryAddress || '—'}</Box>
-          </StorePanel>
-
-          {/* Ảnh người giao chụp lúc giao hàng */}
-          <DeliveryProofView order={order} render={(content) => <StorePanel title="Minh chứng giao hàng">{content}</StorePanel>} />
-
-          {/* Thao tác của khách */}
-          {(actions.length > 0 || canReturn) && (
-            <Box>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+            {/* Thao tác của khách: nằm ngay dưới tổng tiền */}
+            {(actions.length > 0 || canReturn || canRebuy) && (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mt: 3 }}>
                 {actions
                   .filter((action) => action.primary)
                   .map((action) => (
@@ -513,6 +560,19 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
                     <RollbackOutlined /> YÊU CẦU TRẢ HÀNG / HOÀN TIỀN
                   </Box>
                 )}
+                {/* Mua lại: đơn đã hoàn thành hoặc đã hủy / bị từ chối / hết hạn -> thêm lại vào giỏ */}
+                {canRebuy && (
+                  <Box
+                    component="button"
+                    type="button"
+                    disabled={busy || rebuying}
+                    onClick={rebuy}
+                    sx={{ ...storeBtnSx(actions.some((action) => action.primary) ? 'outline' : 'dark'), width: '100%' }}
+                  >
+                    {rebuying ? <CircularProgress size={14} color="inherit" /> : <ReloadOutlined />}
+                    {rebuying ? 'ĐANG THÊM VÀO GIỎ…' : 'MUA LẠI'}
+                  </Box>
+                )}
                 {actions
                   .filter((action) => !action.primary)
                   .map((action) => (
@@ -521,13 +581,13 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
                     </Box>
                   ))}
               </Box>
-              {actionError && (
-                <Box component="p" role="alert" sx={{ m: 0, mt: 1.5, fontSize: 14, color: C.accent }}>
-                  {actionError}
-                </Box>
-              )}
-            </Box>
-          )}
+            )}
+            {(actionError || rebuyError) && (
+              <Box component="p" role="alert" sx={{ m: 0, mt: 1.5, fontSize: 14, color: C.accent }}>
+                {actionError || rebuyError}
+              </Box>
+            )}
+          </StorePanel>
         </Box>
       </Box>
     </Box>
@@ -671,7 +731,7 @@ function StaffView({
             )}
             {/* Không có nút tạo mã thanh toán ở đây: đơn online do khách tự thanh toán trong trang đơn của khách.
                 Cửa hàng chỉ kiểm tra trạng thái PayOS hoặc xác nhận đã thu tiền. */}
-            {order.paymentMethod === 'ONLINE' && order.paymentStatus !== 'PAID' && !CLOSED.includes(order.orderStatus) && (
+            {order.paymentMethod === 'ONLINE' && !isSettledPayment(order.paymentStatus) && !CLOSED.includes(order.orderStatus) && (
               <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px dashed ${brand.line}`, display: 'grid', gap: 1 }}>
                 {payError && (
                   <Alert severity="error" sx={{ fontSize: 13 }}>
@@ -861,6 +921,13 @@ export default function OrderDetailPage() {
   // Tài khoản nhận hoàn khi khách hủy đơn đã thanh toán (null = không cần)
   const [refundForm, setRefundForm] = useState(null);
   const [returnSuccessMsg, setReturnSuccessMsg] = useState(() => location.state?.returnSuccess || '');
+  // Đã lấy thông báo ra rồi thì bỏ khỏi history state, để F5 không hiện lại (giữ nguyên backTo / backLabel)
+  useEffect(() => {
+    if (!location.state?.returnSuccess) return;
+    const rest = { ...location.state };
+    delete rest.returnSuccess;
+    navigate(location.pathname + location.search, { replace: true, state: Object.keys(rest).length ? rest : null });
+  }, [location, navigate]);
 
   // Tự động kiểm tra trạng thái thanh toán PayOS (khi quay lại ?payment=success hoặc khi mở đơn chuyển khoản chưa trả tiền)
   const orderIdVal = order?.id || Number(id);
@@ -871,9 +938,9 @@ export default function OrderDetailPage() {
     const shouldCheck =
       Boolean(orderIdVal) &&
       order?.paymentMethod === 'ONLINE' &&
-      order?.paymentStatus !== 'PAID' &&
+      !isSettledPayment(order?.paymentStatus) &&
       !CLOSED.includes(order?.orderStatus);
-    if (!shouldCheck && !(paymentSuccess && orderIdVal && order?.paymentStatus !== 'PAID')) return;
+    if (!shouldCheck && !(paymentSuccess && orderIdVal && !isSettledPayment(order?.paymentStatus))) return;
     const key = `${orderIdVal}:${paymentSuccess}`;
     if (autoPayCheckKey.current === key) return;
     autoPayCheckKey.current = key;
@@ -1069,10 +1136,11 @@ export default function OrderDetailPage() {
 
   return (
     <Box>
+      {/* Thông báo gửi yêu cầu trả hàng thành công: tự tắt sau 4 giây (giống trang Danh mục, rê chuột để tạm dừng) */}
       {returnSuccessMsg && (
-        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setReturnSuccessMsg('')}>
+        <AutoDismissAlert severity="success" onClose={() => setReturnSuccessMsg('')} sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}>
           {returnSuccessMsg}
-        </Alert>
+        </AutoDismissAlert>
       )}
       {isCustomer ? (
         <CustomerView

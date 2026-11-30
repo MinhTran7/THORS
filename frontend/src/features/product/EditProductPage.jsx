@@ -40,7 +40,6 @@ const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 import {
-  categoryFullName,
   getCategories,
   isAssignableCategory,
   sortCategoriesAsTree
@@ -48,6 +47,7 @@ import {
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import { formatPriceInput, parsePriceInput } from './priceInput';
 import ProductDescriptionFields from './ProductDescriptionFields';
+import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import ImageCropDialog from './ImageCropDialog';
 import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import { getImageColors, sameColor, setImageColor } from './productDescription';
@@ -433,8 +433,20 @@ export default function EditProductPage() {
 
   return (
     <Box sx={{ maxWidth: 1440, mx: 'auto', pb: 6, color: C.text }}>
-      {/* HEADER */}
-      <Box sx={{ mb: 3.5 }}>
+      {/* HEADER: dính ngay dưới thanh header (56px) khi cuộn -> nút Hủy / Lưu luôn thấy, kể cả cuối trang.
+          Lề âm + nền màu trang để che nội dung cuộn bên dưới cho kín cả chiều ngang vùng nội dung */}
+      <Box
+        sx={{
+          position: 'sticky',
+          top: 56,
+          zIndex: 5,
+          bgcolor: '#FFFCF0',
+          mx: { xs: -2, md: -4 },
+          px: { xs: 2, md: 4 },
+          py: 1.5,
+          mb: 2
+        }}
+      >
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
           <Box>
             <Typography
@@ -529,38 +541,24 @@ export default function EditProductPage() {
                   <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>
                     Danh mục <Box component="span" sx={{ color: C.error }}>*</Box>
                   </Typography>
-                  <TextField
-                    fullWidth
-                    select
-                    size="small"
-                    required
+                  {/* Cây danh mục giống form Thêm sản phẩm: chỉ chọn được danh mục đang hoạt động và không có con;
+                      danh mục hiện tại dù đã ngưng / là danh mục cha vẫn hiện trên ô (kèm "(Đã ngưng)") cho đến khi đổi */}
+                  <CategoryTreeSelect
+                    categories={categories}
                     value={form.categoryId}
-                    onChange={(event) =>
-                      updateField('categoryId', event.target.value)
-                    }
-                    sx={inputSx(false)}
-                  >
-                    {categories.map((category) => {
-                      const id = category.categoryId;
-                      const isActive = category.status === 'ACTIVE';
-                      // Danh mục cha (có danh mục con) hoặc đã ngưng: chỉ hiện nếu đang là danh mục hiện tại
-                      if (!isAssignableCategory(category) && String(id) !== form.categoryId) return null;
-
-                      return (
-                        <MenuItem
-                          key={id}
-                          value={String(id)}
-                        >
-                          {categoryFullName(category)}
-                          {!isActive
-                            ? ' (Đã ngưng)'
-                            : category.childCount > 0
-                              ? ' (Danh mục cha — hãy chọn danh mục con)'
-                              : ''}
-                        </MenuItem>
-                      );
-                    })}
-                  </TextField>
+                    onChange={(id) => updateField('categoryId', id)}
+                    showAll={false}
+                    allLabel="Chọn danh mục sản phẩm"
+                    ariaLabel="Danh mục sản phẩm"
+                    canPick={isAssignableCategory}
+                    height={40}
+                    sx={{ width: '100%', minWidth: 0, borderColor: C.border, borderRadius: 2.5, '&:hover': { borderColor: C.cyan } }}
+                  />
+                  {form.categoryId && !isAssignableCategory(categories.find((c) => String(c.categoryId) === String(form.categoryId))) && (
+                    <Typography sx={{ fontSize: 12, color: '#B45309', mt: 0.75 }}>
+                      Danh mục hiện tại đã ngưng hoặc có danh mục con, hãy chọn một danh mục con đang hoạt động.
+                    </Typography>
+                  )}
                 </Box>
 
                 <Box>
@@ -764,9 +762,18 @@ export default function EditProductPage() {
           </Stack>
         </Grid>
 
-        {/* RIGHT COLUMN */}
+        {/* RIGHT COLUMN: đứng yên khi cuộn trang (cột trái dài hơn nhiều -> không để trống bên phải) */}
         <Grid size={{ xs: 12, md: 4 }}>
-          <Stack spacing={2.5}>
+          <Stack
+            spacing={2.5}
+            sx={{
+              // Đứng yên khi cuộn trang (chỉ thanh cuộn của trang, không có thanh cuộn riêng trong cột -> lăn chuột không bị kẹt)
+              position: { md: 'sticky' },
+              top: { md: 176 },
+              alignSelf: 'flex-start'
+            }}
+          >
+
             {/* CURRENT IMAGES */}
             <Card sx={{ ...cardSx, p: { xs: 2.5, sm: 3.5 } }}>
               <Typography
@@ -834,7 +841,7 @@ export default function EditProductPage() {
                     return (
                       <Grid
                         key={image.imageId}
-                        size={{ xs: 6 }}
+                        size={{ xs: 4 }}
                       >
                         <Box sx={{ position: 'relative' }}>
                           <Box

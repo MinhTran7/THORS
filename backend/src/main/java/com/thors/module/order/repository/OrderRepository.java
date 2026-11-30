@@ -951,6 +951,8 @@ public class OrderRepository {
                     order_status = CASE WHEN order_status = 'AWAITING_PAYMENT'
                                         THEN 'PENDING_CONFIRMATION' ELSE order_status END
                 WHERE order_id = ?
+                  -- Đơn đã chờ hoàn / đã hoàn tiền thì không ghi đè lại thành PAID
+                  AND payment_status NOT IN ('REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED')
                 """,
                 orderId);
     }

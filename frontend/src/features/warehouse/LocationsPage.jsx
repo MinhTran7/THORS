@@ -20,7 +20,8 @@ import {
 } from '@mui/material';
 import FlashAlert from 'components/FlashAlert';
 
-import { EditOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, DatabaseOutlined, EditOutlined, InboxOutlined, StopOutlined } from '@ant-design/icons';
+import StatusCard from 'components/StatusCard';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
@@ -28,7 +29,6 @@ import {
   active,
   Choice,
   Field,
-  Metrics,
   PhotoPicker,
   Status,
   Title, DialogClose, useAutoHide } from './components';
@@ -819,6 +819,14 @@ function MetadataForm({ location, onClose }) {
   );
 }
 
+// Biểu tượng + màu cho 4 thẻ số liệu (cùng thứ tự với mảng số liệu)
+const LOCATION_CARD_STYLE = [
+  { Icon: DatabaseOutlined, tint: '#EEF2F6', color: '#0F172A', bar: null },
+  { Icon: AppstoreOutlined, tint: '#ECFEFF', color: '#0E7490', bar: null },
+  { Icon: InboxOutlined, tint: '#FFF7ED', color: '#B45309', bar: null },
+  { Icon: StopOutlined, tint: '#FEF2F2', color: '#DC2626', bar: null }
+];
+
 export default function LocationsPage() {
   const { data, owner, busy, run } = useWarehouse();
   // Bố cục kho không còn là trang riêng: chủ cửa hàng bấm "Sửa bố cục kho" ngay trên trang này.
@@ -1138,52 +1146,61 @@ export default function LocationsPage() {
         }
       />
 
-      <Metrics
-        items={[
+      {/* Thẻ số liệu kiểu thẻ trang Sản phẩm / Tồn kho (components/StatusCard), chỉ để xem: không bấm, không thanh tỷ lệ.
+          Nội dung và cách tính giữ nguyên như khối Metrics cũ */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 3 }}>
+        {[
           [
-            'Kệ đang sử dụng',
-            data.racks.filter(
-              (r) => active(r.is_active)
-            ).length,
-            'Trong một kho của cửa hàng'
-          ],
-          [
-            'Tầng đang sử dụng',
-            data.tiers.filter(
-              (t) =>
-                active(t.is_active) &&
-                data.racks.some(
-                  (r) =>
-                    r.rack_id === t.rack_id &&
-                    active(r.is_active)
-                )
-            ).length,
-            'Có thể thay đổi theo bố cục'
-          ],
-          [
-            'Chưa xếp vị trí',
-            data.variants.reduce(
-              (n, v) => n + Number(v.unassigned_quantity),
-              0
-            ),
-            'Đã được tính trong tổng tồn'
-          ],
-          [
-            'Tầng đã đầy / bảo trì',
-            data.tiers.filter(
-              (t) =>
-                active(t.is_active) &&
-                data.racks.some(
-                  (r) =>
-                    r.rack_id === t.rack_id &&
-                    active(r.is_active)
-                ) &&
-                ['FULL', 'MAINTENANCE'].includes(t.status)
-            ).length,
-            'Không nhận thêm hàng'
-          ]
-        ]}
-      />
+              'Kệ đang sử dụng',
+              data.racks.filter(
+                (r) => active(r.is_active)
+              ).length,
+              'Trong một kho của cửa hàng'
+            ],
+            [
+              'Tầng đang sử dụng',
+              data.tiers.filter(
+                (t) =>
+                  active(t.is_active) &&
+                  data.racks.some(
+                    (r) =>
+                      r.rack_id === t.rack_id &&
+                      active(r.is_active)
+                  )
+              ).length,
+              'Có thể thay đổi theo bố cục'
+            ],
+            [
+              'Chưa xếp vị trí',
+              data.variants.reduce(
+                (n, v) => n + Number(v.unassigned_quantity),
+                0
+              ),
+              'Đã được tính trong tổng tồn'
+            ],
+            [
+              'Tầng đã đầy / bảo trì',
+              data.tiers.filter(
+                (t) =>
+                  active(t.is_active) &&
+                  data.racks.some(
+                    (r) =>
+                      r.rack_id === t.rack_id &&
+                      active(r.is_active)
+                  ) &&
+                  ['FULL', 'MAINTENANCE'].includes(t.status)
+              ).length,
+              'Không nhận thêm hàng'
+            ]
+        ].map(([label, value, hint], i) => (
+          <StatusCard
+            key={label}
+            tab={{ key: label, label, ...LOCATION_CARD_STYLE[i] }}
+            display={number(value)}
+            hint={hint}
+          />
+        ))}
+      </Box>
 
       {!editLayout && <MoveRequestsPanel />}
 

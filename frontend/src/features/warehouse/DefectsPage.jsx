@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Chip, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { CameraOutlined } from '@ant-design/icons';
 import useSWR from 'swr';
 import { api } from 'services/http';
@@ -9,9 +9,47 @@ import { useWarehouse } from './WarehouseContext';
 import { ActionDialog, DataTable, PhotoPicker, Title, useAutoHide } from './components';
 import CameraScanDialog from './CameraScanDialog';
 import useBarcodeScanner from './useBarcodeScanner';
-import { defectSourceLabel, defectStatusColor, defectStatusLabel, number, variantLabel, when } from './model';
+import { defectSourceLabel, defectStatusLabel, number, variantLabel, when } from './model';
 
 const STATUSES = ['OPEN', 'FIXED', 'DISCARDED', 'RETURNED', 'SOLD'];
+
+// ----- Kiểu giống trang Đổi trả -----
+// Nhãn viên tròn (cao 26, chữ 13) như StatusPill / nhãn trạng thái trang Đổi trả
+const pillSx = (bg, color) => ({ bgcolor: bg, color, fontWeight: 600, fontSize: 13, height: 26, borderRadius: '999px' });
+const STATUS_PILL = {
+  OPEN: ['#FEE2E2', '#B91C1C'],
+  FIXED: ['#DCFCE7', '#166534'],
+  DISCARDED: ['#F1F5F9', '#475569'],
+  RETURNED: ['#DBEAFE', '#1E40AF'],
+  SOLD: ['#CFFAFE', '#0E7490']
+};
+// Nút thao tác dạng chữ có màu như nút "Duyệt" / "Nhập kho" ở trang Đổi trả
+const textActionSx = (color) => ({
+  color,
+  fontWeight: 700,
+  minWidth: 0,
+  px: 1.25,
+  textTransform: 'none',
+  whiteSpace: 'nowrap',
+  '&:hover': { bgcolor: `${color}14` }
+});
+// Thanh tab trạng thái: thẻ trắng, gạch chân cyan, tab giãn đều (giống trang Đổi trả / Đơn hàng online)
+const tabsSx = {
+  minHeight: 44,
+  '& .MuiTabs-indicator': { bgcolor: '#8EECF5', height: 3, borderRadius: '3px 3px 0 0' },
+  '& .MuiTab-root': {
+    minHeight: 44,
+    py: 1.25,
+    px: { xs: 1.5, sm: 2.25 },
+    textTransform: 'none',
+    fontWeight: 600,
+    fontSize: 14,
+    color: '#64748B',
+    transition: 'color 0.2s ease',
+    '&.Mui-selected': { color: '#0F172A', fontWeight: 700 },
+    '&:hover': { color: '#0F172A' }
+  }
+};
 
 /** Biểu mẫu báo lỗi cho biến thể vừa quét (mã chung): chọn số chiếc lỗi, loại lỗi, nguồn, ảnh. */
 function ReportForm({ found, types, owner, onSaved, onCancel }) {
@@ -241,28 +279,40 @@ export default function DefectsPage() {
         )}
       </MainCard>
 
+      {/* TAB TRẠNG THÁI: cùng kiểu trang Đổi trả (thẻ trắng, gạch chân cyan, các tab giãn đều) */}
+      <Box sx={{ p: 0.5, my: 2, bgcolor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px' }}>
+        <Tabs
+          value={status}
+          onChange={(_, value) => setStatus(value)}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+          aria-label="Lọc hàng lỗi theo trạng thái"
+          sx={tabsSx}
+        >
+          {['ALL', ...STATUSES].map((s) => (
+            <Tab
+              key={s}
+              value={s}
+              sx={{ flex: 1, minWidth: { xs: 100, sm: 120 } }}
+              label={
+                <span>
+                  {s === 'ALL' ? 'Tất cả' : defectStatusLabel[s]}
+                  {s !== 'ALL' && (
+                    <Box component="span" sx={{ ml: 0.75, fontWeight: 600, color: '#94A3B8', fontVariantNumeric: 'tabular-nums' }}>
+                      {counts[s] || 0}
+                    </Box>
+                  )}
+                </span>
+              }
+            />
+          ))}
+        </Tabs>
+      </Box>
+
       <MainCard>
         <Stack spacing={1.5}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ justifyContent: 'space-between' }}>
-            <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
-              {STATUSES.map((s) => (
-                <Chip
-                  key={s}
-                  clickable
-                  color={status === s ? 'primary' : 'default'}
-                  variant={status === s ? 'filled' : 'outlined'}
-                  label={`${defectStatusLabel[s]} (${counts[s] || 0})`}
-                  onClick={() => setStatus(s)}
-                />
-              ))}
-              <Chip
-                clickable
-                color={status === 'ALL' ? 'primary' : 'default'}
-                variant={status === 'ALL' ? 'filled' : 'outlined'}
-                label="Tất cả"
-                onClick={() => setStatus('ALL')}
-              />
-            </Stack>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ justifyContent: 'flex-end' }}>
             <TextField
               size="small"
               placeholder="Tìm mã hàng / tên sản phẩm"
@@ -289,7 +339,7 @@ export default function DefectsPage() {
                   <Stack spacing={0.5}>
                     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5 }}>
                       {d.types.map((t) => (
-                        <Chip key={t} size="small" color="error" variant="outlined" label={t} />
+                        <Chip key={t} size="small" label={t} sx={pillSx('#FEE2E2', '#B91C1C')} />
                       ))}
                     </Stack>
                     {d.description && (
@@ -347,18 +397,18 @@ export default function DefectsPage() {
                 render: (d) =>
                   d.status === 'OPEN' ? (
                     <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                      <Button size="small" variant="outlined" onClick={() => setAction({ kind: 'fix', d })}>
+                      <Button size="small" onClick={() => setAction({ kind: 'fix', d })} sx={textActionSx('#168B70')}>
                         Sửa xong
                       </Button>
                       {owner && (
-                        <Button size="small" color="error" onClick={() => setAction({ kind: 'discard', d })}>
+                        <Button size="small" onClick={() => setAction({ kind: 'discard', d })} sx={textActionSx('#B91C1C')}>
                           Bỏ hẳn
                         </Button>
                       )}
                     </Stack>
                   ) : (
                     <Stack spacing={0.25} sx={{ alignItems: 'flex-end' }}>
-                      <Chip size="small" variant="outlined" color={defectStatusColor[d.status]} label={defectStatusLabel[d.status]} />
+                      <Chip size="small" label={defectStatusLabel[d.status]} sx={pillSx(...(STATUS_PILL[d.status] || STATUS_PILL.DISCARDED))} />
                       <Typography variant="caption" color="text.secondary">
                         {[d.resolver_name, when(d.resolved_at)].filter(Boolean).join(' · ')}
                         {d.resolve_note ? ` · ${d.resolve_note}` : ''}

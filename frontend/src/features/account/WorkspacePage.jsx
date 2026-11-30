@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import StatusCard from 'components/StatusCard';
 
 import {
   Alert,
@@ -133,54 +134,24 @@ function EmptyState({ message }) {
   );
 }
 
+// Thẻ tổng quan cùng kiểu thẻ trang Sản phẩm / Danh mục / Kho (components/StatusCard): biểu tượng bên trái, số lớn, dòng chữ nhỏ.
+// highlight (doanh thu) = xanh ngọc; warn (có việc cần xử lý) = cam; còn lại = xám. Thẻ có "to" thì bấm để mở trang đó.
 function SummaryCard({ label, value, note, icon, highlight, warn, loading, to }) {
-  const linked = Boolean(to);
+  const navigate = useNavigate();
+  const tone = warn
+    ? { tint: '#FFF7ED', color: '#B45309' }
+    : highlight
+      ? { tint: '#ECFEFF', color: '#0E7490' }
+      : { tint: '#EEF2F6', color: '#0F172A' };
   return (
-    <Card
-      component={linked ? Link : 'div'}
-      to={to}
-      sx={{
-        ...cardSx,
-        display: 'block',
-        height: '100%',
-        textDecoration: 'none',
-        bgcolor: highlight ? '#F0FCFE' : C.surface,
-        border: `1.5px solid ${highlight ? C.cyan : C.border}`,
-        transition: 'all 0.2s ease',
-        '&:hover': linked ? { boxShadow: '0 4px 12px rgba(0,0,0,0.04)', borderColor: highlight ? C.cyanHover : '#CBD5E1' } : {}
-      }}
-    >
-      <CardContent sx={{ p: { xs: 2.5, sm: 3 }, '&:last-child': { pb: { xs: 2.5, sm: 3 } } }}>
-        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.muted }}>{label}</Typography>
-          <Box
-            sx={{
-              width: 40,
-              height: 40,
-              borderRadius: 2.5,
-              bgcolor: warn ? T.cream : highlight ? C.cyan : C.borderLight,
-              color: warn ? T.creamText : T.title,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 18
-            }}
-          >
-            {icon}
-          </Box>
-        </Stack>
-
-        <Box sx={{ mt: 1.5, minHeight: 44, display: 'flex', alignItems: 'center' }}>
-          {loading ? (
-            <CircularProgress size={24} sx={{ color: C.cyan }} />
-          ) : (
-            <Typography sx={{ fontSize: 26, fontWeight: 800, color: T.title, letterSpacing: -0.5 }}>{value ?? '—'}</Typography>
-          )}
-        </Box>
-
-        <Typography sx={{ fontSize: 12.5, color: C.muted, mt: 1, lineHeight: 1.5, minHeight: 19 }}>{loading ? '' : note}</Typography>
-      </CardContent>
-    </Card>
+    <StatusCard
+      tab={{ key: label, label, Icon: () => icon, bar: null, ...tone }}
+      display={value ?? '—'}
+      hint={loading ? '' : note}
+      hintTitle={to ? `Bấm để mở: ${label}` : undefined}
+      loading={loading}
+      onClick={to ? () => navigate(to) : undefined}
+    />
   );
 }
 
@@ -624,13 +595,11 @@ function StoreDashboard({ account }) {
       )}
 
       {/* SUMMARY CARDS */}
-      <Grid container spacing={2.5}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${summaryStats.length}, minmax(0, 1fr))` }, gap: 1.5 }}>
         {summaryStats.map((stat) => (
-          <Grid key={stat.label} size={{ xs: 12, sm: 6, lg: 12 / summaryStats.length }}>
-            <SummaryCard {...stat} loading={loading && !data} />
-          </Grid>
+          <SummaryCard key={stat.label} {...stat} loading={loading && !data} />
         ))}
-      </Grid>
+      </Box>
 
       {loading && data && (
         <LinearProgress sx={{ mt: 2, borderRadius: 1, bgcolor: C.borderLight, '& .MuiLinearProgress-bar': { bgcolor: C.cyan } }} />

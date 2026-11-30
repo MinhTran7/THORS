@@ -40,7 +40,7 @@ import {
   sortCategoriesAsTree
 } from '../../services/categoryService';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
-import CategoryPicker from './CategoryPicker';
+import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import ProductDescriptionFields from './ProductDescriptionFields';
 import ImageCropDialog from './ImageCropDialog';
@@ -193,6 +193,8 @@ export default function AddProductPage() {
   // ==========================================
 
   const [categories, setCategories] = useState([]);
+  // Số danh mục gắn được sản phẩm (đang hoạt động, không có danh mục con)
+  const assignableCount = categories.filter(isAssignableCategory).length;
   const [loadingCategories, setLoadingCategories] = useState(true);
 
   // ==========================================
@@ -218,8 +220,8 @@ export default function AddProductPage() {
         }
 
         if (active) {
-          // Chỉ danh mục đang hoạt động và không phải danh mục cha (vd chọn "Giày › Giày nam", không chọn "Giày")
-          setCategories(sortCategoriesAsTree(data).filter(isAssignableCategory));
+          // Giữ mọi danh mục đang hoạt động để vẽ cây; chỉ chọn được danh mục không có con (vd "Giày › Giày nam", không chọn "Giày")
+          setCategories(sortCategoriesAsTree(data).filter((c) => c.status === 'ACTIVE'));
         }
       } catch (err) {
         if (active) {
@@ -649,12 +651,18 @@ export default function AddProductPage() {
                       Danh mục sản phẩm
                     </FieldLabel>
 
-                    <CategoryPicker
+                    {/* Cây danh mục giống ô lọc danh mục ở các trang danh sách; danh mục cha chỉ để xổ, không chọn được */}
+                    <CategoryTreeSelect
                       categories={categories}
                       value={categoryId}
                       onChange={setCategoryId}
-                      disabled={saving || loadingCategories || categories.length === 0}
-                      inputSx={inputSx(false)}
+                      disabled={saving || loadingCategories || assignableCount === 0}
+                      showAll={false}
+                      allLabel="Chọn danh mục sản phẩm"
+                      ariaLabel="Danh mục sản phẩm"
+                      canPick={isAssignableCategory}
+                      height={44}
+                      sx={{ width: '100%', minWidth: 0, borderColor: C.border, borderRadius: 2.5, '&:hover': { borderColor: C.cyan } }}
                     />
 
                     <Typography
@@ -666,9 +674,9 @@ export default function AddProductPage() {
                     >
                       {loadingCategories
                         ? 'Đang tải danh sách danh mục...'
-                        : categories.length === 0
+                        : assignableCount === 0
                           ? 'Chưa có danh mục hoạt động nào.'
-                          : 'Gõ để tìm, không dấu cũng được. Danh mục có danh mục con thì chọn danh mục con.'}
+                          : 'Bấm mũi tên để xem danh mục con. Danh mục có danh mục con thì chọn danh mục con.'}
                     </Typography>
                   </Box>
 
@@ -1154,7 +1162,7 @@ export default function AddProductPage() {
                 disabled={
                   saving ||
                   loadingCategories ||
-                  categories.length === 0
+                  assignableCount === 0
                 }
                 onClick={handleSaveProduct}
                 startIcon={

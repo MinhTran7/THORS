@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,7 +38,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
-/** Chặn trùng tên sản phẩm (không phân biệt hoa/thường, dấu, khoảng trắng) ở Thêm / Sửa / Nhập Excel. */
+/** Chặn trùng tên sản phẩm trong cùng danh mục (không phân biệt hoa/thường, dấu, khoảng trắng) ở Thêm / Sửa / Nhập Excel. */
 @ExtendWith(MockitoExtension.class)
 class ProductNameDuplicateTest {
 
@@ -63,10 +64,16 @@ class ProductNameDuplicateTest {
         lenient().when(jdbcTemplate.queryForObject(contains("parent_id"), eq(Integer.class), eq(1))).thenReturn(0);
     }
 
+    /** Sản phẩm đang có, mặc định ở danh mục 1 */
     private static Map<String, Object> nameRow(int id, String name) {
+        return nameRow(id, name, 1);
+    }
+
+    private static Map<String, Object> nameRow(int id, String name, int categoryId) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("product_id", id);
         row.put("product_name", name);
+        row.put("category_id", categoryId);
         return row;
     }
 
@@ -131,15 +138,33 @@ class ProductNameDuplicateTest {
     }
 
     @Test
-    void batchRejectsDuplicateNamesInsideFileEvenAcrossCategories() {
-        lenient().when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2))).thenReturn(1);
-        lenient().when(jdbcTemplate.queryForObject(contains("parent_id"), eq(Integer.class), eq(2))).thenReturn(0);
+    void catalogCreateAllowsSameNameInAnotherCategory() {
+        // "Áo len" đã có ở danh mục 2 (Áo nữ) -> vẫn thêm được "Áo len" ở danh mục 1 (Áo nam)
+        when(productRepository.findAllNames()).thenReturn(List.of(nameRow(5, "Áo len", 2)));
+        when(productRepository.insertProduct(any())).thenReturn(78);
 
+        assertEquals(78, productService.createCatalogProduct(create("Áo len", 1)));
+    }
+
+    @Test
+    void batchRejectsDuplicateNamesInsideFileSameCategory() {
         ApiException e = assertThrows(ApiException.class,
-                () -> productService.createProductsBatch(batch(create("Quần Kaki", 1), create("quan  kaki", 2))));
+                () -> productService.createProductsBatch(batch(create("Quần Kaki", 1), create("quan  kaki", 1))));
 
         assertEquals("PRODUCT_NAME_DUPLICATED_IN_FILE", e.code);
         verify(productRepository, never()).insertProduct(any());
+    }
+
+    @Test
+    void batchAllowsSameNameAcrossCategories() {
+        lenient().when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2))).thenReturn(1);
+        lenient().when(jdbcTemplate.queryForObject(contains("parent_id"), eq(Integer.class), eq(2))).thenReturn(0);
+        when(productRepository.findAllNames()).thenReturn(List.of());
+        when(productRepository.insertProduct(any())).thenReturn(80, 81);
+
+        productService.createProductsBatch(batch(create("Quần Kaki", 1), create("quan  kaki", 2)));
+
+        verify(productRepository, times(2)).insertProduct(any());
     }
 
     @Test
@@ -195,6 +220,18 @@ class ProductNameDuplicateTest {
 
         assertEquals("PRODUCT_NAME_EXISTS", e.code);
         verify(productRepository, never()).updateProduct(anyInt(), anyInt(), anyString(), any());
+    }
+
+    @Test
+    void updateAllowsNameUsedInAnotherCategory() {
+        givenProduct10();
+        when(productRepository.findAllNames()).thenReturn(List.of(nameRow(10, "Áo thun"), nameRow(11, "Áo Polo Nam", 2)));
+        when(productRepository.updateProduct(eq(10), anyInt(), anyString(), any())).thenReturn(1);
+        when(productRepository.updateVariant(anyInt(), anyInt(), anyString(), anyString(), any())).thenReturn(1);
+
+        productService.updateProduct(10, update("Áo Polo Nam"));
+
+        verify(productRepository).updateProduct(eq(10), anyInt(), eq("Áo Polo Nam"), any());
     }
 
     @Test

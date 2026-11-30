@@ -339,6 +339,33 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    void processReturnRequest_receiveBeforeApprove_rejected() {
+        // Không nhảy cóc: còn Chờ duyệt thì chưa được ghi nhận đã nhận hàng
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+        existingReturn("PENDING");
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.processReturnRequest(10, action("RECEIVE")));
+
+        assertEquals("INVALID_STATE", ex.code);
+        verify(repo, never()).updateReturnRequestStatus(anyInt(), eq("RECEIVED"), anyInt(), any());
+    }
+
+    @Test
+    void processReturnRequest_completeBeforeReceive_rejected() {
+        // Không nhảy cóc: đã duyệt nhưng hàng chưa về shop thì chưa được nhập kho / hoàn tiền
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+        existingReturn("APPROVED");
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.processReturnRequest(10, complete(2, 2, new BigDecimal("500000"))));
+
+        assertEquals("INVALID_STATE", ex.code);
+        verify(repo, never()).updatePaymentRefund(anyInt(), any());
+        verify(repo, never()).restockProductDetail(anyInt(), anyInt());
+    }
+
+    @Test
     void processReturnRequest_completeAlreadyCompleted_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("COMPLETED");
@@ -355,7 +382,7 @@ class ReturnServiceUnitTest {
     @Test
     void processReturnRequest_receivedMoreThanReturned_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
-        existingReturn("PENDING");
+        existingReturn("RECEIVED");
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.processReturnRequest(10, complete(3, 0, new BigDecimal("500000"))));
@@ -369,7 +396,7 @@ class ReturnServiceUnitTest {
     @Test
     void processReturnRequest_restockedMoreThanReceived_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
-        existingReturn("PENDING");
+        existingReturn("RECEIVED");
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.processReturnRequest(10, complete(2, 3, new BigDecimal("500000"))));
@@ -383,7 +410,7 @@ class ReturnServiceUnitTest {
     @Test
     void processReturnRequest_negativeRefund_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
-        existingReturn("PENDING");
+        existingReturn("RECEIVED");
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.processReturnRequest(10, complete(2, 2, new BigDecimal("-1"))));
@@ -448,5 +475,60 @@ class ReturnServiceUnitTest {
         assertEquals("https://res.cloudinary.com/test-cloud/image/upload/thors/returns/loi.png", res.get("url"));
         assertEquals("image", res.get("resourceType"));
         verify(uploader).upload(any(), eq(Map.of("folder", "thors/returns", "resource_type", "auto")));
+    }
+    // ===== Sửa thông tin nhận tiền (khách nhập sai) =====
+
+    private static com.thors.module.returns.dto.UpdateRefundInfoRequest refundInfo(String bank, String account, String name) {
+        com.thors.module.returns.dto.UpdateRefundInfoRequest req = new com.thors.module.returns.dto.UpdateRefundInfoRequest();
+        req.setBankCode(bank);
+        req.setBankAccountNumber(account);
+        req.setBankAccountName(name);
+        return req;
+    }
+
+    @Test
+    void updateRefundInfo_staffFixesWrongAccount_savedAndAudited() {
+        when(sessionAccess.current()).thenReturn(account(1, "STAFF"));
+        existingReturn("RECEIVED");
+
+        service.updateRefundInfo(10, refundInfo("VCB", "0123 456 789", "Nguyễn Văn Đông"));
+
+        // số tài khoản bỏ khoảng trắng, tên viết hoa bỏ dấu như ngân hàng hiển thị
+        verify(repo).updateRefundInfo(10, "VCB", "0123456789", "NGUYEN VAN DONG");
+        verify(repo).audit(eq(1), eq("RETURN_REFUND_INFO_UPDATED"), eq(10), any());
+    }
+
+    @Test
+    void updateRefundInfo_customerForbidden() {
+        when(sessionAccess.current()).thenReturn(account(5, "CUSTOMER"));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.updateRefundInfo(10, refundInfo("VCB", "0123456789", "A")));
+
+        assertEquals(403, ex.status);
+        verify(repo, never()).updateRefundInfo(anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void updateRefundInfo_completedRequest_rejected() {
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+        existingReturn("COMPLETED");
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.updateRefundInfo(10, refundInfo("VCB", "0123456789", "A")));
+
+        assertEquals("INVALID_STATE", ex.code);
+        verify(repo, never()).updateRefundInfo(anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void updateRefundInfo_invalidAccountNumber_rejected() {
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+        existingReturn("APPROVED");
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.updateRefundInfo(10, refundInfo("VCB", "12ab", "A")));
+
+        assertEquals("INVALID_ACCOUNT_NUMBER", ex.code);
     }
 }

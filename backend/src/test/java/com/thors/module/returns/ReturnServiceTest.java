@@ -164,7 +164,7 @@ class ReturnServiceTest {
         existing.setReturnRequestId(10);
         existing.setOrderId(100);
         existing.setOrderNumber("ORD-123456");
-        existing.setStatus("PENDING");
+        existing.setStatus("RECEIVED"); // hoàn tất chỉ sau khi đã nhận hàng về shop
 
         ReturnRequestResponse.ItemDetail item = new ReturnRequestResponse.ItemDetail();
         item.setReturnRequestItemId(501);

@@ -31,16 +31,22 @@ import {
   PageHeader,
   Pager,
   SearchField,
-  StatCard,
-  StatRow,
   Toolbar,
   bodyCellSx,
   headCellSx
 } from '../components/Blocks';
 import { PAGE_TYPE } from 'themes/pageType';
+import StatusCard from 'components/StatusCard';
 import ResetPasswordDialog from '../components/ResetPasswordDialog';
 import { useToast } from '../components/Toast';
 import UserAvatar from '../components/UserAvatar';
+
+// Thẻ số liệu (kiểu thẻ của trang Sản phẩm / Danh mục), bấm để lọc theo trạng thái; nội dung giữ như cũ
+const FAMILY_CARDS = [
+  { key: 'ALL', status: 'ALL', label: 'Thành viên gia đình', Icon: TeamOutlined, tint: '#EEF2F6', color: '#0F172A', bar: 'rgba(15,23,42,0.25)' },
+  { key: 'active', status: 'ACTIVE', label: 'Tài khoản đã kích hoạt', Icon: UserSwitchOutlined, tint: '#E7F6F1', color: '#168B70', bar: '#168B70' },
+  { key: 'disabled', status: 'DISABLED', label: 'Tài khoản đã vô hiệu hóa', Icon: UserDeleteOutlined, tint: '#FFF7ED', color: '#B45309', bar: '#D97706' }
+];
 
 // Trang này chỉ quản lý Family member nên role luôn cố định.
 const FAMILY_ROLE = 'FAMILY_MEMBER';
@@ -140,30 +146,34 @@ export default function FamilyListPage() {
           </BrandButton>
         }
       />
-      <StatRow>
-        <StatCard
-          label="Thành viên gia đình"
-          value={total}
-          caption={`${total} thành viên`}
-          icon={<TeamOutlined />}
-          loading={statsLoading}
-        />
-        <StatCard
-          label="Tài khoản đã kích hoạt"
-          value={active}
-          caption="Sẵn sàng truy cập cửa hàng"
-          icon={<UserSwitchOutlined />}
-          loading={statsLoading}
-        />
-        <StatCard
-          label="Tài khoản đã vô hiệu hóa"
-          value={inactive}
-          caption="Tạm thời không thể truy cập cửa hàng"
-          icon={<UserDeleteOutlined />}
-          warning
-          loading={statsLoading}
-        />
-      </StatRow>
+      <Box
+        role="group"
+        aria-label="Lọc thành viên theo trạng thái"
+        sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5, mb: 3 }}
+      >
+        {FAMILY_CARDS.map((card) => {
+          const count = card.status === 'ALL' ? total : card.status === 'ACTIVE' ? active : inactive;
+          const hint =
+            card.status === 'ALL'
+              ? `${total} thành viên`
+              : card.status === 'ACTIVE'
+                ? 'Sẵn sàng truy cập cửa hàng'
+                : 'Tạm thời không thể truy cập cửa hàng';
+          return (
+            <StatusCard
+              key={card.key}
+              tab={card}
+              count={count}
+              total={total}
+              selected={status === card.status}
+              loading={statsLoading}
+              noun="thành viên"
+              hint={hint}
+              onClick={() => filter(setStatus)(card.status)}
+            />
+          );
+        })}
+      </Box>
 
       <Toolbar>
         <Box sx={{ flex: 1 }}>

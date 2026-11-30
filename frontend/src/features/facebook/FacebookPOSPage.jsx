@@ -74,16 +74,16 @@ const C = {
 };
 
 // Nhãn đặt phía trên ô nhập (Design System) cho form "Thông tin người nhận"
-const formLabelSx = { fontSize: 12.5, fontWeight: 600, color: '#1E293B', mb: 0.5 };
+const formLabelSx = { fontSize: 13, fontWeight: 600, color: '#1E293B', mb: 0.5 };
 const formInputSx = {
   '& .MuiOutlinedInput-root': {
     borderRadius: '8px',
-    fontSize: 12.5,
+    fontSize: 13,
     '& fieldset': { borderColor: '#E2E8F0' },
     '&:hover fieldset': { borderColor: '#8EECF5' },
     '&.Mui-focused fieldset': { borderColor: '#8EECF5' }
   },
-  '& .MuiFormHelperText-root': { mx: 0.25, fontSize: 11 }
+  '& .MuiFormHelperText-root': { mx: 0.25, fontSize: 12 }
 };
 
 const money = (value) => `${Number(value || 0).toLocaleString('vi-VN')} ₫`;
@@ -104,8 +104,6 @@ export default function FacebookPOSPage() {
   const [searchConv, setSearchConv] = useState('');
   const [replyText, setReplyText] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
-  const [loadingConv, setLoadingConv] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState(new Date());
 
   // Sản phẩm trong kho THORS
   const [products, setProducts] = useState([]);
@@ -249,7 +247,6 @@ export default function FacebookPOSPage() {
 
       setMessages(msgList);
       setConversations(convList);
-      setLastUpdated(new Date());
 
       // Nếu chưa chọn khách hàng nào và có khách gửi tin nhắn, tự động chọn khách đầu tiên (dùng functional update để không ghi đè khi đang chọn khách khác)
       setSelectedPsid((current) => {
@@ -264,18 +261,6 @@ export default function FacebookPOSPage() {
   };
 
   // Đồng bộ thủ công toàn bộ lịch sử tin nhắn từ Facebook Graph API
-  const handleManualSync = async () => {
-    setLoadingConv(true);
-    try {
-      await api('/facebook/webhook/sync', { method: 'POST' });
-    } catch (e) {
-      // ignore
-    } finally {
-      await fetchConversationsAndMessages();
-      setLoadingConv(false);
-    }
-  };
-
   // 2. Tải danh sách sản phẩm từ kho THORS
   useEffect(() => {
     getProducts()
@@ -1089,7 +1074,7 @@ export default function FacebookPOSPage() {
         <Box>
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <Typography variant="h3" sx={{ ...pageTitleSx, color: C.text }}>
-              Bán Hàng Qua Facebook (Social POS)
+              Bán hàng qua Facebook
             </Typography>
             <Chip
               icon={<CheckCircleOutlined style={{ color: C.success }} />}
@@ -1098,9 +1083,10 @@ export default function FacebookPOSPage() {
               sx={{
                 bgcolor: '#DCFCE7',
                 color: C.success,
-                fontWeight: 700,
-                fontSize: 12,
-                borderRadius: '8px'
+                fontWeight: 600,
+                fontSize: 13,
+                height: 26,
+                borderRadius: '999px'
               }}
             />
           </Stack>
@@ -1108,22 +1094,7 @@ export default function FacebookPOSPage() {
             Đồng bộ tin nhắn Messenger • Chốt đơn giữ hàng, chủ shop xác nhận mới trừ kho • Tự động gửi link thanh toán PayOS
           </Typography>
         </Box>
-
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-          <Typography variant="caption" sx={{ color: C.muted }}>
-            Cập nhật: {lastUpdated.toLocaleTimeString('vi-VN')}
-          </Typography>
-          <Tooltip title="Đồng bộ toàn bộ tin nhắn từ Facebook">
-            <IconButton
-              onClick={handleManualSync}
-              size="small"
-              disabled={loadingConv}
-              sx={{ bgcolor: '#fff', border: `1px solid ${C.border}` }}
-            >
-              <ReloadOutlined spin={loadingConv} style={{ fontSize: 13 }} />
-            </IconButton>
-          </Tooltip>
-        </Stack>
+        {/* Không còn giờ cập nhật + nút đồng bộ tay: trang tự tải tin mỗi 3,5 giây, backend tự kéo từ Facebook mỗi 10 giây */}
       </Stack>
 
       {/* Thông báo thành công / lỗi */}
@@ -1174,7 +1145,7 @@ export default function FacebookPOSPage() {
           }}
         >
           <Box sx={{ p: 1.75, borderBottom: `1px solid ${C.border}` }}>
-            <Typography sx={{ fontWeight: 800, fontSize: 14, color: C.text, mb: 1 }}>
+            <Typography sx={{ fontWeight: 700, fontSize: 15, color: C.text, mb: 1 }}>
               Hội thoại Messenger ({conversations.length})
             </Typography>
             <TextField
@@ -1199,7 +1170,7 @@ export default function FacebookPOSPage() {
               <Box sx={{ textAlign: 'center', py: 6, px: 2 }}>
                 <MessageOutlined style={{ fontSize: 32, color: '#CBD5E1', marginBottom: 8 }} />
                 <Typography sx={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Chưa có tin nhắn mới từ Fanpage</Typography>
-                <Typography sx={{ fontSize: 11, color: C.muted, mt: 0.5 }}>Gửi tin nhắn vào Page THORS để bắt đầu hội thoại!</Typography>
+                <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.5 }}>Gửi tin nhắn vào Page THORS để bắt đầu hội thoại!</Typography>
               </Box>
             ) : (
               conversations
@@ -1236,11 +1207,11 @@ export default function FacebookPOSPage() {
                             <Typography sx={{ fontWeight: 700, fontSize: 13, color: C.text }}>
                               {c.name || `Khách FB #${c.psid.slice(-6)}`}
                             </Typography>
-                            <Typography sx={{ fontSize: 10, color: C.muted }}>{c.lastTimestamp?.split(' ')[0] || ''}</Typography>
+                            <Typography sx={{ fontSize: 11.5, color: C.muted }}>{c.lastTimestamp?.split(' ')[0] || ''}</Typography>
                           </Stack>
                           <Typography
                             sx={{
-                              fontSize: 12,
+                              fontSize: 12.5,
                               color: C.muted,
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
@@ -1278,10 +1249,10 @@ export default function FacebookPOSPage() {
                   {activeConversation?.name ? activeConversation.name[0] : <UserOutlined />}
                 </Avatar>
                 <Box>
-                  <Typography sx={{ fontWeight: 800, fontSize: 14, color: C.text }}>
+                  <Typography sx={{ fontWeight: 700, fontSize: 15, color: C.text }}>
                     {activeConversation?.name || (selectedPsid ? `Khách hàng Facebook (#${selectedPsid})` : 'Chọn khách hàng để chat')}
                   </Typography>
-                  <Typography sx={{ fontSize: 11, color: C.success, fontWeight: 600 }}>● Đang trực tuyến qua Messenger</Typography>
+                  <Typography sx={{ fontSize: 12, color: C.success, fontWeight: 600 }}>● Đang trực tuyến qua Messenger</Typography>
                 </Box>
               </Stack>
             </Stack>
@@ -1319,9 +1290,9 @@ export default function FacebookPOSPage() {
                           sx={{
                             p: 1.5,
                             borderRadius: isShop ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                            bgcolor: isShop ? C.main : '#fff',
-                            color: isShop ? '#0E3A41' : C.text,
-                            border: isShop ? '1px solid #74DCE7' : `1px solid ${C.border}`,
+                            bgcolor: isShop ? '#E6FAFC' : '#fff',
+                            color: C.text,
+                            border: isShop ? '1px solid #BDEFF5' : `1px solid ${C.border}`,
                             boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
                             whiteSpace: 'pre-wrap',
                             // Link / chuỗi dài tự xuống dòng thay vì làm tràn ngang khung chat
@@ -1350,7 +1321,7 @@ export default function FacebookPOSPage() {
                         </Box>
                         <Typography
                           sx={{
-                            fontSize: 10,
+                            fontSize: 11.5,
                             color: C.muted,
                             mt: 0.4,
                             textAlign: isShop ? 'right' : 'left'
@@ -1377,7 +1348,7 @@ export default function FacebookPOSPage() {
                   transform: 'translateX(-50%)',
                   zIndex: 2,
                   textTransform: 'none',
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: 700,
                   px: 1.75,
                   py: 0.5,
@@ -1404,10 +1375,13 @@ export default function FacebookPOSPage() {
                 clickable
                 onClick={() => handleSendMessage(qr)}
                 sx={{
-                  fontSize: 11,
-                  bgcolor: '#F1F5F9',
-                  borderRadius: '6px',
-                  '&:hover': { bgcolor: C.selected }
+                  fontSize: 13,
+                  fontWeight: 500,
+                  height: 28,
+                  bgcolor: '#fff',
+                  border: `1px solid ${C.border}`,
+                  borderRadius: '999px',
+                  '&:hover': { bgcolor: C.selected, borderColor: '#BDEFF5' }
                 }}
               />
             ))}
@@ -1464,13 +1438,13 @@ export default function FacebookPOSPage() {
           <Box sx={{ p: 1.75, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <ShoppingOutlined style={{ fontSize: 18, color: '#087F8C' }} />
-              <Typography sx={{ fontWeight: 800, fontSize: 14, color: C.text }}>Tạo Đơn Hàng Nhanh (Social POS)</Typography>
+              <Typography sx={{ fontWeight: 700, fontSize: 15, color: C.text }}>Tạo đơn nhanh</Typography>
             </Stack>
           </Box>
 
           <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2 }}>
             {/* 1. Thông tin giao hàng */}
-            <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.text, mb: 1 }}>1. Thông tin người nhận</Typography>
+            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>1. Thông tin người nhận</Typography>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mb: 2 }}>
               {/* Họ tên */}
               <Box>
@@ -1528,7 +1502,7 @@ export default function FacebookPOSPage() {
                       setCustomerPhone(detectedPhone);
                       phoneManualRef.current = false;
                     }}
-                    sx={{ mt: 0.5, fontSize: 11, cursor: 'pointer', bgcolor: '#E0F2FE', color: '#0E7490', fontWeight: 600 }}
+                    sx={{ mt: 0.5, fontSize: 12, cursor: 'pointer', bgcolor: '#E0F2FE', color: '#0E7490', fontWeight: 600 }}
                   />
                 )}
               </Box>
@@ -1544,7 +1518,7 @@ export default function FacebookPOSPage() {
                         label={newAddressInChat ? 'Có địa chỉ mới trong tin nhắn — điền' : 'Điền lại từ tin nhắn'}
                         onClick={() => applyAddressText(detectedAddress)}
                         sx={{
-                          fontSize: 11,
+                          fontSize: 12,
                           cursor: 'pointer',
                           bgcolor: '#FFF7AE',
                           color: '#713F12',
@@ -1567,7 +1541,7 @@ export default function FacebookPOSPage() {
             <Divider sx={{ my: 1.5, borderColor: C.border }} />
 
             {/* 2. Chọn sản phẩm từ Kho THORS */}
-            <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
+            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
 
             {/* Gợi ý thông minh khi phát hiện tên sản phẩm trong đoạn chat */}
             {detectedProductSuggestion && (!selectedProduct || getId(selectedProduct) !== getId(detectedProductSuggestion.product)) && (
@@ -1587,9 +1561,9 @@ export default function FacebookPOSPage() {
                 <Box sx={{ minWidth: 0 }}>
                   <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
                     <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
-                    <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
+                    <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
                   </Stack>
-                  <Typography sx={{ fontSize: 11, color: '#713F12', fontWeight: 600 }} noWrap>
+                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600 }} noWrap>
                     {detectedProductSuggestion.product.productName}
                   </Typography>
                 </Box>
@@ -1600,7 +1574,7 @@ export default function FacebookPOSPage() {
                   sx={{
                     bgcolor: '#EAB308',
                     color: '#713F12',
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: 700,
                     textTransform: 'none',
                     px: 1,
@@ -1634,12 +1608,12 @@ export default function FacebookPOSPage() {
                     endAdornment: searchProd ? (
                       <InputAdornment position="end">
                         <IconButton size="small" onClick={() => setSearchProd('')} sx={{ p: 0.25 }}>
-                          <CloseOutlined style={{ fontSize: 10 }} />
+                          <CloseOutlined style={{ fontSize: 11.5 }} />
                         </IconButton>
                       </InputAdornment>
                     ) : null
                   }}
-                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: 12 } }}
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: 12.5 } }}
                 />
 
                 <Box
@@ -1653,7 +1627,7 @@ export default function FacebookPOSPage() {
                 >
                   {filteredProducts.length === 0 ? (
                     <Box sx={{ p: 2, textAlign: 'center' }}>
-                      <Typography sx={{ fontSize: 12, color: C.muted }}>Không tìm thấy sản phẩm nào</Typography>
+                      <Typography sx={{ fontSize: 12.5, color: C.muted }}>Không tìm thấy sản phẩm nào</Typography>
                     </Box>
                   ) : (
                     filteredProducts.map((p) => {
@@ -1680,23 +1654,23 @@ export default function FacebookPOSPage() {
                           ) : (
                             <Avatar
                               variant="rounded"
-                              sx={{ width: 32, height: 32, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 12, fontWeight: 700 }}
+                              sx={{ width: 32, height: 32, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 12.5, fontWeight: 700 }}
                             >
                               {(p.productName || 'P').charAt(0).toUpperCase()}
                             </Avatar>
                           )}
                           <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Typography sx={{ fontSize: 12, fontWeight: 600, color: C.text }} noWrap>
+                            <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }} noWrap>
                               {p.productName}
                             </Typography>
-                            <Typography sx={{ fontSize: 11, color: '#087F8C', fontWeight: 600 }}>
+                            <Typography sx={{ fontSize: 12, color: '#087F8C', fontWeight: 600 }}>
                               {p.priceRange || (p.minPrice != null ? money(p.minPrice) : 'Liên hệ')}
                             </Typography>
                           </Box>
                           <Chip
                             size="small"
                             label="Chọn"
-                            sx={{ fontSize: 10, height: 22, bgcolor: '#E0F2FE', color: '#0284C7', fontWeight: 700, cursor: 'pointer' }}
+                            sx={{ fontSize: 11.5, height: 22, bgcolor: '#E0F2FE', color: '#0284C7', fontWeight: 700, cursor: 'pointer' }}
                           />
                         </Box>
                       );
@@ -1721,10 +1695,10 @@ export default function FacebookPOSPage() {
                   }}
                 >
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ fontSize: 10, color: '#0369A1', fontWeight: 700, textTransform: 'uppercase' }}>
+                    <Typography sx={{ fontSize: 11.5, color: '#0369A1', fontWeight: 700, textTransform: 'uppercase' }}>
                       Sản phẩm đang chọn
                     </Typography>
-                    <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.text }} noWrap>
+                    <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap>
                       {selectedProduct.productName}
                     </Typography>
                   </Box>
@@ -1737,7 +1711,7 @@ export default function FacebookPOSPage() {
                       setSelectedVariant(null);
                     }}
                     sx={{
-                      fontSize: 11,
+                      fontSize: 12,
                       textTransform: 'none',
                       borderColor: '#0284C7',
                       color: '#0284C7',
@@ -1752,14 +1726,14 @@ export default function FacebookPOSPage() {
                   </Button>
                 </Box>
 
-                <Typography sx={{ fontSize: 11, fontWeight: 700, color: C.muted, mb: 0.75 }}>Chọn biến thể (Size / Màu sắc):</Typography>
+                <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.muted, mb: 0.75 }}>Chọn biến thể (Size / Màu sắc):</Typography>
 
                 {loadingVariants ? (
                   <Box sx={{ textAlign: 'center', py: 1.5 }}>
                     <CircularProgress size={16} />
                   </Box>
                 ) : variants.length === 0 ? (
-                  <Typography sx={{ fontSize: 11, color: C.danger, mb: 1 }}>Sản phẩm này chưa có biến thể trong kho</Typography>
+                  <Typography sx={{ fontSize: 12, color: C.danger, mb: 1 }}>Sản phẩm này chưa có biến thể trong kho</Typography>
                 ) : (
                   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
                     {/* Lưới biến thể: số "Còn bán" = tồn − hàng đang giữ cho đơn khác chờ xác nhận */}
@@ -1794,17 +1768,17 @@ export default function FacebookPOSPage() {
                           >
                             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
                               <Typography
-                                sx={{ fontSize: 12, fontWeight: 800, color: outOfStock ? '#94A3B8' : isSelected ? '#0E7490' : '#0F172A' }}
+                                sx={{ fontSize: 12.5, fontWeight: 700, color: outOfStock ? '#94A3B8' : isSelected ? '#0E7490' : '#0F172A' }}
                                 noWrap
                               >
                                 {v.size} / {v.color}
                               </Typography>
-                              {isSelected && <CheckOutlined style={{ fontSize: 11, color: '#0E7490' }} />}
+                              {isSelected && <CheckOutlined style={{ fontSize: 12, color: '#0E7490' }} />}
                             </Box>
                             <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mt: 0.25, flexWrap: 'wrap' }}>
                               <Typography
                                 sx={{
-                                  fontSize: 12,
+                                  fontSize: 12.5,
                                   fontWeight: 700,
                                   color: outOfStock ? '#94A3B8' : Number(v.originalPrice) > getPrice(v) ? '#B91C1C' : '#0F172A',
                                   textDecoration: outOfStock ? 'line-through' : 'none'
@@ -1813,7 +1787,7 @@ export default function FacebookPOSPage() {
                                 {money(getPrice(v))}
                               </Typography>
                               {!outOfStock && Number(v.originalPrice) > getPrice(v) && (
-                                <Typography sx={{ fontSize: 10.5, color: '#94A3B8', textDecoration: 'line-through' }}>
+                                <Typography sx={{ fontSize: 11.5, color: '#94A3B8', textDecoration: 'line-through' }}>
                                   {money(v.originalPrice)}
                                 </Typography>
                               )}
@@ -1825,7 +1799,7 @@ export default function FacebookPOSPage() {
                                   px: 0.75,
                                   py: '1px',
                                   borderRadius: '6px',
-                                  fontSize: 10.5,
+                                  fontSize: 11.5,
                                   fontWeight: 700,
                                   bgcolor: outOfStock ? '#FEE2E2' : stock <= 3 ? '#FFF7AE' : '#E7F6F1',
                                   color: outOfStock ? '#B91C1C' : stock <= 3 ? '#713F12' : '#168B70'
@@ -1834,7 +1808,7 @@ export default function FacebookPOSPage() {
                                 {outOfStock ? 'Hết hàng' : `Còn bán ${stock}`}
                               </Box>
                               {inCart > 0 && (
-                                <Box component="span" sx={{ fontSize: 10.5, fontWeight: 600, color: '#0E7490' }}>
+                                <Box component="span" sx={{ fontSize: 11.5, fontWeight: 600, color: '#0E7490' }}>
                                   · Trong giỏ {inCart}
                                 </Box>
                               )}
@@ -1875,15 +1849,15 @@ export default function FacebookPOSPage() {
             <Divider sx={{ my: 1.5, borderColor: C.border }} />
 
             {/* 3. Giỏ hàng chốt đơn */}
-            <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.text, mb: 1 }}>3. Giỏ hàng ({cart.length} món)</Typography>
+            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>3. Giỏ hàng ({cart.length} món)</Typography>
 
             {submitAttempted && !cartValid && (
-              <Alert severity="error" sx={{ mb: 1, py: 0.5, fontSize: 11 }}>
+              <Alert severity="error" sx={{ mb: 1, py: 0.5, fontSize: 12 }}>
                 Vui lòng chọn ít nhất 1 sản phẩm vào giỏ hàng!
               </Alert>
             )}
             {cart.length === 0 ? (
-              <Typography sx={{ fontSize: 12, color: C.muted, fontStyle: 'italic', py: 1 }}>Chưa có món nào được chọn</Typography>
+              <Typography sx={{ fontSize: 12.5, color: C.muted, fontStyle: 'italic', py: 1 }}>Chưa có món nào được chọn</Typography>
             ) : (
               <Stack spacing={1} sx={{ mb: 2 }}>
                 {cart.map((item) => (
@@ -1898,8 +1872,8 @@ export default function FacebookPOSPage() {
                   >
                     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
                       <Box sx={{ flex: 1, minWidth: 0, pr: 1 }}>
-                        <Typography sx={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>{item.productName}</Typography>
-                        <Typography sx={{ fontSize: 11, color: C.muted, mt: 0.2 }}>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.2 }}>{item.productName}</Typography>
+                        <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.2 }}>
                           {item.size} / {item.color} • {money(item.price)}
                           {Number(item.originalPrice) > item.price && (
                             <Box component="span" sx={{ ml: 0.5, textDecoration: 'line-through', color: '#94A3B8' }}>
@@ -1912,14 +1886,14 @@ export default function FacebookPOSPage() {
                       {/* Tăng giảm số lượng */}
                       <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
                         <IconButton size="small" onClick={() => updateQuantity(item.variantId, -1)} sx={{ p: 0.5 }}>
-                          <MinusOutlined style={{ fontSize: 10 }} />
+                          <MinusOutlined style={{ fontSize: 11.5 }} />
                         </IconButton>
-                        <Typography sx={{ fontSize: 12, fontWeight: 700, minWidth: 18, textAlign: 'center' }}>{item.quantity}</Typography>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 700, minWidth: 18, textAlign: 'center' }}>{item.quantity}</Typography>
                         <IconButton size="small" onClick={() => updateQuantity(item.variantId, 1)} sx={{ p: 0.5 }}>
-                          <PlusOutlined style={{ fontSize: 10 }} />
+                          <PlusOutlined style={{ fontSize: 11.5 }} />
                         </IconButton>
                         <IconButton size="small" color="error" onClick={() => removeFromCart(item.variantId)} sx={{ p: 0.5 }}>
-                          <DeleteOutlined style={{ fontSize: 11 }} />
+                          <DeleteOutlined style={{ fontSize: 12 }} />
                         </IconButton>
                       </Stack>
                     </Stack>
@@ -1944,7 +1918,7 @@ export default function FacebookPOSPage() {
                       const minText = Number(v.minOrderValue) > 0 ? ` · Đơn từ ${money(v.minOrderValue)}` : '';
                       return (
                         <MenuItem key={v.promotionId} value={String(v.promotionId)}>
-                          <Typography sx={{ fontSize: 12 }} noWrap>
+                          <Typography sx={{ fontSize: 12.5 }} noWrap>
                             {v.name} ({discountText}{minText})
                           </Typography>
                         </MenuItem>
@@ -1952,7 +1926,7 @@ export default function FacebookPOSPage() {
                     })}
                   </TextField>
                   {selectedVoucher && !voucherEvaluation.eligible && (
-                    <Typography sx={{ fontSize: 11, color: '#B45309', mt: -0.5 }}>
+                    <Typography sx={{ fontSize: 12, color: '#B45309', mt: -0.5 }}>
                       {voucherEvaluation.reason}
                     </Typography>
                   )}
@@ -1978,7 +1952,7 @@ export default function FacebookPOSPage() {
                             minWidth: 0,
                             px: 1,
                             py: 0.75,
-                            fontSize: 11,
+                            fontSize: 12,
                             textTransform: 'none',
                             borderRadius: '8px',
                             whiteSpace: 'nowrap',
@@ -1996,28 +1970,28 @@ export default function FacebookPOSPage() {
 
                 <Stack spacing={0.5} sx={{ pt: 1, borderTop: `1px dashed ${C.border}` }}>
                   <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 12, color: C.muted }}>Tiền hàng:</Typography>
-                    <Typography sx={{ fontSize: 12, fontWeight: 600, color: C.text }}>{money(cartTotal)}</Typography>
+                    <Typography sx={{ fontSize: 12.5, color: C.muted }}>Tiền hàng:</Typography>
+                    <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }}>{money(cartTotal)}</Typography>
                   </Stack>
                   {voucherDiscount > 0 && (
                     <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                      <Typography sx={{ fontSize: 12, color: '#15803D' }}>
+                      <Typography sx={{ fontSize: 12.5, color: '#15803D' }}>
                         Giảm giá ({selectedVoucher?.name}):
                       </Typography>
-                      <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#15803D' }}>
+                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#15803D' }}>
                         -{money(voucherDiscount)}
                       </Typography>
                     </Stack>
                   )}
                   <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 12, color: C.muted }}>Phí vận chuyển:</Typography>
-                    <Typography sx={{ fontSize: 12, fontWeight: 600, color: C.text }}>
+                    <Typography sx={{ fontSize: 12.5, color: C.muted }}>Phí vận chuyển:</Typography>
+                    <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }}>
                       {shippingFee > 0 ? money(shippingFee) : 'Miễn phí'}
                     </Typography>
                   </Stack>
                   <Stack direction="row" sx={{ justifyContent: 'space-between', pt: 0.5 }}>
-                    <Typography sx={{ fontWeight: 800, fontSize: 13, color: C.text }}>Tổng thanh toán:</Typography>
-                    <Typography sx={{ fontWeight: 800, fontSize: 15, color: '#087F8C' }}>{money(finalTotal)}</Typography>
+                    <Typography sx={{ fontWeight: 700, fontSize: 13, color: C.text }}>Tổng thanh toán:</Typography>
+                    <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#087F8C' }}>{money(finalTotal)}</Typography>
                   </Stack>
                 </Stack>
               </Stack>
@@ -2039,13 +2013,13 @@ export default function FacebookPOSPage() {
                 <FormControlLabel
                   value="ONLINE"
                   control={<Radio size="small" />}
-                  label={<Typography sx={{ fontSize: 12, fontWeight: 600 }}>Chuyển khoản PayOS</Typography>}
+                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Chuyển khoản PayOS</Typography>}
                   sx={{ mr: 1 }}
                 />
                 <FormControlLabel
                   value="COD"
                   control={<Radio size="small" />}
-                  label={<Typography sx={{ fontSize: 12, fontWeight: 600 }}>Thu hộ (COD)</Typography>}
+                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Thu hộ (COD)</Typography>}
                   sx={{ mr: 0 }}
                 />
               </RadioGroup>
@@ -2062,7 +2036,7 @@ export default function FacebookPOSPage() {
               onClick={handleCreateOrderAndSendPayOS}
               startIcon={
                 creatingOrder ? (
-                  <CircularProgress size={16} sx={{ color: '#fff' }} />
+                  <CircularProgress size={16} sx={{ color: '#0F172A' }} />
                 ) : paymentMethod === 'ONLINE' ? (
                   <QrcodeOutlined />
                 ) : (
@@ -2070,15 +2044,16 @@ export default function FacebookPOSPage() {
                 )
               }
               sx={{
-                bgcolor: '#087F8C',
-                color: '#fff',
+                bgcolor: '#8EECF5',
+                color: '#0F172A',
                 py: 1.2,
-                borderRadius: '10px',
-                fontWeight: 800,
-                fontSize: 13,
+                borderRadius: '12px',
+                fontWeight: 700,
+                fontSize: 14,
                 textTransform: 'none',
                 boxShadow: 'none',
-                '&:hover': { bgcolor: '#066670', boxShadow: 'none' }
+                '&:hover': { bgcolor: '#76E5EF', boxShadow: 'none' },
+                '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
               }}
             >
               {creatingOrder
@@ -2108,7 +2083,7 @@ export default function FacebookPOSPage() {
         >
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <QrcodeOutlined style={{ fontSize: 20 }} />
-            <Typography sx={{ fontWeight: 800, fontSize: 15, color: '#fff' }}>Mã VietQR Thanh Toán Đơn Hàng</Typography>
+            <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#fff' }}>Mã VietQR Thanh Toán Đơn Hàng</Typography>
           </Stack>
           <IconButton size="small" onClick={() => setQrModal((prev) => ({ ...prev, open: false }))} sx={{ color: '#fff' }}>
             <CloseOutlined />
@@ -2117,7 +2092,7 @@ export default function FacebookPOSPage() {
 
         <DialogContent sx={{ p: 2.5, textAlign: 'center' }}>
           <Box sx={{ mb: 1 }}>
-            <Chip label={`Đơn hàng ${qrModal.orderNumber}`} color="success" size="small" sx={{ fontWeight: 700, fontSize: 12, mb: 1 }} />
+            <Chip label={`Đơn hàng ${qrModal.orderNumber}`} color="success" size="small" sx={{ fontWeight: 700, fontSize: 12.5, mb: 1 }} />
             <Typography sx={{ fontSize: 20, fontWeight: 900, color: '#087F8C' }}>{money(qrModal.totalAmount)}</Typography>
           </Box>
 
@@ -2147,7 +2122,7 @@ export default function FacebookPOSPage() {
             )}
           </Box>
 
-          <Alert severity={qrModal.paid ? 'success' : 'info'} icon={qrModal.paid ? <CheckCircleOutlined /> : undefined} sx={{ mt: 1.5, textAlign: 'left', fontSize: 12 }}>
+          <Alert severity={qrModal.paid ? 'success' : 'info'} icon={qrModal.paid ? <CheckCircleOutlined /> : undefined} sx={{ mt: 1.5, textAlign: 'left', fontSize: 12.5 }}>
             {qrModal.paid
               ? 'Khách đã thanh toán thành công! Đơn hàng đã được cập nhật Đã thanh toán và tính vào doanh thu Dashboard.'
               : 'Ảnh mã QR này đã được gửi trực tiếp vào Messenger cho khách. Hệ thống đang tự động kiểm tra thanh toán PayOS...'}
@@ -2161,12 +2136,12 @@ export default function FacebookPOSPage() {
           {/* Thông tin chuyển khoản */}
           {qrModal.accountNumber && (
             <Box sx={{ mt: 2, p: 1.5, bgcolor: '#F8FAFC', borderRadius: '10px', border: `1px solid ${C.border}`, textAlign: 'left' }}>
-              <Typography sx={{ fontSize: 11, color: C.muted, fontWeight: 600 }}>TÀI KHOẢN THỤ HƯỞNG</Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.text, mt: 0.25 }}>
+              <Typography sx={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>TÀI KHOẢN THỤ HƯỞNG</Typography>
+              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mt: 0.25 }}>
                 {qrModal.bankName} - {qrModal.accountName}
               </Typography>
               <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mt: 0.5 }}>
-                <Typography sx={{ fontSize: 13, fontWeight: 800, color: '#087F8C', letterSpacing: 0.5 }}>
+                <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#087F8C', letterSpacing: 0.5 }}>
                   STK: {qrModal.accountNumber}
                 </Typography>
                 <Button
@@ -2177,7 +2152,7 @@ export default function FacebookPOSPage() {
                     setQrModal((prev) => ({ ...prev, copied: true }));
                     setTimeout(() => setQrModal((prev) => ({ ...prev, copied: false })), 2000);
                   }}
-                  sx={{ fontSize: 11, textTransform: 'none', py: 0.2, px: 1 }}
+                  sx={{ fontSize: 12, textTransform: 'none', py: 0.2, px: 1 }}
                 >
                   {qrModal.copied ? 'Đã chép!' : 'Sao chép STK'}
                 </Button>
@@ -2194,7 +2169,7 @@ export default function FacebookPOSPage() {
                 size="small"
                 startIcon={<LinkOutlined />}
                 onClick={() => window.open(qrModal.payUrl, '_blank')}
-                sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12 }}
+                sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12.5 }}
               >
                 Mở link thanh toán
               </Button>
@@ -2206,7 +2181,7 @@ export default function FacebookPOSPage() {
                 disabled={qrModal.checking}
                 startIcon={qrModal.checking ? <CircularProgress size={13} /> : <ReloadOutlined />}
                 onClick={handleManualPayCheck}
-                sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12 }}
+                sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12.5 }}
               >
                 {qrModal.checking ? 'Đang kiểm tra...' : 'Kiểm tra thanh toán'}
               </Button>
@@ -2222,7 +2197,7 @@ export default function FacebookPOSPage() {
               textTransform: 'none',
               borderRadius: '8px',
               fontWeight: 700,
-              fontSize: 12,
+              fontSize: 12.5,
               '&:hover': { bgcolor: '#066670' }
             }}
           >

@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material';
-import { DownOutlined, RightOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, DatabaseOutlined, DownOutlined, RightOutlined, WalletOutlined } from '@ant-design/icons';
 import useSWR from 'swr';
 import MainCard from 'components/MainCard';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
+import StatusCard from 'components/StatusCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { FilterResetButton } from 'features/account/components/Blocks';
 import { brand, cardSx } from 'features/account/tokens';
-import { ActionDialog, DataTable, Metrics, Title, useAutoHide } from './components';
+import { ActionDialog, DataTable, Title, useAutoHide } from './components';
 import { money, number, stockStateColor, stockStateLabel, tierName, variantLabel, warehouseCategories } from './model';
 import { exportSheet } from './excelWorkbook';
 import BarcodePrintDialog from './BarcodePrintDialog';
@@ -29,6 +30,13 @@ const stateOptions = [
   ['low', 'Sắp hết'],
   ['unassigned', 'Có hàng chưa xếp']
 ];
+
+// Kiểu dáng 3 thẻ số liệu (components/StatusCard). bar = null: không có thanh tỷ lệ.
+const METRIC_CARDS = {
+  stock: { key: 'ALL', label: 'Tổng tồn thực tế', Icon: DatabaseOutlined, tint: '#EEF2F6', color: '#0F172A', bar: 'rgba(15,23,42,0.25)' },
+  in: { key: 'in', label: 'Còn hàng', Icon: CheckCircleOutlined, tint: '#E7F6F1', color: '#168B70', bar: '#168B70' },
+  value: { key: 'value', label: 'Tổng tiền hàng trong kho', Icon: WalletOutlined, tint: '#ECFEFF', color: '#0E7490', bar: null }
+};
 
 function exportColumns(owner) {
   return [
@@ -136,7 +144,6 @@ export default function InventoryPage() {
     setScanning(true);
   }, !printing && !detail);
   const selectedRows = Object.values(selected);
-  const toggleState = (s) => update({ state: state === s ? '' : s });
   const shelves = snapshot.tiers
     .map((t) => ({
       id: t.shelf_level_id,
@@ -199,26 +206,42 @@ export default function InventoryPage() {
           </Stack>
         }
       />
-      <Metrics
-        loading={!data}
-        columns={owner ? 3 : 2}
-        items={[
-          ['Tổng tồn thực tế', m.stock, 'Tổng số sản phẩm trong kho', () => update({ state: '' }), !state],
-          ['Còn hàng', m.count_in, 'Số mẫu (màu/size) còn hàng · bấm để lọc', () => toggleState('in'), state === 'in'],
-          ...(owner
-            ? [
-                [
-                  'Tổng tiền hàng trong kho',
-                  0,
-                  m.unvalued_quantity ? `Chưa tính ${number(m.unvalued_quantity)} sản phẩm chưa có giá nhập` : 'Tính theo giá nhập',
-                  null,
-                  false,
-                  money(m.stock_value)
-                ]
-              ]
-            : [])
-        ]}
-      />
+      {/* Thẻ số liệu (giữ nguyên nội dung cũ, đổi sang kiểu thẻ của trang Sản phẩm / Danh mục):
+          Tổng tồn thực tế (bấm = bỏ lọc trạng thái), Còn hàng (bấm để lọc / bấm lại để bỏ), Tổng tiền hàng (chỉ chủ cửa hàng, chỉ để xem) */}
+      <Box
+        sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${owner ? 3 : 2}, minmax(0, 1fr))` }, gap: 1.5, mb: 3 }}
+      >
+        <StatusCard
+          tab={METRIC_CARDS.stock}
+          count={Number(m.stock ?? 0)}
+          display={number(m.stock)}
+          total={Number(m.stock ?? 0)}
+          selected={!state}
+          loading={!data}
+          noun="sản phẩm"
+          hint="Tổng số sản phẩm trong kho"
+          onClick={() => update({ state: '' })}
+        />
+        <StatusCard
+          tab={METRIC_CARDS.in}
+          count={Number(m.count_in ?? 0)}
+          display={number(m.count_in)}
+          total={Number(m.variants ?? 0)}
+          selected={state === 'in'}
+          loading={!data}
+          noun="mẫu (màu/size)"
+          hint="Số mẫu (màu/size) còn hàng · bấm để lọc"
+          onClick={() => update({ state: state === 'in' ? '' : 'in' })}
+        />
+        {owner && (
+          <StatusCard
+            tab={METRIC_CARDS.value}
+            display={money(m.stock_value)}
+            loading={!data}
+            hint={m.unvalued_quantity ? `Chưa tính ${number(m.unvalued_quantity)} sản phẩm chưa có giá nhập` : 'Tính theo giá nhập'}
+          />
+        )}
+      </Box>
       {/* Trạng thái tồn dạng tab phía trên (giống trang Đặt hàng nhập) */}
       <Box sx={{ ...cardSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
         <Tabs

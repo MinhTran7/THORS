@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import {
   Box,
   IconButton,
+  ListItemIcon,
+  Menu,
+  MenuItem,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -12,10 +15,10 @@ import {
   Tooltip,
   Typography
 } from '@mui/material';
-import { DeleteOutlined, EditOutlined, StopOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, PauseCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { PAGE_TYPE } from 'themes/pageType';
 import { C, SCHEDULE_TONE } from '../theme';
-import { capText, discountText, formatDateTime, isRunning, money, SCHEDULE_LABEL } from '../utils';
+import { capText, discountText, formatDateTime, isActive, isRunning, money, SCHEDULE_LABEL } from '../utils';
 
 export function ScheduleBadge({ schedule, sx }) {
   const tone = SCHEDULE_TONE[schedule] || SCHEDULE_TONE.ENDED;
@@ -38,42 +41,73 @@ export function ScheduleBadge({ schedule, sx }) {
   );
 }
 
-const switchSx = {
-  width: 34,
-  height: 18,
-  p: 0,
-  '& .MuiSwitch-switchBase': {
-    p: '2px',
-    transitionDuration: '200ms',
-    '&.Mui-checked': {
-      transform: 'translateX(16px)',
-      color: '#67E8F9',
-      '& + .MuiSwitch-track': { bgcolor: '#BAF2F8', opacity: 1, border: 0 }
-    }
-  },
-  '& .MuiSwitch-thumb': { boxShadow: '0 1px 2px rgba(0,0,0,0.15)', width: 14, height: 14 },
-  '& .MuiSwitch-track': { borderRadius: 9, bgcolor: '#CBD5E1', opacity: 1 }
-};
-
-function StatusSwitch({ promotion, onToggle }) {
+// Cột Trạng thái chỉ để xem; bật / tắt nằm trong menu ⋯ của dòng (giống trang Sản phẩm, Danh mục)
+function StatusBadge({ promotion }) {
   const on = isRunning(promotion);
   return (
-    <Stack direction="row" spacing={1.25} sx={{ pt: 0.5, alignItems: 'center' }}>
-      <Switch checked={on} onChange={() => onToggle(promotion)} size="small" sx={switchSx} />
-      <Box
-        sx={{
-          px: 1.5,
-          py: 0.35,
-          borderRadius: 1.75,
-          fontSize: 13,
-          fontWeight: 600,
-          bgcolor: on ? '#E7F6F1' : '#F0F2F4',
-          color: on ? '#168B70' : '#75869F'
-        }}
+    <Box
+      sx={{
+        display: 'inline-block',
+        mt: 0.5,
+        px: 1.5,
+        py: 0.35,
+        borderRadius: 1.75,
+        fontSize: 13,
+        fontWeight: 600,
+        bgcolor: on ? '#E7F6F1' : '#F0F2F4',
+        color: on ? '#168B70' : '#75869F'
+      }}
+    >
+      {promotion.schedule === 'ENDED' ? 'Đã kết thúc' : on ? 'Đang bật' : 'Đang tắt'}
+    </Box>
+  );
+}
+
+// Menu ⋯ của một dòng: bật / tắt (hỏi xác nhận trong actions.toggle), kết thúc sớm, xóa
+function RowMenu({ promotion, actions }) {
+  const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
+  const run = (fn) => () => {
+    close();
+    fn(promotion);
+  };
+  const turningOff = isActive(promotion);
+  const itemSx = { fontSize: 13.5, fontWeight: 600, py: 1, borderRadius: 1.5 };
+  return (
+    <>
+      <Action title="Tùy chọn khác" onClick={(e) => setAnchor(e.currentTarget)}>
+        <EllipsisOutlined style={{ fontSize: 17 }} />
+      </Action>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={close}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        slotProps={{ paper: { sx: { borderRadius: 3, boxShadow: '0 4px 16px rgba(0,0,0,0.08)', p: 0.5 } } }}
       >
-        {promotion.schedule === 'ENDED' ? 'Đã kết thúc' : on ? 'Đang bật' : 'Đang tắt'}
-      </Box>
-    </Stack>
+        <MenuItem onClick={run(actions.toggle)} sx={{ ...itemSx, color: turningOff ? '#B45309' : '#168B70' }}>
+          <ListItemIcon sx={{ color: 'inherit' }}>{turningOff ? <PauseCircleOutlined /> : <CheckCircleOutlined />}</ListItemIcon>
+          {turningOff ? 'Tắt khuyến mãi' : 'Bật khuyến mãi'}
+        </MenuItem>
+        {promotion.canEndEarly && (
+          <MenuItem onClick={run(actions.endEarly)} sx={{ ...itemSx, color: C.discount }}>
+            <ListItemIcon sx={{ color: 'inherit' }}>
+              <StopOutlined />
+            </ListItemIcon>
+            Kết thúc sớm
+          </MenuItem>
+        )}
+        {promotion.canDelete && (
+          <MenuItem onClick={run(actions.remove)} sx={{ ...itemSx, color: C.danger }}>
+            <ListItemIcon sx={{ color: 'inherit' }}>
+              <DeleteOutlined />
+            </ListItemIcon>
+            Xóa
+          </MenuItem>
+        )}
+      </Menu>
+    </>
   );
 }
 
@@ -207,25 +241,16 @@ export default function PromotionTable({ kind, rows, startIndex, actions, onView
                     <UsageBar used={p.usedCount} limit={p.usageLimit} />
                   </TableCell>
                 )}
-                {/* Công tắc và nút thao tác không làm mở chi tiết */}
-                <TableCell onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                  <StatusSwitch promotion={p} onToggle={actions.toggle} />
+                <TableCell>
+                  <StatusBadge promotion={p} />
                 </TableCell>
+                {/* Nút thao tác / menu ⋯ không làm mở chi tiết */}
                 <TableCell align="center" sx={{ pr: 3 }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                   <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'center' }}>
                     <Action title="Chỉnh sửa" onClick={() => actions.edit(p)}>
                       <EditOutlined style={{ fontSize: 17 }} />
                     </Action>
-                    {p.canEndEarly && (
-                      <Action title="Kết thúc sớm" hover={C.discount} onClick={() => actions.endEarly(p)}>
-                        <StopOutlined style={{ fontSize: 17 }} />
-                      </Action>
-                    )}
-                    {p.canDelete && (
-                      <Action title="Xóa" hover={C.danger} onClick={() => actions.remove(p)}>
-                        <DeleteOutlined style={{ fontSize: 17 }} />
-                      </Action>
-                    )}
+                    <RowMenu promotion={p} actions={actions} />
                   </Stack>
                 </TableCell>
               </TableRow>
