@@ -52,6 +52,10 @@ public class InStoreSalesRepository {
 
     private static final String REQUEST_KEY_PREFIX = "pos:";
 
+    // Hóa đơn chờ đang giữ hàng: một dòng orders 'In-Store' + các dòng order_item có reserved_quantity,
+    // nên mọi kênh khác (online, Facebook, Tồn kho) tự trừ phần giữ này khỏi số còn bán được
+    private static final String DRAFT_KEY_PREFIX = "pos-draft:";
+
     private final JdbcTemplate jdbc;
 
     public InStoreSalesRepository(JdbcTemplate jdbc) {
@@ -71,6 +75,80 @@ public class InStoreSalesRepository {
     }
 
     public record OrderLine(int orderItemId, int detailId, int quantity) {
+    }
+
+    public record Draft(int orderId, int sellerId) {
+    }
+
+    // ---- Hóa đơn chờ giữ hàng ----
+
+    public Optional<Draft> lockDraft(String draftKey) {
+        return jdbc.query("""
+                        SELECT order_id, created_by FROM orders
+                        WHERE stock_hold_key = ? AND order_type = 'In-Store' FOR UPDATE
+                        """,
+                (rs, i) -> new Draft(rs.getInt("order_id"), rs.getInt("created_by")),
+                DRAFT_KEY_PREFIX + draftKey).stream().findFirst();
+    }
+
+    // Số đang giữ theo biến thể của một hóa đơn chờ
+    public Map<Integer, Integer> findHeldLines(int orderId) {
+        Map<Integer, Integer> held = new HashMap<>();
+        jdbc.query("SELECT detail_id, reserved_quantity FROM order_item WHERE order_id = ?",
+                rs -> {
+                    held.merge(rs.getInt("detail_id"), rs.getInt("reserved_quantity"), Integer::sum);
+                },
+                orderId);
+        return held;
+    }
+
+    // order_date của hóa đơn chờ = lần cuối người bán sửa giỏ (dùng để dọn hóa đơn chờ bị bỏ quên)
+    public int insertDraft(String orderNumber, int sellerId, String draftKey, LocalDateTime at) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement("""
+                    INSERT INTO orders (order_number, order_type, user_id, order_date, order_status, total_amount, created_by,
+                                        payment_method, payment_status, items_amount, promotion_discount_amount,
+                                        coupon_discount_amount, manual_discount_amount, shipping_fee, stock_hold_status, stock_hold_key)
+                    VALUES (?, 'In-Store', ?, ?, 'AWAITING_PAYMENT', 0, ?, 'CASH', 'UNPAID', 0, 0, 0, 0, 0, 'NONE', ?)
+                    """, Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, orderNumber);
+            ps.setInt(2, sellerId);
+            ps.setTimestamp(3, Timestamp.valueOf(at));
+            ps.setInt(4, sellerId);
+            ps.setString(5, DRAFT_KEY_PREFIX + draftKey);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().intValue();
+    }
+
+    public void touchDraft(int orderId, BigDecimal itemsAmount, LocalDateTime at) {
+        jdbc.update("UPDATE orders SET items_amount = ?, total_amount = ?, order_date = ? WHERE order_id = ?",
+                itemsAmount, itemsAmount, Timestamp.valueOf(at), orderId);
+    }
+
+    public void deleteItems(int orderId) {
+        jdbc.update("DELETE FROM order_item WHERE order_id = ?", orderId);
+    }
+
+    // Hóa đơn chờ chưa bao giờ thanh toán (không có payment, invoice) nên xóa hẳn
+    public void deleteDraft(int orderId) {
+        deleteItems(orderId);
+        jdbc.update("DELETE FROM orders WHERE order_id = ? AND stock_hold_key LIKE ?", orderId, DRAFT_KEY_PREFIX + "%");
+    }
+
+    public boolean isDraft(int orderId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE order_id = ? AND stock_hold_key LIKE ?",
+                Integer.class, orderId, DRAFT_KEY_PREFIX + "%") > 0;
+    }
+
+    // Hóa đơn chờ không ai đụng tới từ trước mốc before (khóa lại để xóa)
+    public List<Integer> lockStaleDrafts(LocalDateTime before) {
+        return jdbc.queryForList("""
+                        SELECT order_id FROM orders
+                        WHERE order_type = 'In-Store' AND stock_hold_key LIKE ? AND order_date < ? FOR UPDATE
+                        """,
+                Integer.class, DRAFT_KEY_PREFIX + "%", Timestamp.valueOf(before));
     }
 
     // ---- Tạo hóa đơn ----

@@ -426,7 +426,10 @@ public class DashboardService {
         String sql =
                 "SELECT pd.product_id AS productId, p.product_name AS productName,"
                         + " SUM(oi.quantity) AS quantity,"
-                        + " SUM(oi.quantity * oi.unit_price) AS itemsAmount"
+                        + " SUM(oi.quantity * oi.unit_price) AS itemsAmount,"
+                        // Ảnh chính của sản phẩm (ảnh đánh dấu chính trước, chưa bị xóa)
+                        + " (SELECT pi.image_url FROM product_image pi WHERE pi.product_id = pd.product_id"
+                        + " AND pi.deleted_at IS NULL ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl"
                         + " FROM order_item oi"
                         + " JOIN orders o ON o.order_id = oi.order_id"
                         + " JOIN product_detail pd ON pd.detail_id = oi.detail_id"
@@ -442,7 +445,7 @@ public class DashboardService {
 
     // Khóa JSON cố định (H2 trả nhãn cột chữ thường, MySQL giữ nguyên chữ hoa/thường của alias)
     private static final List<String> TOP_PRODUCT_KEYS =
-            List.of("productId", "productName", "quantity", "itemsAmount");
+            List.of("productId", "productName", "quantity", "itemsAmount", "imageUrl");
     private static final List<String> ALERT_KEYS =
             List.of("detailId", "productName", "size", "color", "stockQuantity", "sellable", "minStock", "state");
 

@@ -24,14 +24,14 @@ export default function InStoreSalesPage() {
   useCrumbs(['Bán hàng tại quầy', 'Bán hàng']);
   const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('lg'));
 
+  const [notice, setNotice] = useState({ error: '', success: '' });
   const { codes, reload } = useSaleCodes();
-  const pos = usePosOrders(account?.id, codes);
+  const pos = usePosOrders(account?.id, codes, (error) => setNotice({ error, success: '' }));
   const { activeOrder, cart } = pos;
   const receipt = activeOrder.paid; // tab đang mở đã thanh toán: hiện hóa đơn để in
   const locked = Boolean(activeOrder.transfer || receipt);
   const { subtotal, discount, total, paid, change } = saleTotals(activeOrder);
 
-  const [notice, setNotice] = useState({ error: '', success: '' });
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [discountOpen, setDiscountOpen] = useState(false);
@@ -74,18 +74,20 @@ export default function InStoreSalesPage() {
     showError(LOCKED);
   }
 
+  // Thao tác giỏ hàng (giữ / nhả hàng trên server): lỗi thì báo, giỏ giữ nguyên
+  const guard = (promise) => promise.catch((err) => showError(err.message || 'Không thể cập nhật hóa đơn. Vui lòng thử lại.'));
+
   function closeTab(id, e) {
     e?.stopPropagation();
     const order = pos.orders.find((o) => o.id === id);
     if (order.transfer) openTransfer(id);
-    else if (order.paid || pos.orders.length > 1) pos.removeOrder(id);
+    else if (order.paid || pos.orders.length > 1) guard(pos.removeOrder(id));
     else cancelInvoice();
   }
 
   function cancelInvoice() {
     if (!cart.length) return showError('Hóa đơn đang trống, không có gì để hủy.');
-    pos.clearActiveOrder();
-    showSuccess('Đã hủy hóa đơn.');
+    guard(pos.clearActiveOrder().then(() => showSuccess('Đã hủy hóa đơn.')));
   }
 
   async function addScanned(code) {
@@ -144,7 +146,8 @@ export default function InStoreSalesPage() {
 
   const cancelQr = () =>
     runTransfer(async (tabId, transfer) => {
-      const sale = await cancelTransfer(transfer.orderId);
+      // Hủy chuyển khoản nhưng tab vẫn mở: hàng chuyển sang giữ cho hóa đơn chờ của tab ngay trên server
+      const sale = await cancelTransfer(transfer.orderId, pos.orders.find((o) => o.id === tabId)?.draftKey);
       if (isPaid(sale)) {
         showSuccess('Khách đã chuyển khoản thành công nên không hủy được.');
         finishOrder(tabId, sale);
@@ -163,17 +166,21 @@ export default function InStoreSalesPage() {
     submittingRef.current = true;
     setSubmitting(true);
     showError('');
-    const order = activeOrder;
+    // Chờ các lần giữ hàng đang gửi (vừa quét mã / sửa số lượng) xong để gửi đúng giỏ đang giữ
+    const order = await pos.latestOrder(activeOrder.id);
+    const totals = saleTotals(order);
     try {
+      if (!order.cart.length) throw new Error('Vui lòng thêm sản phẩm vào hóa đơn.');
       const sale = await createSale({
         requestId: order.requestId,
-        items: cart.map((line) => ({ detailId: line.variantId, quantity: line.quantity })),
-        discountAmount: discount,
+        draftKey: order.draftKey,
+        items: order.cart.map((line) => ({ detailId: line.variantId, quantity: line.quantity })),
+        discountAmount: totals.discount,
         paymentMethod,
-        expectedSubtotal: subtotal
+        expectedSubtotal: totals.subtotal
       });
       if (isPaid(sale)) {
-        finishOrder(order.id, sale, cash && paid > 0 ? paid : undefined);
+        finishOrder(order.id, sale, cash && totals.paid > 0 ? totals.paid : undefined);
         return;
       }
       await createQr(order.id, {
@@ -225,11 +232,14 @@ export default function InStoreSalesPage() {
             cart={cart}
             locked={locked}
             onInfo={setInfoLine}
-            onSetQuantity={(line, qty) => {
-              const error = pos.setLineQuantity(line, qty);
-              if (error) showError(error);
-            }}
-            onRemove={pos.removeLine}
+            onSetQuantity={(line, qty) =>
+              guard(
+                pos.setLineQuantity(line, qty).then((error) => {
+                  if (error) showError(error);
+                })
+              )
+            }
+            onRemove={(key) => guard(pos.removeLine(key))}
           />
         </Box>
 
@@ -287,7 +297,7 @@ export default function InStoreSalesPage() {
 
       <ReceiptDialog
         open={Boolean(receipt)}
-        onClose={() => pos.removeOrder(activeOrder.id)}
+        onClose={() => guard(pos.removeOrder(activeOrder.id))}
         sale={receipt?.sale}
         receivedAmount={receipt?.received}
         changeAmount={receipt && Math.max(0, receipt.received - Number(receipt.sale.totalAmount))}
