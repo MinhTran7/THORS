@@ -29,6 +29,7 @@ import {
 } from '@mui/material';
 import {
   SendOutlined,
+  PictureOutlined,
   ShoppingOutlined,
   SearchOutlined,
   CheckCircleOutlined,
@@ -977,6 +978,135 @@ export default function FacebookPOSPage() {
   const finalTotal = Math.max(0, cartTotal - voucherDiscount) + shippingFee;
 
   // 3. Gửi tin nhắn trả lời khách hàng qua Messenger API
+  // Gửi ảnh từ máy cho khách (khách xin ảnh mẫu): tải lên Cloudinary rồi gửi qua Messenger, mỗi ảnh một tin
+  const imageInputRef = useRef(null);
+  const [sendingImages, setSendingImages] = useState(0); // số ảnh còn đang gửi
+  const handleSendImages = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length || !selectedPsid) return;
+    const targetPsid = selectedPsid;
+    const bad = files.find((file) => !file.type.startsWith('image/') || file.size > 10 * 1024 * 1024);
+    if (bad) {
+      setErrorMsg(`"${bad.name}" không gửi được: chỉ nhận tệp ảnh, tối đa 10MB.`);
+      return;
+    }
+    setErrorMsg('');
+    setSendingImages(files.length);
+    let failed = 0;
+    for (const file of files) {
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        const up = await api('/facebook/webhook/upload-image', { method: 'POST', form });
+        const res = await api('/facebook/webhook/send-image', {
+          method: 'POST',
+          body: { recipientPsid: targetPsid, imageUrl: up.url }
+        });
+        if (res?.success === false) throw new Error('send failed');
+        const now = new Date();
+        setMessages((prev) => [
+          ...prev,
+          {
+            mid: 'local_img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            senderPsid: targetPsid,
+            senderName: 'THORS',
+            text: '',
+            imageUrl: up.url,
+            rawTime: now.toISOString(),
+            timestamp: now.toLocaleTimeString('vi-VN') + ' ' + now.toLocaleDateString('vi-VN'),
+            from: 'SHOP'
+          }
+        ]);
+      } catch {
+        failed++;
+      } finally {
+        setSendingImages((n) => Math.max(0, n - 1));
+      }
+    }
+    if (failed) {
+      setErrorMsg(
+        `Không gửi được ${failed}/${files.length} ảnh. Nếu khách đã quá 24h chưa nhắn cho Page, hãy nhờ khách gửi 1 tin rồi thử lại.`
+      );
+    }
+    fetchConversationsAndMessages();
+  };
+
+  // Gửi MẪU sản phẩm trong kho cho khách: tối đa 3 ảnh của sản phẩm + 1 tin (tên, giá, màu/size còn bán, link xem
+  // trên web). Chỉ liệt kê biến thể đang bán còn hàng để khách không chọn trúng mẫu đã hết.
+  const [sendingSampleId, setSendingSampleId] = useState(null);
+  const sendProductSample = async (product) => {
+    const pid = getId(product);
+    if (!pid || !selectedPsid || sendingSampleId) return;
+    const targetPsid = selectedPsid;
+    setSendingSampleId(pid);
+    setErrorMsg('');
+    try {
+      const [detail, saleMap] = await Promise.all([
+        getProductById(pid),
+        api(`/in-store-sales/prices/${pid}`).catch(() => ({}))
+      ]);
+      const variantsInStock = (detail?.variants ?? [])
+        .filter((v) => (v.status ?? 'ACTIVE') === 'ACTIVE')
+        .map((v) => {
+          const vId = v.detailId ?? v.variantId ?? v.id;
+          const sale = saleMap?.[vId];
+          return {
+            size: v.size,
+            color: v.color,
+            price: sale?.price != null ? Number(sale.price) : Number(v.price ?? 0),
+            available: sale?.available != null ? Number(sale.available) : getStock(v)
+          };
+        })
+        .filter((v) => v.available > 0);
+
+      const prices = variantsInStock.map((v) => v.price).filter((p) => p > 0);
+      const priceText = prices.length
+        ? Math.min(...prices) === Math.max(...prices)
+          ? money(Math.min(...prices))
+          : `${money(Math.min(...prices))} – ${money(Math.max(...prices))}`
+        : null;
+      const byColor = new Map();
+      variantsInStock.forEach((v) => {
+        const key = v.color || 'Mặc định';
+        if (!byColor.has(key)) byColor.set(key, []);
+        if (v.size && !byColor.get(key).includes(v.size)) byColor.get(key).push(v.size);
+      });
+      const stockText = byColor.size
+        ? [...byColor.entries()].map(([color, sizes]) => (sizes.length ? `${color} (${sizes.join(', ')})` : color)).join('; ')
+        : 'Tạm hết hàng';
+      const name = detail?.product?.productName || product.productName;
+      const text =
+        `👗 ${name}\n` +
+        (priceText ? `💰 Giá: ${priceText}\n` : '') +
+        `🎨 Còn hàng: ${stockText}\n` +
+        `🔗 Xem chi tiết: ${window.location.origin}/shop/products/${pid}`;
+
+      const imageUrls = (detail?.images ?? []).map((img) => img.imageUrl).filter(Boolean).slice(0, 3);
+      if (!imageUrls.length && (product.primaryImageUrl || product.imageUrl)) imageUrls.push(product.primaryImageUrl || product.imageUrl);
+
+      let failed = 0;
+      for (const imageUrl of imageUrls) {
+        const res = await api('/facebook/webhook/send-image', { method: 'POST', body: { recipientPsid: targetPsid, imageUrl } }).catch(
+          () => ({ success: false })
+        );
+        if (res?.success === false) failed++;
+      }
+      const sendRes = await api('/facebook/webhook/send', { method: 'POST', body: { recipientPsid: targetPsid, message: text } }).catch(
+        (e) => ({ success: false, error: e?.message })
+      );
+      if (sendRes?.success === false) {
+        setErrorMsg(sendRes.error || 'Không gửi được thông tin mẫu qua Facebook.');
+      } else if (failed) {
+        setErrorMsg(`Đã gửi thông tin mẫu nhưng ${failed}/${imageUrls.length} ảnh không gửi được.`);
+      }
+      await fetchConversationsAndMessages();
+    } catch (e) {
+      setErrorMsg('Không gửi được mẫu: ' + (e?.message || 'vui lòng thử lại'));
+    } finally {
+      setSendingSampleId(null);
+    }
+  };
+
   const handleSendMessage = async (textToSend) => {
     const text = textToSend || replyText;
     if (!text.trim() || !selectedPsid || sendingMsg) return;
@@ -1611,6 +1741,30 @@ export default function FacebookPOSPage() {
           {/* Ô nhập tin nhắn */}
           <Box sx={{ px: 1.25, py: 0.75, flexShrink: 0, bgcolor: '#fff' }}>
             <Stack direction="row" spacing={1}>
+              {/* Gửi ảnh mẫu cho khách: chọn 1 hoặc nhiều ảnh từ máy */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  handleSendImages(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <Tooltip title={sendingImages ? `Đang gửi ${sendingImages} ảnh...` : 'Gửi ảnh cho khách'}>
+                <span>
+                  <IconButton
+                    aria-label="Gửi ảnh cho khách"
+                    disabled={!selectedPsid || sendingImages > 0}
+                    onClick={() => imageInputRef.current?.click()}
+                    sx={{ border: `1px solid ${C.border}`, borderRadius: '10px', width: 40, height: 40, color: '#087F8C' }}
+                  >
+                    {sendingImages > 0 ? <CircularProgress size={16} /> : <PictureOutlined />}
+                  </IconButton>
+                </span>
+              </Tooltip>
               <TextField
                 fullWidth
                 size="small"
@@ -1815,9 +1969,17 @@ export default function FacebookPOSPage() {
                 </Stack>
                 {suggestions.map(({ product }) => (
                 <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
-                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0 }} noWrap>
+                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0, flex: 1 }} noWrap>
                     {product.productName}
                   </Typography>
+                  <Button
+                    size="small"
+                    disabled={!selectedPsid || Boolean(sendingSampleId)}
+                    onClick={() => sendProductSample(product)}
+                    sx={{ fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#854D0E', px: 0.75, py: 0.3, minWidth: 'auto', whiteSpace: 'nowrap' }}
+                  >
+                    {sendingSampleId === getId(product) ? <CircularProgress size={12} color="inherit" /> : 'Gửi mẫu'}
+                  </Button>
                 <Button
                   size="small"
                   variant="contained"
@@ -2037,6 +2199,30 @@ export default function FacebookPOSPage() {
                       {selectedProduct.productName}
                     </Typography>
                   </Box>
+                  {/* Gửi ảnh + giá + màu/size còn hàng của sản phẩm này cho khách */}
+                  <Button
+                    size="small"
+                    variant="contained"
+                    disableElevation
+                    disabled={!selectedPsid || Boolean(sendingSampleId)}
+                    startIcon={
+                      sendingSampleId === getId(selectedProduct) ? <CircularProgress size={12} color="inherit" /> : <PictureOutlined />
+                    }
+                    onClick={() => sendProductSample(selectedProduct)}
+                    sx={{
+                      fontSize: 12,
+                      textTransform: 'none',
+                      bgcolor: '#0284C7',
+                      py: 0.25,
+                      px: 1,
+                      borderRadius: '6px',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      '&:hover': { bgcolor: '#0369A1' }
+                    }}
+                  >
+                    Gửi mẫu
+                  </Button>
                   <Button
                     size="small"
                     variant="outlined"

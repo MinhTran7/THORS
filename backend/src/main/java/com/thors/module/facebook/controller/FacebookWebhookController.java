@@ -22,6 +22,11 @@ public class FacebookWebhookController {
     private String verifyToken;
 
     private final FacebookService facebookService;
+    // Tải ảnh nhân viên chọn từ máy lên Cloudinary để gửi cho khách (tuỳ chọn: chưa cấu hình thì báo lỗi)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cloudinary.Cloudinary cloudinary;
+
+    private static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
 
     public FacebookWebhookController(FacebookService facebookService) {
         this.facebookService = facebookService;
@@ -106,6 +111,35 @@ public class FacebookWebhookController {
 
         Map<String, Object> result = facebookService.sendMessageToCustomerWithDetails(recipientPsid, message);
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Tải ảnh từ máy nhân viên lên Cloudinary (thư mục thors/facebook), trả về link https để gửi bằng /send-image.
+     * Chỉ nhận ảnh, tối đa 10MB (Messenger nhận ảnh tối đa 25MB). Quyền: như các endpoint POS khác (OWNER, FAMILY_MEMBER).
+     */
+    @PostMapping(value = "/upload-image", consumes = "multipart/form-data")
+    public ResponseEntity<Map<String, Object>> uploadImage(@RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Vui lòng chọn ảnh."));
+        }
+        if (file.getSize() > MAX_IMAGE_BYTES) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Ảnh tối đa 10MB."));
+        }
+        String type = file.getContentType();
+        if (type == null || !type.startsWith("image/")) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Chỉ gửi được tệp ảnh."));
+        }
+        if (cloudinary == null) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("message", "Dịch vụ tải ảnh chưa được cấu hình."));
+        }
+        try {
+            Map<?, ?> result = cloudinary.uploader().upload(file.getBytes(),
+                    com.cloudinary.utils.ObjectUtils.asMap("folder", "thors/facebook", "resource_type", "image"));
+            return ResponseEntity.ok(Map.of("url", String.valueOf(result.get("secure_url"))));
+        } catch (Exception e) {
+            log.error("Không tải được ảnh gửi khách lên Cloudinary: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("message", "Không tải được ảnh lên. Vui lòng thử lại."));
+        }
     }
 
     /**
