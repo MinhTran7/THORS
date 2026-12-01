@@ -32,10 +32,29 @@ public class InStoreSaleValidator {
         return requestId;
     }
 
+    // Mã hóa đơn chờ (mỗi tab một mã, cố định đến khi đóng tab); null khi giỏ chưa giữ hàng
+    public String draftKey(String draftKey) {
+        if (draftKey == null || draftKey.isBlank()) {
+            return null;
+        }
+        if (!REQUEST_ID.matcher(draftKey).matches()) {
+            throw invalid("Mã hóa đơn chờ không hợp lệ. Vui lòng tải lại trang.");
+        }
+        return draftKey;
+    }
+
     // Gộp dòng cùng biến thể; TreeMap giữ thứ tự ID để khóa biến thể không deadlock
     public Map<Integer, Integer> quantities(List<CreateInStoreSaleRequest.ItemRequest> items) {
         if (items == null || items.isEmpty()) {
             throw invalid("Hóa đơn phải có ít nhất một sản phẩm.");
+        }
+        return heldQuantities(items);
+    }
+
+    // Như quantities nhưng cho phép giỏ rỗng (nhả hết hàng đang giữ)
+    public Map<Integer, Integer> heldQuantities(List<CreateInStoreSaleRequest.ItemRequest> items) {
+        if (items == null) {
+            return new TreeMap<>();
         }
         if (items.size() > MAX_LINES) {
             throw invalid("Một hóa đơn không được vượt quá " + MAX_LINES + " dòng sản phẩm.");
@@ -67,6 +86,14 @@ public class InStoreSaleValidator {
                     .filter(s -> s != null && !s.isBlank())
                     .collect(Collectors.joining(" · "));
             throw invalid(label + (v.available() > 0 ? ": chỉ còn " + v.available() + " sản phẩm." : ": đã hết hàng."));
+        }
+    }
+
+    // Giữ hàng cho hóa đơn chờ: chỉ kiểm tra khi tăng số lượng, giảm hoặc giữ nguyên luôn được
+    // (tồn vừa bị điều chỉnh xuống thấp hơn phần đang giữ thì người bán vẫn bớt được hàng)
+    public void holdable(SaleVariant v, int quantity, int ownHeld) {
+        if (quantity > ownHeld) {
+            sellable(v, quantity);
         }
     }
 

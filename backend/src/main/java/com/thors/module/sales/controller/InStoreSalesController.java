@@ -1,6 +1,8 @@
 package com.thors.module.sales.controller;
 
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
+import com.thors.module.sales.dto.DraftHoldResponse;
+import com.thors.module.sales.dto.HoldDraftRequest;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
@@ -34,9 +36,22 @@ public class InStoreSalesController {
         return service.createSale(sessions.current(), request);
     }
 
+    // body { draftKey }: tab vẫn mở sau khi hủy nên hàng chuyển sang giữ cho hóa đơn chờ đó
     @PostMapping("/{orderId}/cancel")
-    public InStoreSaleDetailResponse cancel(@PathVariable int orderId) {
-        return service.cancel(sessions.current(), orderId);
+    public InStoreSaleDetailResponse cancel(@PathVariable int orderId, @RequestBody(required = false) Map<String, String> body) {
+        return service.cancel(sessions.current(), orderId, body == null ? null : body.get("draftKey"));
+    }
+
+    // Giỏ hàng hiện tại của hóa đơn chờ: giữ đúng số hàng này đến khi thanh toán xong hoặc đóng tab
+    @PutMapping("/drafts/{draftKey}")
+    public DraftHoldResponse holdDraft(@PathVariable String draftKey, @RequestBody HoldDraftRequest request) {
+        return service.holdDraft(sessions.current(), draftKey, request);
+    }
+
+    @DeleteMapping("/drafts/{draftKey}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void releaseDraft(@PathVariable String draftKey) {
+        service.releaseDraft(sessions.current(), draftKey);
     }
 
     @GetMapping

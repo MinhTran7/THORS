@@ -11,7 +11,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +24,7 @@ import com.thors.module.promotion.repository.PromotionRepository;
 import com.thors.module.promotion.service.PricingService;
 import com.thors.module.sales.controller.InStoreSalesController;
 import com.thors.module.sales.repository.InStoreSalesRepository;
+import com.thors.module.sales.service.InStoreDraftCleaner;
 import com.thors.module.sales.service.InStoreSaleCompleter;
 import com.thors.module.sales.service.InStoreSaleValidator;
 import com.thors.module.sales.service.InStoreSalesService;
@@ -119,6 +122,7 @@ class InStoreSalesIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired PayOSService payOS;
     @Autowired InStoreSaleCompleter completer;
+    @Autowired InStoreSalesService service;
     final ObjectMapper json = new ObjectMapper();
     MockMvc mvc;
 
@@ -145,6 +149,29 @@ class InStoreSalesIntegrationTest {
         String body = "{\"requestId\":\"" + requestId + "\",\"items\":" + itemsJson + ",\"discountAmount\":" + discount
                 + ",\"paymentMethod\":\"" + method + "\",\"expectedSubtotal\":" + expected + "}";
         return call(post("/api/sales/in-store").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    Res hold(String draftKey, String itemsJson) throws Exception {
+        return call(put("/api/sales/in-store/drafts/" + draftKey).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":" + itemsJson + "}"));
+    }
+
+    Res sellDraft(String requestId, String draftKey, String itemsJson, String method, Object expected) throws Exception {
+        String body = "{\"requestId\":\"" + requestId + "\",\"draftKey\":\"" + draftKey + "\",\"items\":" + itemsJson
+                + ",\"discountAmount\":0,\"paymentMethod\":\"" + method + "\",\"expectedSubtotal\":" + expected + "}";
+        return call(post("/api/sales/in-store").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    long held(int detailId) {
+        return count("SELECT COALESCE(SUM(reserved_quantity),0) FROM order_item WHERE detail_id=?", detailId);
+    }
+
+    long drafts() {
+        return count("SELECT COUNT(*) FROM orders WHERE stock_hold_key LIKE 'pos-draft:%'");
+    }
+
+    int available(int detailId) throws Exception {
+        return call(get("/api/sales/in-store/prices/10")).body().get(String.valueOf(detailId)).get("available").asInt();
     }
 
     int stock(int detailId) {
@@ -412,5 +439,126 @@ class InStoreSalesIntegrationTest {
         assertEquals("NOT_FOUND", r.code());
         assertEquals("Không tìm thấy hóa đơn bán hàng tại quầy.", r.message());
         assertEquals(404, call(post("/api/sales/in-store/999/cancel")).status());
+    }
+
+    @Test
+    @DisplayName("IT-POS-15 Thêm vào hóa đơn chờ là giữ hàng ngay: kênh khác thấy số còn bán được giảm, tab khác không lấy quá phần còn lại")
+    void itPos15_draftHoldsStock() throws Exception {
+        Res a = hold("tab-a-000001", "[{\"detailId\":1,\"quantity\":8}]");
+        assertEquals(200, a.status(), a.body().toString());
+        assertEquals(8, a.body().get("lines").get(0).get("quantity").asInt());
+        assertEquals(10, a.body().get("lines").get(0).get("max").asInt());
+        assertEquals(10, stock(1));
+        assertEquals(8, held(1));
+        assertEquals(2, available(1));
+        var draft = db.queryForMap("SELECT * FROM orders WHERE stock_hold_key='pos-draft:tab-a-000001'");
+        assertEquals("In-Store", draft.get("order_type"));
+        assertEquals(1200000, ((Number) draft.get("items_amount")).intValue());
+
+        Res b = hold("tab-b-000001", "[{\"detailId\":1,\"quantity\":3}]");
+        assertEquals(400, b.status());
+        assertEquals("Áo thun · Đen · M: chỉ còn 2 sản phẩm.", b.message());
+        assertEquals(0, count("SELECT COUNT(*) FROM orders WHERE stock_hold_key='pos-draft:tab-b-000001'"));
+
+        Res sale = sell("other-00001", "[{\"detailId\":1,\"quantity\":3}]", 0, "CASH", 450000);
+        assertEquals("Áo thun · Đen · M: chỉ còn 2 sản phẩm.", sale.message());
+        assertEquals(0, call(get("/api/sales/in-store")).body().get("total").asInt());
+    }
+
+    @Test
+    @DisplayName("IT-POS-16 Sửa giỏ hóa đơn chờ: tăng / giảm / bỏ dòng cập nhật phần giữ; giỏ rỗng hoặc đóng tab thì nhả hết")
+    void itPos16_draftUpdates() throws Exception {
+        hold("tab-a-000002", "[{\"detailId\":1,\"quantity\":2}]");
+        hold("tab-a-000002", "[{\"detailId\":1,\"quantity\":5},{\"detailId\":3,\"quantity\":1}]");
+        assertEquals(5, held(1));
+        assertEquals(1, held(3));
+        assertEquals(1, drafts());
+        hold("tab-a-000002", "[{\"detailId\":3,\"quantity\":1}]");
+        assertEquals(0, held(1));
+        assertEquals(1, held(3));
+        Res empty = hold("tab-a-000002", "[]");
+        assertEquals(200, empty.status());
+        assertEquals(0, drafts());
+        assertEquals(0, count("SELECT COUNT(*) FROM order_item"));
+
+        hold("tab-a-000002", "[{\"detailId\":1,\"quantity\":4}]");
+        assertEquals(204, call(delete("/api/sales/in-store/drafts/tab-a-000002")).status());
+        assertEquals(0, drafts());
+        assertEquals(0, held(1));
+        assertEquals(204, call(delete("/api/sales/in-store/drafts/tab-a-000002")).status());
+    }
+
+    @Test
+    @DisplayName("IT-POS-17 Thanh toán tiền mặt hóa đơn chờ: được bán cả phần chính nó đang giữ, hóa đơn chờ chuyển thành hóa đơn thật")
+    void itPos17_cashFromDraft() throws Exception {
+        promotion20OnProduct10();
+        hold("tab-a-000003", "[{\"detailId\":1,\"quantity\":10}]");
+        assertEquals(0, available(1));
+        // Hóa đơn chờ chưa bán: không gắn khuyến mãi lên dòng hàng (báo cáo / khóa sửa khuyến mãi không tính)
+        assertEquals(0, count("SELECT COUNT(*) FROM order_item WHERE promotion_id IS NOT NULL"));
+        Res r = sellDraft("draftcash-01", "tab-a-000003", "[{\"detailId\":1,\"quantity\":10}]", "CASH", 1200000);
+        assertEquals(201, r.status(), r.body().toString());
+        assertEquals("COMPLETED", r.body().get("orderStatus").asText());
+        assertEquals(0, stock(1));
+        assertEquals(0, held(1));
+        assertEquals(0, drafts());
+        assertEquals(1, count("SELECT COUNT(*) FROM orders"));
+        assertEquals(10, count("SELECT SUM(quantity) FROM order_item WHERE promotion_id = 5"));
+    }
+
+    @Test
+    @DisplayName("IT-POS-18 Chuyển khoản từ hóa đơn chờ vẫn giữ hàng; hủy chuyển khoản thì hàng quay lại giữ cho hóa đơn chờ")
+    void itPos18_transferThenCancelKeepsHold() throws Exception {
+        hold("tab-a-000004", "[{\"detailId\":1,\"quantity\":2}]");
+        Res r = sellDraft("drafttr-0001", "tab-a-000004", "[{\"detailId\":1,\"quantity\":2}]", "TRANSFER", 300000);
+        assertEquals(201, r.status(), r.body().toString());
+        int id = r.body().get("orderId").asInt();
+        assertEquals(0, drafts());
+        assertEquals(2, held(1));
+        assertEquals(2, count("SELECT SUM(reserved_quantity) FROM order_item WHERE order_id=?", id));
+
+        when(payOS.cancelPaymentLink(any(), anyInt())).thenReturn(false);
+        Res c = call(post("/api/sales/in-store/" + id + "/cancel").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"draftKey\":\"tab-a-000004\"}"));
+        assertEquals("CANCELLED", c.body().get("orderStatus").asText());
+        assertEquals(0, count("SELECT SUM(reserved_quantity) FROM order_item WHERE order_id=?", id));
+        assertEquals(1, drafts());
+        assertEquals(2, held(1));
+        assertEquals(8, available(1));
+        // Thanh toán lại bằng tiền mặt từ chính hóa đơn chờ đó
+        Res again = sellDraft("drafttr-0002", "tab-a-000004", "[{\"detailId\":1,\"quantity\":2}]", "CASH", 300000);
+        assertEquals("COMPLETED", again.body().get("orderStatus").asText());
+        assertEquals(8, stock(1));
+        assertEquals(0, held(1));
+    }
+
+    @Test
+    @DisplayName("IT-POS-19 Tồn bị chỉnh xuống dưới phần đang giữ: vẫn bớt được, không tăng được; người bán khác không sửa được hóa đơn chờ")
+    void itPos19_stockDroppedAndOwnership() throws Exception {
+        hold("tab-a-000005", "[{\"detailId\":1,\"quantity\":5}]");
+        db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=1");
+        assertEquals(200, hold("tab-a-000005", "[{\"detailId\":1,\"quantity\":4}]").status());
+        Res more = hold("tab-a-000005", "[{\"detailId\":1,\"quantity\":5}]");
+        assertEquals(400, more.status());
+        assertEquals("Áo thun · Đen · M: chỉ còn 3 sản phẩm.", more.message());
+        assertEquals(4, held(1));
+
+        who = FAMILY;
+        assertEquals(403, hold("tab-a-000005", "[]").status());
+        assertEquals(403, call(delete("/api/sales/in-store/drafts/tab-a-000005")).status());
+        assertEquals(4, held(1));
+        assertEquals(400, hold("bad key!", "[]").status());
+    }
+
+    @Test
+    @DisplayName("IT-POS-20 Hóa đơn chờ bỏ quên quá 24 giờ thì tự nhả hàng; hóa đơn chờ mới vẫn giữ")
+    void itPos20_staleDraftsReleased() throws Exception {
+        hold("tab-old-00001", "[{\"detailId\":1,\"quantity\":3}]");
+        hold("tab-new-00001", "[{\"detailId\":3,\"quantity\":1}]");
+        db.update("UPDATE orders SET order_date=DATEADD('HOUR',-25,CURRENT_TIMESTAMP) WHERE stock_hold_key='pos-draft:tab-old-00001'");
+        new InStoreDraftCleaner(service).releaseStale();
+        assertEquals(0, held(1));
+        assertEquals(1, held(3));
+        assertEquals(1, drafts());
     }
 }
