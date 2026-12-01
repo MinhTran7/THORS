@@ -1,5 +1,5 @@
 import { Box, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
-import { CloseOutlined } from '@ant-design/icons';
+import { CloseOutlined, PictureOutlined } from '@ant-design/icons';
 import { orderStatusMeta } from 'features/order/constants';
 import { usePromotionOrder } from '../hooks';
 import { C, dialogPaper } from '../theme';
@@ -52,12 +52,33 @@ function Row({ label, value, strong, color }) {
   );
 }
 
-// Dòng hàng: dòng được giảm bởi khuyến mãi đang xem thì hiện giá gốc gạch ngang
-function Line({ item }) {
+// Dòng hàng: ảnh đúng màu đã bán; dòng được giảm bởi khuyến mãi đang xem thì hiện giá gốc gạch ngang
+function Line({ index, item }) {
   const discounted = item.promoted && Number(item.originalPrice) > Number(item.unitPrice);
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, py: 1.25, '& + &': { borderTop: `1px solid ${C.borderLight}` } }}>
-      <Box sx={{ minWidth: 0 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.25, '& + &': { borderTop: `1px solid ${C.borderLight}` } }}>
+      <Typography sx={{ width: 20, flexShrink: 0, textAlign: 'center', fontSize: 13, fontWeight: 700, color: C.muted }}>{index}</Typography>
+      <Box
+        sx={{
+          width: 48,
+          height: 48,
+          flexShrink: 0,
+          borderRadius: 2,
+          overflow: 'hidden',
+          bgcolor: C.bg,
+          border: `1px solid ${C.borderLight}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}
+      >
+        {item.imageUrl ? (
+          <Box component="img" src={item.imageUrl} alt={item.productName} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        ) : (
+          <PictureOutlined style={{ fontSize: 18, color: C.subtle }} />
+        )}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: C.text }}>{item.productName}</Typography>
         <Typography sx={{ fontSize: 12.5, color: C.muted }}>
           {[item.size, item.color].filter(Boolean).join(' · ')} · x{item.quantity}
@@ -91,7 +112,7 @@ function OrderContent({ order }) {
 
       <Box sx={{ border: `1px solid ${C.borderLight}`, borderRadius: 2.5, px: 2, mb: 2 }}>
         {order.items.map((item, i) => (
-          <Line key={i} item={item} />
+          <Line key={i} index={i + 1} item={item} />
         ))}
       </Box>
 

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Button } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import { MailOutlined, SafetyOutlined } from '@ant-design/icons';
 import * as Yup from 'yup';
 import { FieldsForm } from '../components/AuthForm';
 import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { useAuth } from '../AuthProvider';
-import { landingAfterLogin } from '../validation';
+import { landingAfterLogin, newEmail } from '../validation';
 import { api, post, clearCsrf } from 'services/http';
 
 export default function FacebookComplete() {
@@ -34,7 +35,7 @@ export default function FacebookComplete() {
       {error && <Alert severity="error">{error}</Alert>}
       {context && !context.sent && (
         <FieldsForm initialValues={{ email: context.email }}
-          schema={context.linking ? undefined : Yup.object({ email: Yup.string().trim().email('Email không hợp lệ.').max(100).required('Nhập email.') })}
+          schema={context.linking ? undefined : Yup.object({ email: newEmail })}
           submitLabel="Gửi mã xác minh email"
           onSubmit={async (v) => {
             setError('');
@@ -43,12 +44,12 @@ export default function FacebookComplete() {
             setSeconds(c.resendSeconds);
           }}>
           {(form) => context.linking
-            ? <Alert severity="info">OTP sẽ gửi đến email của tài khoản THORS bạn vừa đăng nhập.</Alert>
+            ? <FlashAlert severity="info">OTP sẽ gửi đến email của tài khoản THORS bạn vừa đăng nhập.</FlashAlert>
             : <ShopField form={form} name="email" label="Email của bạn" icon={<MailOutlined />} autoComplete="email" />}
         </FieldsForm>
       )}
       {context?.sent && <>
-        <Alert severity="info">Mã OTP đã gửi đến {context.destination}. Mã có hiệu lực 5 phút. Nhập sai 5 lần sẽ tạm khóa OTP 15 phút.</Alert>
+        <FlashAlert severity="info">Mã OTP đã gửi đến {context.destination}. Mã có hiệu lực 5 phút. Nhập sai 5 lần sẽ tạm khóa OTP 15 phút.</FlashAlert>
         <FieldsForm initialValues={{ code: '' }}
           schema={Yup.object({ code: Yup.string().matches(/^[0-9]{6}$/, 'Nhập đúng 6 chữ số.').required('Nhập mã OTP.') })}
           submitLabel="Xác minh và vào THORS"

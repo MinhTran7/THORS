@@ -52,7 +52,7 @@ import { DeliveryProofDialog, useDeliveryProofRequired } from './components/Deli
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
-import { customerActionsFor, formatVnd, hasReturn, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta } from './constants';
+import { RETURN_STATUS, customerActionsFor, formatVnd, hasReturn, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta } from './constants';
 import {
   C,
   SANS,
@@ -92,15 +92,6 @@ const CUSTOMER_TABS = STATUS_TABS.filter((tab) => tab.value !== 'AWAITING_PAYMEN
 
 // Chủ shop không có việc gì với đơn đang chờ khách thanh toán nên bỏ tab đó (đơn vẫn nằm trong "Tất cả")
 const OWNER_TABS = STATUS_TABS.filter((tab) => tab.value !== 'AWAITING_PAYMENT');
-
-// Trạng thái yêu cầu trả hàng (bảng return_request) hiển thị cho khách
-const RETURN_STATUS = {
-  PENDING: { label: 'Đã gửi yêu cầu trả hàng, chờ cửa hàng duyệt', tone: 'warning' },
-  APPROVED: { label: 'Cửa hàng đã chấp nhận trả hàng, vui lòng gửi hàng về', tone: 'neutral' },
-  RECEIVED: { label: 'Cửa hàng đã nhận hàng trả, đang xử lý hoàn tiền', tone: 'neutral' },
-  COMPLETED: { label: 'Trả hàng hoàn tất', tone: 'success' },
-  REJECTED: { label: 'Yêu cầu trả hàng bị từ chối', tone: 'danger' }
-};
 
 // Chiều rộng cố định của 2 nút thao tác trên mỗi dòng (vừa chữ dài nhất "Xác nhận đã giao" / "Từ chối đơn")
 const ACTION_WIDTH = { primary: 140, secondary: 112 };
@@ -362,8 +353,8 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
                 LIÊN HỆ NGƯỜI BÁN
               </Box>
             )}
-            {/* Mua lại: chỉ đơn đã hoàn thành */}
-            {lines.length > 0 && order.orderStatus === 'COMPLETED' && (
+            {/* Mua lại: đơn đã hoàn thành hoặc đã hủy / bị từ chối / hết hạn (giống trang chi tiết đơn) */}
+            {lines.length > 0 && ['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(order.orderStatus) && (
               <Box component="button" type="button" disabled={busy || rebuying} onClick={onRebuy} sx={storeBtnSx('outline')}>
                 {rebuying ? 'ĐANG THÊM…' : 'MUA LẠI'}
               </Box>

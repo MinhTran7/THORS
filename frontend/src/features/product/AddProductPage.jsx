@@ -40,7 +40,7 @@ import {
   sortCategoriesAsTree
 } from '../../services/categoryService';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
-import CategoryPicker from './CategoryPicker';
+import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import ProductDescriptionFields from './ProductDescriptionFields';
 import ImageCropDialog from './ImageCropDialog';
@@ -193,6 +193,8 @@ export default function AddProductPage() {
   // ==========================================
 
   const [categories, setCategories] = useState([]);
+  // Số danh mục gắn được sản phẩm (đang hoạt động, không có danh mục con)
+  const assignableCount = categories.filter(isAssignableCategory).length;
   const [loadingCategories, setLoadingCategories] = useState(true);
 
   // ==========================================
@@ -218,8 +220,8 @@ export default function AddProductPage() {
         }
 
         if (active) {
-          // Chỉ danh mục đang hoạt động và không phải danh mục cha (vd chọn "Giày › Giày nam", không chọn "Giày")
-          setCategories(sortCategoriesAsTree(data).filter(isAssignableCategory));
+          // Giữ mọi danh mục đang hoạt động để vẽ cây; chỉ chọn được danh mục không có con (vd "Giày › Giày nam", không chọn "Giày")
+          setCategories(sortCategoriesAsTree(data).filter((c) => c.status === 'ACTIVE'));
         }
       } catch (err) {
         if (active) {
@@ -413,7 +415,7 @@ export default function AddProductPage() {
     }
 
     if (filledVariants.length === 0) {
-      return 'Sản phẩm phải có ít nhất một biến thể (size, màu và giá bán).';
+      return 'Sản phẩm phải có ít nhất một biến thể (size và màu).';
     }
 
     const combinations = new Set();
@@ -424,8 +426,9 @@ export default function AddProductPage() {
       const color = variant.color.trim();
       const price = Number(variant.price);
 
-      if (!size || !color || variant.price === '') {
-        return 'Biến thể đang điền dở: hãy nhập đủ size, màu và giá bán (hoặc xóa dòng đó).';
+      // Giá bán không bắt buộc (để trống = chưa có giá, chưa bán online được)
+      if (!size || !color) {
+        return 'Biến thể đang điền dở: hãy nhập đủ size và màu (hoặc xóa dòng đó).';
       }
 
       if (size.length > 10) {
@@ -437,9 +440,8 @@ export default function AddProductPage() {
       }
 
       if (
-        !Number.isSafeInteger(price) ||
-        price <= 0 ||
-        price > 999999999999
+        variant.price !== '' &&
+        (!Number.isSafeInteger(price) || price <= 0 || price > 999999999999)
       ) {
         return 'Giá bán phải là số nguyên lớn hơn 0 (VNĐ).';
       }
@@ -486,7 +488,7 @@ export default function AddProductPage() {
       variants: filledVariants.map((variant) => ({
         size: variant.size.trim(),
         color: variant.color.trim(),
-        price: Number(variant.price)
+        price: variant.price === '' ? null : Number(variant.price)
       }))
     };
 
@@ -649,12 +651,18 @@ export default function AddProductPage() {
                       Danh mục sản phẩm
                     </FieldLabel>
 
-                    <CategoryPicker
+                    {/* Cây danh mục giống ô lọc danh mục ở các trang danh sách; danh mục cha chỉ để xổ, không chọn được */}
+                    <CategoryTreeSelect
                       categories={categories}
                       value={categoryId}
                       onChange={setCategoryId}
-                      disabled={saving || loadingCategories || categories.length === 0}
-                      inputSx={inputSx(false)}
+                      disabled={saving || loadingCategories || assignableCount === 0}
+                      showAll={false}
+                      allLabel="Chọn danh mục sản phẩm"
+                      ariaLabel="Danh mục sản phẩm"
+                      canPick={isAssignableCategory}
+                      height={44}
+                      sx={{ width: '100%', minWidth: 0, borderColor: C.border, borderRadius: 2.5, '&:hover': { borderColor: C.cyan } }}
                     />
 
                     <Typography
@@ -666,9 +674,9 @@ export default function AddProductPage() {
                     >
                       {loadingCategories
                         ? 'Đang tải danh sách danh mục...'
-                        : categories.length === 0
+                        : assignableCount === 0
                           ? 'Chưa có danh mục hoạt động nào.'
-                          : 'Gõ để tìm, không dấu cũng được. Danh mục có danh mục con thì chọn danh mục con.'}
+                          : 'Bấm mũi tên để xem danh mục con. Danh mục có danh mục con thì chọn danh mục con.'}
                     </Typography>
                   </Box>
 
@@ -1020,7 +1028,7 @@ export default function AddProductPage() {
                         fullWidth
                         size="small"
                         // Hiển thị dạng tiền ngay trong ô (250.000), lưu chuỗi chữ số (250000)
-                        placeholder="Ví dụ: 250.000"
+                        placeholder="Để trống nếu chưa có giá"
                         value={formatPriceInput(variant.price)}
                         disabled={saving}
                         onChange={(event) =>
@@ -1154,7 +1162,7 @@ export default function AddProductPage() {
                 disabled={
                   saving ||
                   loadingCategories ||
-                  categories.length === 0
+                  assignableCount === 0
                 }
                 onClick={handleSaveProduct}
                 startIcon={

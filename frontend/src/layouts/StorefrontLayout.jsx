@@ -4,6 +4,7 @@ import { Box, GlobalStyles, Menu, MenuItem } from '@mui/material';
 import { keyframes } from '@emotion/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { useAuth } from 'features/auth/AuthProvider';
+import { homeFor } from 'features/auth/validation';
 import { STORE_NAME } from 'features/account/constants';
 import { api } from 'services/http';
 import { categoryTree, descendantsOf } from 'features/shop/ShopCommon';
@@ -350,7 +351,7 @@ function StoreHeader({ categories }) {
         ['/try-on-history', 'Ảnh mặc thử của tôi']
       ]
     : [
-        ['/workspace', 'Trang quản lý'],
+        [homeFor(account?.role), 'Trang quản lý'],
         ['/profile', 'Tài khoản']
       ];
 
@@ -463,10 +464,6 @@ function StoreHeader({ categories }) {
           })}
           <Box component={RouterLink} to="/promotions" sx={{ ...linkSx, color: C.teal, fontWeight: 600 }}>
             Khuyến mãi
-          </Box>
-          {/* Phối đồ theo dịp / ngân sách (module outfit) */}
-          <Box component={RouterLink} to="/outfit" sx={{ ...linkSx, fontWeight: 600 }}>
-            Phối đồ
           </Box>
         </Box>
 

@@ -17,7 +17,7 @@ import {
   Typography
 } from '@mui/material';
 import { Stack } from '../components/Flex';
-import { DownloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined } from '@ant-design/icons';
 import { useAuth } from 'features/auth/AuthProvider';
 import { useCrumbs } from 'layouts/crumbs';
 import { downloadCsv } from 'utils/csv';
@@ -26,7 +26,8 @@ import { ACCOUNT_STATUS, PAGE_SIZE, ROLE_LABEL } from '../constants';
 import { formatDate } from '../format';
 import { useDebounced } from '../hooks';
 import { brand, cardSx, fs } from '../tokens';
-import { OutlineButton } from '../components/Brand';
+import { BrandButton, OutlineButton } from '../components/Brand';
+import CreateOwnerDialog from '../components/CreateOwnerDialog';
 import { RoleChip, StatusPill } from '../components/Chips';
 import { EmptyRow, FilterSelect, PageHeader, Pager, SearchField, bodyCellSx, headCellSx } from '../components/Blocks';
 import { PAGE_TYPE } from 'themes/pageType';
@@ -99,6 +100,8 @@ export default function AccountListPage() {
   const [viewing, setViewing] = useState(null);
   const [resetting, setResetting] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const isAdmin = me.role === 'ADMIN';
   const search = useDebounced(q.trim());
 
   const params = { q: search, role, status, page, size: PAGE_SIZE };
@@ -168,11 +171,33 @@ export default function AccountListPage() {
         title="Danh sách tài khoản"
         subtitle="Quản lý quyền truy cập của người dùng trong cửa hàng THORS."
         action={
-          <OutlineButton startIcon={<DownloadOutlined />} onClick={exportCsv} disabled={exporting} sx={{ fontSize: fs.body }}>
-            {exporting ? 'Đang xuất…' : 'Xuất danh sách'}
-          </OutlineButton>
+          <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+            <OutlineButton startIcon={<DownloadOutlined />} onClick={exportCsv} disabled={exporting} sx={{ fontSize: fs.body }}>
+              {exporting ? 'Đang xuất…' : 'Xuất danh sách'}
+            </OutlineButton>
+            {isAdmin && (
+              <BrandButton startIcon={<PlusOutlined />} onClick={() => setCreating(true)} sx={{ fontSize: fs.body }}>
+                Tạo tài khoản chủ cửa hàng
+              </BrandButton>
+            )}
+          </Stack>
         }
       />
+      {isAdmin && (
+        <CreateOwnerDialog
+          open={creating}
+          onClose={() => setCreating(false)}
+          onCreated={async (created) => {
+            setCreating(false);
+            await Promise.all([list.mutate(), summary.mutate()]);
+            showToast(
+              created.mailSent
+                ? `Đã tạo tài khoản cho ${created.fullName} và gửi thông tin đăng nhập tới ${created.email}.`
+                : `Đã tạo tài khoản cho ${created.fullName} nhưng chưa gửi được email. Vui lòng tự báo thông tin đăng nhập cho chủ cửa hàng.`
+            );
+          }}
+        />
+      )}
 
       {/* Tab trạng thái, tìm kiếm và bộ lọc nằm chung một hàng để đỡ tốn chiều cao. */}
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} alignItems={{ lg: 'center' }} sx={{ mb: 2 }}>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import {
@@ -8,6 +8,7 @@ import {
   Card,
   CircularProgress,
   Grid,
+  IconButton,
   Stack,
   Table,
   TableBody,
@@ -22,15 +23,15 @@ import {
 
 import {
   EditOutlined,
-  InfoCircleOutlined,
-  PictureOutlined
+  LeftOutlined,
+  PictureOutlined,
+  RightOutlined
 } from '@ant-design/icons';
 
 import { getProductById, setVariantOnline } from '../../services/productService';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import { useAuth } from 'features/auth/AuthProvider';
 import SizeChartEditor from 'features/fitting/SizeChartEditor';
-import ProductStyleEditor from 'features/outfit/ProductStyleEditor';
 import { C, cardSx, primaryButtonSx } from '../shippingaddress/theme';
 import { descriptionToText } from './productDescription';
 
@@ -110,6 +111,18 @@ function InfoCard({ label, value, highlight = false }) {
   );
 }
 
+// Nút ‹ › hai bên hàng ảnh nhỏ
+const thumbArrowSx = {
+  flexShrink: 0,
+  width: 30,
+  height: 30,
+  border: `1px solid ${C.border}`,
+  bgcolor: C.surface,
+  color: C.text,
+  '&:hover': { bgcolor: C.borderLight },
+  '&.Mui-disabled': { opacity: 0.4 }
+};
+
 export default function ProductDetailPage() {
   const { productId } = useParams();
   const navigate = useNavigate();
@@ -120,6 +133,13 @@ export default function ProductDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedImage, setSelectedImage] = useState(0);
+  // Hàng ảnh nhỏ: ảnh đang chọn (bấm ảnh hoặc nút ‹ ›) tự cuộn vào giữa
+  const thumbRowRef = useRef(null);
+  useEffect(() => {
+    thumbRowRef.current
+      ?.querySelector(`[data-thumb="${selectedImage}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  }, [selectedImage]);
 
   // Bật/tắt bán online từng biến thể
   const [togglingVariantId, setTogglingVariantId] = useState(null);
@@ -391,43 +411,69 @@ export default function ProductDetailPage() {
             )}
           </Box>
 
-          {/* IMAGE THUMBNAILS */}
+          {/* IMAGE THUMBNAILS: một hàng (4 ảnh mỗi lượt), nút ‹ › chuyển ảnh trước / sau, ảnh đang chọn tự cuộn vào giữa */}
           {images.length > 1 && (
-            <Grid
-              container
-              spacing={1.25}
-              sx={{ mt: 1 }}
-            >
-              {images.map((image, index) => (
-                <Grid
-                  key={image.imageId}
-                  size={{ xs: 4 }}
-                >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 1 }}>
+              <IconButton
+                size="small"
+                aria-label="Ảnh trước"
+                disabled={selectedImage === 0}
+                onClick={() => setSelectedImage((i) => Math.max(i - 1, 0))}
+                sx={thumbArrowSx}
+              >
+                <LeftOutlined style={{ fontSize: 12 }} />
+              </IconButton>
+              <Box
+                ref={thumbRowRef}
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: 'flex',
+                  gap: 1.25,
+                  overflowX: 'auto',
+                  scrollBehavior: 'smooth',
+                  scrollbarWidth: 'none',
+                  '&::-webkit-scrollbar': { display: 'none' }
+                }}
+              >
+                {images.map((image, index) => (
                   <Box
+                    key={image.imageId}
                     component="img"
+                    data-thumb={index}
                     src={image.imageUrl}
                     alt={`Ảnh sản phẩm ${index + 1}`}
                     onClick={() => setSelectedImage(index)}
                     sx={{
-                      width: '100%',
+                      // 4 ảnh vừa một hàng (3 khoảng cách 10px). Đặt width + minWidth: 0 để ảnh không tự giãn
+                      // theo kích thước gốc của file (img trong flex mặc định min-width: auto)
+                      flex: '0 0 auto',
+                      width: 'calc((100% - 30px) / 4)',
+                      minWidth: 0,
+                      height: 'auto',
+                      display: 'block',
                       aspectRatio: '1 / 1',
                       objectFit: 'cover',
                       borderRadius: 2.5,
                       cursor: 'pointer',
                       border: '2px solid',
-                      borderColor:
-                        selectedImage === index
-                          ? C.cyan
-                          : 'transparent',
+                      borderColor: selectedImage === index ? C.cyan : 'transparent',
                       transition: 'all 0.2s',
-                      '&:hover': {
-                        opacity: 0.85
-                      }
+                      '&:hover': { opacity: 0.85 }
                     }}
                   />
-                </Grid>
-              ))}
-            </Grid>
+                ))}
+              </Box>
+              <IconButton
+                size="small"
+                aria-label="Ảnh sau"
+                disabled={selectedImage >= images.length - 1}
+                onClick={() => setSelectedImage((i) => Math.min(i + 1, images.length - 1))}
+                sx={thumbArrowSx}
+              >
+                <RightOutlined style={{ fontSize: 12 }} />
+              </IconButton>
+            </Box>
           )}
 
           <Typography
@@ -499,36 +545,95 @@ export default function ProductDetailPage() {
                 />
               </Stack>
 
-              {/* SUMMARY */}
-              <Box
-                sx={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 1.5,
-                  mt: 3,
-                  pt: 2.5,
-                  borderTop: `1px solid ${C.borderLight}`
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontSize: 13,
-                    color: C.muted
-                  }}
-                >
-                  <strong>{variantCount}</strong> biến thể · <strong>{totalStock}</strong> đơn vị trong kho
-                </Typography>
+              {/* TRẠNG THÁI & HIỂN THỊ (trước ở cột phải, chuyển lên đây cho đỡ trống; thay dòng tóm tắt trùng với bảng biến thể) */}
+              <Box sx={{ mt: 3, pt: 2.5, borderTop: `1px solid ${C.borderLight}` }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 3 }}>
+                  <Box>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <Typography
+                        sx={{
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          color: C.text
+                        }}
+                      >
+                        Trạng thái sản phẩm
+                      </Typography>
 
-                <Typography
-                  sx={{
-                    fontSize: 13,
-                    fontWeight: 700,
-                    color: onlineEnabled ? '#0D9488' : C.muted
-                  }}
-                >
-                  {onlineVariantCount}/{variantCount} biến thể được kích hoạt bán online
-                </Typography>
+                      <Box
+                        sx={
+                          activeProduct
+                            ? badgeSx('#F0FDF4', '#166534', '#BBF7D0')
+                            : badgeSx('#F1F5F9', '#475569', '#E2E8F0')
+                        }
+                      >
+                        {activeProduct ? 'Đang bán' : 'Đã ẩn'}
+                      </Box>
+                    </Box>
+
+                    <Typography
+                      sx={{
+                        fontSize: 12.5,
+                        color: C.muted,
+                        mt: 1,
+                        lineHeight: 1.5
+                      }}
+                    >
+                      Sản phẩm hoạt động sẽ xuất hiện trong danh sách bán hàng tại quầy và online.
+                    </Typography>
+                  </Box>
+
+                  <Box>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <Typography
+                        sx={{
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          color: C.text
+                        }}
+                      >
+                        Mở bán online
+                      </Typography>
+
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                        <Box
+                          sx={
+                            onlineEnabled
+                              ? badgeSx('#F0FDF4', '#166534', '#BBF7D0')
+                              : badgeSx('#F1F5F9', '#475569', '#E2E8F0')
+                          }
+                        >
+                          {onlineEnabled ? 'Đang bật' : 'Đang tắt'}
+                        </Box>
+                        {/* Bật/tắt bán online tất cả biến thể cùng lúc */}
+                        {variants.length > 0 && bulkSwitch}
+                      </Box>
+                    </Box>
+
+                    <Typography
+                      sx={{
+                        fontSize: 12.5,
+                        color: C.muted,
+                        mt: 1,
+                        lineHeight: 1.5
+                      }}
+                    >
+                      {onlineVariantCount} trên tổng số {variantCount} biến thể được bật bán trên website. Gạt công tắc để bật/tắt tất cả cùng lúc.
+                    </Typography>
+                  </Box>
+                  </Box>
               </Box>
             </Box>
           </Card>
@@ -541,8 +646,8 @@ export default function ProductDetailPage() {
         spacing={2.5}
         sx={{ mt: 1 }}
       >
-        {/* VARIANT TABLE */}
-        <Grid size={{ xs: 12, lg: 8 }}>
+        {/* VARIANT TABLE: trải hết chiều ngang (khung Trạng thái & Hiển thị đã chuyển lên thẻ thông tin) */}
+        <Grid size={{ xs: 12 }}>
           <Box
             sx={{
               display: 'flex',
@@ -560,10 +665,6 @@ export default function ProductDetailPage() {
             >
               Ma trận biến thể &amp; tồn kho
             </Typography>
-
-            <Box sx={badgeSx('#FEF9C3', '#854D0E', '#FDE047')}>
-              Tổng tồn: {totalStock} cái
-            </Box>
           </Box>
 
           <Box
@@ -597,6 +698,7 @@ export default function ProductDetailPage() {
                     textTransform: 'uppercase',
                     letterSpacing: 0.5,
                     py: 1.75,
+                    whiteSpace: 'nowrap',
                     borderBottom: `1px solid ${C.borderLight}`
                   },
                   '& td': {
@@ -604,7 +706,11 @@ export default function ProductDetailPage() {
                     py: 2,
                     fontSize: PAGE_TYPE.td,
                     color: C.text
-                  }
+                  },
+                  // Căn giữa mọi cột và đệm hai bên gọn lại để bảng vừa khung, không phải cuộn ngang
+                  // (!important để thắng align / pl riêng đặt trên từng ô)
+                  '& th, & td': { textAlign: 'center !important', px: '12px !important' },
+                  '& td > .MuiBox-root, & td > .MuiStack-root': { justifyContent: 'center' }
                 }}
               >
                 <TableHead>
@@ -617,13 +723,12 @@ export default function ProductDetailPage() {
                     <TableCell>MÃ BIẾN THỂ</TableCell>
                     <TableCell>GIÁ BÁN</TableCell>
                     <TableCell>TỒN KHO</TableCell>
+                    <TableCell>CÓ THỂ BÁN</TableCell>
                     <TableCell>VỊ TRÍ KỆ</TableCell>
                     <TableCell align="center">TRẠNG THÁI</TableCell>
                     <TableCell align="center" sx={{ pr: 3 }}>
-                      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-                        BÁN ONLINE
-                        {variants.length > 1 && bulkSwitch}
-                      </Box>
+                      {/* Bật / tắt tất cả nằm ở khung "Trạng thái & Hiển thị" bên phải, không lặp lại ở đây */}
+                      BÁN ONLINE
                     </TableCell>
                   </TableRow>
                 </TableHead>
@@ -645,8 +750,6 @@ export default function ProductDetailPage() {
                         const cut = item.lastIndexOf(':');
                         return { label: item.slice(0, cut), quantity: Number(item.slice(cut + 1)) || 0 };
                       });
-                    const shelved = shelves.reduce((sum, item) => sum + item.quantity, 0);
-                    const unshelved = Math.max(stock - shelved, 0);
 
                     let availability = 'Còn hàng';
                     let badgeProps = { bg: '#E7F6F1', color: '#168B70' };
@@ -659,7 +762,7 @@ export default function ProductDetailPage() {
                       badgeProps = { bg: '#FEE2E2', color: '#DC2626' };
                     } else if (minStock != null && sellable <= minStock) {
                       availability = 'Sắp hết';
-                      badgeProps = { bg: C.cream, color: C.creamText };
+                      badgeProps = { bg: '#FEF3C7', color: '#B45309' };
                     }
 
                     return (
@@ -675,7 +778,7 @@ export default function ProductDetailPage() {
                           {variant.size || '—'}
                         </TableCell>
 
-                        <TableCell sx={{ color: '#334155' }}>
+                        <TableCell sx={{ color: '#334155', whiteSpace: 'nowrap' }}>
                           {variant.color || '—'}
                         </TableCell>
 
@@ -693,27 +796,36 @@ export default function ProductDetailPage() {
                           )}
                         </TableCell>
 
-                        <TableCell sx={{ fontWeight: 800, color: '#0F172A' }}>
+                        <TableCell sx={{ fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap' }}>
                           {formatPrice(variant.price)}
                         </TableCell>
 
                         <TableCell sx={{ fontWeight: 800, color: stock <= 0 ? '#DC2626' : '#0F172A' }}>
                           {stock}
-                          {sellable !== stock && (
-                            <Box component="span" sx={{ fontSize: PAGE_TYPE.tdSub, fontWeight: 600, color: C.muted, ml: 0.75 }}>
-                              (bán được {sellable})
-                            </Box>
-                          )}
-                          {minStock != null && (
-                            <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: C.muted, fontWeight: 500 }}>
-                              Ngưỡng tối thiểu: {minStock}
-                            </Typography>
-                          )}
+                          {/* Ngưỡng tối thiểu không hiện ở đây (đặt / xem ở Kho › Tồn kho); lý do "Sắp hết" xem ở tooltip nhãn Trạng thái */}
                         </TableCell>
 
-                        {/* VỊ TRÍ KỆ: kệ + tầng đang chứa hàng (xếp kệ ở module Kho), phần còn lại = chưa xếp kệ */}
+                        {/* CÓ THỂ BÁN = tồn − đang giữ cho đơn chưa giao (cùng màu với trang danh sách: cam = có hàng đang giữ, đỏ = 0) */}
+                        <TableCell
+                          sx={{
+                            fontWeight: 800,
+                            color: sellable <= 0 ? '#DC2626' : sellable < stock ? '#B45309' : '#0F172A'
+                          }}
+                        >
+                          <Tooltip
+                            title={
+                              sellable < stock
+                                ? `Tồn ${stock}, đang giữ cho đơn chưa giao ${stock - sellable}, còn bán được ${sellable}`
+                                : 'Không có hàng đang giữ cho đơn'
+                            }
+                          >
+                            <span>{sellable}</span>
+                          </Tooltip>
+                        </TableCell>
+
+                        {/* VỊ TRÍ KỆ: chỉ hiện kệ + tầng đang chứa hàng (xếp kệ ở module Kho); số chưa xếp kệ xem ở Kho › Tồn kho */}
                         <TableCell>
-                          {shelves.length === 0 && stock <= 0 ? (
+                          {shelves.length === 0 ? (
                             <Typography sx={{ fontSize: PAGE_TYPE.td, color: '#94A3B8' }}>—</Typography>
                           ) : (
                             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center' }}>
@@ -743,31 +855,36 @@ export default function ProductDetailPage() {
                                   </Box>
                                 </Tooltip>
                               ))}
-                              {unshelved > 0 && (
-                                <Typography component="span" sx={{ fontSize: PAGE_TYPE.tdSub, color: '#B45309', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                                  {shelves.length ? `+${unshelved} chưa xếp kệ` : `Chưa xếp kệ (${unshelved})`}
-                                </Typography>
-                              )}
                             </Box>
                           )}
                         </TableCell>
 
                         <TableCell align="center">
-                          <Box
-                            sx={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              px: 1.5,
-                              py: 0.35,
-                              borderRadius: 1.75,
-                              fontSize: 12,
-                              fontWeight: 700,
-                              bgcolor: badgeProps.bg,
-                              color: badgeProps.color
-                            }}
+                          {/* "Sắp hết": tooltip nói rõ so với ngưỡng tối thiểu nào (ngưỡng đặt ở Kho › Tồn kho) */}
+                          <Tooltip
+                            title={
+                              availability === 'Sắp hết' && minStock != null
+                                ? `Có thể bán ${sellable} ≤ ngưỡng tối thiểu ${minStock}. Đổi ngưỡng ở Kho › Tồn kho.`
+                                : ''
+                            }
                           >
-                            {availability}
-                          </Box>
+                            <Box
+                              sx={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                height: 26,
+                                px: 1.25,
+                                borderRadius: '999px',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                whiteSpace: 'nowrap',
+                                bgcolor: badgeProps.bg,
+                                color: badgeProps.color
+                              }}
+                            >
+                              {availability}
+                            </Box>
+                          </Tooltip>
                         </TableCell>
 
                         <TableCell align="center" sx={{ pr: 3 }}>
@@ -839,167 +956,14 @@ export default function ProductDetailPage() {
                 }}
               >
                 Tổng số: <strong>{variants.length}</strong> biến thể · <strong>{totalStock}</strong> đơn vị trong kho
+                {/* Thay cho khung vàng "Đồng bộ tồn kho thời gian thực" */}
+                {' · '}Tồn kho cập nhật qua phiếu nhập / xuất kho
               </Typography>
             </Box>
           </Box>
 
           {/* Bảng size: số đo cơ thể theo từng size -> gợi ý size cho khách trên cửa hàng (module fitting) */}
           <SizeChartEditor productId={productId} sizes={[...new Set(variants.map((v) => v.size))]} canEdit={canEditSizeChart} />
-          {/* Thẻ dịp mặc / phong cách cho "Phối đồ cho bạn" (module outfit) */}
-          <ProductStyleEditor productId={productId} canEdit={canEditSizeChart} />
-        </Grid>
-
-        {/* STATUS AND VISIBILITY */}
-        <Grid size={{ xs: 12, lg: 4 }}>
-          <Stack spacing={2.5}>
-            <Card sx={{ ...cardSx, p: { xs: 2.5, sm: 3.5 } }}>
-              <Typography
-                sx={{
-                  fontSize: 16,
-                  fontWeight: 800,
-                  color: '#0F172A',
-                  mb: 2.5
-                }}
-              >
-                Trạng thái &amp; Hiển thị
-              </Typography>
-
-              <Stack spacing={2.5}>
-                <Box>
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <Typography
-                      sx={{
-                        fontSize: 13.5,
-                        fontWeight: 600,
-                        color: C.text
-                      }}
-                    >
-                      Trạng thái sản phẩm
-                    </Typography>
-
-                    <Box
-                      sx={
-                        activeProduct
-                          ? badgeSx('#F0FDF4', '#166534', '#BBF7D0')
-                          : badgeSx('#F1F5F9', '#475569', '#E2E8F0')
-                      }
-                    >
-                      {activeProduct ? 'Đang hoạt động' : 'Đã ẩn'}
-                    </Box>
-                  </Box>
-
-                  <Typography
-                    sx={{
-                      fontSize: 12.5,
-                      color: C.muted,
-                      mt: 1,
-                      lineHeight: 1.5
-                    }}
-                  >
-                    Sản phẩm hoạt động sẽ xuất hiện trong danh sách bán hàng tại quầy và online.
-                  </Typography>
-                </Box>
-
-                <Box>
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <Typography
-                      sx={{
-                        fontSize: 13.5,
-                        fontWeight: 600,
-                        color: C.text
-                      }}
-                    >
-                      Mở bán online
-                    </Typography>
-
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-                      <Box
-                        sx={
-                          onlineEnabled
-                            ? badgeSx('#F0FDF4', '#166534', '#BBF7D0')
-                            : badgeSx('#F1F5F9', '#475569', '#E2E8F0')
-                        }
-                      >
-                        {onlineEnabled ? 'Đang bật' : 'Đang tắt'}
-                      </Box>
-                      {/* Bật/tắt bán online tất cả biến thể cùng lúc */}
-                      {variants.length > 0 && bulkSwitch}
-                    </Box>
-                  </Box>
-
-                  <Typography
-                    sx={{
-                      fontSize: 12.5,
-                      color: C.muted,
-                      mt: 1,
-                      lineHeight: 1.5
-                    }}
-                  >
-                    {onlineVariantCount} trên tổng số {variantCount} biến thể được bật bán trên website. Gạt công tắc để bật/tắt tất cả cùng lúc.
-                  </Typography>
-                </Box>
-              </Stack>
-            </Card>
-
-            {/* INVENTORY NOTE (PHUOC'S NOTE STYLE) */}
-            <Box
-              sx={{
-                bgcolor: '#FFFDE7',
-                border: '1.5px solid #FDE047',
-                borderRadius: 3,
-                p: 2.5
-              }}
-            >
-              <Stack
-                direction="row"
-                spacing={1.5}
-                alignItems="flex-start"
-              >
-                <InfoCircleOutlined
-                  style={{
-                    fontSize: 18,
-                    color: '#854D0E',
-                    marginTop: 2
-                  }}
-                />
-
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: 14,
-                      fontWeight: 800,
-                      color: '#854D0E'
-                    }}
-                  >
-                    Đồng bộ tồn kho thời gian thực
-                  </Typography>
-
-                  <Typography
-                    sx={{
-                      fontSize: 12.5,
-                      color: '#713F12',
-                      mt: 0.5,
-                      lineHeight: 1.6
-                    }}
-                  >
-                    Số lượng tồn kho được lấy trực tiếp từ dữ liệu quản lý kho THORS. Để cập nhật tồn kho, vui lòng thực hiện thông qua phiếu nhập/xuất kho.
-                  </Typography>
-                </Box>
-              </Stack>
-            </Box>
-          </Stack>
         </Grid>
       </Grid>
     </Box>

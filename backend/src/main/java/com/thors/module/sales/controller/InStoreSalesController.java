@@ -3,6 +3,7 @@ package com.thors.module.sales.controller;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
+import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
 import com.thors.module.sales.dto.VariantSale;
 import com.thors.module.sales.service.InStoreSalesService;
@@ -52,6 +53,13 @@ public class InStoreSalesController {
     @GetMapping("/{orderId}")
     public InStoreSaleDetailResponse detail(@PathVariable int orderId) {
         return service.getSaleDetail(orderId);
+    }
+
+    // Tiền mặt / chuyển khoản trong khoảng ngày của bảng điều khiển (yyyy-MM-dd, gồm cả hai đầu)
+    @GetMapping("/payment-summary")
+    public PaymentSummary paymentSummary(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return service.paymentSummary(sessions.current(), from, to);
     }
 
     @GetMapping("/sellers")

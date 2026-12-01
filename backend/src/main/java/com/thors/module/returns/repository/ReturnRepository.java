@@ -321,6 +321,10 @@ public class ReturnRepository {
                 rr.return_shipping_payer,
                 rr.return_tracking_code,
                 rr.evidence_urls,
+                rr.customer_shipping_fee,
+                rr.shipping_receipt_url,
+                (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
+                   AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
             FROM return_request rr
             JOIN orders o ON rr.order_id = o.order_id
@@ -387,6 +391,9 @@ public class ReturnRepository {
             res.setReturnShippingPayer(rs.getString("return_shipping_payer"));
             res.setReturnTrackingCode(rs.getString("return_tracking_code"));
             res.setEvidenceUrls(rs.getString("evidence_urls"));
+            res.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
+            res.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
+            res.setRejectReason(rs.getString("reject_reason"));
             return res;
         }, params.toArray());
 
@@ -454,6 +461,10 @@ public class ReturnRepository {
                 rr.return_shipping_payer,
                 rr.return_tracking_code,
                 rr.evidence_urls,
+                rr.customer_shipping_fee,
+                rr.shipping_receipt_url,
+                (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
+                   AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
             FROM return_request rr
             JOIN orders o ON rr.order_id = o.order_id
@@ -497,6 +508,9 @@ public class ReturnRepository {
                 r.setReturnShippingPayer(rs.getString("return_shipping_payer"));
                 r.setReturnTrackingCode(rs.getString("return_tracking_code"));
                 r.setEvidenceUrls(rs.getString("evidence_urls"));
+                r.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
+                r.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
+                r.setRejectReason(rs.getString("reject_reason"));
                 return r;
             }, returnRequestId);
 
@@ -683,6 +697,60 @@ public class ReturnRepository {
             """;
 
         jdbcTemplate.update(sqlOrder, orderId, orderId);
+    }
+
+    /** Sửa thông tin nhận tiền hoàn của yêu cầu đổi trả (khách nhập sai, nhân viên sửa giúp). */
+    public void updateRefundInfo(int returnRequestId, String bankCode, String accountNumber, String accountName) {
+        jdbcTemplate.update(
+                "UPDATE return_request SET bank_code = ?, bank_account_number = ?, bank_account_name = ? WHERE return_request_id = ?",
+                bankCode, accountNumber, accountName, returnRequestId);
+    }
+
+    /** Ghi 1 dòng audit_log cho yêu cầu đổi trả (ai làm, làm gì, giá trị mới). */
+    /** Khách báo đã gửi hàng trả về: mã vận đơn, tiền cước đã trả, ảnh biên lai (gửi lại thì ghi đè). */
+    public void updateShippingReceipt(int returnRequestId, String trackingCode, BigDecimal shippingFee, String receiptUrl) {
+        jdbcTemplate.update(
+                "UPDATE return_request SET return_tracking_code = ?, customer_shipping_fee = ?, shipping_receipt_url = ? WHERE return_request_id = ?",
+                trackingCode, shippingFee, receiptUrl, returnRequestId);
+    }
+
+    /** Phiếu trả hàng mới nhất của đơn; rỗng nếu đơn chưa có phiếu. */
+    public Optional<Integer> latestReturnRequestIdForOrder(int orderId) {
+        List<Integer> ids = jdbcTemplate.query(
+                "SELECT return_request_id FROM return_request WHERE order_id = ? ORDER BY requested_at DESC, return_request_id DESC LIMIT 1",
+                (rs, i) -> rs.getInt(1), orderId);
+        return ids.isEmpty() ? Optional.empty() : Optional.of(ids.get(0));
+    }
+
+    /** Chủ tài khoản của đơn (null nếu đơn khách vãng lai / Facebook). */
+    public Integer orderOwnerId(int orderId) {
+        List<Integer> ids = jdbcTemplate.query("SELECT user_id FROM orders WHERE order_id = ?", (rs, i) -> {
+            int id = rs.getInt(1);
+            return rs.wasNull() ? null : id;
+        }, orderId);
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    public void audit(int actorId, String action, int returnRequestId, String detail) {
+        jdbcTemplate.update(
+                "INSERT INTO audit_log(user_id,action_type,entity_affected,entity_id,new_value,actor_type)"
+                        + " VALUES(?,?,'return_request',?,?,'USER')",
+                actorId, action, returnRequestId, detail);
+    }
+
+    /** Người nhận email hoàn tiền: khách có tài khoản Khách hàng (có email) của đơn; đơn khách vãng lai / Facebook thì không có. */
+    public Optional<com.thors.module.returns.service.ReturnMailService.Recipient> customerRecipient(int orderId) {
+        List<com.thors.module.returns.service.ReturnMailService.Recipient> rows = jdbcTemplate.query(
+                """
+                SELECT u.full_name, u.email FROM orders o
+                JOIN `user` u ON u.user_id = o.user_id
+                JOIN `role` r ON r.role_id = u.role_id
+                WHERE o.order_id = ? AND r.role_name = 'CUSTOMER' AND u.email IS NOT NULL AND u.email <> ''
+                """,
+                (rs, i) -> new com.thors.module.returns.service.ReturnMailService.Recipient(
+                        rs.getString("full_name"), rs.getString("email")),
+                orderId);
+        return rows.stream().findFirst();
     }
 }
 

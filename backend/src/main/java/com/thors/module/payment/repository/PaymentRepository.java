@@ -215,6 +215,8 @@ public class PaymentRepository {
             SET payment_status = 'PAID',
                 order_status = CASE WHEN order_status = 'AWAITING_PAYMENT' THEN 'PENDING_CONFIRMATION' ELSE order_status END
             WHERE order_id = ?
+              -- Đơn đã chờ hoàn / đã hoàn tiền (huỷ, trả hàng) thì không ghi đè lại thành PAID khi PayOS báo đã thanh toán
+              AND payment_status NOT IN ('REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED')
         """;
         db.update(sql, orderId);
     }

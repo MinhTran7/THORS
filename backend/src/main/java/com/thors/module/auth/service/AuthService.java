@@ -5,6 +5,7 @@ import com.thors.module.account.entity.Account;
 import com.thors.module.account.repository.AccountRepository;
 import com.thors.module.account.repository.PasswordChangeRequirementRepository;
 import com.thors.module.auth.dto.AuthRequests.*;
+import com.thors.module.auth.entity.PendingRegistration;
 import com.thors.module.auth.repository.OtpRepository;
 import com.thors.module.notification.service.NotificationPublisher;
 import com.thors.module.notification.service.NotificationTypes;
@@ -38,23 +39,45 @@ public class AuthService {
     this.dummy = passwords.encode(java.util.UUID.randomUUID().toString());
   }
 
-  @Transactional
-  public com.thors.module.auth.entity.OtpChallenge register(Register r) {
+  /**
+   * ĐĂNG KÝ bước 1: kiểm tra dữ liệu và email chưa có tài khoản. CHƯA ghi gì vào DB —
+   * thông tin giữ trong PendingRegistration (AuthController cất vào session rồi gửi OTP).
+   */
+  public PendingRegistration startRegistration(Register r) {
     confirm(r.password(), r.confirmPassword());
-    String email = ContactNormalizer.email(r.identifier());
+    String email = ContactNormalizer.newEmail(r.identifier());
+    String name = ContactNormalizer.personName(r.fullName());
     otp.requireAvailable("EMAIL");
-    var account = users.create(
-            "CUSTOMER",
-            ContactNormalizer.name(r.fullName()),
-            passwords.encode(r.password()),
-            email,
-            null,
-            "PENDING_VERIFICATION",
-            null,
-            null,
-            false);
-    // Account, audit and OTP writes roll back together if delivery fails.
-    return otp.issue(account.id(), "REGISTER", "EMAIL", false);
+    var found = users.byIdentifier(email);
+    // Tài khoản cũ còn CHƯA xác minh thì vẫn cho đăng ký lại (xem completeRegistration)
+    if (found.isPresent() && !found.get().pending())
+      throw new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng.");
+    return new PendingRegistration(name, email, passwords.encode(r.password()));
+  }
+
+  /**
+   * ĐĂNG KÝ bước 2 — chỉ gọi khi đã nhập ĐÚNG OTP: lúc này mới tạo tài khoản trong DB,
+   * đã xác minh email và hoạt động ngay (ACTIVE).
+   */
+  @Transactional
+  public Account completeRegistration(PendingRegistration p) {
+    users.lockIdentityRegistry();
+    var found = users.byIdentifier(p.email);
+    if (found.isPresent()) {
+      var a = found.get();
+      // Có người vừa đăng ký xong email này trong lúc chờ OTP
+      if (!a.pending()) throw new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng.");
+      // Tài khoản cũ chưa từng xác minh (tạo từ trước khi đổi luồng): chủ email đã chứng minh qua OTP
+      // → ghi đè họ tên + mật khẩu theo lần đăng ký này rồi kích hoạt.
+      users.name(a.id(), p.name);
+      users.password(a.id(), p.passwordHash, true);
+      users.verify(a.id(), "EMAIL", true);
+      users.audit(a.id(), "ACCOUNT_VERIFIED", a.id(), "EMAIL");
+      return a;
+    }
+    var a = users.create("CUSTOMER", p.name, p.passwordHash, p.email, null, "ACTIVE", null, null, true);
+    users.audit(a.id(), "ACCOUNT_VERIFIED", a.id(), "EMAIL");
+    return a;
   }
 
   /**

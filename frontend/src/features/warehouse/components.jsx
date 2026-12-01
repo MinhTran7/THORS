@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  InputAdornment,
   Stack,
   Table,
   TableBody,
@@ -17,17 +18,25 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Skeleton,
   TextField,
   Typography
 } from '@mui/material';
-import MainCard from 'components/MainCard';
 import { Pager } from 'features/account/components/Blocks';
 import { statusText, number } from './model';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { CloseOutlined } from '@ant-design/icons';
+import { BarChartOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, FileTextOutlined, StopOutlined } from '@ant-design/icons';
+import StatusCard from 'components/StatusCard';
 export const active = (v) => Boolean(Number(v));
+/** Thông báo thành công (màu xanh) tự ẩn sau 3 giây. value: nội dung đang hiện; clear: hàm xóa nó. */
+export function useAutoHide(value, clear, ms = 3000) {
+  useEffect(() => {
+    if (!value) return undefined;
+    const timer = setTimeout(clear, ms);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, ms]);
+}
 /** Nút X góc trên bên phải hộp thoại (thay cho nút "Quay lại"). Đặt ngay sau DialogTitle. */
 export function DialogClose({ onClick, disabled }) {
   return (
@@ -63,49 +72,86 @@ export function Title({ title, subtitle, action }) {
         <Typography variant="h3" sx={pageTitleSx}>
           {title}
         </Typography>
-        <Typography color="text.secondary" sx={{ ...pageSubtitleSx, mt: 0.75 }}>
-          {subtitle}
-        </Typography>
+        {subtitle && (
+          <Typography color="text.secondary" sx={{ ...pageSubtitleSx, mt: 0.75 }}>
+            {subtitle}
+          </Typography>
+        )}
       </Box>
       {action && <Box>{action}</Box>}
     </Stack>
   );
 }
+// Biểu tượng + màu theo nội dung thẻ (để các trang kho không phải khai báo riêng):
+// chờ / chưa → cam (việc cần xử lý), đầy / bảo trì / hết → đỏ, đã … → xanh lá, tổng → xám, còn lại → xanh ngọc.
+function metricStyle(title) {
+  const t = String(title).toLowerCase();
+  if (/chờ|chưa|cần/.test(t)) return { Icon: ClockCircleOutlined, tint: '#FFF7ED', color: '#B45309' };
+  if (/đầy|bảo trì|hết|lệch|lỗi/.test(t)) return { Icon: StopOutlined, tint: '#FEF2F2', color: '#DC2626' };
+  if (/^đã|đã nhận|đã xác nhận|đã xuất|còn hàng/.test(t)) return { Icon: CheckCircleOutlined, tint: '#E7F6F1', color: '#168B70' };
+  if (/tổng|tất cả/.test(t)) return { Icon: FileTextOutlined, tint: '#EEF2F6', color: '#0F172A' };
+  return { Icon: BarChartOutlined, tint: '#ECFEFF', color: '#0E7490' };
+}
+
 // items: [title, value, hint, onClick?, active?, display?]; onClick makes the card a filter toggle.
 // loading: data not arrived yet → show a placeholder instead of a misleading 0.
+// Vẽ bằng components/StatusCard (cùng kiểu thẻ trang Sản phẩm / Danh mục / Tồn kho); không có thanh tỷ lệ vì các số khác đơn vị.
 export function Metrics({ items, columns, loading = false }) {
   return (
     <Box
-      sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${columns || items.length}, minmax(0, 1fr))` }, gap: 2, mb: 3 }}
+      sx={{
+        display: 'grid',
+        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${columns || items.length}, minmax(0, 1fr))` },
+        gap: 1.5,
+        mb: 3
+      }}
     >
       {items.map(([title, val, hint, onClick, activeCard, display]) => (
-        <MainCard
+        <StatusCard
           key={title}
-          contentSX={{ p: 2.5 }}
-          sx={onClick ? { cursor: 'pointer', borderColor: activeCard ? 'primary.main' : undefined, borderWidth: activeCard ? 2 : 1 } : undefined}
-          {...(onClick
-            ? {
-                role: 'button',
-                tabIndex: 0,
-                'aria-pressed': Boolean(activeCard),
-                'aria-label': `Lọc: ${title}`,
-                onClick,
-                onKeyDown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onClick())
-              }
-            : {})}
-        >
-          <Typography color="text.secondary">{title}</Typography>
-          <Typography variant="h2" sx={{ my: 1 }}>
-            {loading ? <Skeleton width={72} aria-label="Đang tải" /> : (display ?? number(val))}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {hint}
-          </Typography>
-        </MainCard>
+          tab={{ key: title, label: title, bar: null, ...metricStyle(title) }}
+          count={Number(val) || 0}
+          display={display ?? number(val)}
+          hint={hint}
+          loading={loading}
+          selected={Boolean(onClick && activeCard)}
+          onClick={onClick || undefined}
+        />
       ))}
     </Box>
   );
 }
+/** Chuỗi chữ số của số tiền VNĐ (tối đa 12 chữ số, bỏ số 0 thừa ở đầu): "1.500.000 đ" → "1500000", 120000 → "120000". */
+export function moneyDigits(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? String(Math.max(0, Math.trunc(value))) : '';
+  return String(value ?? '')
+    .replace(/\D/g, '')
+    .slice(0, 12)
+    .replace(/^0+(?=\d)/, '');
+}
+
+/**
+ * Ô nhập tiền VNĐ dùng chung cho cả module Kho: chỉ nhận chữ số, tự thêm dấu chấm hàng nghìn ngay khi gõ,
+ * có chữ "đ" ở cuối. value / onChange là chuỗi chữ số thuần ("1500000"), hiển thị "1.500.000 đ".
+ */
+export function MoneyInput({ value, onChange, slotProps, ...props }) {
+  const digits = moneyDigits(value);
+  return (
+    <TextField
+      size="small"
+      fullWidth
+      {...props}
+      value={digits === '' ? '' : Number(digits).toLocaleString('vi-VN')}
+      onChange={(e) => onChange(moneyDigits(e.target.value))}
+      slotProps={{
+        ...slotProps,
+        input: { endAdornment: <InputAdornment position="end">đ</InputAdornment>, ...slotProps?.input },
+        htmlInput: { inputMode: 'numeric', maxLength: 15, ...slotProps?.htmlInput }
+      }}
+    />
+  );
+}
+
 export function Field({ label, children, ...props }) {
   return (
     <Stack spacing={0.75}>
@@ -152,7 +198,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
                 STT
               </TableCell>
               {columns.map((c) => (
-                <TableCell key={c.key} align={c.align}>
+                <TableCell key={c.key} align={c.align} sx={c.sx}>
                   {c.label}
                 </TableCell>
               ))}
@@ -178,7 +224,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
                     {numbers[index]}
                   </TableCell>
                   {columns.map((c) => (
-                    <TableCell key={c.key} align={c.align}>
+                    <TableCell key={c.key} align={c.align} sx={c.sx}>
                       {c.render ? c.render(row) : row[c.key]}
                     </TableCell>
                   ))}
@@ -208,6 +254,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
 export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh thực tế tại vị trí (JPG/PNG, tối đa 5 MB/ảnh)' }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const { owner } = useWarehouse();
   return (
     <Stack spacing={1}>
@@ -260,10 +307,19 @@ export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh th�
     </Stack>
   );
 }
-/** children: nội dung thêm dưới câu mô tả; blocked: chưa cho bấm Xác nhận (vd còn mục chưa chọn). */
-export function ActionDialog({ title, text, reason = false, onConfirm, onClose, children = null, blocked = false }) {
-  const [value, setValue] = useState('');
+/**
+ * children: nội dung thêm dưới câu mô tả; blocked: chưa cho bấm Xác nhận (vd còn mục chưa chọn).
+ * suggestedReason: lý do ghi sẵn (sửa/xóa được); đổi gợi ý thì ô lý do đổi theo nếu người dùng chưa tự sửa.
+ */
+export function ActionDialog({ title, text, reason = false, onConfirm, onClose, children = null, blocked = false, suggestedReason = '' }) {
+  const [value, setValue] = useState(suggestedReason);
+  const [lastSuggestion, setLastSuggestion] = useState(suggestedReason);
+  if (suggestedReason !== lastSuggestion) {
+    setLastSuggestion(suggestedReason);
+    if (!value.trim() || value === lastSuggestion) setValue(suggestedReason);
+  }
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [waiting, setWaiting] = useState(false);
   return (
     <Dialog open onClose={() => !waiting && onClose()} maxWidth="sm" fullWidth>

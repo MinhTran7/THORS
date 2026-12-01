@@ -72,6 +72,23 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    void numericPantsAlsoEstimateHeightWeightHip() {
+        // Nam size 28: cao 158-165, nặng 48-53, hông 86-89 (eo 71.1 cm + 15 ~ 86)
+        SizeChartRow men = StandardSizeCharts.rowsFor(Kind.BOTTOM, "MEN", List.of("28")).get(0);
+        assertEquals(0, new BigDecimal("158").compareTo(men.heightMin()));
+        assertEquals(0, new BigDecimal("48").compareTo(men.weightMin()));
+        assertEquals(0, new BigDecimal("53").compareTo(men.weightMax()));
+        assertEquals(0, new BigDecimal("86").compareTo(men.hipMin()));
+        assertNull(men.chestMin()); // quần không dùng vòng ngực
+
+        // Nữ size 26: cao 150-158, nặng 45-50, hông rộng hơn eo ~21 cm (66 + 21 ~ 87)
+        SizeChartRow women = StandardSizeCharts.rowsFor(Kind.BOTTOM, "WOMEN", List.of("26")).get(0);
+        assertEquals(0, new BigDecimal("150").compareTo(women.heightMin()));
+        assertEquals(0, new BigDecimal("45").compareTo(women.weightMin()));
+        assertEquals(0, new BigDecimal("87").compareTo(women.hipMin()));
+    }
+
+    @Test
     void sortSizesLogically() {
         assertEquals(List.of("S", "M", "L", "XL", "XXL"), StandardSizeCharts.sortSizes(List.of("XL", "L", "M", "S", "XXL")));
         assertEquals(List.of("28", "30", "32"), StandardSizeCharts.sortSizes(List.of("32", "28", "30")));

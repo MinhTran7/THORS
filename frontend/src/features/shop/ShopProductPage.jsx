@@ -9,7 +9,6 @@ import { Photo, colorHex, isNewProduct, money, priceText } from './ShopCommon';
 import PendingCartHandler from './PendingCartHandler';
 import SizeAdvisor from 'features/fitting/SizeAdvisor';
 import ShopProductDescription from './ShopProductDescription';
-import TryOnDialog from 'features/tryon/TryOnDialog';
 import { getImageColors, imagesForColor, sameColor } from 'features/product/productDescription';
 import { savePending } from './pendingCart';
 import { C, SERIF } from './storeTheme';
@@ -49,7 +48,6 @@ export default function ShopProductPage() {
   const [busy, setBusy] = useState(false);
   const [imageIndex, setImageIndex] = useState(0);
   const [size, setSize] = useState('');
-  const [tryOnOpen, setTryOnOpen] = useState(false); // hộp thoại mặc thử bằng AI
   const [color, setColor] = useState('');
   const [hoverColor, setHoverColor] = useState(''); // màu đang rê chuột (hiện tên cạnh chữ Màu sắc)
   const [qty, setQty] = useState(1);
@@ -384,18 +382,8 @@ export default function ShopProductPage() {
               </Box>
 
               {/* Gợi ý size theo số đo khách (module fitting); sản phẩm chưa có bảng size thì không hiện */}
-              <SizeAdvisor
-                productId={productId}
-                selectedSize={size}
-                isCustomer={isCustomer}
-                isLoggedIn={Boolean(account)}
-                onChoose={(s) => {
-                  setSize(s);
-                  if (color && !variants.some((v) => v.size === s && v.color === color && v.stock > 0)) setColor('');
-                  setQty(1);
-                  setError('');
-                }}
-              />
+              {/* Chỉ gợi ý size, không có nút "Chọn size …" (khách chọn ở ô Size phía trên) */}
+              <SizeAdvisor productId={productId} isCustomer={isCustomer} isLoggedIn={Boolean(account)} />
               {/* Màu sắc dạng chấm tròn: rê chuột / chọn để xem tên màu, chọn màu thì ảnh đổi sang ảnh của màu đó */}
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
                 Màu sắc
@@ -497,12 +485,6 @@ export default function ShopProductPage() {
                   <Button variant="contained" size="large" disabled={busy} onClick={() => submit(true)}>
                     Mua ngay
                   </Button>
-                  {/* Mặc thử 2D: ảnh của khách + ảnh sản phẩm -> AI vẽ ảnh khách mặc món này */}
-                  {isCustomer && data.images?.length > 0 && (
-                    <Button variant="outlined" size="large" onClick={() => setTryOnOpen(true)}>
-                      Mặc thử bằng AI
-                    </Button>
-                  )}
                   {/* Hỏi cửa hàng về sản phẩm này: mở khung chat, đính kèm thẻ sản phẩm (chỉ khi chat đã bật) */}
                   {isCustomer && chat.available && (
                     <Button
@@ -567,15 +549,6 @@ export default function ShopProductPage() {
       </Box>
 
       {isCustomer && <PendingCartHandler />}
-      {isCustomer && data && (
-        <TryOnDialog
-          open={tryOnOpen}
-          onClose={() => setTryOnOpen(false)}
-          items={[
-            { productId: Number(data.product.productId || productId), productName: data.product.productName, imageUrl: data.images?.[0] }
-          ]}
-        />
-      )}
     </Box>
   );
 }

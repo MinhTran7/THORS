@@ -4,15 +4,12 @@ import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
   CircularProgress,
   Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Grid,
   IconButton,
   InputAdornment,
   ListSubheader,
@@ -21,7 +18,6 @@ import {
   Select,
   Snackbar,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -33,9 +29,11 @@ import {
   Typography
 } from '@mui/material';
 import { FilterResetButton, Pager } from 'features/account/components/Blocks';
+import StatusCard from 'components/StatusCard';
+import AutoDismissAlert from 'components/AutoDismissAlert';
+import CategoryTreeSelect from 'components/CategoryTreeSelect';
 
 import {
-  AppstoreOutlined,
   CheckCircleOutlined,
   DownOutlined,
   EditOutlined,
@@ -44,8 +42,9 @@ import {
   PlusOutlined,
   RightOutlined,
   SearchOutlined,
+  StopOutlined,
   SwapOutlined,
-  TagsOutlined,
+  AppstoreOutlined,
   WarningOutlined
 } from '@ant-design/icons';
 
@@ -64,7 +63,7 @@ import {
   descendantIds
 } from 'services/categoryService';
 
-import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
+import { C, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
 
 const PAGE_SIZE = 5;
@@ -147,90 +146,12 @@ function TargetBadge({ value }) {
   return <Box sx={badgeSx(tone.bg, tone.color, tone.border)}>{label}</Box>;
 }
 
-function StatisticCard({
-  label,
-  value,
-  note,
-  icon,
-  highlight
-}) {
-  return (
-    <Card
-      sx={{
-        ...cardSx,
-        height: '100%',
-        bgcolor: highlight ? '#F0FCFE' : C.surface,
-        border: `1.5px solid ${highlight ? C.cyan : C.border}`,
-        transition: 'all 0.2s ease',
-        '&:hover': {
-          boxShadow: '0 4px 12px rgba(0,0,0,0.04)',
-          borderColor: highlight ? C.cyanHover : '#CBD5E1'
-        }
-      }}
-    >
-      <CardContent
-        sx={{
-          p: { xs: 2.5, sm: 3 },
-          '&:last-child': { pb: { xs: 2.5, sm: 3 } }
-        }}
-      >
-        <Stack
-          direction="row"
-          sx={{ justifyContent: 'space-between', alignItems: 'center' }}
-        >
-          <Typography
-            sx={{
-              fontSize: 13,
-              fontWeight: 700,
-              color: C.muted
-            }}
-          >
-            {label}
-          </Typography>
-
-          <Box
-            sx={{
-              width: 38,
-              height: 38,
-              borderRadius: 2.5,
-              bgcolor: highlight ? C.cyan : C.borderLight,
-              color: '#0F172A',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 17
-            }}
-          >
-            {icon}
-          </Box>
-        </Stack>
-
-        <Typography
-          sx={{
-            fontSize: 28,
-            fontWeight: 800,
-            color: '#0F172A',
-            mt: 1.25,
-            letterSpacing: -0.5
-          }}
-        >
-          {value}
-        </Typography>
-
-        <Typography
-          sx={{
-            fontSize: 12.5,
-            color: C.muted,
-            mt: 0.75,
-            lineHeight: 1.5
-          }}
-        >
-          {note}
-        </Typography>
-      </CardContent>
-    </Card>
-  );
-}
+// Thẻ trạng thái kiêm bộ lọc (components/StatusCard), màu khớp trạng thái trong bảng
+const STATUS_TABS = [
+  { key: 'ALL', label: 'Tất cả danh mục', Icon: AppstoreOutlined, tint: '#EEF2F6', color: '#0F172A', bar: 'rgba(15,23,42,0.25)' },
+  { key: 'ACTIVE', label: 'Đang hoạt động', Icon: CheckCircleOutlined, tint: '#E7F6F1', color: '#168B70', bar: '#168B70' },
+  { key: 'INACTIVE', label: 'Đã ngưng', Icon: StopOutlined, tint: '#F0F2F4', color: '#75869F', bar: '#75869F' }
+];
 
 export default function CategoryPage() {
   const [categories, setCategories] = useState([]);
@@ -301,6 +222,12 @@ export default function CategoryPage() {
     () => categories.filter((item) => item.status === 'ACTIVE').length,
     [categories]
   );
+  // Số trên các thẻ trạng thái
+  const statusCounts = {
+    ALL: categories.length,
+    ACTIVE: activeCategories,
+    INACTIVE: categories.length - activeCategories
+  };
 
   // categoryId -> số sản phẩm gắn trực tiếp (backend đếm bằng SQL)
   const productCountMap = useMemo(() => {
@@ -311,15 +238,8 @@ export default function CategoryPage() {
     return counts;
   }, [categories]);
 
-  // Tổng sản phẩm có danh mục = cộng số sản phẩm trực tiếp của mọi danh mục (mỗi sản phẩm thuộc đúng 1 danh mục)
-  const categorizedProducts = useMemo(
-    () => (loading ? null : categories.reduce((sum, item) => sum + (Number(item.productCount) || 0), 0)),
-    [categories, loading]
-  );
-
   // Danh mục gốc / danh mục con
   const rootCategories = useMemo(() => categories.filter((item) => !item.parentId), [categories]);
-  const childCount = categories.length - rootCategories.length;
   const childrenOf = useMemo(() => {
     const map = new Map();
     for (const item of categories) {
@@ -446,7 +366,7 @@ export default function CategoryPage() {
   const paginatedCategories = useMemo(() => {
     const start = (currentPage - 1) * PAGE_SIZE;
     const rows = [];
-    // STT theo cây: danh mục gốc 1, 2, 3… (đếm tiếp qua các trang), danh mục con 1.1, 1.2…
+    // STT theo cây: danh mục gốc 1, 2, 3… (đếm tiếp qua các trang), danh mục con 1.1, 1.2… (bảng chỉ hiện số của danh mục gốc)
     const walk = (node, stt) => {
       rows.push({ ...node.category, visibleChildren: node.children.length, stt });
       if (isFiltering || expanded.has(node.category.categoryId)) node.children.forEach((child, i) => walk(child, `${stt}.${i + 1}`));
@@ -833,6 +753,20 @@ export default function CategoryPage() {
       })
     : [];
 
+  const transferTargetIds = new Set(transferTargets.map((c) => String(c.categoryId)));
+  const transferTreeCategories = (() => {
+    const byId = new Map(categories.map((c) => [String(c.categoryId), c]));
+    const keep = new Map();
+    transferTargets.forEach((c) => {
+      let cursor = c;
+      for (let depth = 0; cursor && depth < 50 && !keep.has(String(cursor.categoryId)); depth++) {
+        keep.set(String(cursor.categoryId), cursor);
+        cursor = cursor.parentId ? byId.get(String(cursor.parentId)) : null;
+      }
+    });
+    return [...keep.values()];
+  })();
+
   // ==========================================
   // ACTION MENU
   // ==========================================
@@ -899,54 +833,32 @@ export default function CategoryPage() {
         </Alert>
       )}
 
+      {/* Thông báo thành công tự tắt sau 4 giây (thanh thời gian ở đáy, rê chuột để tạm dừng) */}
       {success && (
-        <Alert
-          severity="success"
-          onClose={() => setSuccess('')}
-          sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}
-        >
+        <AutoDismissAlert severity="success" onClose={() => setSuccess('')} sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}>
           {success}
-        </Alert>
+        </AutoDismissAlert>
       )}
 
-      {/* STATISTICS */}
-      <Grid container spacing={2.5} sx={{ mb: 3 }}>
-        <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-          <StatisticCard
-            label="Tổng số danh mục"
-            value={loading ? '—' : categories.length}
-            note={
-              loading
-                ? 'Phân loại rõ ràng cho toàn bộ cửa hàng'
-                : `${rootCategories.length} danh mục gốc · ${childCount} danh mục con`
-            }
-            icon={<TagsOutlined />}
+      {/* THẺ TRẠNG THÁI kiêm bộ lọc trạng thái (giống trang Danh sách sản phẩm): Tất cả → Đang hoạt động → Đã ngưng */}
+      <Box
+        role="group"
+        aria-label="Lọc theo trạng thái danh mục"
+        sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5, mb: 2.5 }}
+      >
+        {STATUS_TABS.map((tab) => (
+          <StatusCard
+            key={tab.key}
+            tab={tab}
+            count={statusCounts[tab.key]}
+            total={statusCounts.ALL}
+            selected={statusFilter === tab.key}
+            loading={loading}
+            noun="danh mục"
+            onClick={() => handleFilterChange(tab.key)}
           />
-        </Grid>
-
-        <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-          <StatisticCard
-            label="Đang hoạt động"
-            value={loading ? '—' : activeCategories}
-            note="Hiển thị và phục vụ bán hàng"
-            icon={<CheckCircleOutlined />}
-          />
-        </Grid>
-
-        <Grid size={{ xs: 12, sm: 12, md: 4 }}>
-          <StatisticCard
-            label="Sản phẩm đã phân loại"
-            value={categorizedProducts === null ? '—' : categorizedProducts}
-            note={
-              loading
-                ? 'Đang kết nối dữ liệu'
-                : 'Tổng số sản phẩm có danh mục'
-            }
-            icon={<AppstoreOutlined />}
-            highlight
-          />
-        </Grid>
-      </Grid>
+        ))}
+      </Box>
 
       {/* SEARCH AND FILTER */}
       <Box
@@ -955,7 +867,7 @@ export default function CategoryPage() {
           display: 'grid',
           gridTemplateColumns: {
             xs: '1fr',
-            sm: 'minmax(200px, 1.8fr) 200px 200px auto'
+            sm: 'minmax(200px, 1.8fr) 220px auto'
           },
           gap: { xs: 1.5, lg: 2 },
           alignItems: 'flex-end'
@@ -994,31 +906,6 @@ export default function CategoryPage() {
 
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>
-            Trạng thái
-          </Typography>
-          <Select
-            fullWidth
-            size="small"
-            value={statusFilter}
-            onChange={(event) => handleFilterChange(event.target.value)}
-            sx={{
-              bgcolor: C.surface,
-              borderRadius: 2.5,
-              height: 44,
-              fontSize: 13.5,
-              '& .MuiOutlinedInput-notchedOutline': { borderColor: C.border },
-              '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: C.cyan },
-              '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: C.cyan }
-            }}
-          >
-            <MenuItem value="ALL">Tất cả trạng thái</MenuItem>
-            <MenuItem value="ACTIVE">Đang hoạt động</MenuItem>
-            <MenuItem value="INACTIVE">Đã ngưng</MenuItem>
-          </Select>
-        </Box>
-
-        <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>
             Đối tượng
           </Typography>
           <Select
@@ -1046,7 +933,6 @@ export default function CategoryPage() {
         <FilterResetButton
           onClick={() => {
             setSearch('');
-            setStatusFilter('ALL');
             setTargetFilter('ALL');
             setPage(1);
           }}
@@ -1092,8 +978,7 @@ export default function CategoryPage() {
                 </TableCell>
                 <TableCell sx={{ pl: 3, minWidth: 260 }}>TÊN DANH MỤC</TableCell>
                 <TableCell sx={{ minWidth: 120 }}>ĐỐI TƯỢNG</TableCell>
-                <TableCell>MÔ TẢ</TableCell>
-                <TableCell sx={{ minWidth: 140 }}>SỐ SẢN PHẨM</TableCell>
+                <TableCell align="center" sx={{ minWidth: 140 }}>SỐ SẢN PHẨM</TableCell>
                 <TableCell sx={{ minWidth: 130 }}>TRẠNG THÁI</TableCell>
                 <TableCell align="center" sx={{ pr: 3, minWidth: 100 }}>THAO TÁC</TableCell>
               </TableRow>
@@ -1102,7 +987,7 @@ export default function CategoryPage() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
                     <CircularProgress size={32} sx={{ color: C.cyan }} />
                     <Typography fontSize={13.5} color={C.muted} sx={{ mt: 1.5 }}>
                       Đang tải danh mục...
@@ -1115,11 +1000,9 @@ export default function CategoryPage() {
                 paginatedCategories.map((category) => {
                   const isActive = category.status === 'ACTIVE';
                   const productCount = getProductCount(category.categoryId);
-                  const isParent = category.childCount > 0;
                   const canToggle = category.visibleChildren > 0;
                   const open = canToggle && isExpanded(category.categoryId);
                   // Danh mục cha vẫn còn sản phẩm gắn trực tiếp -> nhắc chuyển sang danh mục con
-                  const directCount = isParent ? getDirectProductCount(category.categoryId) : 0;
 
                   return (
                     <TableRow
@@ -1156,7 +1039,8 @@ export default function CategoryPage() {
                       }}
                     >
                       <TableCell align="center" sx={{ pl: 2, color: `${C.muted} !important`, opacity: category.contextOnly ? 0.6 : 1 }}>
-                        {category.stt}
+                        {/* Chỉ đánh số danh mục gốc; danh mục con để trống (đã thụt lề dưới danh mục cha) */}
+                        {category.isChild ? '' : category.stt}
                       </TableCell>
 
                       {/* CATEGORY NAME */}
@@ -1222,24 +1106,10 @@ export default function CategoryPage() {
                         {category.targetGroup && <TargetBadge value={category.targetGroup} />}
                       </TableCell>
 
-                      {/* DESCRIPTION */}
-                      <TableCell>
-                        <Typography
-                          sx={{
-                            fontSize: PAGE_TYPE.td,
-                            color: '#475569',
-                            maxWidth: 320,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {category.description || ''}
-                        </Typography>
-                      </TableCell>
+                      {/* Bỏ cột Mô tả: mô tả xem ở chi tiết / sửa ở form, ô tìm kiếm vẫn tìm theo mô tả */}
 
-                      {/* PRODUCT COUNT */}
-                      <TableCell>
+                      {/* PRODUCT COUNT (căn giữa như các cột số khác) */}
+                      <TableCell align="center">
                         <Typography
                           sx={{
                             fontSize: PAGE_TYPE.td,
@@ -1249,90 +1119,16 @@ export default function CategoryPage() {
                         >
                           {productCount ?? '—'}
                         </Typography>
-                        {directCount > 0 && (
-                          <Tooltip title="Danh mục cha không nên chứa sản phẩm trực tiếp. Nhấn để chuyển nhanh các sản phẩm này sang danh mục con.">
-                            <Typography
-                              role="button"
-                              tabIndex={0}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openTransferDialog(category);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  openTransferDialog(category);
-                                }
-                              }}
-                              sx={{
-                                fontSize: PAGE_TYPE.tdSub,
-                                color: '#B45309',
-                                fontWeight: 600,
-                                mt: 0.25,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 0.5,
-                                '&:hover': { textDecoration: 'underline', color: '#92400E' }
-                              }}
-                            >
-                              <SwapOutlined style={{ fontSize: 11 }} />
-                              {directCount} chưa chuyển sang danh mục con
-                            </Typography>
-                          </Tooltip>
-                        )}
+                        {/* Sản phẩm kẹt ở danh mục cha: không ghi chú trong ô, chuyển qua menu ⋯ "Chuyển sản phẩm sang danh mục con" */}
                       </TableCell>
 
-                      {/* STATUS: bấm công tắc không mở chi tiết */}
-                      <TableCell onClick={(e) => e.stopPropagation()}>
+                      {/* STATUS: chỉ hiện trạng thái (ngưng / kích hoạt nằm trong menu ⋯, giống trang Sản phẩm) */}
+                      <TableCell>
                         <Stack
                           direction="row"
                           spacing={1.25}
                           sx={{ pt: 0.5, alignItems: 'center' }}
                         >
-                          <Tooltip
-                            title={
-                              isActive
-                                ? 'Nhấn để tắt danh mục'
-                                : 'Nhấn để kích hoạt danh mục'
-                            }
-                          >
-                            <Switch
-                              size="small"
-                              checked={isActive}
-                              onChange={() => openStatusDialog(category)}
-                              sx={{
-                                width: 34,
-                                height: 18,
-                                p: 0,
-                                '& .MuiSwitch-switchBase': {
-                                  p: '2px',
-                                  transitionDuration: '200ms',
-                                  '&.Mui-checked': {
-                                    transform: 'translateX(16px)',
-                                    color: '#67E8F9',
-                                    '& + .MuiSwitch-track': {
-                                      bgcolor: '#BAF2F8',
-                                      opacity: 1,
-                                      border: 0
-                                    }
-                                  }
-                                },
-                                '& .MuiSwitch-thumb': {
-                                  boxShadow: '0 1px 2px rgba(0,0,0,0.15)',
-                                  width: 14,
-                                  height: 14
-                                },
-                                '& .MuiSwitch-track': {
-                                  borderRadius: 9,
-                                  bgcolor: '#CBD5E1',
-                                  opacity: 1
-                                }
-                              }}
-                            />
-                          </Tooltip>
-
                           <Box
                             sx={{
                               display: 'inline-flex',
@@ -1375,8 +1171,9 @@ export default function CategoryPage() {
                             </IconButton>
                           </Tooltip>
 
-                          {/* Menu 3 chấm chỉ còn thao tác riêng (thêm danh mục con / chuyển sản phẩm); không có thì ẩn */}
-                          {(isActive || (getDirectProductCount(category.categoryId) || 0) > 0) && (
+                          {/* Menu 3 chấm luôn hiện: luôn có Ngưng / Kích hoạt lại (danh mục đã ngưng cần mở lại được),
+                              kèm thêm danh mục con / chuyển sản phẩm khi áp dụng */}
+                          {(
                             <Tooltip title="Tùy chọn khác">
                               <IconButton
                                 size="small"
@@ -1404,7 +1201,7 @@ export default function CategoryPage() {
 
               {!loading && filteredCategories.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
                     <Typography
                       sx={{
                         fontSize: 14,
@@ -1447,7 +1244,7 @@ export default function CategoryPage() {
           sx: { borderRadius: 3, boxShadow: '0 4px 16px rgba(0,0,0,0.08)', p: 0.5 }
         }}
       >
-        {/* Xem chi tiết / Chỉnh sửa đã có nút ở cột Thao tác, Ngưng / Kích hoạt đã có công tắc ở cột Trạng thái */}
+        {/* Xem chi tiết / Chỉnh sửa đã có nút ở cột Thao tác; Ngưng / Kích hoạt nằm cuối menu (cột Trạng thái chỉ để xem) */}
         {menuCategory && menuCategory.status === 'ACTIVE' && (
           <MenuItem
             onClick={() => {
@@ -1476,6 +1273,30 @@ export default function CategoryPage() {
           </MenuItem>
         )}
 
+        {/* Ngưng / kích hoạt lại (vẫn qua hộp thoại xác nhận openStatusDialog như công tắc cũ) */}
+        {menuCategory && (
+          <MenuItem
+            onClick={() => {
+              const selected = menuCategory;
+              closeActionMenu();
+              openStatusDialog(selected);
+            }}
+            sx={{
+              fontSize: 13.5,
+              fontWeight: 600,
+              py: 1,
+              borderRadius: 1.5,
+              color: menuCategory.status === 'ACTIVE' ? '#B45309' : '#168B70'
+            }}
+          >
+            {menuCategory.status === 'ACTIVE' ? (
+              <StopOutlined style={{ marginRight: 10 }} />
+            ) : (
+              <CheckCircleOutlined style={{ marginRight: 10 }} />
+            )}
+            {menuCategory.status === 'ACTIVE' ? 'Ngưng hoạt động' : 'Kích hoạt lại'}
+          </MenuItem>
+        )}
       </Menu>
 
       {/* VIEW CATEGORY DIALOG */}
@@ -1653,37 +1474,17 @@ export default function CategoryPage() {
                   <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>
                     Danh mục cha
                   </Typography>
-                  <Select
-                    fullWidth
-                    size="small"
-                    displayEmpty
+                  {/* Cây danh mục giống các ô lọc danh mục; dòng đầu "Không có" = danh mục gốc.
+                      parentOptions đã bỏ chính nó và con / cháu của nó (tránh vòng lặp) */}
+                  <CategoryTreeSelect
+                    categories={parentOptions}
                     value={form.parentId}
-                    onChange={(event) => changeHierarchy({ parentId: event.target.value })}
-                    // Ô đã chọn hiện đường dẫn đầy đủ, vd "Giày › Giày nữ"
-                    renderValue={(value) =>
-                      value ? pathNameOf(Number(value)) : 'Không có (danh mục gốc)'
-                    }
-                    MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}
-                    sx={selectSx}
-                  >
-                    <MenuItem value="">Không có (danh mục gốc)</MenuItem>
-                    {parentOptions.map((item) => (
-                      <MenuItem
-                        key={item.categoryId}
-                        value={String(item.categoryId)}
-                        // Thụt theo cấp để thấy cây ngay trong danh sách
-                        sx={{ pl: 2 + item.depth * 2, fontWeight: item.depth === 0 ? 600 : 400, fontSize: 13.5 }}
-                      >
-                        {item.depth > 0 && (
-                          <Box component="span" sx={{ color: '#CBD5E1', mr: 1 }}>
-                            └
-                          </Box>
-                        )}
-                        {item.categoryName}
-                        {item.status !== 'ACTIVE' ? ' (Đã ngưng)' : ''}
-                      </MenuItem>
-                    ))}
-                  </Select>
+                    onChange={(id) => changeHierarchy({ parentId: id })}
+                    allLabel="Không có (danh mục gốc)"
+                    ariaLabel="Danh mục cha"
+                    height={44}
+                    sx={{ width: '100%', minWidth: 0, borderColor: C.border, borderRadius: 2.5, '&:hover': { borderColor: C.cyan } }}
+                  />
                   <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.75, lineHeight: 1.5 }}>
                     Chọn được cả danh mục con, ví dụ &quot;Cao gót&quot; chọn cha là &quot;Giày nữ&quot;.
                   </Typography>
@@ -2085,42 +1886,27 @@ export default function CategoryPage() {
                     *
                   </Box>
                 </Typography>
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  disabled={transferring}
-                  value={transferDialog.targetCategoryId}
-                  onChange={(e) => setTransferDialog({ ...transferDialog, targetCategoryId: e.target.value, error: '' })}
-                  SelectProps={{
-                    displayEmpty: true,
-                    renderValue: (value) => {
-                      if (!value) return <Box component="span" sx={{ color: C.muted }}>Chọn danh mục con (danh mục lá)</Box>;
-                      return pathNameOf(Number(value)) || value;
-                    }
-                  }}
-                  sx={inputSx(false)}
-                >
-                  {transferTargets.length === 0 && (
-                    <MenuItem value="" disabled>
-                      {!transferDialog.allowOutsideBranch && transferIsParent
-                        ? 'Chưa có danh mục con lá nào đang hoạt động trong nhánh này'
-                        : 'Chưa có danh mục lá nào đang hoạt động'}
-                    </MenuItem>
-                  )}
-                  {transferTargets.map((c) => (
-                    <MenuItem key={c.categoryId} value={String(c.categoryId)} sx={{ fontSize: 13.5 }}>
-                      <Box sx={{ pl: (c.depth || 0) * 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
-                        {c.pathName}
-                        {transferDescendants.has(c.categoryId) && (
-                          <Box component="span" sx={badgeSx('#E0F2FE', '#0369A1', '#BAE6FD')}>
-                            Danh mục con
-                          </Box>
-                        )}
-                      </Box>
-                    </MenuItem>
-                  ))}
-                </TextField>
+                {/* Cây danh mục: chỉ chọn được danh mục lá nhận được (transferTargets), các danh mục cha chỉ để xổ */}
+                {transferTargets.length === 0 ? (
+                  <Typography sx={{ fontSize: 13, color: C.muted, py: 1 }}>
+                    {!transferDialog.allowOutsideBranch && transferIsParent
+                      ? 'Chưa có danh mục con lá nào đang hoạt động trong nhánh này'
+                      : 'Chưa có danh mục lá nào đang hoạt động'}
+                  </Typography>
+                ) : (
+                  <CategoryTreeSelect
+                    categories={transferTreeCategories}
+                    value={transferDialog.targetCategoryId}
+                    onChange={(id) => setTransferDialog({ ...transferDialog, targetCategoryId: id, error: '' })}
+                    disabled={transferring}
+                    showAll={false}
+                    allLabel="Chọn danh mục con (danh mục lá)"
+                    ariaLabel="Danh mục nhận sản phẩm"
+                    canPick={(c) => transferTargetIds.has(String(c.categoryId))}
+                    height={40}
+                    sx={{ width: '100%', minWidth: 0, borderColor: C.border, borderRadius: 2.5, '&:hover': { borderColor: C.cyan } }}
+                  />
+                )}
                 <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.75 }}>
                   {!transferDialog.allowOutsideBranch && transferIsParent
                     ? 'Chỉ chọn được danh mục con lá đang hoạt động thuộc chính nhánh danh mục này.'

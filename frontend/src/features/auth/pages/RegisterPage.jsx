@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Divider } from '@mui/material';
 import { FieldsForm } from '../components/AuthForm';
 import { useCapabilities } from '../components/ChannelPicker';
-import { registerSchema, safeReturn } from '../validation';
+import { registerSchema, safeReturn, tidyEmail, tidyName } from '../validation';
 import { post } from 'services/http';
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -23,15 +23,41 @@ export default function RegisterPage() {
         submitLabel="Đăng ký và nhận OTP"
         onSubmit={async (v) => {
           // 1.22: server trả sẵn email đã che + thời gian gửi lại → mang sang trang nhập mã, khỏi hỏi lại.
-          const challenge = await post('/auth/register', v);
+          const challenge = await post('/auth/register', {
+            ...v,
+            fullName: tidyName(v.fullName),
+            identifier: tidyEmail(v.identifier)
+          });
           rememberReturn(); // xác minh OTP xong (VerifyPage) sẽ đăng nhập rồi quay lại trang này
           navigate('/auth/verify', { state: { challenge } });
         }}
       >
         {(form) => (
           <>
-            <ShopField form={form} name="fullName" label="Họ tên" icon={<UserOutlined />} autoComplete="name" />
-            <ShopField form={form} name="identifier" label="Email" icon={<MailOutlined />} autoComplete="username" />
+            <ShopField
+              form={form}
+              name="fullName"
+              label="Họ tên"
+              icon={<UserOutlined />}
+              autoComplete="name"
+              // Rời ô họ tên: tự gộp khoảng trắng thừa giữa các chữ còn 1, bỏ khoảng trắng đầu/cuối
+              onBlur={(e) => {
+                form.setFieldValue('fullName', tidyName(e.target.value));
+                form.handleBlur(e);
+              }}
+            />
+            <ShopField
+              form={form}
+              name="identifier"
+              label="Email"
+              icon={<MailOutlined />}
+              autoComplete="username"
+              // Rời ô email: tự bỏ khoảng trắng đầu/cuối và đổi sang chữ thường
+              onBlur={(e) => {
+                form.setFieldValue('identifier', tidyEmail(e.target.value));
+                form.handleBlur(e);
+              }}
+            />
             <ShopField
               form={form}
               name="password"

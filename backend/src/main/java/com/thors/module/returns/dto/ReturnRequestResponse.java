@@ -29,6 +29,11 @@ public class ReturnRequestResponse {
     private String returnShippingPayer;
     private String returnTrackingCode;
     private String evidenceUrls;
+    // Biên lai cước khách gửi hàng trả về: tiền cước khách khai đã trả + ảnh biên lai
+    private BigDecimal customerShippingFee;
+    private String shippingReceiptUrl;
+    // Lý do cửa hàng từ chối (lấy từ audit_log RETURN_REJECTED, không có cột riêng)
+    private String rejectReason;
     private List<ItemDetail> items;
 
     public static class ItemDetail {
@@ -333,6 +338,30 @@ public class ReturnRequestResponse {
 
     public void setEvidenceUrls(String evidenceUrls) {
         this.evidenceUrls = evidenceUrls;
+    }
+
+    public String getRejectReason() {
+        return rejectReason;
+    }
+
+    public void setRejectReason(String rejectReason) {
+        this.rejectReason = rejectReason;
+    }
+
+    public BigDecimal getCustomerShippingFee() {
+        return customerShippingFee;
+    }
+
+    public void setCustomerShippingFee(BigDecimal customerShippingFee) {
+        this.customerShippingFee = customerShippingFee;
+    }
+
+    public String getShippingReceiptUrl() {
+        return shippingReceiptUrl;
+    }
+
+    public void setShippingReceiptUrl(String shippingReceiptUrl) {
+        this.shippingReceiptUrl = shippingReceiptUrl;
     }
 
     public List<ItemDetail> getItems() {

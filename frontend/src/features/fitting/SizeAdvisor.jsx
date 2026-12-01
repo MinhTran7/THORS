@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
 import {
   Box,
-  Button,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -17,6 +15,7 @@ import {
 import { C } from 'features/shop/storeTheme';
 import { getSizeGuide } from './api';
 import { fitSummary } from './fitText';
+import BodyProfileDialog from './BodyProfileDialog';
 
 const MEASURES = [
   { key: 'height', label: 'Chiều cao', unit: 'cm' },
@@ -31,11 +30,15 @@ const range = (min, max) => (min == null ? '–' : `${Number(min)}–${Number(ma
 
 /**
  * Khung "Gợi ý size" trên trang sản phẩm của cửa hàng.
- * Không hiện gì khi sản phẩm chưa có bảng size. onChoose(size) = chọn sẵn size đó trong ô chọn size.
+ * Không hiện gì khi sản phẩm chưa có bảng size. Chỉ gợi ý (không có nút chọn size): khách chọn size ở ô Size phía trên.
  */
-export default function SizeAdvisor({ productId, selectedSize, onChoose, isCustomer, isLoggedIn }) {
+export default function SizeAdvisor({ productId, isCustomer, isLoggedIn }) {
   const [guide, setGuide] = useState(null);
   const [showChart, setShowChart] = useState(false);
+  // Hộp thoại nhập / sửa số đo ngay trên trang (không chuyển trang, khách không mất chỗ đang xem)
+  const [editingProfile, setEditingProfile] = useState(false);
+  // Tăng sau khi lưu số đo -> tải lại gợi ý size
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -45,7 +48,22 @@ export default function SizeAdvisor({ productId, selectedSize, onChoose, isCusto
     return () => {
       alive = false;
     };
-  }, [productId]);
+  }, [productId, reloadKey]);
+
+  // Nút chữ mở hộp thoại số đo (thay cho link sang trang /body-profile)
+  const profileLink = (label, sx) => (
+    <Link component="button" type="button" onClick={() => setEditingProfile(true)} sx={{ fontSize: 'inherit', verticalAlign: 'baseline', ...sx }}>
+      {label}
+    </Link>
+  );
+  const profileDialog = (
+    <BodyProfileDialog
+      open={editingProfile}
+      onClose={() => setEditingProfile(false)}
+      onSaved={() => setReloadKey((k) => k + 1)}
+      shoes={guide?.kind === 'SHOES'}
+    />
+  );
 
   const shoes = guide?.kind === 'SHOES';
   // Giày dép không quy đổi được size (vd. dép S / M / L) và chưa có bảng size -> chỉ nhắc nhẹ
@@ -62,25 +80,6 @@ export default function SizeAdvisor({ productId, selectedSize, onChoose, isCusto
   const best = rec?.sizes?.[0];
   const alt = rec?.alternativeSize ? rec.sizes.find((s) => s.size === rec.alternativeSize) : null;
   const usedMeasures = MEASURES.filter((m) => guide.chart.some((r) => r[`${m.key}Min`] != null));
-
-  const chooseButton = (size) => (
-    <Button
-      size="small"
-      variant={selectedSize === size ? 'contained' : 'outlined'}
-      disableElevation
-      onClick={() => onChoose(size)}
-      sx={{
-        textTransform: 'none',
-        fontWeight: 700,
-        borderRadius: '10px',
-        borderColor: C.ink,
-        color: selectedSize === size ? '#fff' : C.ink,
-        bgcolor: selectedSize === size ? C.ink : 'transparent'
-      }}
-    >
-      {selectedSize === size ? `Đã chọn size ${size}` : `Chọn size ${size}`}
-    </Button>
-  );
 
   return (
     <Box sx={{ border: `1px solid ${C.line}`, borderRadius: '14px', p: 2, mb: 2, bgcolor: '#FBFAF8' }}>
@@ -107,17 +106,12 @@ export default function SizeAdvisor({ productId, selectedSize, onChoose, isCusto
               {alt ? ` Size ${alt.size} còn hàng (${fitSummary(alt.details)}).` : ' Hiện chưa có size thay thế còn hàng.'}
             </Typography>
           )}
-          <Box sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
-            {rec.inStock && chooseButton(rec.recommendedSize)}
-            {alt && chooseButton(alt.size)}
-          </Box>
+          {/* Không có nút "Chọn size …": khách chọn size ở ô Size phía trên */}
         </>
       ) : rec && shoes && isCustomer ? (
         // Đã có số đo nhưng chưa có chiều dài bàn chân
         <Typography sx={{ fontSize: 14 }}>
-          <Link component={RouterLink} to="/body-profile" sx={{ color: C.accent, fontWeight: 700 }}>
-            Thêm chiều dài bàn chân
-          </Link>{' '}
+          {profileLink('Thêm chiều dài bàn chân', { color: C.accent, fontWeight: 700 })}{' '}
           để được gợi ý size giày vừa với bạn.
         </Typography>
       ) : rec ? (
@@ -126,9 +120,7 @@ export default function SizeAdvisor({ productId, selectedSize, onChoose, isCusto
         <Typography sx={{ fontSize: 14 }}>
           {isCustomer ? (
             <>
-              <Link component={RouterLink} to="/body-profile" sx={{ color: C.accent, fontWeight: 700 }}>
-                Nhập số đo
-              </Link>{' '}
+              {profileLink('Nhập số đo', { color: C.accent, fontWeight: 700 })}{' '}
               để được gợi ý size vừa với bạn.
             </>
           ) : isLoggedIn ? (
@@ -144,11 +136,11 @@ export default function SizeAdvisor({ productId, selectedSize, onChoose, isCusto
           Xem bảng size
         </Link>
         {rec && isCustomer && (
-          <Link component={RouterLink} to="/body-profile" sx={{ color: C.muted, fontSize: 13 }}>
-            Cập nhật số đo
-          </Link>
+          profileLink('Cập nhật số đo', { color: C.muted, fontSize: 13 })
         )}
       </Box>
+
+      {profileDialog}
 
       <Dialog open={showChart} onClose={() => setShowChart(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 700 }}>Bảng size</DialogTitle>

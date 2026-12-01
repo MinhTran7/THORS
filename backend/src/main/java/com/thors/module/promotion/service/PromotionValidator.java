@@ -78,12 +78,26 @@ public class PromotionValidator {
             }
         }
 
-        // Cho lùi 15 phút để form mở lâu vẫn lưu được
+        // Giờ bắt đầu tính theo giờ người dùng điền, chỉ cần không trước lúc mở form (openedAt).
+        // Không gửi openedAt thì mốc là bây giờ lùi 15 phút. Mốc phải hợp lý: không ở tương lai, không quá 1 ngày
         LocalDateTime start = r.startDate();
         LocalDateTime end = r.endDate();
-        if (start == null || end == null || start.isBefore(LocalDateTime.now().minusMinutes(15)) || !end.isAfter(start)) {
-            throw invalid("PROMOTION_DATES_INVALID",
-                    "Thời gian bắt đầu phải từ hiện tại trở đi và thời gian kết thúc phải sau thời gian bắt đầu.");
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime opened = r.openedAt() == null ? now.minusMinutes(15) : r.openedAt();
+        if (opened.isAfter(now.plusMinutes(5)) || opened.isBefore(now.minusDays(1))) {
+            throw invalid("PROMOTION_FORM_EXPIRED", "Form đã mở quá lâu hoặc giờ trên máy không đúng. Vui lòng tải lại trang rồi thử lại.");
+        }
+        if (start == null || end == null) {
+            throw invalid("PROMOTION_DATES_INVALID", "Vui lòng chọn thời gian bắt đầu và kết thúc.");
+        }
+        if (start.isBefore(opened)) {
+            throw invalid("PROMOTION_START_BEFORE_OPEN", "Bạn không thể đặt thời gian bắt đầu trước thời gian tạo mã.");
+        }
+        if (!end.isAfter(start)) {
+            throw invalid("PROMOTION_DATES_INVALID", "Thời gian kết thúc phải sau thời gian bắt đầu.");
+        }
+        if (!end.isAfter(now)) {
+            throw invalid("PROMOTION_DATES_INVALID", "Thời gian kết thúc đã qua, vui lòng chọn lại.");
         }
 
         String scope = voucher || r.applyScope() == null || r.applyScope().isBlank() ? "ALL" : upper(r.applyScope());

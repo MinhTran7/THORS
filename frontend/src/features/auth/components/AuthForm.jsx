@@ -20,10 +20,10 @@ import { Formik, Form } from 'formik';
  *   - submitLabel  : chữ trên nút, vd "Đăng nhập"
  *   - children     : hàm vẽ các ô nhập, nhận `form` để biết giá trị / lỗi của từng ô
  *
- * Lưu ý: Formik kiểm tra ngầm cả khi gõ và khi rời ô, nhưng ô ShopField chỉ HIỆN lỗi
- * sau khi đã bấm nút ít nhất 1 lần (xem ShopAuthShell.jsx).
+ * Lưu ý: Formik kiểm tra ngầm cả khi gõ và khi rời ô; ô ShopField HIỆN lỗi của riêng nó
+ * khi người dùng đã rời ô đó, hoặc sau khi bấm nút (xem ShopAuthShell.jsx).
  */
-export function FieldsForm({ initialValues, schema, onSubmit, submitLabel, children }) {
+export function FieldsForm({ initialValues, schema, onSubmit, submitLabel, children, disabled = false }) {
   // Câu lỗi (khung đỏ) và câu thành công (khung xanh) hiện ở đầu form; ban đầu trống
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -68,7 +68,8 @@ export function FieldsForm({ initialValues, schema, onSubmit, submitLabel, child
             {/* Các ô nhập do màn hình truyền vào (đăng nhập: ô Email, ô Mật khẩu, link Quên mật khẩu) */}
             {children(form)}
             {/* Nút gửi: bị khóa và đổi chữ thành "Đang xử lý…" trong lúc chờ server, tránh bấm 2 lần */}
-            <Button type="submit" variant="contained" size="large" disabled={form.isSubmitting} fullWidth>
+            {/* disabled: màn hình gọi tới tự khóa nút (vd trang nhập mã khi đã sai 5 lần) */}
+            <Button type="submit" variant="contained" size="large" disabled={form.isSubmitting || disabled} fullWidth>
               {form.isSubmitting ? 'Đang xử lý…' : submitLabel}
             </Button>
           </Stack>

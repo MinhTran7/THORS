@@ -1,8 +1,8 @@
 package com.thors.module.chat;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
-import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -74,16 +74,14 @@ public class ChatKnowledgeRepository {
                 type, key, content, hash, ChatKnowledge.toBytes(vector), model);
     }
 
-    /** Xóa các dòng không còn trong keep (dạng "TYPE:key"), ví dụ sản phẩm đã ngừng bán; trả số dòng đã xóa. */
-    public int deleteExcept(Set<String> keep) {
+    /** Xóa các dòng theo id dạng "TYPE:key" (vd sản phẩm đã ngừng bán). */
+    public void delete(Collection<String> ids) {
         List<Object[]> gone = new ArrayList<>();
-        for (Stored s : db.query(
-                "SELECT source_type, source_key FROM chat_knowledge",
-                (rs, i) -> new Stored(rs.getString(1), rs.getString(2), null, null, null)))
-            if (!keep.contains(s.id())) gone.add(new Object[] {s.type(), s.key()});
-        if (gone.isEmpty()) return 0;
-        db.batchUpdate("DELETE FROM chat_knowledge WHERE source_type = ? AND source_key = ?", gone);
-        return gone.size();
+        for (String id : ids) {
+            int colon = id.indexOf(':');
+            if (colon > 0) gone.add(new Object[] {id.substring(0, colon), id.substring(colon + 1)});
+        }
+        if (!gone.isEmpty()) db.batchUpdate("DELETE FROM chat_knowledge WHERE source_type = ? AND source_key = ?", gone);
     }
 
     /** Sản phẩm đang bán online (cùng điều kiện với trang cửa hàng). */

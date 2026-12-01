@@ -60,6 +60,31 @@ const fold = (value) =>
 // Khóa so trùng tên sản phẩm: như backend ProductCodes.nameKey (bỏ dấu, viết thường, gộp khoảng trắng)
 const nameKey = (value) => fold(value).replace(/\s+/g, ' ').trim();
 
+// Khóa tên / đường dẫn danh mục: chấp nhận "Nữ › Áo len", "Nữ > Áo len", "Nữ / Áo len"; không phân biệt hoa thường, gộp khoảng trắng
+const categoryKey = (value) =>
+  String(value || '')
+    .split(/[›>/]/)
+    .map((part) => part.trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean)
+    .join(' › ');
+
+// Đọc ô giá bán -> { value } hoặc { error }.
+// Ô kiểu số dùng thẳng giá trị (199,5 phải báo lỗi, không được thành 1995);
+// ô kiểu chữ chỉ chấp nhận số nguyên, dấu . hoặc , phải là phân cách hàng nghìn đúng nhóm 3 chữ số ("250.000", "1,200,000 đ").
+function parsePrice(cell) {
+  if (typeof cell === 'number') {
+    return Number.isInteger(cell) && cell >= 0 ? { value: cell } : { error: 'Giá bán phải là số nguyên không âm (không có phần lẻ)' };
+  }
+  const text = String(cell ?? '')
+    .trim()
+    .replace(/(vnđ|vnd|₫|đ)$/i, '')
+    .replace(/\s+/g, '');
+  if (text === '') return { error: 'Thiếu giá bán' };
+  if (/^\d+$/.test(text)) return { value: Number(text) };
+  if (/^\d{1,3}(\.\d{3})+$/.test(text) || /^\d{1,3}(,\d{3})+$/.test(text)) return { value: Number(text.replace(/[.,]/g, '')) };
+  return { error: 'Giá bán phải là số nguyên không âm (vd 250000 hoặc 250.000)' };
+}
+
 export default function ProductExcelDialog({ open, onClose, categories = [], existingProducts = [], onSuccess }) {
   const fileInputRef = useRef(null);
   const [activeTab, setActiveTab] = useState(0);
@@ -69,6 +94,19 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
   const [errorMsg, setErrorMsg] = useState('');
   const [parsedRows, setParsedRows] = useState([]);
   const [groupedProducts, setGroupedProducts] = useState([]);
+  const [skippedProductCount, setSkippedProductCount] = useState(0);
+
+  // Đường dẫn đầy đủ của danh mục, vd "Thời trang nữ › Áo len" (dùng phân biệt danh mục trùng tên ở các nhánh)
+  const categoryById = new Map(categories.map((c) => [String(c.categoryId), c]));
+  function categoryPath(category) {
+    const names = [];
+    let cursor = category;
+    for (let depth = 0; cursor && depth < 20; depth++) {
+      names.unshift(cursor.categoryName);
+      cursor = cursor.parentId ? categoryById.get(String(cursor.parentId)) : null;
+    }
+    return names.join(' › ');
+  }
 
   function resetState() {
     setFileName('');
@@ -77,6 +115,7 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
     setErrorMsg('');
     setParsedRows([]);
     setGroupedProducts([]);
+    setSkippedProductCount(0);
     setActiveTab(0);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -99,8 +138,11 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
     const sampleHeaders = ['Tên danh mục', 'Tên sản phẩm', 'Mô tả', 'Kích cỡ', 'Màu sắc', 'Giá bán (VNĐ)', 'Link ảnh (Tùy chọn)'];
     // Danh mục cha (có danh mục con) không gắn trực tiếp sản phẩm
     const activeCats = categories.filter((c) => c.status === 'ACTIVE' && !(c.childCount > 0));
-    const firstCatName = activeCats.length > 0 ? activeCats[0].categoryName : 'Áo Nam';
-    const secondCatName = activeCats.length > 1 ? activeCats[1].categoryName : 'Quần Nam';
+    // Tên danh mục ghi trong mẫu: trùng tên ở nhánh khác thì ghi cả đường dẫn để file mẫu nhập được ngay
+    const catLabel = (c) =>
+      activeCats.filter((x) => categoryKey(x.categoryName) === categoryKey(c.categoryName)).length > 1 ? categoryPath(c) : c.categoryName;
+    const firstCatName = activeCats.length > 0 ? catLabel(activeCats[0]) : 'Áo Nam';
+    const secondCatName = activeCats.length > 1 ? catLabel(activeCats[1]) : 'Quần Nam';
 
     const samplePoloImg = 'https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?w=500';
     const sampleTeeImg = 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=500';
@@ -122,25 +164,35 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
     XLSX.utils.book_append_sheet(wb, wsData, 'DuLieuSanPham');
 
     // Sheet 2: Danh sách danh mục tham khảo
-    const catHeaders = ['ID', 'Tên danh mục', 'Mô tả', 'Trạng thái'];
+    // Thêm cột Đường dẫn: dùng khi có danh mục trùng tên ở các nhánh khác nhau
+    const catHeaders = ['ID', 'Tên danh mục', 'Đường dẫn (dùng khi trùng tên)', 'Mô tả', 'Trạng thái'];
     const catData = [
       catHeaders,
-      ...categories.map((c) => [c.categoryId, c.categoryName, c.description || '', c.status === 'ACTIVE' ? 'Hoạt động' : 'Đã ẩn'])
+      ...categories.map((c) => [
+        c.categoryId,
+        c.categoryName,
+        categoryPath(c),
+        c.description || '',
+        c.status === 'ACTIVE' ? 'Hoạt động' : 'Đã ẩn'
+      ])
     ];
     const wsCat = XLSX.utils.aoa_to_sheet(catData);
-    wsCat['!cols'] = [{ wch: 8 }, { wch: 22 }, { wch: 35 }, { wch: 15 }];
+    wsCat['!cols'] = [{ wch: 8 }, { wch: 22 }, { wch: 36 }, { wch: 35 }, { wch: 15 }];
     XLSX.utils.book_append_sheet(wb, wsCat, 'DanhSachDanhMuc');
 
     // Sheet 3: Hướng dẫn
     const guideData = [
       ['HƯỚNG DẪN NHẬP DỮ LIỆU SẢN PHẨM HÀNG LOẠT VÀO HỆ THỐNG THORS'],
       [''],
-      ['1. Tên danh mục: Bắt buộc. Phải trùng khớp với tên danh mục đang "Hoạt động" ở sheet DanhSachDanhMuc.'],
+      [
+        '1. Tên danh mục: Bắt buộc. Phải trùng khớp với tên danh mục đang "Hoạt động" ở sheet DanhSachDanhMuc. Nếu có nhiều danh mục cùng tên, ghi theo cột Đường dẫn (vd: Nữ › Áo len).'
+      ],
       ['2. Tên sản phẩm: Bắt buộc, tối đa 200 ký tự. Các dòng cùng Tên sản phẩm và Danh mục sẽ tự động được gom thành 1 sản phẩm cha.'],
       ['3. Mô tả: Tùy chọn, mô tả sản phẩm.'],
       ['4. Kích cỡ: Bắt buộc, tối đa 10 ký tự (Ví dụ: S, M, L, XL, 29, 30, 31...).'],
       ['5. Màu sắc: Bắt buộc, tối đa 30 ký tự (Ví dụ: Đen, Trắng, Xanh navy, Xám tiêu...).'],
-      ['6. Giá bán (VNĐ): Bắt buộc, số nguyên không âm (Ví dụ: 250000).'],
+      ['6. Giá bán (VNĐ): Bắt buộc, số nguyên không âm, không có phần lẻ (Ví dụ: 250000 hoặc 250.000).'],
+      ['   Nếu một dòng của sản phẩm bị lỗi, cả sản phẩm đó sẽ chưa được nhập; sửa dòng lỗi rồi nhập lại.'],
       ['7. Link ảnh (URL): Tùy chọn. Dán đường dẫn ảnh công khai trên mạng (bắt đầu bằng http:// hoặc https://) để làm ảnh chính.'],
       ['8. Cặp (Kích cỡ, Màu sắc) trong cùng một sản phẩm không được trùng nhau.'],
       ['9. Sau khi nhập thành công vào Catalog, tồn kho ban đầu của từng biến thể là 0. Bạn có thể tạo Phiếu Nhập Kho để nhập tồn vật lý.']
@@ -205,11 +257,19 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
         );
       }
 
-      // Xây dựng map danh mục để tra cứu nhanh
+      // Xây dựng map danh mục để tra cứu nhanh: theo tên VÀ theo đường dẫn đầy đủ ("Nữ › Áo len").
+      // Mỗi khóa giữ DANH SÁCH danh mục khớp: tên trùng ở nhiều nhánh thì báo lỗi, không tự chọn bừa một cái.
       const activeCatMap = new Map();
+      const addCatKey = (key, cat) => {
+        if (!key) return;
+        const list = activeCatMap.get(key) || [];
+        if (!list.includes(cat)) list.push(cat);
+        activeCatMap.set(key, list);
+      };
       categories.forEach((c) => {
         if (c.status === 'ACTIVE' && !(c.childCount > 0)) {
-          activeCatMap.set(c.categoryName.trim().toLowerCase(), c);
+          addCatKey(categoryKey(c.categoryName), c);
+          addCatKey(categoryKey(categoryPath(c)), c);
         }
       });
 
@@ -227,7 +287,7 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
         const desc = colDesc !== -1 ? String(row[colDesc] || '').trim() : '';
         const size = String(row[colSize] || '').trim();
         const color = String(row[colColor] || '').trim();
-        const rawPrice = String(row[colPrice] || '').trim();
+        const priceCell = row[colPrice];
         const rawImageUrl = colImage !== -1 ? String(row[colImage] || '').trim() : '';
 
         const errors = [];
@@ -237,9 +297,15 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
         if (!catName) {
           errors.push('Thiếu tên danh mục');
         } else {
-          matchedCat = activeCatMap.get(catName.toLowerCase());
-          if (!matchedCat) {
-            errors.push(`Danh mục "${catName}" không tồn tại hoặc đã bị ẩn`);
+          const matches = activeCatMap.get(categoryKey(catName)) || [];
+          if (matches.length === 1) {
+            matchedCat = matches[0];
+          } else if (matches.length > 1) {
+            errors.push(
+              `Có ${matches.length} danh mục cùng tên "${catName}", hãy ghi rõ đường dẫn: ${matches.map((c) => `"${categoryPath(c)}"`).join(' hoặc ')}`
+            );
+          } else {
+            errors.push(`Danh mục "${catName}" không tồn tại, đã bị ẩn hoặc còn danh mục con`);
           }
         }
 
@@ -264,11 +330,11 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
           errors.push('Màu sắc vượt quá 30 ký tự');
         }
 
-        // Validate Price
-        const cleanPriceStr = rawPrice.replace(/[,.₫đ\s]/g, '');
-        const numPrice = Number(cleanPriceStr);
-        if (rawPrice === '' || isNaN(numPrice) || numPrice < 0 || !Number.isInteger(numPrice)) {
-          errors.push('Giá bán phải là số nguyên không âm');
+        // Validate Price (parsePrice: không tự bỏ dấu thập phân làm giá bị nhân lên)
+        const priceResult = parsePrice(priceCell);
+        const numPrice = priceResult.value ?? 0;
+        if (priceResult.error) {
+          errors.push(priceResult.error);
         } else if (numPrice > 999999999999) {
           errors.push('Giá bán vượt quá 999 tỷ VNĐ');
         }
@@ -293,7 +359,9 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
           description: desc,
           size,
           color,
-          price: isNaN(numPrice) ? 0 : numPrice,
+          price: numPrice,
+          // Khóa sản phẩm trong file (tên danh mục ghi trong file + tên): để bỏ cả sản phẩm khi một dòng của nó bị lỗi
+          productKey: prodName ? `${categoryKey(catName)}|||${nameKey(prodName)}` : null,
           imageUrl: validImageUrl,
           errors,
           isValid: errors.length === 0
@@ -304,32 +372,54 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
         throw new Error('Không tìm thấy dòng dữ liệu nào trong file.');
       }
 
-      // Gom nhóm theo Sản phẩm cha (cùng danh mục + cùng tên sản phẩm đã chuẩn hóa)
-      const groupMap = new Map();
-      // Tên đã có trên hệ thống (cùng quy tắc so trùng với backend: bỏ dấu, viết thường, gộp khoảng trắng)
-      const existingNames = new Set(existingProducts.map((p) => nameKey(p.productName)));
-      // Tên -> danh mục của nhóm đầu tiên trong file (cùng tên nhưng khác danh mục = trùng tên trong file)
-      const categoryOfName = new Map();
+      // Danh mục + tên đã có trên hệ thống (cùng quy tắc so trùng với backend: bỏ dấu, viết thường, gộp khoảng trắng).
+      // Chỉ trùng khi cùng danh mục; khác danh mục thì được đặt cùng tên (vd "Áo len" ở Áo nữ và Áo nam).
+      const existingNames = new Set(existingProducts.map((p) => `${p.categoryId}|||${nameKey(p.productName)}`));
 
+      // Bước 1: lỗi cấp sản phẩm / biến thể (đã tồn tại trên hệ thống, trùng size + màu trong file)
+      const seenVariants = new Map(); // groupKey -> Set(size___màu)
+      parsed.forEach((item) => {
+        if (!item.isValid) return;
+        const groupKey = `${item.categoryId}|||${nameKey(item.productName)}`;
+        if (existingNames.has(groupKey)) {
+          item.errors.push('Sản phẩm đã tồn tại trong danh mục này');
+          item.isValid = false;
+          return;
+        }
+        // Bỏ dấu khi so biến thể: "Đen" và "Den" là cùng một màu (giống backend), tránh lọt xuống backend mới lỗi cả lô
+        const variantKey = `${fold(item.size)}___${fold(item.color)}`;
+        const seen = seenVariants.get(groupKey) || new Set();
+        if (seen.has(variantKey)) {
+          item.errors.push(`Trùng lặp biến thể Size "${item.size}" và Màu "${item.color}" trong cùng sản phẩm`);
+          item.isValid = false;
+          return;
+        }
+        seen.add(variantKey);
+        seenVariants.set(groupKey, seen);
+      });
+
+      // Bước 2: sản phẩm có BẤT KỲ dòng lỗi nào thì bỏ qua cả sản phẩm (không tạo sản phẩm thiếu biến thể,
+      // vì sau khi tạo rồi thì không nhập bù bằng Excel được nữa - tên đã tồn tại trong danh mục)
+      const errorRowsOf = new Map(); // productKey -> [số dòng lỗi]
+      parsed.forEach((item) => {
+        if (!item.isValid && item.productKey) {
+          errorRowsOf.set(item.productKey, [...(errorRowsOf.get(item.productKey) || []), item.rowNum]);
+        }
+      });
+      parsed.forEach((item) => {
+        if (item.isValid && errorRowsOf.has(item.productKey)) {
+          item.errors.push(`Bỏ qua cả sản phẩm vì có dòng lỗi (dòng ${errorRowsOf.get(item.productKey).join(', ')})`);
+          item.isValid = false;
+          item.skippedWithProduct = true;
+        }
+      });
+
+      // Bước 3: gom các dòng hợp lệ theo Sản phẩm cha (cùng danh mục + cùng tên sản phẩm đã chuẩn hóa)
+      const groupMap = new Map();
       parsed.forEach((item) => {
         if (!item.isValid) return;
 
-        const key = nameKey(item.productName);
-        if (existingNames.has(key)) {
-          item.errors.push('Sản phẩm đã tồn tại trên hệ thống');
-          item.isValid = false;
-          return;
-        }
-        if (categoryOfName.has(key) && categoryOfName.get(key).categoryId !== item.categoryId) {
-          item.errors.push(
-            `Trùng tên với sản phẩm "${categoryOfName.get(key).productName}" thuộc danh mục khác trong cùng file`
-          );
-          item.isValid = false;
-          return;
-        }
-        if (!categoryOfName.has(key)) categoryOfName.set(key, { categoryId: item.categoryId, productName: item.productName });
-
-        const groupKey = `${item.categoryId}|||${key}`;
+        const groupKey = `${item.categoryId}|||${nameKey(item.productName)}`;
         if (!groupMap.has(groupKey)) {
           groupMap.set(groupKey, {
             categoryId: item.categoryId,
@@ -349,20 +439,12 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
           group.imageUrl = item.imageUrl;
         }
 
-        // Bỏ dấu khi so biến thể: "Đen" và "Den" là cùng một màu (giống backend), tránh lọt xuống backend mới lỗi cả lô
-        const variantKey = `${fold(item.size)}___${fold(item.color)}`;
-
-        if (group.variantKeys.has(variantKey)) {
-          item.errors.push(`Trùng lặp biến thể Size "${item.size}" và Màu "${item.color}" trong cùng sản phẩm`);
-          item.isValid = false;
-        } else {
-          group.variantKeys.add(variantKey);
-          group.variants.push({
-            size: item.size,
-            color: item.color,
-            price: item.price
-          });
-        }
+        // Trùng size + màu đã loại ở bước 1, ở đây chỉ cần thêm biến thể
+        group.variants.push({
+          size: item.size,
+          color: item.color,
+          price: item.price
+        });
       });
 
       // Lọc lại các nhóm sản phẩm có ít nhất 1 biến thể hợp lệ
@@ -370,6 +452,8 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
 
       setParsedRows(parsed);
       setGroupedProducts(finalGroups);
+      // Số sản phẩm bị bỏ qua cả sản phẩm vì có dòng lỗi (để cảnh báo rõ trước khi nhập)
+      setSkippedProductCount(errorRowsOf.size);
 
       const hasErrors = parsed.some((r) => !r.isValid);
       if (hasErrors) {
@@ -522,8 +606,16 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
 
             {errorRowCount > 0 && (
               <Alert severity="warning" icon={<WarningOutlined />} sx={{ mb: 2 }}>
-                Có <strong>{errorRowCount}</strong> dòng dữ liệu bị lỗi. Nếu bấm Xác nhận nhập, hệ thống sẽ{' '}
-                <strong>bỏ qua các dòng lỗi</strong> và chỉ tạo <strong>{groupedProducts.length}</strong> sản phẩm hợp lệ.
+                Có <strong>{errorRowCount}</strong> dòng không nhập được
+                {skippedProductCount > 0 && (
+                  <>
+                    {' '}
+                    (gồm <strong>{skippedProductCount}</strong> sản phẩm bị bỏ qua cả sản phẩm vì có dòng lỗi, để không tạo sản phẩm thiếu
+                    màu/size)
+                  </>
+                )}
+                . Nếu bấm Xác nhận nhập, hệ thống chỉ tạo <strong>{groupedProducts.length}</strong> sản phẩm hợp lệ. Sửa các dòng lỗi
+                trong file rồi nhập lại để thêm những sản phẩm còn lại.
               </Alert>
             )}
 

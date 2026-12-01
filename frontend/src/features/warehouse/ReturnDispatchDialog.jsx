@@ -15,7 +15,8 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import { DialogClose } from './components';
+import FlashAlert from 'components/FlashAlert';
+import { DialogClose, useAutoHide } from './components';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { docCode, locationLabel, number, variantLabel } from './model';
@@ -62,7 +63,8 @@ export default function ReturnDispatchDialog({ doc, onClose, onDone }) {
   const [picks, setPicks] = useState(() =>
     Object.fromEntries(lines.map(({ line, sources }) => [line.receipt_item_id, suggest(sources, Number(line.quantity))]))
   );
-  const [error, setError] = useState('');
+  const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [waiting, setWaiting] = useState(false);
 
   const problems = lines.map(({ line, sources }) => {
@@ -86,9 +88,9 @@ export default function ReturnDispatchDialog({ doc, onClose, onDone }) {
       <DialogClose onClick={onClose} disabled={waiting} />
       <DialogContent>
         <Stack spacing={2}>
-          <Alert severity="info">
+          <FlashAlert severity="info">
             Kiểm tra lại vị trí và số lượng lấy hàng. Xác nhận xong tồn kho giảm ngay và không sửa được phiếu.
-          </Alert>
+          </FlashAlert>
           {lines.map(({ line, sources }, index) => (
             <Stack key={line.receipt_item_id} spacing={1}>
               <Typography variant="subtitle1">

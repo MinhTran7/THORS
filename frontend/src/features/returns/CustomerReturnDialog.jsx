@@ -8,7 +8,6 @@ import {
   TextField,
   Typography,
   Box,
-  Stack,
   Alert,
   CircularProgress,
   Table,
@@ -18,11 +17,11 @@ import {
   TableHead,
   TableRow,
   Checkbox,
+  FormControlLabel,
   Divider,
   Paper,
   MenuItem,
   Select,
-  InputLabel,
   FormControl,
   Grid,
   IconButton
@@ -36,6 +35,18 @@ import {
 } from '@ant-design/icons';
 import { createPublicReturnRequest, createReturnRequest, uploadReturnEvidence } from '../../services/returnService';
 import { VIETNAMESE_BANKS } from '../../utils/vietqr';
+import useCloseOnScroll from '../../hooks/useCloseOnScroll';
+// Stack bọc lại: MUI 9 bỏ qua alignItems/justifyContent truyền thẳng vào Stack
+import { Stack } from '../account/components/Flex';
+
+// Tên chủ tài khoản như ngân hàng hiển thị: viết hoa, bỏ dấu (vd "Nguyễn Văn A" -> "NGUYEN VAN A")
+const toBankName = (value) =>
+  String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toUpperCase();
 
 const COLORS = {
   text: '#202D42',
@@ -51,47 +62,59 @@ const COLORS = {
 const RETURN_REASONS = [
   {
     id: 'DEFECT',
-    label: 'Sản phẩm lỗi kỹ thuật, rách, bung chỉ (Lỗi do Shop)',
+    label: 'Sản phẩm lỗi kỹ thuật, rách, bung chỉ',
     payer: 'SHOP',
     requireEvidence: true,
     badgeText: 'Shop bồi hoàn cước gửi sau kiểm nhận'
   },
   {
     id: 'WRONG_ITEM',
-    label: 'Giao sai mẫu, sai màu hoặc sai kích cỡ so với đơn (Lỗi do Shop)',
+    label: 'Giao sai mẫu, sai màu hoặc sai kích cỡ so với đơn',
     payer: 'SHOP',
     requireEvidence: true,
     badgeText: 'Shop bồi hoàn cước gửi sau kiểm nhận'
   },
   {
     id: 'NOT_MATCH_DESC',
-    label: 'Hàng không đúng mô tả / hình ảnh (Lỗi do Shop)',
+    label: 'Hàng không đúng mô tả / hình ảnh',
     payer: 'SHOP',
     requireEvidence: true,
     badgeText: 'Shop bồi hoàn cước gửi sau kiểm nhận'
   },
   {
     id: 'WRONG_SIZE_CUSTOMER',
-    label: 'Tôi chọn nhầm kích cỡ, mặc không vừa (Nhu cầu cá nhân)',
+    label: 'Tôi chọn nhầm kích cỡ, mặc không vừa',
     payer: 'CUSTOMER',
     requireEvidence: false,
-    badgeText: 'Khách tự trả cước cho bưu cục'
+    badgeText: 'Khách tự trả cước cho đơn vị vận chuyển'
   },
   {
     id: 'CHANGE_MIND',
-    label: 'Tôi đổi ý không còn nhu cầu sử dụng (Nhu cầu cá nhân)',
+    label: 'Tôi đổi ý không còn nhu cầu sử dụng',
     payer: 'CUSTOMER',
     requireEvidence: false,
-    badgeText: 'Khách tự trả cước cho bưu cục'
+    badgeText: 'Khách tự trả cước cho đơn vị vận chuyển'
   },
   {
     id: 'OTHER',
-    label: 'Lý do khác (Cửa hàng sẽ liên hệ xác nhận)',
+    label: 'Lý do khác',
     payer: 'CUSTOMER',
     requireEvidence: false,
-    badgeText: 'Khách tự trả cước cho bưu cục'
+    badgeText: 'Khách tự trả cước cho đơn vị vận chuyển'
   }
 ];
+
+// Danh sách chọn xổ xuống ngay dưới ô (mặc định MUI mở đè lên ô, canh theo dòng đang chọn); không khoá cuộn trang,
+// cuộn trang thì danh sách tự đóng (useCloseOnScroll)
+const dropdownMenuProps = {
+  anchorOrigin: { vertical: 'bottom', horizontal: 'left' },
+  transformOrigin: { vertical: 'top', horizontal: 'left' },
+  disableScrollLock: true,
+  slotProps: { paper: { sx: { mt: 0.5, maxHeight: 320 } } }
+};
+
+// Nhãn đặt phía trên ô nhập (không dùng nhãn nổi trong viền ô)
+const refundLabelSx = { display: 'block', fontSize: 13, fontWeight: 600, color: COLORS.text, mb: 0.75 };
 
 function formatPrice(val) {
   if (val == null) return '0 ₫';
@@ -113,17 +136,24 @@ export default function CustomerReturnDialog({
   asPage = false
 }) {
   const [selectedReasonKey, setSelectedReasonKey] = useState('DEFECT');
+  // Danh sách Lý do / Ngân hàng tự đóng khi cuộn trang
+  const reasonMenu = useCloseOnScroll();
+  const bankMenu = useCloseOnScroll();
   const [customReasonNote, setCustomReasonNote] = useState('');
   const [phoneConfirm, setPhoneConfirm] = useState(verifiedPhone || '');
   const [selectedItems, setSelectedItems] = useState({});
+  // Khách tự nhập tài khoản nhận tiền hoàn (không lấy sẵn tài khoản đã thanh toán, tránh lộ thông tin)
   const [bankCode, setBankCode] = useState('MB');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [bankAccountName, setBankAccountName] = useState('');
+  // Khách tích xác nhận đã kiểm tra thông tin nhận tiền (sửa ô nào thì phải xác nhận lại)
+  const [refundConfirmed, setRefundConfirmed] = useState(false);
 
   // Upload evidence states
   const [evidenceFiles, setEvidenceFiles] = useState([]); // [{ url, resourceType, name }]
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [previewFile, setPreviewFile] = useState(null); // ảnh / video đang xem to
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -148,6 +178,10 @@ export default function CustomerReturnDialog({
   const activeReason = useMemo(() => {
     return RETURN_REASONS.find((r) => r.id === selectedReasonKey) || RETURN_REASONS[0];
   }, [selectedReasonKey]);
+  // Lý do khác: bắt buộc mô tả; chỉ báo đỏ sau khi khách đã gõ rồi xoá hoặc bấm gửi (không đỏ ngay khi vừa chọn)
+  const noteRequired = selectedReasonKey === 'OTHER';
+  const [noteTouched, setNoteTouched] = useState(false);
+  const noteMissing = noteRequired && noteTouched && !customReasonNote.trim();
 
   const handleItemCheck = (orderItemId, checked) => {
     setSelectedItems((prev) => {
@@ -226,9 +260,11 @@ export default function CustomerReturnDialog({
   const resetDialog = () => {
     setSelectedReasonKey('DEFECT');
     setCustomReasonNote('');
+    setNoteTouched(false);
     setPhoneConfirm(verifiedPhone || '');
     setSelectedItems({});
     setBankCode('MB');
+    setRefundConfirmed(false);
     setBankAccountNumber('');
     setBankAccountName('');
     setEvidenceFiles([]);
@@ -262,6 +298,12 @@ export default function CustomerReturnDialog({
     }
 
     // Anti-spam rule: Must provide evidence photo if claiming Shop Fault
+    if (noteRequired && !customReasonNote.trim()) {
+      setNoteTouched(true);
+      setSubmitError('Bạn chọn "Lý do khác", vui lòng mô tả lý do muốn trả hàng.');
+      return;
+    }
+
     if (activeReason.requireEvidence && evidenceFiles.length === 0) {
       setSubmitError(
         'Để đảm bảo tính xác thực khi báo lỗi từ phía Cửa hàng, quý khách vui lòng tải lên ít nhất 1 ảnh/video chụp rõ lỗi sản phẩm và tem mác.'
@@ -284,6 +326,16 @@ export default function CustomerReturnDialog({
       return;
     }
 
+    if (!/^\d{6,20}$/.test(bankAccountNumber.replace(/\s+/g, ''))) {
+      setSubmitError('Số tài khoản chỉ gồm chữ số, từ 6 đến 20 số.');
+      return;
+    }
+
+    if (!refundConfirmed) {
+      setSubmitError('Vui lòng kiểm tra lại và xác nhận thông tin nhận tiền hoàn.');
+      return;
+    }
+
     const payload = {
       orderNumber: orderData.orderNumber,
       customerName: orderData.customerName || 'Khách hàng',
@@ -292,8 +344,8 @@ export default function CustomerReturnDialog({
       requestType: 'RETURN',
       instantComplete: false,
       bankCode,
-      bankAccountNumber: bankAccountNumber.trim(),
-      bankAccountName: bankAccountName.trim().toUpperCase(),
+      bankAccountNumber: bankAccountNumber.replace(/\s+/g, ''),
+      bankAccountName: toBankName(bankAccountName).trim(),
       returnShippingFee: 0,
       returnShippingPayer: activeReason.payer,
       evidenceUrls: evidenceFiles.map((f) => f.url).join(','),
@@ -366,16 +418,16 @@ export default function CustomerReturnDialog({
           }}
         >
           <Typography fontSize={13} fontWeight={700} color="#0369A1" sx={{ mb: 0.5 }}>
-            📦 Quy định Vận chuyển & Hoàn tiền minh bạch (Chuẩn sàn TMĐT):
+            📦 Quy định Vận chuyển & Hoàn tiền minh bạch:
           </Typography>
           <Typography fontSize={12} color={COLORS.text} sx={{ mb: 0.5 }}>
-            • <strong>Hình thức gửi hàng:</strong> Sau khi shop duyệt yêu cầu, quý khách đóng gói sản phẩm và mang ra bưu cục gần nhất (GHTK, Viettel Post, GHN, VNPost...) gửi về kho shop và <strong>thanh toán cước vận chuyển thực tế trực tiếp với bên bưu cục</strong>.
+            • <strong>Hình thức gửi hàng:</strong> Sau khi shop duyệt yêu cầu, quý khách đóng gói sản phẩm và gửi về kho shop qua đơn vị vận chuyển tùy chọn (GHTK, Viettel Post, GHN, VNPost...): <strong>gọi nhân viên đến lấy hàng tận nơi</strong> hoặc <strong>mang ra bưu cục gần nhất</strong>. Quý khách <strong>thanh toán cước vận chuyển thực tế trực tiếp với đơn vị vận chuyển</strong>.
           </Typography>
           <Typography fontSize={12} color={COLORS.text} sx={{ mb: 0.5 }}>
-            • <strong>Khách đổi ý / Chọn nhầm size:</strong> Cửa hàng hoàn trả <strong>100% tiền hàng</strong> vào tài khoản ngân hàng ngay khi kiểm nhận kiện hàng gửi về.
+            • <strong>Khách đổi ý / Chọn nhầm size:</strong> Quý khách <strong>tự chi trả toàn bộ phí dịch vụ vận chuyển</strong> khi gửi hàng về (cửa hàng không bồi hoàn khoản phí này). Cửa hàng hoàn trả <strong>100% tiền hàng</strong> vào tài khoản ngân hàng ngay khi kiểm nhận kiện hàng gửi về.
           </Typography>
           <Typography fontSize={12} color={COLORS.text}>
-            • <strong>Hàng lỗi do Shop (rách, sai mẫu):</strong> Shop hoàn <strong>100% tiền hàng + bồi hoàn tiền cước gửi hàng</strong> cho quý khách (quý khách giữ lại phiếu thu cước của bưu tá).
+            • <strong>Hàng lỗi do Shop (rách, sai mẫu):</strong> Shop hoàn <strong>100% tiền hàng + bồi hoàn tiền cước gửi hàng</strong> cho quý khách (quý khách giữ lại biên lai / phiếu thu cước vận chuyển).
           </Typography>
           <Divider sx={{ my: 1, borderColor: '#BAE6FD' }} />
           <Typography fontSize={11} color="#B45309" sx={{ fontStyle: 'italic' }}>
@@ -484,11 +536,15 @@ export default function CustomerReturnDialog({
 
         <Grid container spacing={2} sx={{ mb: 2.5 }}>
           <Grid size={{ xs: 12, sm: 8 }}>
+            <Typography component="label" htmlFor="return-reason" sx={refundLabelSx}>
+              Lý do <span style={{ color: COLORS.red }}>*</span>
+            </Typography>
             <FormControl fullWidth size="small">
-              <InputLabel id="reason-label">Chọn lý do</InputLabel>
               <Select
-                labelId="reason-label"
-                label="Chọn lý do"
+                id="return-reason"
+                {...reasonMenu}
+                MenuProps={dropdownMenuProps}
+                inputProps={{ 'aria-label': 'Lý do hoàn trả' }}
                 value={selectedReasonKey}
                 disabled={submitting}
                 onChange={(e) => setSelectedReasonKey(e.target.value)}
@@ -502,14 +558,17 @@ export default function CustomerReturnDialog({
             </FormControl>
           </Grid>
           <Grid size={{ xs: 12, sm: 4 }}>
+            {/* Nhãn phía trên để hộp cước thẳng hàng với ô chọn lý do */}
+            <Typography sx={refundLabelSx}>Cước gửi hàng về shop</Typography>
             <Paper
               elevation={0}
               sx={{
                 p: 1,
+                minHeight: 40,
+                boxSizing: 'border-box',
                 bgcolor: activeReason.payer === 'SHOP' ? '#E6F7FF' : '#F6FFED',
                 border: `1px solid ${activeReason.payer === 'SHOP' ? '#91D5FF' : '#B7EB8F'}`,
                 borderRadius: 1,
-                height: '100%',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -522,15 +581,31 @@ export default function CustomerReturnDialog({
             </Paper>
           </Grid>
           <Grid size={12}>
+            <Typography component="label" htmlFor="return-note" sx={refundLabelSx}>
+              Mô tả thêm{' '}
+              {/* Lý do khác: bắt buộc mô tả để cửa hàng hiểu khách muốn trả vì sao */}
+              {noteRequired ? (
+                <span style={{ color: COLORS.red }}>*</span>
+              ) : (
+                <Box component="span" sx={{ fontWeight: 400, color: COLORS.muted }}>
+                  (không bắt buộc)
+                </Box>
+              )}
+            </Typography>
             <TextField
+              id="return-note"
               size="small"
               fullWidth
               multiline
               rows={2}
-              placeholder="Mô tả cụ thể tình trạng hàng hoặc yêu cầu thêm (tùy chọn)..."
+              placeholder={noteRequired ? 'Vui lòng cho cửa hàng biết lý do bạn muốn trả hàng...' : 'Mô tả cụ thể tình trạng hàng hoặc yêu cầu thêm...'}
               value={customReasonNote}
               disabled={submitting}
-              onChange={(e) => setCustomReasonNote(e.target.value)}
+              onChange={(e) => setCustomReasonNote(e.target.value.slice(0, 500))}
+              onBlur={() => setNoteTouched(true)}
+              error={noteMissing}
+              helperText={noteMissing ? 'Chọn "Lý do khác" thì cần mô tả lý do.' : undefined}
+              slotProps={{ formHelperText: { sx: { mx: 0 } } }}
             />
           </Grid>
         </Grid>
@@ -543,14 +618,23 @@ export default function CustomerReturnDialog({
         <Paper elevation={0} sx={{ p: 2, mb: 2.5, bgcolor: '#FAFAFA', border: `1px solid ${COLORS.border}`, borderRadius: 2 }}>
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, sm: 4 }}>
+              <Typography component="label" htmlFor="refund-bank" sx={refundLabelSx}>
+                Ngân hàng <span style={{ color: COLORS.red }}>*</span>
+              </Typography>
               <FormControl fullWidth size="small">
-                <InputLabel id="bank-select-label">Ngân hàng</InputLabel>
                 <Select
-                  labelId="bank-select-label"
-                  label="Ngân hàng"
+                  id="refund-bank"
+                  {...bankMenu}
+                  MenuProps={dropdownMenuProps}
+                  inputProps={{ 'aria-label': 'Ngân hàng' }}
                   value={bankCode}
+                  // Ô đã chọn chỉ hiện tên ngắn (TPBank) cho gọn; danh sách vẫn hiện tên đầy đủ
+                  renderValue={(code) => VIETNAMESE_BANKS.find((b) => b.code === code)?.shortName || code}
                   disabled={submitting}
-                  onChange={(e) => setBankCode(e.target.value)}
+                  onChange={(e) => {
+                    setBankCode(e.target.value);
+                    setRefundConfirmed(false);
+                  }}
                 >
                   {VIETNAMESE_BANKS.map((b) => (
                     <MenuItem key={b.code} value={b.code}>
@@ -561,27 +645,68 @@ export default function CustomerReturnDialog({
               </FormControl>
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
+              <Typography component="label" htmlFor="refund-account-number" sx={refundLabelSx}>
+                Số tài khoản <span style={{ color: COLORS.red }}>*</span>
+              </Typography>
               <TextField
+                id="refund-account-number"
                 size="small"
                 fullWidth
-                label="Số tài khoản ngân hàng"
                 placeholder="Ví dụ: 0386868686"
                 value={bankAccountNumber}
                 disabled={submitting}
-                onChange={(e) => setBankAccountNumber(e.target.value)}
+                onChange={(e) => {
+                  setBankAccountNumber(e.target.value.replace(/[^\d\s]/g, ''));
+                  setRefundConfirmed(false);
+                }}
+                slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 24 } }}
+                helperText="Chỉ gồm chữ số"
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
+              <Typography component="label" htmlFor="refund-account-name" sx={refundLabelSx}>
+                Tên chủ tài khoản <span style={{ color: COLORS.red }}>*</span>
+              </Typography>
               <TextField
+                id="refund-account-name"
                 size="small"
                 fullWidth
-                label="Tên chủ tài khoản (In hoa)"
                 placeholder="NGUYEN VAN A"
                 value={bankAccountName}
                 disabled={submitting}
-                onChange={(e) => setBankAccountName(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  setBankAccountName(toBankName(e.target.value));
+                  setRefundConfirmed(false);
+                }}
+                helperText="Viết hoa, không dấu, đúng như trên app ngân hàng"
               />
             </Grid>
+
+            {/* XÁC NHẬN LẠI THÔNG TIN NHẬN TIỀN: tránh nhập sai khiến cửa hàng chuyển nhầm / không chuyển được */}
+            {bankAccountNumber.trim() && bankAccountName.trim() && (
+              <Grid size={12}>
+                <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: '#FFFBEB', border: '1px solid #FDE68A' }}>
+                  <Typography fontSize={13} color="#92400E" sx={{ mb: 0.5 }}>
+                    Tiền hoàn sẽ chuyển vào:{' '}
+                    <strong>
+                      {VIETNAMESE_BANKS.find((b) => b.code === bankCode)?.shortName || bankCode} · {bankAccountNumber.replace(/\s+/g, '')} ·{' '}
+                      {bankAccountName}
+                    </strong>
+                  </Typography>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={refundConfirmed}
+                        disabled={submitting}
+                        onChange={(e) => setRefundConfirmed(e.target.checked)}
+                      />
+                    }
+                    label={<Typography fontSize={13}>Tôi đã kiểm tra, thông tin nhận tiền ở trên là chính xác.</Typography>}
+                  />
+                </Box>
+              </Grid>
+            )}
 
             {/* VERIFY PHONE FOR PUBLIC / GUEST USERS IF NOT ALREADY VERIFIED */}
             {isPublic && !orderData?.verified && (
@@ -672,6 +797,17 @@ export default function CustomerReturnDialog({
                     {evidenceFiles.map((file, idx) => (
                       <Box
                         key={idx}
+                        // Bấm vào ảnh / video để xem to
+                        role="button"
+                        tabIndex={0}
+                        title="Bấm để xem to"
+                        onClick={() => setPreviewFile(file)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setPreviewFile(file);
+                          }
+                        }}
                         sx={{
                           position: 'relative',
                           width: 85,
@@ -679,7 +815,9 @@ export default function CustomerReturnDialog({
                           borderRadius: 2,
                           overflow: 'hidden',
                           border: `1px solid ${COLORS.border}`,
-                          bgcolor: '#000'
+                          bgcolor: '#000',
+                          cursor: 'zoom-in',
+                          '&:hover, &:focus-visible': { outline: `2px solid ${COLORS.primary}`, outlineOffset: 1 }
                         }}
                       >
                         {file.resourceType === 'video' ? (
@@ -704,7 +842,11 @@ export default function CustomerReturnDialog({
                         )}
                         <IconButton
                           size="small"
-                          onClick={() => handleRemoveFile(idx)}
+                          aria-label="Xóa tệp"
+                          onClick={(e) => {
+                            e.stopPropagation(); // không mở xem to khi bấm nút xóa
+                            handleRemoveFile(idx);
+                          }}
                           sx={{
                             position: 'absolute',
                             top: 2,
@@ -721,6 +863,26 @@ export default function CustomerReturnDialog({
                     ))}
                   </Stack>
                 )}
+
+                {/* XEM TO ẢNH / VIDEO MINH CHỨNG */}
+                <Dialog open={Boolean(previewFile)} onClose={() => setPreviewFile(null)} maxWidth="md">
+                  <Box sx={{ position: 'relative', bgcolor: '#000', lineHeight: 0 }}>
+                    {previewFile?.resourceType === 'video' ? (
+                      <video src={previewFile.url} controls autoPlay style={{ maxWidth: '100%', maxHeight: '80vh', display: 'block' }} />
+                    ) : (
+                      previewFile && (
+                        <img src={previewFile.url} alt={previewFile.name || 'Minh chứng'} style={{ maxWidth: '100%', maxHeight: '80vh', display: 'block' }} />
+                      )
+                    )}
+                    <IconButton
+                      aria-label="Đóng"
+                      onClick={() => setPreviewFile(null)}
+                      sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.6)', color: '#FFF', '&:hover': { bgcolor: 'rgba(0,0,0,0.8)' } }}
+                    >
+                      <CloseOutlined style={{ fontSize: 14 }} />
+                    </IconButton>
+                  </Box>
+                </Dialog>
               </Box>
             </Grid>
           </Grid>
@@ -766,7 +928,7 @@ export default function CustomerReturnDialog({
               </Typography>
             </Stack>
             <Typography fontSize={11} color={COLORS.muted} sx={{ fontStyle: 'italic' }}>
-              * Nếu xác nhận lỗi do Shop, cửa hàng sẽ chuyển khoản hoàn 100% tiền hàng + bồi hoàn tiền cước gửi bưu cục cho quý khách.
+              * Nếu xác nhận lỗi do Shop, cửa hàng sẽ chuyển khoản hoàn 100% tiền hàng + bồi hoàn tiền cước gửi hàng cho quý khách.
             </Typography>
           </Stack>
         </Paper>
@@ -785,7 +947,7 @@ export default function CustomerReturnDialog({
         <Button
           variant="contained"
           onClick={handleSubmit}
-          disabled={submitting || totalItemRefund === 0}
+          disabled={submitting || totalItemRefund === 0 || !refundConfirmed}
           startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : <CheckCircleOutlined />}
           sx={{
             bgcolor: COLORS.primary,

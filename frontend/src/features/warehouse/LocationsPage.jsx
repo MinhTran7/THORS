@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pager } from 'features/account/components/Blocks';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
@@ -7,20 +8,20 @@ import {
   Autocomplete,
   Box,
   Button,
-  Checkbox,
   Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
   MenuItem,
   Stack,
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 
-import { EditOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, DatabaseOutlined, EditOutlined, InboxOutlined, StopOutlined } from '@ant-design/icons';
+import StatusCard from 'components/StatusCard';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
@@ -28,10 +29,9 @@ import {
   active,
   Choice,
   Field,
-  Metrics,
   PhotoPicker,
   Status,
-  Title, DialogClose } from './components';
+  Title, DialogClose, useAutoHide } from './components';
 import {
   locationLabel,
   tierName,
@@ -53,10 +53,12 @@ import {
   MAX_COORDINATE
 } from './rackLayout';
 import MoveRequestsPanel from './MoveRequestsPanel';
+import ReceivePlacement, { canHold, receiveLines } from './ReceivePlacement';
 
 function RackForm({ rack, tier, rackId, onClose }) {
   const { data, run } = useWarehouse();
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const isTier = rackId != null;
 
   const layout = useMemo(
@@ -117,13 +119,13 @@ function RackForm({ rack, tier, rackId, onClose }) {
           number: tier?.level_number || 1,
           name: tier?.level_name || '',
           status: tier?.status || 'AVAILABLE',
-          active: tier ? active(tier.is_active) : true
+          active: true // Không còn ẩn kệ/tầng: lưu lại luôn là đang sử dụng
         }
       : {
           code: rack?.rack_code || '',
           zone: rack?.zone || '',
           ...suggested,
-          active: rack ? active(rack.is_active) : true
+          active: true // Không còn ẩn kệ/tầng: lưu lại luôn là đang sử dụng
         },
 
     validationSchema: isTier
@@ -292,7 +294,7 @@ function RackForm({ rack, tier, rackId, onClose }) {
       maxWidth="sm"
       onClose={() => !f.isSubmitting && onClose()}
     >
-      <Box component="form" onSubmit={f.handleSubmit}>
+      <Box component="form" onSubmit={f.handleSubmit} sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <DialogTitle>
           {isTier
             ? tier
@@ -366,20 +368,17 @@ function RackForm({ rack, tier, rackId, onClose }) {
                             value={r.rack_id}
                           >
                             Kệ {r.rack_code}
-                            {active(r.is_active)
-                              ? ''
-                              : ' (đã ẩn)'}
                           </MenuItem>
                         ))}
                       </Choice>
                     )}
                   </>
                 ) : (
-                  <Alert severity="info">
+                  <FlashAlert severity="info">
                     {rack
                       ? 'Giữ nguyên vị trí kệ.'
                       : 'Đây là kệ đầu tiên. Hệ thống tự đặt vào sơ đồ.'}
-                  </Alert>
+                  </FlashAlert>
                 )}
 
                 {placementMessage && (
@@ -395,22 +394,6 @@ function RackForm({ rack, tier, rackId, onClose }) {
                 )}
               </>
             )}
-
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={f.values.active}
-                  onChange={(e) =>
-                    f.setFieldValue('active', e.target.checked)
-                  }
-                />
-              }
-              label="Đang sử dụng"
-            />
-
-            <Alert severity="info">
-              Chỉ ẩn được kệ/tầng đã hết hàng.
-            </Alert>
 
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>
@@ -441,6 +424,7 @@ const UNASSIGNED = 'UNASSIGNED';
 export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, onClose }) {
   const { data, run, owner } = useWarehouse();
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const requestKey = useRef(crypto.randomUUID());
   const lockSource = mode === 'place' || mode === 'move';
 
@@ -567,7 +551,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
       maxWidth="md"
       onClose={() => !f.isSubmitting && onClose()}
     >
-      <Box component="form" onSubmit={f.handleSubmit}>
+      <Box component="form" onSubmit={f.handleSubmit} sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <DialogTitle>
           {title} · {variantLabel(variant)}
         </DialogTitle>
@@ -575,10 +559,10 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
 
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
-            <Alert severity="info">
+            <FlashAlert severity="info">
               Chỉ đổi vị trí, tổng tồn không đổi.
               {!owner && ' Kho cập nhật khi chủ cửa hàng xác nhận.'}
-            </Alert>
+            </FlashAlert>
 
             <Choice
               label="Lấy hàng từ"
@@ -729,6 +713,7 @@ function MetadataForm({ location, onClose }) {
     )
   );
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [waiting, setWaiting] = useState(false);
 
   return (
@@ -835,18 +820,29 @@ function MetadataForm({ location, onClose }) {
   );
 }
 
+// Biểu tượng + màu cho 4 thẻ số liệu (cùng thứ tự với mảng số liệu)
+const LOCATION_CARD_STYLE = [
+  { Icon: DatabaseOutlined, tint: '#EEF2F6', color: '#0F172A', bar: null },
+  { Icon: AppstoreOutlined, tint: '#ECFEFF', color: '#0E7490', bar: null },
+  { Icon: InboxOutlined, tint: '#FFF7ED', color: '#B45309', bar: null },
+  { Icon: StopOutlined, tint: '#FEF2F2', color: '#DC2626', bar: null }
+];
+
 export default function LocationsPage() {
-  const { data, owner, busy, run } = useWarehouse();
+  const { data, owner, busy, run, documents } = useWarehouse();
   // Bố cục kho không còn là trang riêng: chủ cửa hàng bấm "Sửa bố cục kho" ngay trên trang này.
   const [editLayout, setEditLayout] = useState(false);
   const [params, setParams] = useSearchParams();
   const [selected, setSelected] = useState(null);
+  const [unplacedPage, setUnplacedPage] = useState(0); // phân trang danh sách Hàng chưa xếp
+  const [unplacedSize, setUnplacedSize] = useState(10);
+  const [statusPick, setStatusPick] = useState(''); // bấm chip trạng thái: làm nổi các tầng có trạng thái đó
   const [rackForm, setRackForm] = useState(null);
   const [move, setMove] = useState(null);
   const [metadata, setMetadata] = useState(null);
-  const [showHidden, setShowHidden] = useState(false);
   const [positions, setPositions] = useState({});
   const [layoutError, setLayoutError] = useState('');
+  useAutoHide(layoutError, () => setLayoutError('')); // báo lỗi tự ẩn sau 3 giây
 
   const drag = useRef(null);
   const canvasScroll = useRef(null);
@@ -856,7 +852,38 @@ export default function LocationsPage() {
     [data.racks, data.tiers]
   );
 
-  const selectedVariant = Number(params.get('variant')) || '';
+  // ?receive=<mã phiếu nhập>: bước cất hàng khi xác nhận nhập kho (chọn tầng trên sơ đồ cho từng màu/size)
+  const receiveId = Number(params.get('receive')) || null;
+  const receiveDoc = receiveId ? (documents || []).find((d) => d.receipt_id === receiveId) : null;
+  const [receivePlaces, setReceivePlaces] = useState({}); // detail_id -> [{ shelfId, quantity }]
+  const [receiveCurrent, setReceiveCurrent] = useState(null); // màu/size đang chọn để đặt
+  const [receiveHint, setReceiveHint] = useState('');
+  useAutoHide(receiveHint, () => setReceiveHint(''));
+  const receiving = Boolean(receiveDoc && receiveDoc.status === 'APPROVED' && !editLayout);
+  // Vào trang: chọn sẵn màu/size đầu tiên
+  useEffect(() => {
+    if (receiving && receiveCurrent == null) setReceiveCurrent(receiveLines(receiveDoc)[0]?.detail_id ?? null);
+  }, [receiving, receiveDoc, receiveCurrent]);
+  // Bấm vào tầng khi đang cất hàng: đặt phần còn lại của màu/size đang chọn vào tầng đó
+  const placeOnTier = (t) => {
+    const lines = receiveLines(receiveDoc);
+    const line = lines.find((i) => i.detail_id === receiveCurrent);
+    if (!line) return setReceiveHint('Chọn một màu/size trong khung "Cất hàng" trước.');
+    if (!canHold(data, t)) return setReceiveHint('Tầng này đang đầy, bảo trì hoặc tạm khóa. Chọn tầng khác.');
+    const rows = receivePlaces[line.detail_id] || [];
+    const left = line.need - rows.reduce((n, r) => n + Number(r.quantity || 0), 0);
+    if (left <= 0) return setReceiveHint(`${variantLabel(line)} đã đặt đủ. Sửa số ở từng tầng nếu muốn chia lại.`);
+    const next = rows.some((r) => r.shelfId === t.shelf_level_id)
+      ? rows.map((r) => (r.shelfId === t.shelf_level_id ? { ...r, quantity: Number(r.quantity || 0) + left } : r))
+      : [...rows, { shelfId: t.shelf_level_id, quantity: left }];
+    const all = { ...receivePlaces, [line.detail_id]: next };
+    setReceivePlaces(all);
+    // Đặt đủ dòng này thì tự chuyển sang dòng tiếp theo còn thiếu
+    const pendingLine = lines.find((i) => (all[i.detail_id] || []).reduce((n, r) => n + Number(r.quantity || 0), 0) < i.need);
+    if (pendingLine) setReceiveCurrent(pendingLine.detail_id);
+  };
+
+  const selectedVariant = (receiving && receiveCurrent) || Number(params.get('variant')) || '';
   // ?back=... : trang chi tiết đã mở trang này (vd Tồn kho → Chi tiết). Chỉ nhận đường dẫn nội bộ của kho.
   const back = params.get('back');
   const backTo = back && back.startsWith('/warehouse/') ? back : null;
@@ -885,6 +912,8 @@ export default function LocationsPage() {
   const unplaced = data.variants.filter(
     (v) => Number(v.unassigned_quantity) > 0
   );
+  // Trang đang xem của Hàng chưa xếp (lùi về trang cuối nếu danh sách ngắn lại)
+  const unplacedFrom = Math.min(unplacedPage, Math.max(0, Math.ceil(unplaced.length / unplacedSize) - 1)) * unplacedSize;
 
   const tier = data.tiers.find(
     (t) => t.shelf_level_id === selected
@@ -900,9 +929,8 @@ export default function LocationsPage() {
     (r) => r.rack_id === tier?.rack_id
   );
 
-  const visible = layout.filter(
-    (r) => showHidden || active(r.is_active)
-  );
+  // Bỏ tính năng ẩn: sơ đồ luôn hiện mọi kệ/tầng
+  const visible = layout;
 
   const canvasWidth = Math.max(
     850,
@@ -1150,54 +1178,75 @@ export default function LocationsPage() {
         }
       />
 
-      <Metrics
-        items={[
+      {/* Thẻ số liệu kiểu thẻ trang Sản phẩm / Tồn kho (components/StatusCard), chỉ để xem: không bấm, không thanh tỷ lệ.
+          Nội dung và cách tính giữ nguyên như khối Metrics cũ */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 3 }}>
+        {[
           [
-            'Kệ đang sử dụng',
-            data.racks.filter(
-              (r) => active(r.is_active)
-            ).length,
-            'Trong một kho của cửa hàng'
-          ],
-          [
-            'Tầng đang sử dụng',
-            data.tiers.filter(
-              (t) =>
-                active(t.is_active) &&
-                data.racks.some(
-                  (r) =>
-                    r.rack_id === t.rack_id &&
-                    active(r.is_active)
-                )
-            ).length,
-            'Có thể thay đổi theo bố cục'
-          ],
-          [
-            'Chưa xếp vị trí',
-            data.variants.reduce(
-              (n, v) => n + Number(v.unassigned_quantity),
-              0
-            ),
-            'Đã được tính trong tổng tồn'
-          ],
-          [
-            'Tầng đã đầy / bảo trì',
-            data.tiers.filter(
-              (t) =>
-                active(t.is_active) &&
-                data.racks.some(
-                  (r) =>
-                    r.rack_id === t.rack_id &&
-                    active(r.is_active)
-                ) &&
-                ['FULL', 'MAINTENANCE'].includes(t.status)
-            ).length,
-            'Không nhận thêm hàng'
-          ]
-        ]}
-      />
+              'Kệ đang sử dụng',
+              data.racks.filter(
+                (r) => active(r.is_active)
+              ).length,
+              'Trong một kho của cửa hàng'
+            ],
+            [
+              'Tầng đang sử dụng',
+              data.tiers.filter(
+                (t) =>
+                  active(t.is_active) &&
+                  data.racks.some(
+                    (r) =>
+                      r.rack_id === t.rack_id &&
+                      active(r.is_active)
+                  )
+              ).length,
+              'Có thể thay đổi theo bố cục'
+            ],
+            [
+              'Chưa xếp vị trí',
+              data.variants.reduce(
+                (n, v) => n + Number(v.unassigned_quantity),
+                0
+              ),
+              'Đã được tính trong tổng tồn'
+            ],
+            [
+              'Tầng đã đầy / bảo trì',
+              data.tiers.filter(
+                (t) =>
+                  active(t.is_active) &&
+                  data.racks.some(
+                    (r) =>
+                      r.rack_id === t.rack_id &&
+                      active(r.is_active)
+                  ) &&
+                  ['FULL', 'MAINTENANCE'].includes(t.status)
+              ).length,
+              'Không nhận thêm hàng'
+            ]
+        ].map(([label, value, hint], i) => (
+          <StatusCard
+            key={label}
+            tab={{ key: label, label, ...LOCATION_CARD_STYLE[i] }}
+            display={number(value)}
+            hint={hint}
+          />
+        ))}
+      </Box>
 
       {!editLayout && <MoveRequestsPanel />}
+
+      {/* Bước cất hàng khi xác nhận nhập kho: chọn tầng trên sơ đồ bên dưới */}
+      {receiveId && !editLayout && (
+        <ReceivePlacement
+          doc={receiveDoc}
+          places={receivePlaces}
+          setPlaces={setReceivePlaces}
+          current={receiveCurrent}
+          setCurrent={setReceiveCurrent}
+          hint={receiveHint}
+        />
+      )}
 
       <Box
         sx={{
@@ -1263,19 +1312,6 @@ export default function LocationsPage() {
               </Field>
             </Box>
 
-            {editLayout && (
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={showHidden}
-                    onChange={(e) =>
-                      setShowHidden(e.target.checked)
-                    }
-                  />
-                }
-                label="Hiện kệ/tầng đã ẩn"
-              />
-            )}
           </Stack>
 
           {variant && (
@@ -1321,14 +1357,34 @@ export default function LocationsPage() {
               'BLOCKED',
               'MAINTENANCE'
             ].map((s) => (
-              <Status key={s} value={s} />
+              <Box
+                key={s}
+                component="span"
+                role="button"
+                tabIndex={0}
+                aria-pressed={statusPick === s}
+                title={statusPick === s ? 'Bấm lần nữa để bỏ làm nổi' : 'Bấm để làm nổi các tầng có trạng thái này'}
+                onClick={() => setStatusPick((p) => (p === s ? '' : s))}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setStatusPick((p) => (p === s ? '' : s)))}
+                sx={{
+                  cursor: 'pointer',
+                  borderRadius: 1,
+                  outline: statusPick === s ? '2px solid' : 'none',
+                  outlineColor: 'primary.main',
+                  outlineOffset: 2
+                }}
+              >
+                <Status value={s} />
+              </Box>
             ))}
 
+            {/* Chỉ là chú thích, không bấm được: để chìm hơn các chip trạng thái */}
             <Chip
               size="small"
               label="Viền xanh: vị trí tìm thấy"
-              color="primary"
               variant="outlined"
+              aria-disabled
+              sx={{ pointerEvents: 'none', cursor: 'default', opacity: 0.55, color: 'text.secondary', borderStyle: 'dashed' }}
             />
           </Stack>
 
@@ -1459,12 +1515,7 @@ export default function LocationsPage() {
                   >
                     {data.tiers
                       .filter(
-                        (t) =>
-                          t.rack_id === r.rack_id &&
-                          (
-                            showHidden ||
-                            active(t.is_active)
-                          )
+                        (t) => t.rack_id === r.rack_id
                       )
                       .sort(
                         (a, b) =>
@@ -1484,11 +1535,19 @@ export default function LocationsPage() {
                               l.quantity > 0
                           );
 
+                        // Đang chọn một trạng thái: tầng khớp được viền đậm, tầng khác mờ đi
+                        const picked = statusPick && t.status === statusPick;
+                        const dimmed = statusPick && !picked;
+                        // Đang cất hàng: tầng đã chọn cho màu/size đang đặt được tô xanh lá
+                        const chosenHere =
+                          receiving && (receivePlaces[receiveCurrent] || []).some((p) => p.shelfId === t.shelf_level_id);
+
                         return (
                           <Button
                             key={t.shelf_level_id}
                             onClick={() => {
                               setSelected(t.shelf_level_id);
+                              if (receiving) placeOnTier(t);
                               // Đang sửa bố cục: bấm vào tầng là sửa tên / số / trạng thái của tầng đó.
                               if (editLayout && owner)
                                 setRackForm({ tier: t, rackId: t.rack_id });
@@ -1504,15 +1563,21 @@ export default function LocationsPage() {
                               overflow: 'hidden',
                               justifyContent: 'space-between',
                               border:
-                                selected === t.shelf_level_id || hit
+                                selected === t.shelf_level_id || hit || picked || chosenHere
                                   ? '2px solid'
                                   : '1px solid',
-                              borderColor:
-                                selected === t.shelf_level_id || hit
+                              borderColor: chosenHere
+                                ? 'success.main'
+                                : picked
+                                ? { AVAILABLE: 'success.main', FULL: 'error.main', MAINTENANCE: 'warning.main' }[t.status] ||
+                                  'grey.700'
+                                : selected === t.shelf_level_id || hit
                                   ? 'primary.main'
                                   : 'divider',
-                              bgcolor:
-                                t.status === 'FULL'
+                              boxShadow: picked || chosenHere ? 3 : 'none',
+                              bgcolor: chosenHere
+                                ? 'success.lighter'
+                                : t.status === 'FULL'
                                   ? 'error.lighter'
                                   : t.status === 'MAINTENANCE'
                                     ? 'warning.lighter'
@@ -1522,7 +1587,7 @@ export default function LocationsPage() {
                                         ? 'primary.lighter'
                                         : 'background.paper',
                               opacity:
-                                active(t.is_active) ? 1 : 0.45,
+                                dimmed ? 0.3 : active(t.is_active) ? 1 : 0.45,
                               px: 1
                             }}
                           >
@@ -1794,7 +1859,9 @@ export default function LocationsPage() {
             </Typography>
           ) : (
             <Stack spacing={1}>
-              {unplaced.map((v) => (
+              {unplaced
+                .slice(unplacedFrom, unplacedFrom + unplacedSize)
+                .map((v) => (
                 <Stack
                   key={v.detail_id}
                   direction="row"
@@ -1828,6 +1895,15 @@ export default function LocationsPage() {
                   )}
                 </Stack>
               ))}
+              <Pager
+                page={Math.min(unplacedPage, Math.max(0, Math.ceil(unplaced.length / unplacedSize) - 1))}
+                total={unplaced.length}
+                size={unplacedSize}
+                noun="dòng"
+                onPage={setUnplacedPage}
+                onSize={(v) => (setUnplacedSize(v), setUnplacedPage(0))}
+                sizeOptions={[10, 20, 50]}
+              />
             </Stack>
           )}
         </MainCard>

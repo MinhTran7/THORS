@@ -106,6 +106,9 @@ public class ProductRepository {
                 COALESCE(stats.sellable_stock, 0) AS sellable_stock,
                 COALESCE(stats.out_variant_count, 0) AS out_variant_count,
                 COALESCE(stats.low_variant_count, 0) AS low_variant_count,
+                -- Lấy ra ngoài để ProductMapper đọc được (trước đây chỉ tính trong stats nên FE luôn nhận 0 / rỗng)
+                COALESCE(stats.never_stocked_variant_count, 0) AS never_stocked_variant_count,
+                stats.variant_codes,
                 stats.search_text
 
             FROM product p
@@ -254,11 +257,11 @@ public class ProductRepository {
     // ==========================================
 
     /**
-     * Mã + tên mọi sản phẩm (kể cả đang ẩn), để service so trùng tên theo khóa đã chuẩn hóa
+     * Mã + tên + danh mục mọi sản phẩm (kể cả đang ẩn), để service so trùng tên trong cùng danh mục theo khóa đã chuẩn hóa
      * (ProductCodes.nameKey: bỏ dấu, viết thường, gộp khoảng trắng) - việc này không làm được bằng SQL thuần.
      */
     public List<Map<String, Object>> findAllNames() {
-        return jdbcTemplate.queryForList("SELECT product_id, product_name FROM product");
+        return jdbcTemplate.queryForList("SELECT product_id, product_name, category_id FROM product");
     }
 
     public Product findById(int productId) {

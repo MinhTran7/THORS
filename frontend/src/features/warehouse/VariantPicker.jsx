@@ -20,11 +20,14 @@ import {
   Tooltip,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import { CloseOutlined, PictureOutlined } from '@ant-design/icons';
 import { Pager } from 'features/account/components/Blocks';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { api } from 'services/http';
 import { money, number, variantLabel, when } from './model';
+
+import { useAutoHide } from './components';
 
 /** Hàng ngừng kinh doanh (sản phẩm hoặc biến thể đang tắt) không đặt được cho tới khi bật lại bên Sản phẩm. */
 const stopped = (r) => r.product_status !== 'ACTIVE' || r.variant_status !== 'ACTIVE';
@@ -102,7 +105,7 @@ function OtherOrdersDialog({ row, onClose }) {
 }
 
 /** Ảnh nhỏ của sản phẩm trong bảng chọn hàng; bấm vào để xem ảnh to. */
-function Thumb({ row, onOpen }) {
+export function Thumb({ row, onOpen }) {
   const box = { width: 44, height: 44, borderRadius: 1, flexShrink: 0 };
   if (!row.image_url) {
     return (
@@ -116,7 +119,7 @@ function Thumb({ row, onOpen }) {
       <Box
         component="button"
         type="button"
-        onClick={() => onOpen(row)}
+        onClick={(e) => (e.stopPropagation(), onOpen(row))}
         aria-label={`Xem ảnh ${variantLabel(row)}`}
         sx={{
           ...box,
@@ -141,7 +144,7 @@ function Thumb({ row, onOpen }) {
 }
 
 /** Ảnh sản phẩm cỡ lớn. */
-function PhotoDialog({ row, onClose }) {
+export function PhotoDialog({ row, onClose }) {
   return (
     <Dialog open onClose={onClose} maxWidth="md">
       <DialogTitle sx={{ pr: 7 }}>
@@ -176,6 +179,8 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
   const [size, setSize] = useState(10);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [loading, setLoading] = useState(false);
   const [othersOf, setOthersOf] = useState(null);
   const [photoOf, setPhotoOf] = useState(null);
@@ -257,9 +262,9 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
         )}
       </Stack>
       {scope === 'history' && result && !result.supplier_has_history && (
-        <Alert severity="info" sx={{ mb: 1 }}>
+        <FlashAlert severity="info" sx={{ mb: 1 }}>
           Chưa từng đặt hàng từ nhà cung cấp này. Bấm “Tất cả sản phẩm” để tìm hàng.
-        </Alert>
+        </FlashAlert>
       )}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
         <TextField

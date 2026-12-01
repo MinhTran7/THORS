@@ -67,8 +67,9 @@ export default function TryOnHistoryPage() {
       ) : jobs.length === 0 ? (
         <Box sx={{ ...cardSx, p: 4, textAlign: 'center' }}>
           <Typography sx={{ color: C.muted, mb: 2 }}>Bạn chưa có ảnh mặc thử nào (hoặc ảnh đã hết hạn).</Typography>
-          <Button component={RouterLink} to="/outfit" sx={primaryButtonSx}>
-            Phối đồ và mặc thử
+          {/* Trang Phối đồ đã bỏ: mặc thử từ trang chi tiết sản phẩm */}
+          <Button component={RouterLink} to="/" color="inherit" sx={primaryButtonSx}>
+            Chọn sản phẩm để mặc thử
           </Button>
         </Box>
       ) : (

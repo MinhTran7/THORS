@@ -171,7 +171,7 @@ function ChannelFilter({ value, onChange }) {
   );
 }
 
-// Khuyến mãi sản phẩm: các đơn có sản phẩm được giảm, lọc theo kênh bán
+// Khuyến mãi sản phẩm: mỗi đơn một dòng tổng (sản phẩm xem ở popup đơn), lọc theo kênh bán
 export function SalesReport({ promotionId }) {
   const [channel, setChannel] = useState('');
   const report = useReport(useCallback(() => getPromotionSales(promotionId, channel).catch(() => EMPTY_SALES), [promotionId, channel]));
@@ -193,7 +193,6 @@ export function SalesReport({ promotionId }) {
       columns={[
         ['Mã đơn'],
         ['Ngày mua'],
-        ['Sản phẩm'],
         ['SL', 'center'],
         ['Tiền gốc', 'right'],
         ['Tiền giảm', 'right'],
@@ -206,16 +205,6 @@ export function SalesReport({ promotionId }) {
             <ChannelPill type={order.orderType} sx={{ mt: 0.5, px: 1, fontSize: 11.5 }} />
           </TableCell>
           <TableCell sx={{ color: `${C.muted} !important` }}>{formatDateTime(order.orderDate)}</TableCell>
-          <TableCell>
-            {order.items.map((item, i) => (
-              <Box key={i} sx={{ '& + &': { mt: 1 } }}>
-                <Box sx={{ fontWeight: 600 }}>{item.productName}</Box>
-                <Box sx={{ fontSize: 12.5, color: C.muted }}>
-                  {[item.size, item.color].filter(Boolean).join(' · ')} · x{item.quantity} · {money(item.unitPrice)}
-                </Box>
-              </Box>
-            ))}
-          </TableCell>
           <TableCell align="center">{order.quantity}</TableCell>
           <TableCell align="right">{money(order.originalAmount)}</TableCell>
           <TableCell align="right" sx={discountSx}>

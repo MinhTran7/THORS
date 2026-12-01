@@ -6,6 +6,7 @@ import com.thors.module.returns.dto.CreateReturnRequest;
 import com.thors.module.returns.dto.ProcessReturnRequest;
 import com.thors.module.returns.dto.ReturnRequestResponse;
 import com.thors.module.returns.dto.ReturnableOrderResponse;
+import com.thors.module.returns.dto.ShippingReceiptRequest;
 import com.thors.module.returns.repository.ReturnRepository;
 import com.thors.security.SessionAccess;
 import org.slf4j.Logger;
@@ -65,6 +66,12 @@ public class ReturnService {
     private final ReturnRepository returnRepository;
     private final SessionAccess sessionAccess;
     private final Cloudinary cloudinary;
+    // Email "đã hoàn tiền" cho khách (tuỳ chọn: test dựng service bằng constructor thì không có, bỏ qua gửi mail)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ReturnMailService returnMailService;
+    // Chuông thông báo (tuỳ chọn như email: test dựng bằng constructor thì không có, bỏ qua)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.thors.module.notification.service.NotificationPublisher notifications;
 
     public ReturnService(ReturnRepository returnRepository, SessionAccess sessionAccess) {
         this(returnRepository, sessionAccess, null);
@@ -433,12 +440,25 @@ public class ReturnService {
                 if ("COMPLETED".equals(currentStatus) || "REJECTED".equals(currentStatus)) {
                     throw new ApiException(400, "INVALID_STATE", "Không thể từ chối yêu cầu đã hoàn tất hoặc đã bị từ chối.");
                 }
+                // Bắt buộc lý do từ chối (khách xem được). Lưu ở audit_log (RETURN_REJECTED), không thêm cột cho bảng phiếu.
+                String rejectReason = trimTo(request.getNote(), 500);
+                if (rejectReason == null || rejectReason.length() < 5) {
+                    throw new ApiException(400, "REJECT_REASON_REQUIRED", "Vui lòng nhập lý do từ chối (ít nhất 5 ký tự) để báo cho khách.");
+                }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "REJECTED", currentUser.id(), now);
+                returnRepository.audit(currentUser.id(), "RETURN_REJECTED", returnRequestId, rejectReason);
+                Integer customerId = returnRepository.orderOwnerId(returnReq.getOrderId());
+                if (customerId != null && notifications != null) {
+                    notifications.toUser(customerId, "RETURN_REQUEST", "Yêu cầu trả hàng không được chấp nhận",
+                            "Yêu cầu trả hàng #" + returnRequestId + " (đơn " + returnReq.getOrderNumber() + ") bị từ chối. Lý do: " + rejectReason,
+                            "ORDER", returnReq.getOrderId());
+                }
             }
 
             case "RECEIVE" -> {
-                if (!"APPROVED".equals(currentStatus) && !"PENDING".equals(currentStatus)) {
-                    throw new ApiException(400, "INVALID_STATE", "Chỉ có thể ghi nhận nhận hàng khi yêu cầu ở trạng thái PENDING hoặc APPROVED.");
+                // Đúng thứ tự bước: phải Duyệt (APPROVED) rồi mới ghi nhận đã nhận hàng (không nhận thẳng từ Chờ duyệt)
+                if (!"APPROVED".equals(currentStatus)) {
+                    throw new ApiException(400, "INVALID_STATE", "Chỉ ghi nhận đã nhận hàng sau khi cửa hàng đã duyệt yêu cầu.");
                 }
 
                 if (request.getItems() != null && !request.getItems().isEmpty()) {
@@ -468,6 +488,11 @@ public class ReturnService {
                 }
                 if ("REJECTED".equals(currentStatus)) {
                     throw new ApiException(400, "INVALID_STATE", "Không thể hoàn tất yêu cầu đã bị từ chối.");
+                }
+                // Đúng thứ tự bước: chỉ kiểm hàng, nhập kho và hoàn tiền khi hàng đã về shop (RECEIVED),
+                // tránh hoàn tiền khi chưa duyệt / chưa thấy hàng. Trả tại quầy hoàn tất ngay lúc tạo phiếu (instantComplete) nên không qua đây.
+                if (!"RECEIVED".equals(currentStatus)) {
+                    throw new ApiException(400, "INVALID_STATE", "Chỉ kiểm hàng, nhập kho và hoàn tiền sau khi đã xác nhận nhận hàng về shop.");
                 }
 
                 Map<Integer, ReturnRequestResponse.ItemDetail> itemMap = returnReq.getItems().stream()
@@ -557,12 +582,158 @@ public class ReturnService {
 
                 returnRepository.updateReturnRequestStatus(returnRequestId, "COMPLETED", currentUser.id(), now);
                 logger.info("Completed return request {} with total refund {}", returnRequestId, totalRefund);
+
+                // Báo khách qua email (gửi sau khi lưu xong, chạy ngầm; lỗi email không làm hỏng việc hoàn tất)
+                if (returnMailService != null) {
+                    int orderId = returnReq.getOrderId();
+                    returnRepository.customerRecipient(orderId).ifPresent(to ->
+                            returnRepository.findReturnRequestById(returnRequestId)
+                                    .ifPresent(done -> returnMailService.sendRefundedAfterCommit(to, done)));
+                }
             }
 
             default -> throw new ApiException(400, "UNKNOWN_ACTION", "Hành động không hợp lệ: " + action + ". Hỗ trợ: APPROVE, REJECT, RECEIVE, COMPLETE.");
         }
 
         return getReturnRequestById(returnRequestId);
+    }
+
+    // ==========================================
+    // UPDATE REFUND INFO (khách nhập sai tài khoản nhận tiền)
+    // ==========================================
+
+    /**
+     * Nhân viên sửa thông tin nhận tiền hoàn khi khách nhập sai (đã gọi điện xác nhận lại với khách).
+     * Chỉ khi yêu cầu chưa xong (Chờ duyệt / Đã duyệt / Đã nhận hàng). Ghi audit_log thông tin cũ -> mới (che bớt số tài khoản).
+     */
+    @Transactional
+    public ReturnRequestResponse updateRefundInfo(int returnRequestId, com.thors.module.returns.dto.UpdateRefundInfoRequest request) {
+        Account currentUser = sessionAccess.current();
+        if (currentUser == null || !Set.of("OWNER", "ADMIN", "STAFF").contains(currentUser.role())) {
+            throw new ApiException(403, "FORBIDDEN", "Chỉ Quản lý hoặc Nhân viên mới sửa được thông tin nhận tiền.");
+        }
+        ReturnRequestResponse returnReq = getReturnRequestById(returnRequestId);
+        if (!Set.of("PENDING", "APPROVED", "RECEIVED").contains(returnReq.getStatus())) {
+            throw new ApiException(400, "INVALID_STATE", "Yêu cầu đã hoàn tất hoặc đã bị từ chối nên không sửa thông tin nhận tiền được nữa.");
+        }
+        if (request == null) {
+            throw new ApiException(400, "REFUND_INFO_REQUIRED", "Vui lòng nhập thông tin nhận tiền.");
+        }
+        String bankCode = request.getBankCode() == null ? "" : request.getBankCode().trim();
+        String account = request.getBankAccountNumber() == null ? "" : request.getBankAccountNumber().replaceAll("\\s+", "");
+        String name = normalizeAccountName(request.getBankAccountName());
+        if (bankCode.isEmpty()) {
+            throw new ApiException(400, "BANK_REQUIRED", "Vui lòng chọn ngân hàng nhận tiền.");
+        }
+        if (!account.matches("\\d{6,20}")) {
+            throw new ApiException(400, "INVALID_ACCOUNT_NUMBER", "Số tài khoản chỉ gồm chữ số, từ 6 đến 20 số.");
+        }
+        if (name.isEmpty() || name.length() > 100) {
+            throw new ApiException(400, "INVALID_ACCOUNT_NAME", "Vui lòng nhập tên chủ tài khoản (tối đa 100 ký tự).");
+        }
+
+        returnRepository.updateRefundInfo(returnRequestId, bankCode, account, name);
+        returnRepository.audit(currentUser.id(), "RETURN_REFUND_INFO_UPDATED", returnRequestId,
+                "Sửa thông tin nhận tiền: " + refundInfoText(returnReq.getBankCode(), returnReq.getBankAccountNumber(), returnReq.getBankAccountName())
+                        + " -> " + refundInfoText(bankCode, account, name));
+        logger.info("Refund info of return request {} updated by user {}", returnRequestId, currentUser.id());
+        return getReturnRequestById(returnRequestId);
+    }
+
+    // ==========================================
+    // KHÁCH: BIÊN LAI CƯỚC GỬI HÀNG TRẢ VỀ
+    // ==========================================
+
+    /** Tiền cước khách khai tối đa (chặn nhập nhầm số quá lớn; mức bồi hoàn thực do cửa hàng quyết). */
+    static final BigDecimal MAX_CUSTOMER_SHIPPING_FEE = new BigDecimal("2000000");
+
+    /**
+     * Phiếu trả hàng mới nhất của đơn thuộc chính khách đang đăng nhập (null nếu chưa có phiếu).
+     * Đơn của người khác / khách vãng lai báo 404 (không lộ là đơn có tồn tại).
+     */
+    private ReturnRequestResponse myLatestReturn(int orderId) {
+        Account customer = sessionAccess.current();
+        if (customer == null || !"CUSTOMER".equalsIgnoreCase(customer.role())) {
+            throw new ApiException(403, "FORBIDDEN", "Chỉ khách hàng mới dùng được chức năng này.");
+        }
+        Integer ownerId = returnRepository.orderOwnerId(orderId);
+        if (ownerId == null || ownerId != customer.id()) {
+            throw new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.");
+        }
+        return returnRepository.latestReturnRequestIdForOrder(orderId)
+                .flatMap(returnRepository::findReturnRequestById)
+                .orElse(null);
+    }
+
+    /** Thông tin gửi hàng trả về của khách (chỉ các trường cần cho khung biên lai, không trả tài khoản ngân hàng). */
+    public Map<String, Object> getMyShippingReceipt(int orderId) {
+        ReturnRequestResponse r = myLatestReturn(orderId);
+        if (r == null) return Map.of();
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("returnRequestId", r.getReturnRequestId());
+        out.put("status", r.getStatus());
+        out.put("returnShippingPayer", r.getReturnShippingPayer());
+        out.put("trackingCode", r.getReturnTrackingCode());
+        out.put("shippingFee", r.getCustomerShippingFee());
+        out.put("receiptUrl", r.getShippingReceiptUrl());
+        return out;
+    }
+
+    /**
+     * Khách báo đã gửi hàng trả về: mã vận đơn (bắt buộc), tiền cước đã trả, ảnh biên lai (bắt buộc khi cước > 0).
+     * Chỉ khi phiếu mới nhất của đơn đang Đã duyệt (APPROVED); gửi lại thì ghi đè. Ghi audit_log.
+     */
+    @Transactional
+    public Map<String, Object> submitMyShippingReceipt(int orderId, ShippingReceiptRequest request) {
+        ReturnRequestResponse r = myLatestReturn(orderId);
+        if (r == null || !"APPROVED".equals(r.getStatus())) {
+            throw new ApiException(400, "INVALID_STATE",
+                    "Chỉ báo gửi hàng sau khi cửa hàng đã duyệt yêu cầu trả hàng và trước khi cửa hàng nhận được hàng.");
+        }
+        if (request == null) {
+            throw new ApiException(400, "SHIPMENT_REQUIRED", "Vui lòng nhập thông tin gửi hàng.");
+        }
+        String tracking = trimTo(request.getTrackingCode(), 100);
+        BigDecimal fee = request.getShippingFee();
+        String receiptUrl = trimTo(request.getReceiptUrl(), 500);
+        if (tracking == null) {
+            throw new ApiException(400, "TRACKING_REQUIRED", "Vui lòng nhập mã vận đơn.");
+        }
+        if (fee == null || fee.signum() < 0 || fee.compareTo(MAX_CUSTOMER_SHIPPING_FEE) > 0) {
+            throw new ApiException(400, "INVALID_SHIPPING_FEE", "Tiền cước phải từ 0 đến 2.000.000 ₫.");
+        }
+        if (receiptUrl != null && !receiptUrl.startsWith("https://")) {
+            throw new ApiException(400, "INVALID_RECEIPT", "Ảnh biên lai không hợp lệ, vui lòng tải lại.");
+        }
+        if (fee.signum() > 0 && receiptUrl == null) {
+            throw new ApiException(400, "RECEIPT_REQUIRED", "Vui lòng tải lên ảnh biên lai cước vận chuyển.");
+        }
+
+        BigDecimal roundedFee = fee.setScale(0, java.math.RoundingMode.HALF_UP);
+        returnRepository.updateShippingReceipt(r.getReturnRequestId(), tracking, roundedFee, receiptUrl);
+        returnRepository.audit(sessionAccess.current().id(), "RETURN_SHIPPING_RECEIPT", r.getReturnRequestId(),
+                "Khách báo đã gửi hàng: mã vận đơn " + tracking + ", cước " + roundedFee.toPlainString() + " ₫");
+        return getMyShippingReceipt(orderId);
+    }
+
+    /** Cắt khoảng trắng, rỗng thì null, dài quá thì cắt bớt. */
+    private static String trimTo(String value, int max) {
+        if (value == null || value.isBlank()) return null;
+        String v = value.trim();
+        return v.length() > max ? v.substring(0, max) : v;
+    }
+
+    /** Tên chủ tài khoản như ngân hàng hiển thị: viết hoa, bỏ dấu, gộp khoảng trắng (vd "Nguyễn Văn A" -> "NGUYEN VAN A"). */
+    static String normalizeAccountName(String raw) {
+        if (raw == null) return "";
+        String noMarks = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
+        return noMarks.replace('đ', 'd').replace('Đ', 'D').trim().replaceAll("\\s+", " ").toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** "MB ****2424 NGUYEN VAN A" cho nhật ký (chỉ lộ 4 số cuối). */
+    private static String refundInfoText(String bankCode, String account, String name) {
+        String acc = account == null || account.isBlank() ? "(trống)" : ReturnMailService.maskAccount(account);
+        return (bankCode == null ? "" : bankCode + " ") + acc + (name == null || name.isBlank() ? "" : " " + name);
     }
 
     // ==========================================

@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
   Button,
-  Chip,
   FormControlLabel,
   IconButton,
   Radio,
@@ -16,11 +16,27 @@ import {
 import { CameraOutlined, MinusOutlined, PrinterOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { ActionDialog, DataTable } from './components';
+import { ActionDialog, DataTable, useAutoHide } from './components';
 import BarcodePrintDialog from './BarcodePrintDialog';
 import CameraScanDialog from './CameraScanDialog';
 import useBarcodeScanner from './useBarcodeScanner';
 import { docCode, money, number, productCode, variantLabel } from './model';
+import { pendingReceiveKey } from './ReceivePlacement';
+
+/** Lý do ghi sẵn theo cách xử lý phần thừa đã chọn (người dùng sửa hoặc xóa được). */
+const surplusReason = (lines, choice) =>
+  lines
+    .filter((i) => choice[i.receipt_item_id])
+    .map((i) => {
+      const extra = `${number(scannedOf(i) - Number(i.quantity))} sản phẩm ${variantLabel(i)}`;
+      return {
+        BUY: `NCC giao thừa ${extra}, đồng ý mua thêm theo đơn giá phiếu đặt.`,
+        GIFT: `NCC tặng thêm ${extra}, hàng tặng không tính tiền.`,
+        RETURN: `NCC giao thừa ${extra} so với phiếu, đã báo NCC và trả lại phần thừa.`
+      }[choice[i.receipt_item_id]];
+    })
+    .join(' ')
+    .slice(0, 255);
 
 /** Cách xử lý phần quét thừa so với phiếu (Owner phải chọn cho từng dòng thừa). */
 const SURPLUS_OPTIONS = [
@@ -30,15 +46,6 @@ const SURPLUS_OPTIONS = [
 ];
 
 const scannedOf = (i) => Number(i.scanned_quantity || 0);
-
-/** Difference chip: what was scanned compared with the receipt line. */
-function Difference({ line }) {
-  const d = scannedOf(line) - Number(line.quantity);
-  if (d === 0) return <Chip size="small" color="success" variant="outlined" label="Đủ" />;
-  return (
-    <Chip size="small" color={d < 0 ? 'warning' : 'error'} variant="outlined" label={d < 0 ? `Thiếu ${number(-d)}` : `Thừa ${number(d)}`} />
-  );
-}
 
 /** Số đã đếm gõ tay: Enter hoặc rời ô thì lưu (bằng số đang có thì không gửi). */
 function CountInput({ line, disabled, onSave }) {
@@ -51,7 +58,10 @@ function CountInput({ line, disabled, onSave }) {
   const commit = () => {
     const n = Number.parseInt(value, 10);
     if (!Number.isFinite(n) || n < 0) return setValue(String(scannedOf(line)));
-    if (n !== scannedOf(line)) onSave(n);
+    // Không cho đếm quá số trên phiếu (số trên phiếu đã là số thực nhận)
+    const capped = Math.min(n, Number(line.quantity));
+    setValue(String(capped));
+    if (capped !== scannedOf(line)) onSave(capped);
   };
   return (
     <TextField
@@ -63,23 +73,25 @@ function CountInput({ line, disabled, onSave }) {
       onFocus={(e) => e.target.select()}
       onBlur={commit}
       onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.target.blur())}
-      slotProps={{ htmlInput: { min: 0, step: 1, 'aria-label': `Số đã đếm ${variantLabel(line)}`, style: { textAlign: 'center' } } }}
+      slotProps={{ htmlInput: { min: 0, max: Number(line.quantity), step: 1, 'aria-label': `Số đã đếm ${variantLabel(line)}`, style: { textAlign: 'center' } } }}
       sx={{ width: 76 }}
     />
   );
 }
 
 /**
- * Goods check of a receipt waiting for it ("Chờ kiểm hàng"). Each variant has one shared code: print as
+ * Goods check of a receipt waiting for it ("Nhập kho"). Each variant has one shared code: print as
  * many identical labels as pieces, stick them on, scan each one (+1), or type the counted number.
  * Stock increases only when the check is closed, by what was counted.
  * A USB/Bluetooth scanner works anywhere on the page; the code box is for typing a code by hand.
  */
 export default function ReceiptCheck({ doc, readOnly }) {
-  const { owner, reload } = useWarehouse();
+  const { reload, owner } = useWarehouse();
+  const navigate = useNavigate();
   const [code, setCode] = useState('');
   const [notice, setNotice] = useState(null);
-  const [overCode, setOverCode] = useState('');
+  // Mọi thông báo (thành công lẫn lỗi) tự ẩn sau 3 giây
+  useAutoHide(notice, () => setNotice(null));
   // null | danh sách biến thể cần in tem (kèm số tem mặc định)
   const [printing, setPrinting] = useState(null);
   const [closing, setClosing] = useState(false);
@@ -96,6 +108,22 @@ export default function ReceiptCheck({ doc, readOnly }) {
   const scanned = lines.reduce((n, i) => n + scannedOf(i), 0);
   const differences = lines.filter((i) => scannedOf(i) !== Number(i.quantity));
   const surplusLines = lines.filter((i) => scannedOf(i) > Number(i.quantity));
+  // Đếm thiếu (không dòng nào thừa): Owner vẫn nhập kho được, kho chỉ cộng số đã đếm, bắt buộc ghi lý do thiếu
+  const shortLines = lines.filter((i) => scannedOf(i) < Number(i.quantity));
+  const shortOnly = scanned > 0 && shortLines.length > 0 && !surplusLines.length;
+  const canConfirm = scanned > 0 && (differences.length === 0 || (owner && shortOnly));
+  // Bước tiếp theo: sang sơ đồ kho chọn tầng cho từng màu/size, xác nhận ở đó mới nhập kho.
+  // Lý do thiếu / cách xử lý thừa (nếu có) giữ tạm để gửi cùng lúc xác nhận trên sơ đồ.
+  const goPlace = (pending) => {
+    try {
+      sessionStorage.setItem(pendingReceiveKey(doc.receipt_id), JSON.stringify(pending || {}));
+    } catch {
+      // không lưu được thì vẫn sang sơ đồ; lý do sẽ phải nhập lại
+    }
+    navigate(`/warehouse/locations?receive=${doc.receipt_id}`);
+  };
+  // Khớp phiếu, không có gì cần hỏi: sang thẳng sơ đồ. Có thiếu/thừa: hỏi lý do / cách xử lý trước.
+  const openClosing = () => (shortOnly || surplusLines.length ? setClosing(true) : goPlace({}));
   const [surplus, setSurplus] = useState({});
 
   // Scans are sent one after another so fast scanning never loses a count.
@@ -109,13 +137,10 @@ export default function ReceiptCheck({ doc, readOnly }) {
           extra > 0 ? ` · thừa ${number(extra)}, chọn cách xử lý phần thừa khi bấm "Xác nhận nhập kho"` : ''
         }`;
         setNotice({ severity: scannedOf(line) > Number(line.quantity) ? 'warning' : 'success', text });
-        setOverCode('');
         await reload();
         return { ok: true, message: text };
       } catch (e) {
         setNotice({ severity: 'error', text: e.message });
-        // Over the receipt line: only the owner may accept the extra goods.
-        setOverCode(e.code === 'SCAN_OVER' && owner && body.code ? body.code : '');
         return { ok: false, message: e.message };
       } finally {
         setSending(false);
@@ -161,10 +186,6 @@ export default function ReceiptCheck({ doc, readOnly }) {
 
   return (
     <Stack spacing={2}>
-      <Alert severity="info">
-        <b>In tem → dán lên từng chiếc → quét từng tem</b> (mỗi lần quét +1). Các chiếc cùng màu, cùng size dùng chung một mã. Có thể gõ
-        thẳng số đã đếm. Chỉ số đã đếm mới được nhập kho.
-      </Alert>
       {!readOnly && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
           <Button variant="outlined" onClick={() => setPrinting(lines.map((i) => printable(i, Number(i.quantity))))}>
@@ -194,17 +215,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
         </Stack>
       )}
       {notice && (
-        <Alert
-          severity={notice.severity}
-          onClose={() => setNotice(null)}
-          action={
-            overCode && (
-              <Button color="inherit" size="small" disabled={sending} onClick={() => send({ code: overCode, over: true })}>
-                Vẫn nhận thừa
-              </Button>
-            )
-          }
-        >
+        <Alert severity={notice.severity} onClose={() => setNotice(null)}>
           {notice.text}
         </Alert>
       )}
@@ -262,7 +273,23 @@ export default function ReceiptCheck({ doc, readOnly }) {
               </Stack>
             )
           },
-          { key: 'diff', label: 'Chênh lệch', render: (i) => <Difference line={i} /> }
+          {
+            // Chênh lệch = đã đếm − trên phiếu. Khớp thì 0 (xám); lệch thì số đỏ đậm để dễ thấy dòng chưa đếm đủ.
+            key: 'diff',
+            label: 'Chênh lệch',
+            align: 'right',
+            render: (i) => {
+              const diff = scannedOf(i) - Number(i.quantity);
+              return (
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: diff ? 700 : 400, color: diff ? 'error.main' : 'text.secondary' }}
+                >
+                  {diff > 0 ? `+${number(diff)}` : diff < 0 ? `-${number(-diff)}` : '0'}
+                </Typography>
+              );
+            }
+          }
         ]}
       />
       {lines.some((i) => !i.barcode) && (
@@ -271,51 +298,50 @@ export default function ReceiptCheck({ doc, readOnly }) {
         </Typography>
       )}
       {!readOnly && (
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
           <Button
             variant="contained"
-            disabled={sending || pending || scanned === 0 || (differences.length > 0 && !owner)}
-            onClick={() => setClosing(true)}
+            // Khớp phiếu thì ai cũng nhập kho được; đếm thiếu thì chỉ Owner, và phải ghi lý do thiếu
+            disabled={sending || pending || !canConfirm}
+            onClick={openClosing}
           >
             Xác nhận nhập kho
           </Button>
         </Box>
       )}
-      {!readOnly && differences.length > 0 && !owner && scanned > 0 && (
-        <Alert severity="warning">Số quét khác số trên phiếu. Báo chủ cửa hàng kiểm tra và chốt phần chênh lệch.</Alert>
+      {!readOnly && differences.length > 0 && scanned > 0 && (
+        <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>
+          {shortOnly
+            ? owner
+              ? `Đang thiếu ${number(expected - scanned)} sản phẩm so với phiếu. Bấm "Xác nhận nhập kho": kho chỉ cộng số đã đếm và cần ghi lý do thiếu.`
+              : `Đang thiếu ${number(expected - scanned)} sản phẩm so với phiếu. Báo chủ cửa hàng xác nhận nhập kho và ghi lý do thiếu.`
+            : 'Quét đủ số trên phiếu (cột Chênh lệch về 0) rồi mới nhập kho.'}
+        </Typography>
       )}
       {camera && <CameraScanDialog title={`Quét tem kiểm hàng ${docCode(doc)}`} onDetected={scan} onClose={() => setCamera(false)} />}
       {printing && <BarcodePrintDialog variants={printing} onClose={() => setPrinting(null)} />}
       {closing && (
         <ActionDialog
           title={`Xác nhận nhập kho ${docCode(doc)}`}
-          reason={differences.length > 0}
           blocked={surplusLines.some((i) => !surplus[i.receipt_item_id])}
+          // Đếm thiếu: bắt buộc nhập lý do thiếu (lưu vào phiếu, xem lại ở trang Phiếu kho)
+          reason={shortOnly}
+          suggestedReason={shortOnly ? '' : surplusReason(surplusLines, surplus)}
           text={
-            differences.length
-              ? `Nhập kho ${number(scanned)} sản phẩm đã đếm (trên phiếu ${number(expected)}). Chênh lệch: ${differences
-                  .map((i) => `${variantLabel(i)} ${scannedOf(i) - Number(i.quantity) > 0 ? '+' : ''}${scannedOf(i) - Number(i.quantity)}`)
-                  .join('; ')}. Phần thiếu vẫn chờ nhận ở đơn đặt (hoặc đóng phần còn thiếu).`
-              : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay (phần chưa xếp vị trí).`
+            shortOnly
+              ? `Nhập kho ${number(scanned)} sản phẩm đã đếm. Thiếu ${number(expected - scanned)} sản phẩm so với phiếu (${shortLines
+                  .map((i) => `${variantLabel(i)}: thiếu ${number(Number(i.quantity) - scannedOf(i))}`)
+                  .join('; ')}). Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên. Nhập lý do vì sao thiếu, rồi chọn kệ trên sơ đồ kho:`
+              : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay và hàng được cất lên kệ/tầng chọn bên dưới.${
+                  owner ? '' : ' Vị trí sẽ được cập nhật khi chủ cửa hàng xác nhận.'
+                }`
           }
           onClose={() => {
             setClosing(false);
             setSurplus({});
           }}
           onConfirm={async (reason) => {
-            const result = await api(`/warehouse/documents/${doc.receipt_id}/receive`, {
-              method: 'POST',
-              body: { reason: reason || null, surplus: surplusLines.length ? surplus : null }
-            });
-            setClosing(false);
-            const returnId = result?.surplus_return_id;
-            setNotice({
-              severity: 'success',
-              text: returnId
-                ? `Đã xác nhận nhập kho. Đã tự lập phiếu trả ${docCode({ receipt_type: 'SUPPLIER_RETURN', receipt_id: returnId })} cho phần thừa (Chờ xuất trả): báo nhà cung cấp, rồi vào trang Trả hàng nhà cung cấp bấm "Xác nhận xuất trả" khi giao hàng đi.`
-                : 'Đã xác nhận nhập kho, tồn kho đã cập nhật.'
-            });
-            await reload();
+            goPlace({ reason: reason || null, surplus: surplusLines.length ? surplus : null, lost: shortOnly });
           }}
         >
           {surplusLines.map((i) => {

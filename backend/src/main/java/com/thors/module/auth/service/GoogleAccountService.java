@@ -50,11 +50,26 @@ public class GoogleAccountService {
       return a;
     }
     String normalized = ContactNormalizer.email(email);
-    if (users.byIdentifier(normalized).isPresent())
-      throw new ApiException(
-              409,
-              "GOOGLE_LINK_REQUIRED",
-              "Email đã có tài khoản THORS. Đăng nhập bằng mật khẩu để liên kết Google trước.");
+    var existing = users.byIdentifier(normalized);
+    if (existing.isPresent()) {
+      // Email đã có tài khoản THORS (vd đăng ký bằng email trước đó): Google đã xác minh email này thuộc về
+      // người đang đăng nhập → tự liên kết Google vào tài khoản đó và đăng nhập luôn, không bắt liên kết thủ công.
+      var a = users.lock(existing.get().id());
+      // Admin vẫn phải đăng nhập bằng mật khẩu (tài khoản quản trị không tự liên kết)
+      if ("ADMIN".equals(a.role()))
+        throw new ApiException(
+                409,
+                "GOOGLE_LINK_REQUIRED",
+                "Email đã có tài khoản THORS. Đăng nhập bằng mật khẩu để liên kết Google trước.");
+      if (!a.active() && !a.pending())
+        throw new ApiException(403, "ACCOUNT_BLOCKED", "Tài khoản chưa kích hoạt hoặc đã bị khóa.");
+      if (a.googleSubject() != null && !a.googleSubject().equals(users.googleKey(subject)))
+        throw new ApiException(409, "GOOGLE_ALREADY_LINKED", "Tài khoản đã liên kết Google khác.");
+      users.linkGoogle(a.id(), subject);
+      // Tài khoản cũ còn chờ xác minh email: Google đã xác minh → kích hoạt luôn
+      users.verify(a.id(), "EMAIL", a.pending());
+      return users.byId(a.id()).orElseThrow();
+    }
     return users.create(
             "CUSTOMER",
             ContactNormalizer.name(name == null || name.isBlank() ? normalized : name),

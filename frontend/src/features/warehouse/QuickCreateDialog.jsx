@@ -22,10 +22,12 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import FlashAlert from 'components/FlashAlert';
 import { CloseOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
-import { createCategory, getCategories } from 'services/categoryService';
-import { Choice, Field, DialogClose } from './components';
+import { createCategory, getCategories, sortCategoriesAsTree } from 'services/categoryService';
+import CategoryTreeSelect from './CategoryTreeSelect';
+import { Field, DialogClose, moneyDigits, useAutoHide } from './components';
 import { money, number } from './model';
 
 const MAX_MONEY = 999999999999;
@@ -122,13 +124,13 @@ function QuantityField({ value, onChange, label, error, disabled }) {
 }
 
 /**
- * VND input: raw text while focused, thousand separators when not; −/+ step 1.000đ, never negative.
- * When empty and allowEmpty (sale price), −/+ are disabled so nothing is filled in automatically.
+ * VND input (chuẩn chung của module Kho): chỉ nhận chữ số, dấu chấm hàng nghìn hiện ngay khi gõ, có "đ" ở cuối;
+ * −/+ step 1.000đ, never negative. When empty and allowEmpty (sale price), −/+ are disabled so nothing is filled in.
  */
 function MoneyField({ value, onChange, label, error, disabled, allowEmpty, emptyHint }) {
-  const [focused, setFocused] = useState(false);
   const parsed = parseMoney(value);
-  const shown = focused || parsed.value == null ? value : formatMoney(parsed.value);
+  const digits = moneyDigits(value);
+  const shown = digits === '' ? '' : formatMoney(Number(digits));
   const stepDisabled = disabled || parsed.invalid || (parsed.empty && allowEmpty);
   const base = parsed.value ?? 0;
   return (
@@ -137,16 +139,11 @@ function MoneyField({ value, onChange, label, error, disabled, allowEmpty, empty
       fullWidth
       value={shown}
       disabled={disabled}
-      onFocus={() => setFocused(true)}
-      onBlur={() => {
-        setFocused(false);
-        if (parsed.value != null) onChange(String(parsed.value));
-      }}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => onChange(moneyDigits(e.target.value))}
       error={Boolean(error)}
-      helperText={error || (parsed.value != null ? `${formatMoney(parsed.value)} ₫` : parsed.empty ? emptyHint || ' ' : ' ')}
+      helperText={error || (parsed.empty ? emptyHint || ' ' : ' ')}
       slotProps={{
-        htmlInput: { inputMode: 'numeric', 'aria-label': label, style: { textAlign: 'right' } },
+        htmlInput: { inputMode: 'numeric', maxLength: 15, 'aria-label': label, style: { textAlign: 'right' } },
         input: {
           startAdornment: (
             <InputAdornment position="start">
@@ -155,7 +152,7 @@ function MoneyField({ value, onChange, label, error, disabled, allowEmpty, empty
           ),
           endAdornment: (
             <InputAdornment position="end">
-              {stepper(`Tăng ${label}`, () => onChange(String(Math.min(MAX_MONEY, base + PRICE_STEP))), stepDisabled, 'plus')}
+              đ{stepper(`Tăng ${label}`, () => onChange(String(Math.min(MAX_MONEY, base + PRICE_STEP))), stepDisabled, 'plus')}
             </InputAdornment>
           )
         }
@@ -200,10 +197,11 @@ function SuggestField({ value, onChange, options, label, error, disabled, maxLen
  */
 export default function QuickCreateDialog({ initial = {}, variants = [], withOrderFields = true, onCreated, onClose }) {
   const [categories, setCategories] = useState([]);
-  // Danh mục nhiều cấp: chọn danh mục lớn, còn danh mục con thì chọn tiếp cho tới danh mục cuối cùng.
-  // path = các danh mục đã chọn từ trên xuống; sản phẩm gắn vào danh mục cuối (không còn danh mục con).
-  const [path, setPath] = useState([]);
+  // Ô chọn danh mục dạng cây xổ xuống (giống thanh tìm kiếm của khách); chỉ chọn được danh mục cuối (không còn danh mục con).
+  const [categoryId, setCategoryId] = useState('');
   const [newCategory, setNewCategory] = useState(null);
+  // Danh mục cha của danh mục mới ('' = danh mục lớn)
+  const [newParentId, setNewParentId] = useState('');
   const [categoryError, setCategoryError] = useState('');
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [name, setName] = useState(initial.productName || '');
@@ -212,6 +210,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const [allowSimilar, setAllowSimilar] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState('');
+  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const created = useRef(null);
@@ -247,18 +246,11 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
     return { color: pick('color').sort((a, b) => a.localeCompare(b, 'vi')), size: pick('size') };
   }, [variants]);
 
-  const byName = (a, b) => (a.categoryName || '').localeCompare(b.categoryName || '', 'vi');
-  const activeIds = new Set(categories.map((c) => c.categoryId));
-  const roots = categories.filter((c) => !c.parentId || !activeIds.has(c.parentId)).sort(byName);
-  const childrenOf = (id) => categories.filter((c) => c.parentId === id).sort(byName);
-  const nameOf = (id) => categories.find((c) => c.categoryId === id)?.categoryName || '';
-  const last = path[path.length - 1];
-  const categoryId = last != null && childrenOf(last).length === 0 ? last : '';
-  // Các ô chọn: cấp 1 là danh mục lớn; mỗi cấp đã chọn còn danh mục con thì thêm một ô.
-  const levels = [roots, ...path.map(childrenOf)].filter((options, i) => i === 0 || options.length > 0);
-  const choose = (level, id) => setPath((old) => [...old.slice(0, level), ...(id === '' ? [] : [id])]);
-  // Danh mục mới tạo nằm trong danh mục sâu nhất đang chọn mà còn danh mục con (cùng cấp với các lựa chọn đang hiện).
-  const underIndex = path.reduce((found, id, i) => (childrenOf(id).length ? i : found), -1);
+  // Danh mục mới chỉ đặt vào danh mục cha đã có danh mục con (không biến danh mục đang gắn sản phẩm thành danh mục cha)
+  const parentOptions = useMemo(() => {
+    const parents = new Set(categories.map((c) => c.parentId).filter(Boolean));
+    return sortCategoriesAsTree(categories).filter((c) => parents.has(c.categoryId));
+  }, [categories]);
 
   const errors = rowErrors(rows, withOrderFields, new Set());
   const headerError = !name.trim()
@@ -266,9 +258,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
     : name.trim().length > 200
       ? 'Tên tối đa 200 ký tự.'
       : !categoryId
-        ? path.length
-          ? 'Chọn danh mục con.'
-          : 'Chọn danh mục.'
+        ? 'Chọn danh mục.'
         : '';
   const exact = similar.filter((p) => p.exact);
   const lineAmount = (r) => {
@@ -291,12 +281,12 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
     if (categoryBusy) return undefined;
     setCategoryBusy(true);
     try {
-      const under = underIndex >= 0 ? path[underIndex] : null;
-      await createCategory({ categoryName, parentId: under });
+      await createCategory({ categoryName, parentId: newParentId ? Number(newParentId) : null });
       const list = await loadCategories();
       const createdCategory = list.find((c) => clean(c.categoryName).toLocaleLowerCase('vi') === categoryName.toLocaleLowerCase('vi'));
-      if (createdCategory) setPath([...path.slice(0, underIndex + 1), createdCategory.categoryId]);
+      if (createdCategory) setCategoryId(String(createdCategory.categoryId));
       setNewCategory(null);
+      setNewParentId('');
     } catch (e) {
       setCategoryError(e.code === 'CATEGORY_NAME_EXISTS' ? 'Tên danh mục đã tồn tại (có thể đang ngừng hoạt động).' : e.message);
     } finally {
@@ -354,9 +344,9 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
       <DialogClose onClick={onClose} disabled={busy} />
       <DialogContent dividers>
         <Stack spacing={2}>
-          <Alert severity="info">
+          <FlashAlert severity="info">
             Hàng mới tạo chưa có tồn kho và chưa bán online.
-          </Alert>
+          </FlashAlert>
           <>
             <Field
               id="quick-name"
@@ -367,45 +357,51 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
               error={showErrors && headerError.startsWith('Nhập tên')}
               slotProps={{ htmlInput: { maxLength: 200 } }}
             />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-end' } }}>
-              {levels.map((options, level) => (
-                <Box key={level} sx={{ flex: 1 }}>
-                  <Choice
-                    label={level === 0 ? 'Danh mục' : level === 1 ? 'Danh mục con' : `Danh mục con (cấp ${level + 1})`}
-                    value={path[level] ?? ''}
+            <Field label="Danh mục">
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+                <Box sx={{ flex: 1 }}>
+                  <CategoryTreeSelect
+                    categories={categories}
+                    value={categoryId}
+                    onChange={setCategoryId}
                     disabled={locked}
-                    error={showErrors && Boolean(headerError) && headerError.startsWith('Chọn danh mục') && level === levels.length - 1}
-                    onChange={(e) => choose(level, e.target.value)}
-                  >
-                    <MenuItem value="">{level === 0 ? 'Chọn danh mục lớn' : `Chọn trong “${nameOf(path[level - 1])}”`}</MenuItem>
-                    {options.map((c) => (
-                      <MenuItem key={c.categoryId} value={c.categoryId}>
-                        {c.categoryName}
-                        {childrenOf(c.categoryId).length ? ` (${childrenOf(c.categoryId).length} danh mục con)` : ''}
-                      </MenuItem>
-                    ))}
-                  </Choice>
+                    error={showErrors && headerError === 'Chọn danh mục.'}
+                  />
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                    Bấm danh mục có mũi tên để mở danh mục con; sản phẩm gắn vào danh mục cuối cùng.
+                  </Typography>
                 </Box>
-              ))}
-              <Button variant="outlined" disabled={locked || newCategory != null} onClick={() => setNewCategory('')}>
-                + Thêm danh mục
-              </Button>
-            </Stack>
+                <Button variant="outlined" disabled={locked || newCategory != null} onClick={() => setNewCategory('')}>
+                  + Thêm danh mục
+                </Button>
+              </Stack>
+            </Field>
             {newCategory != null && (
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+                <TextField
+                  select
+                  size="small"
+                  sx={{ minWidth: 220 }}
+                  value={newParentId}
+                  onChange={(e) => setNewParentId(e.target.value)}
+                  slotProps={{ select: { displayEmpty: true }, htmlInput: { 'aria-label': 'Nằm trong danh mục' } }}
+                >
+                  <MenuItem value="">Danh mục lớn (không có cha)</MenuItem>
+                  {parentOptions.map((c) => (
+                    <MenuItem key={c.categoryId} value={String(c.categoryId)}>
+                      {c.pathName}
+                    </MenuItem>
+                  ))}
+                </TextField>
                 <TextField
                   size="small"
                   autoFocus
                   sx={{ flex: 1 }}
+                  placeholder="Tên danh mục mới"
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
                   error={Boolean(categoryError)}
-                  helperText={
-                    categoryError ||
-                    (underIndex >= 0
-                      ? `Tạo danh mục con trong “${nameOf(path[underIndex])}”. Chỉ tạo khi bấm “Lưu danh mục”.`
-                      : 'Tạo danh mục lớn mới. Chỉ tạo khi bấm “Lưu danh mục”.')
-                  }
+                  helperText={categoryError || 'Chỉ tạo khi bấm “Lưu danh mục”.'}
                   slotProps={{ htmlInput: { maxLength: 100, 'aria-label': 'Tên danh mục mới' } }}
                 />
                 <Button variant="contained" disabled={categoryBusy} onClick={saveCategory}>
@@ -415,6 +411,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
                   disabled={categoryBusy}
                   onClick={() => {
                     setNewCategory(null);
+                    setNewParentId('');
                     setCategoryError('');
                   }}
                 >

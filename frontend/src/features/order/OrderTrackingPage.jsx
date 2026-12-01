@@ -389,7 +389,7 @@ export default function OrderTrackingPage() {
                     ✓ Cửa hàng đã chấp thuận yêu cầu đổi trả!
                   </Typography>
                   <Typography fontSize={12} color={COLORS.text} sx={{ mb: 0.5 }}>
-                    Quý khách vui lòng đóng gói hàng và mang ra bưu cục gần nhất (GHTK, Viettel Post, GHN, VNPost...) gửi về địa chỉ:
+                    Quý khách vui lòng đóng gói hàng và gửi qua đơn vị vận chuyển (GHTK, Viettel Post, GHN, VNPost...): gọi nhân viên đến lấy hàng tận nơi hoặc mang ra bưu cục gần nhất, gửi về địa chỉ:
                   </Typography>
                   <Typography fontSize={12} fontWeight={700} color={COLORS.text}>
                     📍 Kho THORS: Số 123 Đường Cầu Giấy, P. Quan Hoa, Q. Cầu Giấy, Hà Nội

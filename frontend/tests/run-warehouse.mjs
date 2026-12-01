@@ -31,10 +31,41 @@ test('rows match variants by name/color/size (case/space-insensitive, accents ke
   );
 });
 
-test('unknown goods are reported per row instead of being created', () => {
-  const r = check(rows(['Áo mới', 'Đỏ', 'M', '3', '1000']));
+const leafCategories = [
+  { categoryId: 7, categoryName: 'Nữ > Áo thun', leafName: 'Áo thun' },
+  { categoryId: 8, categoryName: 'Nam > Áo thun', leafName: 'Áo thun' },
+  { categoryId: 9, categoryName: 'Nam > Quần', leafName: 'Quần' }
+];
+const newMapping = { ...mapping, category: '5', salePrice: '6' };
+const checkNew = (input) =>
+  checkImport(input, newMapping, { type: 'PURCHASE_ORDER', variants, currentItems: [], leafCategories });
+
+test('unknown goods are never added silently: they wait for "Tạo hàng mới"', () => {
+  const r = checkNew(rows(['Áo mới', 'Đỏ', 'M', '3', '1000', 'Nữ > Áo thun', '250000']));
   assert.equal(r.valid, false);
-  assert.match(r.rows[0].errors[0], /Không khớp/);
+  assert.match(r.rows[0].errors[0], /Hàng mới chưa có trong THORS/);
+  assert.deepEqual(r.newItems, [
+    { productName: 'Áo mới', color: 'Đỏ', size: 'M', productId: null, categoryId: 7, salePrice: 250000 }
+  ]);
+});
+
+test('a brand-new product needs a category that exists in THORS', () => {
+  assert.match(checkNew(rows(['Áo mới', 'Đỏ', 'M', '3', '1000', '', ''])).rows[0].errors[0], /cần Danh mục/);
+  assert.match(checkNew(rows(['Áo mới', 'Đỏ', 'M', '3', '1000', 'Váy', ''])).rows[0].errors[0], /không có trong THORS/);
+  // Leaf name alone is accepted only when it is unique ("Áo thun" exists under Nam and Nữ)
+  assert.match(checkNew(rows(['Áo mới', 'Đỏ', 'M', '3', '1000', 'Áo thun', ''])).rows[0].errors[0], /không có trong THORS/);
+  assert.equal(checkNew(rows(['Quần mới', 'Đen', '31', '3', '1000', 'quần', ''])).newItems[0].categoryId, 9);
+});
+
+test('a new colour/size of an existing product is added to that product (category not needed, sale price optional)', () => {
+  const r = checkNew(rows(['Áo thun', 'Trắng', 'M', '3', '1000', '', '']));
+  assert.deepEqual(r.newItems, [{ productName: 'Áo thun', color: 'Trắng', size: 'M', productId: 10, categoryId: null, salePrice: null }]);
+});
+
+test('sale price and category are ignored for goods that already exist', () => {
+  const r = checkNew(rows(['Áo thun', 'Đen', 'M', '3', '1000', 'Không có', 'abc']));
+  assert.equal(r.valid, true);
+  assert.equal(r.newItems.length, 0);
 });
 
 test('duplicate rows in the file are not summed silently', () => {

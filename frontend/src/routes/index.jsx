@@ -5,6 +5,7 @@ import WarehousePage, { warehouseRoutes } from 'features/warehouse/WarehousePage
 // Authentication
 import RequireAuth, { GuestOrCustomer } from 'features/auth/RequireAuth';
 import { useAuth } from 'features/auth/AuthProvider';
+import { homeFor } from 'features/auth/validation';
 import OptionalLayout from 'layouts/OptionalLayout';
 import LoginPage from 'features/auth/pages/LoginPage';
 import RegisterPage from 'features/auth/pages/RegisterPage';
@@ -62,10 +63,10 @@ import ChatSettingsPage from 'features/chat/ChatSettingsPage';
 import CustomerAddressPage from 'features/shippingaddress/pages/CustomerAddressPage';
 import AddAddressPage from 'features/shippingaddress/pages/AddAddressPage';
 import EditAddressPage from 'features/shippingaddress/pages/EditAddressPage';
+import AddressDetailPage from 'features/shippingaddress/pages/AddressDetailPage';
 // Số đo cơ thể (gợi ý size / thử đồ ảo)
 import BodyProfilePage from 'features/fitting/BodyProfilePage';
 import TryOnHistoryPage from 'features/tryon/TryOnHistoryPage';
-import OutfitPage from 'features/outfit/OutfitPage';
 
 // Shop management
 import ShopPage from 'features/shop/ShopPage';
@@ -77,11 +78,12 @@ import CartPage from 'features/cart/CartPage';
 import CheckoutPage from 'features/cart/CheckoutPage';
 import OrderSuccessPage from 'features/cart/OrderSuccessPage';
 
-// Sau khi đăng nhập mọi người đều vào /workspace: khách hàng được chuyển thẳng sang trang shop,
-// các vai trò khác (chủ cửa hàng, nhân viên, admin) vẫn thấy trang Dashboard như cũ.
+// Bảng điều khiển chỉ dành cho chủ cửa hàng. Vai trò khác gõ /workspace thì về trang chủ của vai trò
+// (khách → cửa hàng, admin → tài khoản, thành viên gia đình → bán tại quầy).
 function WorkspaceEntry() {
   const { account } = useAuth();
-  return account?.role === 'CUSTOMER' ? <Navigate to="/" replace /> : <WorkspacePage />;
+  const home = homeFor(account?.role);
+  return account && home !== '/workspace' ? <Navigate to={home} replace /> : <WorkspacePage />;
 }
 
 export default createBrowserRouter([
@@ -109,8 +111,6 @@ export default createBrowserRouter([
           { path: '/shop/best-sellers', element: <ShopCollectionPage key="best" collection="best_selling" /> },
           { path: '/shop/new-arrivals', element: <ShopCollectionPage key="new" collection="newest" /> },
           { path: '/shop/sale', element: <ShopCollectionPage key="sale" collection="sale" /> },
-          // Phối đồ theo dịp / ngân sách (module outfit)
-          { path: '/outfit', element: <OutfitPage /> },
           { path: '/tracking/:orderNumber', element: <OrderTrackingPage /> }
         ]
       },
@@ -152,6 +152,7 @@ export default createBrowserRouter([
             children: [
               { path: '/addresses', element: <CustomerAddressPage /> },
               { path: '/addresses/new', element: <AddAddressPage /> },
+              { path: '/addresses/:id', element: <AddressDetailPage /> },
               { path: '/addresses/:id/edit', element: <EditAddressPage /> },
               { path: '/body-profile', element: <BodyProfilePage /> },
               // Ảnh mặc thử bằng AI đã tạo (module tryon)

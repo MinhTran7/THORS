@@ -18,7 +18,6 @@ const ROUTE_CRUMBS = [
   ['/addresses', ['Tài khoản', 'Địa chỉ của tôi']],
   ['/body-profile', ['Tài khoản', 'Số đo của tôi']],
   ['/try-on-history', ['Tài khoản', 'Ảnh mặc thử của tôi']],
-  ['/outfit', ['Phối đồ cho bạn']],
   ['/accounts', ['Tài khoản']],
   ['/system-log', ['Nhật ký hệ thống']],
   ['/in-store-sales', ['Bán hàng tại quầy', 'Bán hàng']],
