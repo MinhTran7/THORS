@@ -234,7 +234,7 @@ public class WarehouseInventory {
                   sale.last_sale_at,fin.first_in_at,COALESCE(led.total,0) AS ledger_total
                 FROM product_detail d JOIN product p ON p.product_id=d.product_id
                 LEFT JOIN category c ON c.category_id=p.category_id
-                LEFT JOIN (SELECT detail_id,SUM(quantity) AS assigned FROM product_location GROUP BY detail_id) l
+                LEFT JOIN (SELECT detail_id,COUNT(*) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l
                   ON l.detail_id=d.detail_id
                 LEFT JOIN (SELECT detail_id,SUM(reserved_quantity) AS held FROM order_item WHERE reserved_quantity>0
                   GROUP BY detail_id) h ON h.detail_id=d.detail_id
@@ -307,9 +307,10 @@ public class WarehouseInventory {
             row.put("price", v.get("price"));
             row.put("status", v.get("status"));
             row.put("stock_quantity", stock);
+            // Kho không đếm số lượng theo vị trí: assigned = số kệ/tầng đang có sản phẩm này.
+            // Chưa có kệ nào mà còn hàng thì cả tồn coi là "chưa xếp kệ"; đã có kệ thì 0.
             row.put("assigned_quantity", assigned);
-            // Không bao giờ âm: nếu vị trí ghi nhiều hơn tổng tồn thì coi như không còn hàng chưa xếp.
-            row.put("unassigned_quantity", Math.max(0, stock - assigned));
+            row.put("unassigned_quantity", assigned == 0 ? Math.max(0, stock) : 0);
             row.put("held_quantity", held);
             row.put("available_quantity", Math.max(0, stock - held));
             row.put("hold_shortage", Math.max(0, held - stock));

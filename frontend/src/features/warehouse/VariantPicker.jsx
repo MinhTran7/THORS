@@ -27,7 +27,7 @@ import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { api } from 'services/http';
 import { money, number, variantLabel, when } from './model';
 
-import { useAutoHide } from './components';
+import { useAutoHide, ERROR_MS } from './components';
 
 /** Hàng ngừng kinh doanh (sản phẩm hoặc biến thể đang tắt) không đặt được cho tới khi bật lại bên Sản phẩm. */
 const stopped = (r) => r.product_status !== 'ACTIVE' || r.variant_status !== 'ACTIVE';
@@ -62,10 +62,10 @@ function OtherOrdersDialog({ row, onClose }) {
               <TableCell>Mã phiếu</TableCell>
               <TableCell>Nhà cung cấp</TableCell>
               <TableCell>Ngày đặt</TableCell>
-              <TableCell align="right">Đơn giá đặt</TableCell>
-              <TableCell align="right">Đặt</TableCell>
-              <TableCell align="right">Đã nhập</TableCell>
-              <TableCell align="right">Còn chờ nhận</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Đơn giá đặt</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Đặt</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Đã nhập</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Còn chờ nhận</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -170,6 +170,9 @@ export function PhotoDialog({ row, onClose }) {
  * CLOSED order of this supplier (document history, not a formal supply catalogue). A ticked row is a
  * line on the order: onToggle(rows, add) adds or removes it right away, no separate "add" step.
  */
+// Các cột số / ô nhập số: cùng độ rộng, canh phải, để các cột cách đều nhau
+const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
+
 export default function VariantPicker({ supplier, excludeOrderId, categories, onToggle, existingIds, onQuickCreate }) {
   const [scope, setScope] = useState('history');
   const [query, setQuery] = useState('');
@@ -180,7 +183,7 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
 
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [loading, setLoading] = useState(false);
   const [othersOf, setOthersOf] = useState(null);
   const [photoOf, setPhotoOf] = useState(null);
@@ -303,10 +306,10 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
               </TableCell>
               <TableCell>Sản phẩm · màu · size</TableCell>
               <TableCell>Danh mục</TableCell>
-              <TableCell align="right">Tồn hiện tại</TableCell>
-              <TableCell align="right">Đang đặt từ NCC này</TableCell>
-              <TableCell align="right">Giá đặt gần nhất</TableCell>
-              <TableCell align="right">Đang đặt NCC khác</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Tồn hiện tại</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Đang đặt từ NCC này</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Giá đặt gần nhất</TableCell>
+              <TableCell align="right" sx={NUM_COL}>Đang đặt NCC khác</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>

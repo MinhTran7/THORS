@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pager } from 'features/account/components/Blocks';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
@@ -18,7 +17,7 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import FlashAlert from 'components/FlashAlert';
+import FlashAlert, { TimedAlert } from 'components/FlashAlert';
 
 import { AppstoreOutlined, DatabaseOutlined, EditOutlined, InboxOutlined, StopOutlined } from '@ant-design/icons';
 import StatusCard from 'components/StatusCard';
@@ -31,7 +30,7 @@ import {
   Field,
   PhotoPicker,
   Status,
-  Title, DialogClose, useAutoHide } from './components';
+  Title, DialogClose, useAutoHide, ERROR_MS } from './components';
 import {
   locationLabel,
   tierName,
@@ -58,8 +57,12 @@ import ReceivePlacement, { canHold, receiveLines } from './ReceivePlacement';
 function RackForm({ rack, tier, rackId, onClose }) {
   const { data, run } = useWarehouse();
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const isTier = rackId != null;
+  // Tầng đang sửa còn hàng không (còn hàng thì không cho chuyển sang Bảo trì)
+  const tierHasStock = Boolean(
+    tier && data.locations.some((l) => l.shelf_level_id === tier.shelf_level_id && l.quantity > 0)
+  );
 
   const layout = useMemo(
     () => buildRackLayout(data.racks, data.tiers),
@@ -118,7 +121,8 @@ function RackForm({ rack, tier, rackId, onClose }) {
       ? {
           number: tier?.level_number || 1,
           name: tier?.level_name || '',
-          status: tier?.status || 'AVAILABLE',
+          // Bỏ trạng thái "Tạm khóa": tầng đang tạm khóa mở ra là "Còn chỗ"
+          status: tier?.status && tier.status !== 'BLOCKED' ? tier.status : 'AVAILABLE',
           active: true // Không còn ẩn kệ/tầng: lưu lại luôn là đang sử dụng
         }
       : {
@@ -131,18 +135,20 @@ function RackForm({ rack, tier, rackId, onClose }) {
     validationSchema: isTier
       ? Yup.object({
           name: Yup.string().max(50, 'Tên tầng tối đa 50 ký tự.'),
+          // Mỗi kệ tối đa 10 tầng
           number: Yup.number()
-            .integer()
-            .min(1)
-            .max(50)
-            .required()
+            .typeError('Số tầng phải là số.')
+            .integer('Số tầng phải là số nguyên.')
+            .min(1, 'Số tầng từ 1 đến 10.')
+            .max(10, 'Số tầng từ 1 đến 10.')
+            .required('Nhập số tầng.')
         })
       : Yup.object({
+          // Mã kệ: chữ (có dấu), số, dấu cách, - hoặc _; tối đa 100 ký tự (dấu cách thừa tự gộp khi lưu)
           code: Yup.string()
-            .matches(
-              /^[\p{L}\p{N}_-]{1,20}$/u,
-              'Mã kệ: tối đa 20 chữ/số, dấu - hoặc _.'
-            )
+            .trim()
+            .max(100, 'Mã kệ tối đa 100 ký tự.')
+            .matches(/^[\p{L}\p{M}\p{N} _-]+$/u, 'Mã kệ chỉ gồm chữ, số, dấu cách, dấu - hoặc _.')
             .required('Nhập mã kệ.'),
           direction: Yup.string()
             .oneOf([
@@ -209,7 +215,7 @@ function RackForm({ rack, tier, rackId, onClose }) {
                       number: Number(values.number)
                     }
                   : {
-                      code: values.code,
+                      code: values.code.trim().replace(/\s+/g, ' '),
                       zone: values.zone,
                       active: values.active,
                       direction: values.direction,
@@ -274,7 +280,7 @@ function RackForm({ rack, tier, rackId, onClose }) {
     }
   }
 
-  const field = (name, label, type = 'text') => (
+  const field = (name, label, type = 'text', htmlInput) => (
     <Field
       id={`rack-${name}`}
       label={label}
@@ -282,8 +288,10 @@ function RackForm({ rack, tier, rackId, onClose }) {
       value={f.values[name]}
       type={type}
       onChange={f.handleChange}
-      error={f.touched[name] && Boolean(f.errors[name])}
-      helperText={f.touched[name] && f.errors[name]}
+      // Số tầng: báo lỗi ngay khi gõ, không đợi rời ô
+      error={(f.touched[name] || type === 'number') && Boolean(f.errors[name])}
+      helperText={(f.touched[name] || type === 'number') && f.errors[name]}
+      slotProps={htmlInput ? { htmlInput } : undefined}
     />
   );
 
@@ -311,7 +319,7 @@ function RackForm({ rack, tier, rackId, onClose }) {
             {isTier ? (
               <>
                 {field('name', 'Tên tầng (không bắt buộc · để trống = mã kệ + số tầng, vd A2)')}
-                {field('number', 'Số tầng (1–50)', 'number')}
+                {field('number', 'Số tầng (1–10)', 'number', { min: 1, max: 10, step: 1 })}
 
                 <Choice
                   label="Trạng thái tầng"
@@ -322,11 +330,12 @@ function RackForm({ rack, tier, rackId, onClose }) {
                   {[
                     'AVAILABLE',
                     'FULL',
-                    'BLOCKED',
                     'MAINTENANCE'
                   ].map((s) => (
-                    <MenuItem key={s} value={s}>
+                    // Chỉ chuyển sang Bảo trì khi tầng không còn hàng
+                    <MenuItem key={s} value={s} disabled={s === 'MAINTENANCE' && tierHasStock && tier?.status !== 'MAINTENANCE'}>
                       {statusLabel[s]}
+                      {s === 'MAINTENANCE' && tierHasStock && tier?.status !== 'MAINTENANCE' && ' (chuyển hết hàng đi trước)'}
                     </MenuItem>
                   ))}
                 </Choice>
@@ -382,7 +391,7 @@ function RackForm({ rack, tier, rackId, onClose }) {
                 )}
 
                 {placementMessage && (
-                  <Alert
+                  <TimedAlert
                     severity={
                       placementMessage.error
                         ? 'warning'
@@ -390,7 +399,7 @@ function RackForm({ rack, tier, rackId, onClose }) {
                     }
                   >
                     {placementMessage.text}
-                  </Alert>
+                  </TimedAlert>
                 )}
               </>
             )}
@@ -421,10 +430,10 @@ const UNASSIGNED = 'UNASSIGNED';
  * mode = 'move': chuyển từ một tầng (nguồn cố định là dòng hàng của tầng đó).
  * Không truyền mode: form chung, được chọn nguồn.
  */
-export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, onClose }) {
+export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
   const { data, run, owner } = useWarehouse();
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const requestKey = useRef(crypto.randomUUID());
   const lockSource = mode === 'place' || mode === 'move';
 
@@ -433,19 +442,10 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
       (l) => l.product_location_id === Number(fromLocationId)
     );
 
-  const availableOf = (fromLocationId) => {
-    const src = fromLocationId ? sourceOf(fromLocationId) : null;
-    return src
-      ? Number(src.quantity)
-      : Number(variant.unassigned_quantity);
-  };
-
   const f = useFormik({
     initialValues: {
       fromLocationId: mode === 'place' ? '' : from || '',
       toShelfId: selectedShelf || '',
-      // Mở từ phiếu nhập vừa nhận: điền sẵn số vừa nhận (không quá số đang chưa xếp).
-      quantity: initialQuantity ? Math.max(1, Math.min(initialQuantity, Number(variant.unassigned_quantity) || 1)) : 1,
       description: '',
       photoKeys: []
     },
@@ -454,8 +454,6 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
 
     validate: (values) => {
       const errors = {};
-      const quantity = Number(values.quantity);
-      const available = availableOf(values.fromLocationId);
 
       if (!values.toShelfId) {
         errors.toShelfId = 'Chọn vị trí đích.';
@@ -463,15 +461,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
         values.toShelfId === UNASSIGNED &&
         !values.fromLocationId
       ) {
-        errors.toShelfId = 'Hàng đang ở chưa xếp; hãy chọn một tầng.';
-      }
-
-      if (values.quantity === '' || !Number.isInteger(quantity)) {
-        errors.quantity = 'Số lượng phải là số nguyên.';
-      } else if (quantity < 1) {
-        errors.quantity = 'Số lượng tối thiểu là 1.';
-      } else if (quantity > available) {
-        errors.quantity = `Vượt số lượng nguồn hiện có (${number(available)}).`;
+        errors.toShelfId = 'Hãy chọn một tầng.';
       }
 
       return errors;
@@ -495,7 +485,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
                   values.toShelfId === UNASSIGNED
                     ? null
                     : Number(values.toShelfId),
-                quantity: Number(values.quantity),
+                quantity: 1, // không đếm số lượng theo vị trí
                 description: values.description,
                 photoKeys: values.photoKeys,
                 requestKey: requestKey.current
@@ -535,8 +525,6 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
       )
     );
 
-  const available = availableOf(f.values.fromLocationId);
-
   const title =
     mode === 'place'
       ? 'Xếp lên kệ'
@@ -560,12 +548,12 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <FlashAlert severity="info">
-              Chỉ đổi vị trí, tổng tồn không đổi.
+              Chỉ ghi sản phẩm để ở kệ nào, tổng tồn không đổi.
               {!owner && ' Kho cập nhật khi chủ cửa hàng xác nhận.'}
             </FlashAlert>
 
             <Choice
-              label="Lấy hàng từ"
+              label="Chuyển từ"
               value={f.values.fromLocationId}
               disabled={lockSource}
               onChange={(e) =>
@@ -573,7 +561,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
               }
             >
               <MenuItem value="">
-                Chưa xếp vị trí ({number(variant.unassigned_quantity)})
+                Không chuyển — thêm kệ mới cho sản phẩm
               </MenuItem>
 
               {data.locations
@@ -588,7 +576,6 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
                     value={l.product_location_id}
                   >
                     {locationLabel(data, l.shelf_level_id)}
-                    {' '}({number(l.quantity)})
                   </MenuItem>
                 ))}
             </Choice>
@@ -632,25 +619,10 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
                   value={UNASSIGNED}
                   sx={{ fontStyle: 'italic', color: 'text.secondary' }}
                 >
-                  Đưa về chưa xếp (không đặt trên kệ)
+                  Bỏ khỏi kệ này (không để ở kệ nào khác)
                 </MenuItem>
               )}
             </Choice>
-
-            <Field
-              id="move-qty"
-              label={`Số lượng (nguồn hiện có ${number(available)})`}
-              name="quantity"
-              type="number"
-              value={f.values.quantity}
-              onChange={f.handleChange}
-              onBlur={f.handleBlur}
-              error={Boolean(f.errors.quantity)}
-              helperText={f.errors.quantity}
-              slotProps={{
-                htmlInput: { min: 1, max: available, step: 1 }
-              }}
-            />
 
             {needMetadata && (
               <>
@@ -688,8 +660,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, initialQuantity, 
             variant="contained"
             disabled={
               f.isSubmitting ||
-              !f.isValid ||
-              available < 1
+              !f.isValid
             }
           >
             {owner ? 'Lưu vị trí' : 'Gửi yêu cầu'}
@@ -713,7 +684,7 @@ function MetadataForm({ location, onClose }) {
     )
   );
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [waiting, setWaiting] = useState(false);
 
   return (
@@ -834,15 +805,13 @@ export default function LocationsPage() {
   const [editLayout, setEditLayout] = useState(false);
   const [params, setParams] = useSearchParams();
   const [selected, setSelected] = useState(null);
-  const [unplacedPage, setUnplacedPage] = useState(0); // phân trang danh sách Hàng chưa xếp
-  const [unplacedSize, setUnplacedSize] = useState(10);
   const [statusPick, setStatusPick] = useState(''); // bấm chip trạng thái: làm nổi các tầng có trạng thái đó
   const [rackForm, setRackForm] = useState(null);
   const [move, setMove] = useState(null);
   const [metadata, setMetadata] = useState(null);
   const [positions, setPositions] = useState({});
   const [layoutError, setLayoutError] = useState('');
-  useAutoHide(layoutError, () => setLayoutError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(layoutError, () => setLayoutError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
 
   const drag = useRef(null);
   const canvasScroll = useRef(null);
@@ -869,21 +838,21 @@ export default function LocationsPage() {
     const lines = receiveLines(receiveDoc);
     const line = lines.find((i) => i.detail_id === receiveCurrent);
     if (!line) return setReceiveHint('Chọn một màu/size trong khung "Cất hàng" trước.');
-    if (!canHold(data, t)) return setReceiveHint('Tầng này đang đầy, bảo trì hoặc tạm khóa. Chọn tầng khác.');
+    if (!canHold(data, t)) return setReceiveHint('Tầng này đã đầy hoặc đang bảo trì, không xếp thêm hàng được. Chọn tầng khác.');
+    // Kho không đếm số lượng theo vị trí: bấm tầng = chọn kệ cho màu/size này (bấm lại tầng đã chọn thì bỏ chọn)
     const rows = receivePlaces[line.detail_id] || [];
-    const left = line.need - rows.reduce((n, r) => n + Number(r.quantity || 0), 0);
-    if (left <= 0) return setReceiveHint(`${variantLabel(line)} đã đặt đủ. Sửa số ở từng tầng nếu muốn chia lại.`);
     const next = rows.some((r) => r.shelfId === t.shelf_level_id)
-      ? rows.map((r) => (r.shelfId === t.shelf_level_id ? { ...r, quantity: Number(r.quantity || 0) + left } : r))
-      : [...rows, { shelfId: t.shelf_level_id, quantity: left }];
+      ? rows.filter((r) => r.shelfId !== t.shelf_level_id)
+      : [...rows, { shelfId: t.shelf_level_id, quantity: 1 }];
     const all = { ...receivePlaces, [line.detail_id]: next };
     setReceivePlaces(all);
-    // Đặt đủ dòng này thì tự chuyển sang dòng tiếp theo còn thiếu
-    const pendingLine = lines.find((i) => (all[i.detail_id] || []).reduce((n, r) => n + Number(r.quantity || 0), 0) < i.need);
+    // Vừa chọn kệ cho dòng này thì tự chuyển sang dòng tiếp theo chưa có kệ
+    const pendingLine = next.length > rows.length && lines.find((i) => !(all[i.detail_id] || []).length);
     if (pendingLine) setReceiveCurrent(pendingLine.detail_id);
   };
 
-  const selectedVariant = (receiving && receiveCurrent) || Number(params.get('variant')) || '';
+  // Đang cất hàng: không viền các tầng đang chứa sẵn màu/size đó, chỉ tô tầng người dùng bấm chọn
+  const selectedVariant = receiving ? '' : Number(params.get('variant')) || '';
   // ?back=... : trang chi tiết đã mở trang này (vd Tồn kho → Chi tiết). Chỉ nhận đường dẫn nội bộ của kho.
   const back = params.get('back');
   const backTo = back && back.startsWith('/warehouse/') ? back : null;
@@ -908,12 +877,6 @@ export default function LocationsPage() {
     next.delete('place');
     setParams(next, { replace: true });
   }, [variant, params, setParams]);
-
-  const unplaced = data.variants.filter(
-    (v) => Number(v.unassigned_quantity) > 0
-  );
-  // Trang đang xem của Hàng chưa xếp (lùi về trang cuối nếu danh sách ngắn lại)
-  const unplacedFrom = Math.min(unplacedPage, Math.max(0, Math.ceil(unplaced.length / unplacedSize) - 1)) * unplacedSize;
 
   const tier = data.tiers.find(
     (t) => t.shelf_level_id === selected
@@ -1098,22 +1061,6 @@ export default function LocationsPage() {
     setRackForm({});
   };
 
-  const tidy = async () => {
-    setLayoutError('');
-
-    try {
-      await run(
-        () =>
-          api('/warehouse/racks/tidy', {
-            method: 'POST'
-          }),
-        'Đã căn thẳng hàng và chừa lối đi giữa các kệ.'
-      );
-    } catch {
-      // WarehouseContext hiển thị lỗi từ backend.
-    }
-  };
-
   return (
     <>
       <Title
@@ -1124,7 +1071,7 @@ export default function LocationsPage() {
         }
         subtitle={
           editLayout
-            ? 'Đặt kệ theo hướng trên, dưới, trái, phải; kéo thả để điều chỉnh hoặc xếp gọn theo hàng.'
+            ? 'Đặt kệ theo hướng trên, dưới, trái, phải; kéo thả để điều chỉnh.'
             : 'Chọn màu/size để tìm vị trí. Chọn một tầng để xem hàng và ảnh thực tế.'
         }
         action={
@@ -1141,14 +1088,6 @@ export default function LocationsPage() {
               spacing={1}
               sx={{ flexWrap: 'wrap', gap: 1 }}
             >
-              <Button
-                variant="outlined"
-                onClick={tidy}
-                disabled={busy || !layout.length}
-              >
-                Xếp gọn theo hàng
-              </Button>
-
               <Button
                 variant="outlined"
                 onClick={addRack}
@@ -1203,14 +1142,6 @@ export default function LocationsPage() {
               'Có thể thay đổi theo bố cục'
             ],
             [
-              'Chưa xếp vị trí',
-              data.variants.reduce(
-                (n, v) => n + Number(v.unassigned_quantity),
-                0
-              ),
-              'Đã được tính trong tổng tồn'
-            ],
-            [
               'Tầng đã đầy / bảo trì',
               data.tiers.filter(
                 (t) =>
@@ -1259,6 +1190,9 @@ export default function LocationsPage() {
         }}
       >
         <MainCard title="Sơ đồ kho 2D">
+          {/* Đang cất hàng khi nhập kho: ẩn ô tìm kiếm, chỉ tập trung vào các màu/size của phiếu */}
+          {!receiving && (
+          <>
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
             spacing={2}
@@ -1318,7 +1252,7 @@ export default function LocationsPage() {
             <Alert severity="info" sx={{ mb: 2 }}>
               {variantLabel(variant)}
               {' '}· Tổng tồn {number(variant.stock_quantity)}
-              {' '}· Chưa xếp {number(variant.unassigned_quantity)}
+              {Number(variant.unassigned_quantity) > 0 && ' · Chưa xếp kệ'}
 
               {Number(variant.unassigned_quantity) > 0 && (
                 <Button
@@ -1342,6 +1276,8 @@ export default function LocationsPage() {
               )}
             </Alert>
           )}
+          </>
+          )}
 
           <Stack
             direction="row"
@@ -1354,7 +1290,6 @@ export default function LocationsPage() {
             {[
               'AVAILABLE',
               'FULL',
-              'BLOCKED',
               'MAINTENANCE'
             ].map((s) => (
               <Box
@@ -1379,23 +1314,37 @@ export default function LocationsPage() {
             ))}
 
             {/* Chỉ là chú thích, không bấm được: để chìm hơn các chip trạng thái */}
-            <Chip
-              size="small"
-              label="Viền xanh: vị trí tìm thấy"
-              variant="outlined"
-              aria-disabled
-              sx={{ pointerEvents: 'none', cursor: 'default', opacity: 0.55, color: 'text.secondary', borderStyle: 'dashed' }}
-            />
+            {receiving ? (
+              <>
+                {/* Đang cất hàng: gợi ý tầng đang có sẵn màu/size đang chọn, và tầng đã bấm chọn để đặt */}
+                <Chip
+                  size="small"
+                  label="Viền xanh: tầng đang có sẵn màu/size này"
+                  variant="outlined"
+                  color="primary"
+                  aria-disabled
+                  sx={{ pointerEvents: 'none', cursor: 'default', bgcolor: 'primary.lighter' }}
+                />
+                <Chip
+                  size="small"
+                  label="Nền xanh lá: tầng đã chọn để đặt"
+                  variant="outlined"
+                  color="success"
+                  aria-disabled
+                  sx={{ pointerEvents: 'none', cursor: 'default', bgcolor: 'success.lighter' }}
+                />
+              </>
+            ) : null}
           </Stack>
 
           {layoutError && (
-            <Alert
+            <TimedAlert
               severity="warning"
               onClose={() => setLayoutError('')}
               sx={{ mb: 2 }}
             >
               {layoutError}
-            </Alert>
+            </TimedAlert>
           )}
 
           <Box
@@ -1541,6 +1490,11 @@ export default function LocationsPage() {
                         // Đang cất hàng: tầng đã chọn cho màu/size đang đặt được tô xanh lá
                         const chosenHere =
                           receiving && (receivePlaces[receiveCurrent] || []).some((p) => p.shelfId === t.shelf_level_id);
+                        // Đang cất hàng: gợi ý tầng đang có sẵn màu/size đang chọn (viền xanh, chưa phải đã chọn)
+                        const suggestedHere =
+                          receiving &&
+                          !chosenHere &&
+                          locations.some((l) => l.detail_id === receiveCurrent && l.quantity > 0);
 
                         return (
                           <Button
@@ -1562,12 +1516,15 @@ export default function LocationsPage() {
                               flexShrink: 0,
                               overflow: 'hidden',
                               justifyContent: 'space-between',
-                              border:
-                                selected === t.shelf_level_id || hit || picked || chosenHere
+                              border: suggestedHere
+                                ? '2px solid'
+                                : selected === t.shelf_level_id || hit || picked || chosenHere
                                   ? '2px solid'
                                   : '1px solid',
                               borderColor: chosenHere
                                 ? 'success.main'
+                                : suggestedHere
+                                ? 'primary.main'
                                 : picked
                                 ? { AVAILABLE: 'success.main', FULL: 'error.main', MAINTENANCE: 'warning.main' }[t.status] ||
                                   'grey.700'
@@ -1581,11 +1538,9 @@ export default function LocationsPage() {
                                   ? 'error.lighter'
                                   : t.status === 'MAINTENANCE'
                                     ? 'warning.lighter'
-                                    : t.status === 'BLOCKED'
-                                      ? 'grey.200'
-                                      : hit
-                                        ? 'primary.lighter'
-                                        : 'background.paper',
+                                    : hit || suggestedHere
+                                      ? 'primary.lighter'
+                                      : 'background.paper',
                               opacity:
                                 dimmed ? 0.3 : active(t.is_active) ? 1 : 0.45,
                               px: 1
@@ -1616,13 +1571,7 @@ export default function LocationsPage() {
                                 flexShrink: 0
                               }}
                             >
-                              {number(
-                                locations.reduce(
-                                  (n, l) => n + l.quantity,
-                                  0
-                                )
-                              )}
-                              {' '}· {statusLabel[t.status]}
+                              {statusLabel[t.status]}
                             </Typography>
                           </Button>
                         );
@@ -1733,11 +1682,7 @@ export default function LocationsPage() {
                       <Typography variant="subtitle2">
                         {v
                           ? variantLabel(v)
-                          : `#${l.detail_id}`}
-                      </Typography>
-
-                      <Typography sx={{ my: 1 }}>
-                        Số lượng: <b>{number(l.quantity)}</b>
+                          : 'Sản phẩm không còn trong danh sách'}
                       </Typography>
 
                       <Typography
@@ -1842,72 +1787,6 @@ export default function LocationsPage() {
           </Stack>
         </MainCard>
       </Box>
-
-      {!editLayout && (
-        <MainCard
-          title={`Hàng chưa xếp (${number(
-            unplaced.reduce(
-              (n, v) => n + Number(v.unassigned_quantity),
-              0
-            )
-          )})`}
-          sx={{ mt: 2.5 }}
-        >
-          {!unplaced.length ? (
-            <Typography color="text.secondary">
-              Toàn bộ hàng đã được xếp vị trí.
-            </Typography>
-          ) : (
-            <Stack spacing={1}>
-              {unplaced
-                .slice(unplacedFrom, unplacedFrom + unplacedSize)
-                .map((v) => (
-                <Stack
-                  key={v.detail_id}
-                  direction="row"
-                  sx={{
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 1,
-                    flexWrap: 'wrap',
-                    borderTop: '1px solid',
-                    borderColor: 'divider',
-                    pt: 1
-                  }}
-                >
-                  <Typography>
-                    {variantLabel(v)}
-                    {' '}· Chưa xếp{' '}
-                    <b>{number(v.unassigned_quantity)}</b>
-                    {' '}/ tổng tồn {number(v.stock_quantity)}
-                  </Typography>
-
-                  {(
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() =>
-                        setMove({ variant: v, mode: 'place' })
-                      }
-                    >
-                      Xếp lên kệ
-                    </Button>
-                  )}
-                </Stack>
-              ))}
-              <Pager
-                page={Math.min(unplacedPage, Math.max(0, Math.ceil(unplaced.length / unplacedSize) - 1))}
-                total={unplaced.length}
-                size={unplacedSize}
-                noun="dòng"
-                onPage={setUnplacedPage}
-                onSize={(v) => (setUnplacedSize(v), setUnplacedPage(0))}
-                sizeOptions={[10, 20, 50]}
-              />
-            </Stack>
-          )}
-        </MainCard>
-      )}
 
       {rackForm && owner && (
         <RackForm

@@ -18,7 +18,6 @@ export const statusLabel = {
   CLOSED: 'Đã đóng',
   AVAILABLE: 'Còn chỗ',
   FULL: 'Đã đầy',
-  BLOCKED: 'Tạm khóa',
   MAINTENANCE: 'Bảo trì'
 };
 export const typeLabel = { PURCHASE_ORDER: 'Phiếu đặt hàng', RECEIPT: 'Phiếu nhập hàng', SUPPLIER_RETURN: 'Phiếu trả hàng nhà cung cấp' };
@@ -83,14 +82,6 @@ export const lostLine = (i) =>
   Number(i.scanned_quantity) < Number(i.quantity);
 // Số thực sự đã vào kho (đã dán tem) của một dòng phiếu nhập đã xác nhận.
 export const stockedQty = (i) => (lostLine(i) ? Number(i.scanned_quantity) : Number(i.quantity));
-// Phiếu nhập đã nhập kho: đã xếp hết lên kệ chưa (mọi dòng có hàng vào kho đều không còn hàng "chưa xếp vị trí").
-// Cùng cách tính với nhãn "Đã xếp hết" trên từng dòng phiếu. variants = danh sách biến thể trong snapshot kho.
-export const receiptShelved = (d, variants) =>
-  (d.items || []).every((i) => {
-    if (!stockedQty(i)) return true;
-    const v = (variants || []).find((x) => x.detail_id === i.detail_id);
-    return !v || Number(v.unassigned_quantity || 0) <= 0;
-  });
 // Còn được trả NCC: theo số thực nhận với NCC (quantity) trừ số đã trả.
 export const returnableQty = (i) => Math.max(0, Number(i.quantity) - Number(i.handled_quantity || 0));
 // Số của một dòng phiếu nhập đang nằm trong phiếu trả chưa xuất (nháp / chờ duyệt / chờ xuất trả).
@@ -210,9 +201,15 @@ export const countReasonLabel = {
   COUNT_ERROR: 'Sai lệch ghi nhận trước đây',
   DAMAGED: 'Hàng hư hỏng',
   LOST: 'Thất lạc / mất',
-  FOUND: 'Tìm thấy hàng',
+  FOUND: 'Tìm lại hàng đã báo mất',
   MISSING_DOCUMENT: 'Quên lập phiếu (nhập/bán/trả)'
 };
+// Đếm dư: hàng tăng thêm phải có nguồn gốc → "Tìm lại hàng đã báo mất" (chỉ khi còn hàng đã báo mất chưa tìm lại,
+// openLost = số đó) hoặc "Quên lập phiếu" (lập phiếu nhập). Đếm thiếu: các lý do còn lại.
+export const countReasonsFor = (counted, system, openLost = 0) =>
+  Number(counted) > Number(system)
+    ? [...(openLost > 0 ? ['FOUND'] : []), 'MISSING_DOCUMENT']
+    : ['COUNT_ERROR', 'DAMAGED', 'LOST', 'MISSING_DOCUMENT'];
 // Danh mục từ API kho (category_id, category_name, parent_id) -> dạng ô lọc cây danh mục CategoryTreeSelect
 export const warehouseCategories = (rows = []) =>
   rows.map((c) => ({ categoryId: c.category_id, categoryName: c.category_name, parentId: c.parent_id ?? null }));
@@ -222,7 +219,7 @@ export const productCode = (id) => `SP${String(id).padStart(5, '0')}`;
 export const defectSourceLabel = { SUPPLIER: 'Lỗi từ nhà cung cấp', WAREHOUSE: 'Hư trong kho', CUSTOMER: 'Khách trả lại' };
 export const defectStatusLabel = { OPEN: 'Đang lỗi', FIXED: 'Đã sửa', DISCARDED: 'Đã bỏ', RETURNED: 'Đã trả NCC', SOLD: 'Đã bán' };
 export const defectStatusColor = { OPEN: 'error', FIXED: 'success', DISCARDED: 'default', RETURNED: 'warning', SOLD: 'default' };
-export const skuLabel = (v) => `${v.product_code} · #${v.detail_id}`;
+export const skuLabel = (v) => v.product_code;
 // Where a stock-card row's source document opens (existing pages, prefilled by id).
 export const docLink = (m) =>
   ({

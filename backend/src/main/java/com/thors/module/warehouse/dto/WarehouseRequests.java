@@ -141,9 +141,13 @@ public final class WarehouseRequests {
 
     public record SalePrices(@NotEmpty @Size(max = 500) List<@NotNull @Valid SalePrice> prices) {}
 
+    /** Mã kệ: chữ (có dấu), số, dấu cách, - hoặc _; tối đa 100 ký tự (không tính dấu cách đầu/cuối). */
+    public static final String RACK_CODE = "\\s*[\\p{L}\\p{M}\\p{N}_-][\\p{L}\\p{M}\\p{N} _-]{0,99}\\s*";
+    public static final String RACK_CODE_MESSAGE ="Mã kệ tối đa 100 ký tự, chỉ gồm chữ, số, dấu cách, dấu - hoặc _.";
+
     public record Rack(
             @NotBlank
-            @Pattern(regexp = "[\\p{L}\\p{N}_-]{1,20}")
+            @Pattern(regexp = RACK_CODE, message = RACK_CODE_MESSAGE)
             String code,
             @Size(max = 50) String zone,
             @NotNull @DecimalMin("0") @DecimalMax("1800")
@@ -154,7 +158,7 @@ public final class WarehouseRequests {
 
     public record RelativeRack(
             @NotBlank
-            @Pattern(regexp = "[\\p{L}\\p{N}_-]{1,20}")
+            @Pattern(regexp = RACK_CODE, message = RACK_CODE_MESSAGE)
             String code,
             @Size(max = 50) String zone,
             @NotNull Boolean active,
@@ -164,9 +168,9 @@ public final class WarehouseRequests {
             String direction) {}
 
     public record Tier(
-            @NotNull @Min(1) @Max(50) Integer number,
+            @NotNull @Min(1) @Max(10) Integer number,
             @NotBlank
-            @Pattern(regexp = "AVAILABLE|FULL|BLOCKED|MAINTENANCE")
+            @Pattern(regexp = "AVAILABLE|FULL|MAINTENANCE")
             String status,
             @NotNull Boolean active,
             // Tên tầng hiển thị (không bắt buộc); để trống = mã kệ + số tầng (vd A2).

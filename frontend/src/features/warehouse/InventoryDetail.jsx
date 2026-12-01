@@ -24,7 +24,7 @@ import { useWarehouse } from './WarehouseContext';
 import { DateRangeFilter, FilterResetButton } from 'features/account/components/Blocks';
 import { DataTable } from './components';
 import BarcodePrintDialog from './BarcodePrintDialog';
-import { docLink, money, movementLabel, number, orderCode, skuLabel, stockStateColor, stockStateLabel, when } from './model';
+import { docLink, movementLabel, number, orderCode, skuLabel, stockStateColor, stockStateLabel, when } from './model';
 
 function Figure({ label, value, hint }) {
   return (
@@ -155,10 +155,10 @@ function StockCard({ id, kind, variant }) {
       <Typography variant="caption" color="text.secondary">
         {moves
           ? 'Chuyển vị trí không làm thay đổi tổng tồn.'
-          : 'Chỉ các nghiệp vụ làm thay đổi tổng tồn. “Tồn sau” tính ngược từ tồn hiện tại theo các biến động đã ghi. Cột “Vị trí lúc ghi” là nơi hàng vào/ra tại thời điểm đó; xếp hoặc chuyển kệ sau này xem ở tab “Lịch sử chuyển vị trí”.'}
+          : 'Chỉ các nghiệp vụ làm thay đổi tổng tồn. “Tồn sau” tính ngược từ tồn hiện tại theo các biến động đã ghi.'}
       </Typography>
       {!moves && variant && (
-        // Vị trí HIỆN TẠI của biến thể, để không nhầm với cột "Vị trí lúc ghi" của từng dòng lịch sử
+        // Tồn và các kệ đang có sản phẩm này
         <Alert severity="info" icon={false}>
           Hiện tại: tồn {number(variant.stock_quantity)} · Vị trí:{' '}
           {variant.location_rows.filter((l) => l.quantity > 0).map((l) => l.label).join(', ') || 'chưa xếp vị trí nào'}
@@ -203,7 +203,6 @@ function StockCard({ id, kind, variant }) {
                     )
                   },
                   { key: 'balance_after', label: 'Tồn sau', align: 'right', render: (m) => number(m.balance_after) },
-                  { key: 'place', label: 'Vị trí lúc ghi', render: (m) => m.source_label || m.destination_label || 'Chưa xếp' },
                   { key: 'actor_name', label: 'Người thực hiện' },
                   { key: 'reason', label: 'Ghi chú' }
                 ]
@@ -257,11 +256,9 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
           <>
             <Tabs value={tab} onChange={(_, t) => setTab(t)} variant="scrollable" sx={{ mb: 2 }}>
               <Tab value={0} label="Tổng quan" />
-              <Tab value={1} label={`Vị trí (${v.location_rows.filter((l) => l.quantity > 0).length})`} />
               {/* Không có đơn giữ / phiếu đặt nào thì làm mờ tab này, không bấm vào được */}
               <Tab value={2} disabled={!hasOrders} label={`Đơn giữ & đang đặt (${v.holds.length + v.incoming.length})`} />
               <Tab value={3} label="Lịch sử biến động tồn kho" />
-              <Tab value={4} label="Lịch sử chuyển vị trí" />
             </Tabs>
             {tab === 0 && (
               <Stack spacing={2}>
@@ -290,29 +287,20 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
                       )
                     }
                   >
-                    Còn {number(v.unassigned_quantity)} sản phẩm chưa xếp vị trí.
+                    Sản phẩm này chưa được xếp lên kệ nào.
                   </Alert>
                 )}
                 {v.hold_shortage > 0 && <Alert severity="error">Đơn đang giữ nhiều hơn tồn {number(v.hold_shortage)} sản phẩm.</Alert>}
-                <Typography variant="body2">
-                  {v.days_without_sale == null
-                    ? 'Tồn lâu: chưa đủ dữ liệu (chưa có lịch sử nhập/bán).'
-                    : v.never_sold
-                      ? `Chưa bán lần nào; ${number(v.days_without_sale)} ngày kể từ lần nhập đầu tiên được ghi.`
-                      : `${number(v.days_without_sale)} ngày kể từ lần xuất bán gần nhất (${when(v.last_sale_at)}).`}
-                </Typography>
-                {owner && (
-                  <Alert severity={v.stock_value == null ? 'warning' : 'info'} icon={false}>
-                    {v.stock_value == null ? (
-                      <>Chưa rõ giá nhập: {v.cost_note}. Chưa tính được giá trị tồn.</>
-                    ) : (
-                      <>
-                        Giá nhập trung bình {v.unit_cost == null ? '—' : money(v.unit_cost)} · Giá trị tồn{' '}
-                        {money(v.stock_value)}
-                      </>
-                    )}
-                  </Alert>
-                )}
+                {/* Vị trí đang chứa hàng (gộp từ tab Vị trí cũ); không ghi số lượng tại từng vị trí */}
+                <Typography variant="subtitle1">Vị trí</Typography>
+                <DataTable
+                  rows={v.location_rows.filter((l) => l.quantity > 0).map((l) => ({ ...l, _key: l.product_location_id }))}
+                  columns={[
+                    { key: 'label', label: 'Vị trí' },
+                    { key: 'description', label: 'Mô tả tại vị trí', render: (l) => l.description || '—' },
+                    { key: 'updated_at', label: 'Cập nhật', render: (l) => (l.updated_at ? when(l.updated_at) : '—') }
+                  ]}
+                />
                 <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
                   {owner && (
                     <Button variant="contained" component={Link} to={`/warehouse/locations?variant=${v.detail_id}&move=1${backQs}`}>
@@ -327,35 +315,6 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
                   </Button>
                 </Stack>
               </Stack>
-            )}
-            {tab === 1 && (
-              <DataTable
-                rows={[
-                  // Chỉ ghi mặt hàng đang ở vị trí nào, không ghi số lượng tại vị trí
-                  ...v.location_rows.filter((l) => l.quantity > 0).map((l) => ({ ...l, _key: l.product_location_id })),
-                  ...(v.unassigned_quantity > 0 ? [{ _key: 'unplaced', label: 'Chưa xếp vị trí', quantity: v.unassigned_quantity }] : [])
-                ]}
-                columns={[
-                  { key: 'label', label: 'Vị trí' },
-                  { key: 'description', label: 'Mô tả tại vị trí', render: (l) => l.description || '—' },
-                  { key: 'updated_at', label: 'Cập nhật', render: (l) => (l.updated_at ? when(l.updated_at) : '—') },
-                  ...(owner
-                    ? [
-                        {
-                          key: 'action',
-                          label: '',
-                          align: 'right',
-                          render: (l) =>
-                            l._key === 'unplaced' && l.quantity > 0 ? (
-                              <Button size="small" component={Link} to={`/warehouse/locations?variant=${v.detail_id}&place=1${backQs}`}>
-                                Xếp lên kệ
-                              </Button>
-                            ) : null
-                        }
-                      ]
-                    : [])
-                ]}
-              />
             )}
             {tab === 2 && (
               <Stack spacing={2}>
@@ -411,7 +370,6 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
               </Stack>
             )}
             {tab === 3 && <StockCard id={id} kind="stock" variant={v} />}
-            {tab === 4 && <StockCard id={id} kind="move" />}
           </>
         )}
       </DialogContent>

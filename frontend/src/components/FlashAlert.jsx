@@ -29,16 +29,56 @@ const markSeen = (key) => {
   }
 };
 
-export default function FlashAlert({ children, duration = 2000, ...props }) {
+/**
+ * Thời gian hiện thông báo theo độ dài chữ: ngắn 3 giây, dài hơn thì thêm, tối đa 5 giây.
+ * Khoảng 60 ký tự đầu = 3 giây, mỗi 60 ký tự tiếp theo thêm 1 giây.
+ */
+export const readingTime = (node) => {
+  const length = textOf(node).length;
+  return Math.min(5000, 3000 + Math.ceil(Math.max(0, length - 60) / 60) * 1000);
+};
+
+// Thông báo nhắc (dấu !) chỉ hiện 3–5 giây (theo độ dài) rồi ẩn. Đã hiện một lần thì tải lại trang cũng không hiện lại.
+export default function FlashAlert({ children, duration, ...props }) {
   const key = textOf(children);
   const [show, setShow] = useState(() => !readSeen().includes(key));
+  const time = duration ?? readingTime(children);
 
   useEffect(() => {
     if (!show) return undefined;
     markSeen(key);
-    const timer = setTimeout(() => setShow(false), duration);
+    const timer = setTimeout(() => setShow(false), time);
     return () => clearTimeout(timer);
-  }, [show, key, duration]);
+  }, [show, key, time]);
+
+  return (
+    <Collapse in={show} unmountOnExit>
+      <Alert {...props}>{children}</Alert>
+    </Collapse>
+  );
+}
+
+/**
+ * Thông báo hiện 3–5 giây (theo độ dài) rồi tự ẩn. Khác FlashAlert: nội dung đổi hoặc mở lại màn hình
+ * thì hiện lại (dùng cho cảnh báo / nhắc việc gắn với dữ liệu đang xem).
+ */
+export function TimedAlert({ children, duration, ...props }) {
+  const key = textOf(children);
+  const [shownKey, setShownKey] = useState(key);
+  const [show, setShow] = useState(true);
+  const time = duration ?? readingTime(children);
+
+  // Nội dung đổi thì hiện lại từ đầu
+  if (shownKey !== key) {
+    setShownKey(key);
+    setShow(true);
+  }
+
+  useEffect(() => {
+    if (!show) return undefined;
+    const timer = setTimeout(() => setShow(false), time);
+    return () => clearTimeout(timer);
+  }, [show, key, time]);
 
   return (
     <Collapse in={show} unmountOnExit>

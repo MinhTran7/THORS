@@ -22,7 +22,7 @@ import {
 import FlashAlert from 'components/FlashAlert';
 import { Pager } from 'features/account/components/Blocks';
 
-import { Choice, DialogClose, useAutoHide } from './components';
+import { Choice, DialogClose, useAutoHide, ERROR_MS } from './components';
 import { number, variantLabel } from './model';
 
 import {
@@ -61,8 +61,9 @@ export default function ExcelImportDialog({
   const [mergeDuplicates, setMergeDuplicates] = useState(false);
   const [existingMode, setExistingMode] = useState('');
   const [priceMode, setPriceMode] = useState('');
-  const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  const [error, setError] = useState('');
+
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [fileName, setFileName] = useState('');
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(0);
@@ -542,8 +543,7 @@ export default function ExcelImportDialog({
                                       key={v.detail_id}
                                       value={v.detail_id}
                                     >
-                                      #{v.detail_id}
-                                      {' '}· {variantLabel(v)}
+                                      {variantLabel(v)}
                                     </MenuItem>
                                   ))}
                                 </Choice>
