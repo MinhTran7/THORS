@@ -609,25 +609,45 @@ export default function FacebookPOSPage() {
     return null;
   }, [currentChatMessages]);
 
-  // Quét thông minh sản phẩm khách hoặc shop nhắc đến trong tin nhắn chat
-  const detectedProductSuggestion = useMemo(() => {
-    if (!products.length || !currentChatMessages.length) return null;
-    const recent = currentChatMessages.slice(-6);
-    for (let i = recent.length - 1; i >= 0; i--) {
-      const text = (recent[i].text || '').toLowerCase();
-      if (!text || text.length < 3) continue;
-
-      for (const p of products) {
-        const pName = (p.productName || '').toLowerCase();
-        if (pName && text.includes(pName)) {
-          return {
-            product: p,
-            rawText: recent[i].text
-          };
+  // Quét sản phẩm KHÁCH nhắc đến trong chat (10 tin gần nhất của khách), trả về NHIỀU sản phẩm:
+  //  - bỏ dấu / hoa thường, chỉ khớp NGUYÊN TỪ ("ab" không khớp "abc");
+  //  - tên nhiều từ: khớp đủ cụm tên, hoặc khớp phần lớn các từ (>= 2 từ và >= 2/3 số từ) để chịu gõ sai nhẹ
+  //    ("áo baby boll" vẫn gợi ý "Áo baby doll"); tên 1 từ: phải khớp nguyên từ.
+  // Chỉ là gợi ý: nhân viên vẫn bấm "Chọn" mới thêm. Tin cũ hơn / khớp kém hơn xếp sau, tối đa 5 gợi ý.
+  const detectedProductSuggestions = useMemo(() => {
+    if (!products.length || !currentChatMessages.length) return [];
+    const norm = (v) =>
+      String(v ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/gi, 'd')
+        .toLowerCase();
+    const words = (v) => norm(v).split(/[^a-z0-9]+/).filter(Boolean);
+    const customerMsgs = currentChatMessages.filter((m) => m.from === 'CUSTOMER' && m.text).slice(-10);
+    const found = new Map(); // productId -> { product, score }
+    customerMsgs.forEach((msg, idx) => {
+      const msgWords = words(msg.text);
+      if (!msgWords.length) return;
+      const msgSet = new Set(msgWords);
+      const msgText = ` ${msgWords.join(' ')} `;
+      const recency = idx / customerMsgs.length; // tin mới hơn điểm cao hơn
+      products.forEach((p) => {
+        const nameWords = words(p.productName);
+        if (!nameWords.length) return;
+        let score = 0;
+        if (msgText.includes(` ${nameWords.join(' ')} `)) {
+          score = 2; // khớp nguyên cụm tên
+        } else if (nameWords.length >= 2) {
+          const hit = nameWords.filter((w) => msgSet.has(w)).length;
+          if (hit >= 2 && hit / nameWords.length >= 2 / 3) score = hit / nameWords.length;
         }
-      }
-    }
-    return null;
+        if (!score) return;
+        const total = score + recency;
+        const id = getId(p);
+        if (!found.has(id) || found.get(id).score < total) found.set(id, { product: p, score: total });
+      });
+    });
+    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 5);
   }, [products, currentChatMessages]);
 
   // Bộ lọc tìm kiếm nhanh sản phẩm
@@ -1771,34 +1791,37 @@ export default function FacebookPOSPage() {
             {/* 2. Chọn sản phẩm từ Kho THORS */}
             <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
 
-            {/* Gợi ý thông minh khi phát hiện tên sản phẩm trong đoạn chat */}
-            {detectedProductSuggestion && (!selectedProduct || getId(selectedProduct) !== getId(detectedProductSuggestion.product)) && (
+            {/* Gợi ý các sản phẩm khách nhắc trong chat (bỏ qua món đang mở / đã có trong giỏ) */}
+            {(() => {
+              const inCartIds = new Set(cart.map((c) => String(c.productId)));
+              const suggestions = detectedProductSuggestions.filter(
+                ({ product }) =>
+                  !inCartIds.has(String(getId(product))) && (!selectedProduct || getId(selectedProduct) !== getId(product))
+              );
+              if (!suggestions.length) return null;
+              return (
               <Box
                 sx={{
                   mb: 1.5,
                   p: 1.2,
                   borderRadius: '8px',
                   bgcolor: '#FEF9C3',
-                  border: '1px dashed #EAB308',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 1
+                  border: '1px dashed #EAB308'
                 }}
               >
-                <Box sx={{ minWidth: 0 }}>
-                  <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                    <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
-                    <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
-                  </Stack>
-                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600 }} noWrap>
-                    {detectedProductSuggestion.product.productName}
+                <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 0.5 }}>
+                  <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
+                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
+                </Stack>
+                {suggestions.map(({ product }) => (
+                <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
+                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0 }} noWrap>
+                    {product.productName}
                   </Typography>
-                </Box>
                 <Button
                   size="small"
                   variant="contained"
-                  onClick={() => setSelectedProduct(detectedProductSuggestion.product)}
+                  onClick={() => setSelectedProduct(product)}
                   sx={{
                     bgcolor: '#EAB308',
                     color: '#713F12',
@@ -1813,10 +1836,13 @@ export default function FacebookPOSPage() {
                     '&:hover': { bgcolor: '#CA8A04', color: '#fff' }
                   }}
                 >
-                  + Chọn ngay
+                  + Chọn
                 </Button>
+                </Box>
+                ))}
               </Box>
-            )}
+              );
+            })()}
 
             {/* Tìm kiếm nhanh & Chọn sản phẩm */}
             {!selectedProduct ? (
