@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, post } from 'services/http';
 import { checkoutFromCart } from './checkout';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { colorHex } from 'features/shop/ShopCommon';
 import { forgetProductDetail, loadProductDetail, productIdOf, productLink, resolveProductId } from './cartProduct';
 /**
@@ -19,6 +19,7 @@ const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 
 const toUi = (r) => ({
   id: r.cartItemId,
+  detailId: r.detailId,
   name: r.productName,
   variant: `Size ${r.size} · ${r.color}`,
   productId: productIdOf(r),
@@ -181,6 +182,9 @@ function VariantPicker({ item, productId, onApply }) {
 
 export default function CartPage({ onCheckout }) {
     const navigate = useNavigate();
+  const location = useLocation();
+  // "Mua lại" từ đơn hàng: các biến thể (detailId) vừa thêm lại vào giỏ -> đưa lên đầu danh sách và tick sẵn
+  const rebuyIds = useRef(Array.isArray(location.state?.rebuy) ? location.state.rebuy.map(Number) : []);
   const [items, setItems] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
   const [confirmIds, setConfirmIds] = useState(null);
@@ -191,15 +195,21 @@ export default function CartPage({ onCheckout }) {
   const load = useCallback(async (keepSelection, alsoSelect) => {
     try {
       const data = await api('/cart');
-      const list = (data.items || []).map(toUi);
+      let list = (data.items || []).map(toUi);
+      const pinned = rebuyIds.current;
+      if (pinned.length) {
+        const rank = (i) => (pinned.includes(i.detailId) ? pinned.indexOf(i.detailId) : pinned.length);
+        list = [...list].sort((a, b) => rank(a) - rank(b)); // sort ổn định: các món khác giữ thứ tự cũ
+      }
       setItems(list);
       // Mới vào giỏ hàng: chưa tick sản phẩm nào, khách tự chọn món muốn mua.
       // Tải lại sau khi đổi số lượng / xóa: giữ nguyên các món đang tick.
       // alsoSelect: tick thêm món vừa đổi phân loại (dòng mới có mã khác dòng cũ)
+      // Mua lại: lần tải đầu tick sẵn các món vừa thêm lại (nếu còn mua được)
       setSelected((prev) =>
         keepSelection
           ? new Set(list.filter((i) => canBuy(i) && (prev.has(i.id) || (alsoSelect && sameVariant(i, alsoSelect)))).map((i) => i.id))
-          : new Set()
+          : new Set(list.filter((i) => canBuy(i) && pinned.includes(i.detailId)).map((i) => i.id))
       );
     } catch (e) {
       setError(e.message);
@@ -210,6 +220,13 @@ export default function CartPage({ onCheckout }) {
 
   useEffect(() => {
     load(false);
+  }, [load]);
+
+  // Giỏ thay đổi từ nơi khác (vd vừa đăng nhập xong, PendingCartHandler thêm sản phẩm đã chọn) -> tải lại
+  useEffect(() => {
+    const refresh = () => load(true);
+    window.addEventListener('thors:cart-changed', refresh);
+    return () => window.removeEventListener('thors:cart-changed', refresh);
   }, [load]);
 
   // Mã sản phẩm của từng món (API giỏ chưa có thì tìm theo tên) để mở trang chi tiết và đổi phân loại
@@ -412,11 +429,13 @@ export default function CartPage({ onCheckout }) {
                   </div>
 
                   <div className="thc-c thc-sub" data-label="Thành tiền">
-                    {money(item.salePrice * item.qty)}
-                    {/* Đang có khuyến mãi: dòng nhỏ "Giảm xx%" dưới thành tiền */}
-                    {item.salePrice < item.price && item.price > 0 && (
-                      <span className="thc-off">Giảm {Math.round((1 - item.salePrice / item.price) * 100)}%</span>
-                    )}
+                    <span className="thc-subval">
+                      {money(item.salePrice * item.qty)}
+                      {/* Đang có khuyến mãi: dòng nhỏ "Giảm xx%" dưới thành tiền */}
+                      {item.salePrice < item.price && item.price > 0 && (
+                        <span className="thc-off">Giảm {Math.round((1 - item.salePrice / item.price) * 100)}%</span>
+                      )}
+                    </span>
                   </div>
 
                   <div className="thc-c">
@@ -586,6 +605,7 @@ transform:rotate(45deg) translate(-1px,-1px)}
 .thc-row-head{display:none}
 .thc-row{grid-template-columns:28px 1fr;row-gap:10px}
 .thc-row .thc-c{grid-column:2;display:flex;justify-content:space-between;align-items:center;text-align:left}
+  .thc-row .thc-subval{text-align:right}
 .thc-row .thc-c[data-label]::before{content:attr(data-label);color:var(--mute);font-size:13px;font-weight:400}
 }
 @media (prefers-reduced-motion:no-preference){.thc-dialog{animation:thcIn .15s ease-out}}

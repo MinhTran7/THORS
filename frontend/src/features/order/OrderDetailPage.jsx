@@ -306,7 +306,7 @@ function Amount({ label, value, negative = false, strong = false }) {
 function ActionButtons({ actions, busy, onAction }) {
   return actions.map((action) =>
     action.primary ? (
-      <Button key={action.to} variant="contained" disableElevation disabled={busy} onClick={() => onAction(action)}>
+      <Button key={action.to} variant="contained" disableElevation disabled={busy || action.disabled} title={action.hint} onClick={() => onAction(action)}>
         {action.label}
       </Button>
     ) : (
@@ -381,7 +381,8 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
       setRebuyError(`${added ? `Đã thêm ${added} sản phẩm vào giỏ, còn` : 'Không thêm được'} ${failed.length} sản phẩm. ${failed.join('; ')}`);
       return;
     }
-    navigate('/cart');
+    // Mở giỏ, đưa các sản phẩm vừa mua lại lên đầu danh sách và tick sẵn
+    navigate('/cart', { state: { rebuy: rebuyLines.map((line) => line.detailId) } });
   };
 
   return (
@@ -800,6 +801,8 @@ function StaffView({
             </Section>
           )}
         </Box>
+
+        {/* Chờ lấy hàng: quét mã từng chiếc sẽ đem đi giao */}
 
         {/* Ảnh người giao chụp lúc giao hàng */}
         <DeliveryProofView order={order} render={(content) => <Section title="Minh chứng giao hàng">{content}</Section>} />
