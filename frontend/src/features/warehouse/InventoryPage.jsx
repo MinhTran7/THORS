@@ -1,7 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material';
-import { CheckCircleOutlined, DatabaseOutlined, DownOutlined, RightOutlined, WalletOutlined } from '@ant-design/icons';
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  CircularProgress,
+  IconButton,
+  InputAdornment,
+  MenuItem,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Tooltip,
+  Typography
+} from '@mui/material';
+import { CameraOutlined, CheckCircleOutlined, DatabaseOutlined, DownOutlined, RightOutlined, WalletOutlined } from '@ant-design/icons';
 import useSWR from 'swr';
 import MainCard from 'components/MainCard';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
@@ -10,7 +26,7 @@ import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { FilterResetButton } from 'features/account/components/Blocks';
 import { brand, cardSx } from 'features/account/tokens';
-import { ActionDialog, DataTable, Title, useAutoHide } from './components';
+import { ActionDialog, DataTable, Title, useAutoHide, ERROR_MS, lastScannedCode, selectOnEnter } from './components';
 import { money, number, stockStateColor, stockStateLabel, tierName, variantLabel, warehouseCategories } from './model';
 import { exportSheet } from './excelWorkbook';
 import BarcodePrintDialog from './BarcodePrintDialog';
@@ -27,8 +43,7 @@ const stateOptions = [
   ['', 'Tất cả'],
   ['in', 'Còn hàng'],
   ['out', 'Hết hàng'],
-  ['low', 'Sắp hết'],
-  ['unassigned', 'Có hàng chưa xếp']
+  ['low', 'Sắp hết']
 ];
 
 // Kiểu dáng 3 thẻ số liệu (components/StatusCard). bar = null: không có thanh tỷ lệ.
@@ -78,7 +93,7 @@ export default function InventoryPage() {
   const [scanRequest, setScanRequest] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
-  useAutoHide(exportError, () => setExportError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(exportError, () => setExportError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
 
   const value = (key) => params.get(key) || '';
   const update = (patch) => {
@@ -276,11 +291,6 @@ export default function InventoryPage() {
       </Box>
       <MainCard>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1, alignItems: { sm: 'center' } }}>
-          <Tooltip describeChild title="Có máy quét USB/Bluetooth: không cần bấm, cứ bóp cò quét tem trên trang này là ra kết quả.">
-            <Button variant="contained" onClick={() => setScanning(true)}>
-              Quét mã tìm hàng
-            </Button>
-          </Tooltip>
           <Tooltip title={selectedRows.length ? '' : 'Tick chọn các dòng cần in, hoặc bấm “In tem” trên từng dòng'}>
             <span>
               <Button variant="outlined" disabled={!selectedRows.length} onClick={() => setPrinting(selectedRows)}>
@@ -304,9 +314,24 @@ export default function InventoryPage() {
             size="small"
             placeholder="Tìm tên sản phẩm, mã SP, mã biến thể hoặc mã vạch"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => setQuery(lastScannedCode(e.target.value))}
+            onKeyDown={selectOnEnter}
             sx={{ flex: 1, minWidth: 240 }}
-            slotProps={{ htmlInput: { 'aria-label': 'Tìm tồn kho' } }}
+            slotProps={{
+              htmlInput: { 'aria-label': 'Tìm tồn kho' },
+              // Máy quét USB/Bluetooth: bóp cò ở đâu trên trang cũng được. Không có máy quét thì quét bằng camera.
+              input: {
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <Tooltip title="Quét mã vạch bằng camera">
+                      <IconButton size="small" edge="end" aria-label="Quét mã vạch bằng camera" onClick={() => setScanning(true)}>
+                        <CameraOutlined />
+                      </IconButton>
+                    </Tooltip>
+                  </InputAdornment>
+                )
+              }
+            }}
           />
           <CategoryTreeSelect
             categories={warehouseCategories(data?.categories)}
@@ -487,7 +512,7 @@ export default function InventoryPage() {
               {
                 key: 'state',
                 label: 'Trạng thái',
-                sx: { pl: 4 }, // cách xa cột Đang đặt cho dễ nhìn
+                sx: { pl: 6 }, // cách xa cột Đang đặt cho dễ nhìn
                 // Luôn một chip trên một dòng để các dòng cao bằng nhau; ngưỡng tồn xem khi rê chuột hoặc trong chi tiết.
                 render: (r) => {
                   if (r._kind === 'product') {

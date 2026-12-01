@@ -226,36 +226,14 @@ public class WarehouseStore {
         units.clampDefects(detail, "SOLD", reason);
     }
 
-    /** Unplaced first, then the fullest locations; one ORDER_OUT row per source. {@code stock} = before the sale. */
+    /**
+     * Kho không còn đếm số lượng theo vị trí (vị trí chỉ ghi "sản phẩm có ở kệ nào"): bán hàng chỉ trừ
+     * tổng tồn, ghi một dòng ORDER_OUT, không đụng tới kệ. {@code stock} = trước khi bán (giữ chữ ký cũ).
+     */
     private List<Map<String, Object>> take(
             int actor, int detail, int qty, int stock, int orderItem, String key, String reason) {
-        long assigned = count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=?", detail);
-        int left = qty;
-        var taken = new ArrayList<Map<String, Object>>();
-        int unplaced = (int) Math.max(0, Math.min(left, stock - assigned));
-        if (unplaced > 0) {
-            saleRow(actor, detail, -unplaced, orderItem, null, key + ":unplaced", reason);
-            taken.add(Map.of("location_id", 0, "quantity", unplaced));
-            left -= unplaced;
-        }
-        for (var loc :
-                db.queryForList(
-                        "SELECT product_location_id,quantity FROM product_location WHERE detail_id=? AND quantity>0"
-                                + " ORDER BY quantity DESC,product_location_id FOR UPDATE",
-                        detail)) {
-            if (left == 0) break;
-            int part = Math.min(left, num(loc, "quantity"));
-            int id = num(loc, "product_location_id");
-            db.update(
-                    "UPDATE product_location SET quantity=quantity-?,updated_at=CURRENT_TIMESTAMP WHERE product_location_id=?",
-                    part,
-                    id);
-            saleRow(actor, detail, -part, orderItem, id, key + ":" + id, reason);
-            taken.add(Map.of("location_id", id, "quantity", part));
-            left -= part;
-        }
-        if (left > 0) throw invalid("Biến thể #" + detail + ": tồn vừa thay đổi, hãy tải lại.");
-        return taken;
+        saleRow(actor, detail, -qty, orderItem, null, key + ":unplaced", reason);
+        return List.of(Map.of("location_id", 0, "quantity", qty));
     }
 
     private void saleRow(int actor, int detail, int change, int orderItem, Integer source, String key, String reason) {

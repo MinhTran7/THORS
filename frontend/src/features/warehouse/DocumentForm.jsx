@@ -27,7 +27,7 @@ import FlashAlert from 'components/FlashAlert';
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Choice, Field, DialogClose, MoneyInput, useAutoHide } from './components';
+import { Choice, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
 import {
   docCode,
   money,
@@ -44,6 +44,9 @@ import {
 import ExcelImportDialog from './ExcelImportDialog';
 import { downloadImportTemplate } from './excelWorkbook';
 import PurchaseOrderForm from './PurchaseOrderForm';
+
+// Các cột số / ô nhập số trong bảng hàng: cùng độ rộng, canh phải, để các cột cách đều nhau
+const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
 export default function DocumentForm(props) {
   return props.type === 'PURCHASE_ORDER' ? (
@@ -65,7 +68,7 @@ function SourceDocumentForm({
   const isReceipt = type === 'RECEIPT';
 
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [variant, setVariant] = useState('');
   const [excelOpen, setExcelOpen] = useState(false);
   const [excelBusy, setExcelBusy] = useState(false);
@@ -661,12 +664,12 @@ function SourceDocumentForm({
                         </TableCell>
                         <TableCell>Sản phẩm</TableCell>
                         <TableCell>Màu / size</TableCell>
-                        <TableCell align="right">Đã nhập</TableCell>
-                        <TableCell align="right">Đã trả</TableCell>
-                        <TableCell align="right">Còn được trả</TableCell>
-                        <TableCell sx={{ minWidth: 120 }}>Số lượng trả</TableCell>
-                        <TableCell sx={{ minWidth: 150 }}>Đơn giá trả</TableCell>
-                        <TableCell align="right">Thành tiền</TableCell>
+                        <TableCell align="right" sx={NUM_COL}>Đã nhập</TableCell>
+                        <TableCell align="right" sx={NUM_COL}>Đã trả</TableCell>
+                        <TableCell align="right" sx={NUM_COL}>Còn được trả</TableCell>
+                        <TableCell align="right" sx={NUM_COL}>Số lượng trả</TableCell>
+                        <TableCell align="right" sx={NUM_COL}>Đơn giá trả</TableCell>
+                        <TableCell align="right" sx={NUM_COL}>Thành tiền</TableCell>
                       </TableRow>
                     ) : (
                     <TableRow>
@@ -678,20 +681,20 @@ function SourceDocumentForm({
                       </TableCell>
 
                       {type === 'RECEIPT' && (
-                        <TableCell align="right">
-                          Số lượng
+                        <TableCell align="right" sx={NUM_COL}>
+                          Số lượng đặt
                         </TableCell>
                       )}
 
-                      <TableCell sx={{ minWidth: 120 }}>
-                        {type === 'RECEIPT' ? 'Số lượng nhận thực tế' : 'Số lượng'}
+                      <TableCell align="right" sx={NUM_COL}>
+                        {type === 'RECEIPT' ? 'Số lượng thực nhận' : 'Số lượng'}
                       </TableCell>
 
-                      <TableCell sx={{ minWidth: 150 }}>
+                      <TableCell align="right" sx={NUM_COL}>
                         Đơn giá nhập
                       </TableCell>
 
-                      <TableCell align="right">
+                      <TableCell align="right" sx={NUM_COL}>
                         Thành tiền
                       </TableCell>
 
@@ -727,7 +730,7 @@ function SourceDocumentForm({
                           {isReturn ? (
                             <>
                               <TableCell>
-                                {sourceLine?.product_name || v?.product_name || `Biến thể #${item.detailId}`}
+                                {sourceLine?.product_name || v?.product_name || 'Sản phẩm không còn trong danh sách'}
                               </TableCell>
                               <TableCell>
                                 {sourceLine?.color || v?.color} / {sourceLine?.size || v?.size}
@@ -740,7 +743,7 @@ function SourceDocumentForm({
                           <TableCell>
                             {v
                               ? variantLabel(v)
-                              : `Biến thể #${item.detailId}`}
+                              : 'Sản phẩm không còn trong danh sách'}
                           </TableCell>
                           )}
 
@@ -754,11 +757,12 @@ function SourceDocumentForm({
                             </TableCell>
                           )}
 
-                          <TableCell>
+                          <TableCell align="right">
                             <TextField
                               size="small"
                               type="number"
                               value={item.quantity}
+                              sx={{ width: 110 }}
                               onChange={(e) => {
                                 // Phiếu trả: gõ quá số còn được trả thì tự giảm về đúng số đó
                                 const limit = type === 'SUPPLIER_RETURN' && sourceLine ? open(sourceLine) : null;
@@ -812,10 +816,10 @@ function SourceDocumentForm({
                               )}
                           </TableCell>
 
-                          <TableCell>
+                          <TableCell align="right">
                             <MoneyInput
                               fullWidth={false}
-                              sx={{ minWidth: 150 }}
+                              sx={{ width: 150 }}
                               value={item.unitPrice}
                               disabled={type !== 'PURCHASE_ORDER'}
                               onChange={(v) => f.setFieldValue(`items.${idx}.unitPrice`, v)}

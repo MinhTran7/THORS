@@ -45,24 +45,21 @@ public class WarehouseReceiving {
             long q = ((Number) row.get("qty")).longValue();
             if (q > 0) scanned.put(num(row, "detail_id"), q);
         }
-        // Gộp các dòng trùng (cùng màu/size, cùng tầng)
-        var plan = new LinkedHashMap<Integer, LinkedHashMap<Integer, Integer>>();
+        // Kho không đếm số lượng theo vị trí: mỗi màu/size chỉ cần chọn ít nhất một kệ/tầng (gộp tầng trùng)
+        var plan = new LinkedHashMap<Integer, LinkedHashSet<Integer>>();
         for (var p : places == null ? List.<Place>of() : places) {
             if (!scanned.containsKey(p.detailId()))
                 throw invalid("Có vị trí cho màu/size không có trong lần nhập kho này.");
-            plan.computeIfAbsent(p.detailId(), k -> new LinkedHashMap<>()).merge(p.shelfId(), p.quantity(), Integer::sum);
+            plan.computeIfAbsent(p.detailId(), k -> new LinkedHashSet<>()).add(p.shelfId());
         }
-        for (var e : scanned.entrySet()) {
-            long placed = plan.getOrDefault(e.getKey(), new LinkedHashMap<>()).values().stream().mapToLong(Integer::longValue).sum();
-            if (placed != e.getValue())
-                throw invalid(label(e.getKey()) + ": nhập kho " + e.getValue() + " sản phẩm nhưng mới chọn kệ cho "
-                        + placed + ". Chọn kệ/tầng cho đủ số nhập kho.");
-        }
+        for (var e : scanned.entrySet())
+            if (plan.getOrDefault(e.getKey(), new LinkedHashSet<>()).isEmpty())
+                throw invalid(label(e.getKey()) + ": chưa chọn kệ. Chọn ít nhất một kệ/tầng để cất hàng.");
 
         var result = docs.receive(a, id, reason, surplus, lost);
         for (var e : plan.entrySet())
-            for (var t : e.getValue().entrySet())
-                moves.submit(a, new Move(e.getKey(), null, t.getKey(), t.getValue(), null, null, UUID.randomUUID().toString()));
+            for (var shelf : e.getValue())
+                moves.submit(a, new Move(e.getKey(), null, shelf, 1, null, null, UUID.randomUUID().toString()));
         return result;
     }
 

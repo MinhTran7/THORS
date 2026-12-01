@@ -79,7 +79,7 @@ public class WarehouseMoveRequests {
                 row.get("requester_name") + " muốn " + describe(row) + ". Kho chưa thay đổi cho đến khi bạn xác nhận.",
                 "WAREHOUSE_MOVE_PENDING",
                 id);
-        s.audit(a.id(), "LOCATION_MOVE_REQUEST", id, r.quantity() + " sản phẩm");
+        s.audit(a.id(), "LOCATION_MOVE_REQUEST", id, "");
         return row;
     }
 
@@ -152,30 +152,14 @@ public class WarehouseMoveRequests {
 
     /** Same rules as the owner's move, checked now so a family member learns of a mistake at once. */
     private void check(Move r) {
-        var variant = s.one("SELECT * FROM product_detail WHERE detail_id=?", r.detailId());
-        long assigned = s.count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=?", r.detailId());
+        // Kho không đếm số lượng theo vị trí: chỉ kiểm tra sản phẩm có ở vị trí nguồn và tầng đích hợp lệ
+        s.one("SELECT * FROM product_detail WHERE detail_id=?", r.detailId());
         if (r.fromLocationId() == null) {
             if (r.toShelfId() == null) throw invalid("Phải chọn vị trí đích.");
-            long waiting =
-                    s.count(
-                            "SELECT COALESCE(SUM(movement_quantity),0) FROM stock_adjustment WHERE detail_id=? AND"
-                                    + " source_location_id IS NULL AND request_status='PENDING'",
-                            r.detailId());
-            if (r.quantity() > num(variant, "stock_quantity") - assigned - waiting)
-                throw invalid(
-                        "Không đủ hàng chưa xếp vị trí"
-                                + (waiting > 0 ? " (đã có " + waiting + " sản phẩm trong yêu cầu đang chờ duyệt)." : "."));
         } else {
             var from = s.one("SELECT * FROM product_location WHERE product_location_id=?", r.fromLocationId());
-            long waiting =
-                    s.count(
-                            "SELECT COALESCE(SUM(movement_quantity),0) FROM stock_adjustment WHERE source_location_id=? AND"
-                                    + " request_status='PENDING'",
-                            r.fromLocationId());
-            if (num(from, "detail_id") != r.detailId() || num(from, "quantity") - waiting < r.quantity())
-                throw invalid(
-                        "Vị trí nguồn không đủ đúng màu/size đã chọn"
-                                + (waiting > 0 ? " (đã có " + waiting + " sản phẩm trong yêu cầu đang chờ duyệt)." : "."));
+            if (num(from, "detail_id") != r.detailId() || num(from, "quantity") <= 0)
+                throw invalid("Sản phẩm này hiện không ở vị trí nguồn đã chọn.");
             if (Objects.equals(from.get("shelf_level_id"), r.toShelfId())) throw invalid("Vị trí nguồn và đích phải khác nhau.");
         }
         if (r.toShelfId() == null) return;
@@ -218,7 +202,7 @@ public class WarehouseMoveRequests {
     }
 
     private static String describe(Map<String, Object> m) {
-        String what = m.get("quantity") + " " + m.get("product_name") + " · " + m.get("color") + " · " + m.get("size");
+        String what = m.get("product_name") + " · " + m.get("color") + " · " + m.get("size");
         String from = m.get("from_label") == null ? "hàng chưa xếp" : "kệ " + m.get("from_label");
         String to = m.get("to_label") == null ? "phần chưa xếp" : "kệ " + m.get("to_label");
         return (m.get("from_label") == null ? "xếp " : "chuyển ") + what + " từ " + from + " vào " + to;

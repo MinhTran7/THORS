@@ -405,11 +405,13 @@ class WarehouseInventoryTest {
         receive(1, 20, 20, 1000);
         assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, null, null))))
                 .getMessage().contains("cần chọn lý do"));
-        int id = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, "MISSING_DOCUMENT", "bán chưa ghi")))), "count_id");
-        assertTrue(fails(() -> counts.confirm(OWNER, id)).getMessage().contains("chứng từ gốc"));
+        // Quên lập phiếu: kiểm kê xác nhận được nhưng không sửa tồn (tồn sửa bằng phiếu gốc người dùng lập)
+        int forgot = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, "MISSING_DOCUMENT", "bán chưa ghi")))), "count_id");
+        run(() -> counts.confirm(OWNER, forgot));
         assertEquals(20, stock(1));
         assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 20, null, null), new CountLine(1, null, 20, null, null))))
                 .getMessage().contains("một lần"));
+        int id = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, "DAMAGED", null)))), "count_id");
         run(() -> counts.end(FAMILY, id, "cancel", "đếm lại"));
         assertTrue(fails(() -> counts.confirm(OWNER, id)).getMessage().contains("không còn chờ"));
     }

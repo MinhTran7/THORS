@@ -31,6 +31,9 @@ import OrderDetail from './OrderDetail';
 import { money, number, orderCode, orderState, orderStateColor, orderStateLabel, statusLabel, when } from './model';
 
 /** "Đặt hàng nhập" list: search, filter and paging are done by the backend. */
+// Các cột số / ô nhập số: cùng độ rộng, canh phải, để các cột cách đều nhau
+const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
+
 export default function OrdersPage() {
   const { owner, documents } = useWarehouse();
   const navigate = useNavigate();
@@ -168,10 +171,10 @@ export default function OrdersPage() {
                 <TableCell>Mã phiếu</TableCell>
                 <TableCell>Nhà cung cấp</TableCell>
                 <TableCell>Ngày đặt</TableCell>
-                <TableCell align="right">Tổng tiền</TableCell>
-                <TableCell sx={{ pl: 4 }}>Trạng thái</TableCell>
-                <TableCell align="right">Đã đặt</TableCell>
-                <TableCell align="right">Đã nhập</TableCell>
+                <TableCell align="right" sx={NUM_COL}>Tổng tiền</TableCell>
+                <TableCell sx={{ pl: 6 }}>Trạng thái</TableCell>
+                <TableCell align="right" sx={NUM_COL}>Đã đặt</TableCell>
+                <TableCell align="right" sx={NUM_COL}>Đã nhập</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -189,7 +192,7 @@ export default function OrdersPage() {
                   <TableCell>{when(d.receipt_date)}</TableCell>
                   <TableCell align="right">{money(d.total_amount)}</TableCell>
                   {/* Cách cột Tổng tiền một khoảng; nhãn trạng thái cùng độ rộng, chữ canh giữa */}
-                  <TableCell sx={{ pl: 4 }}>
+                  <TableCell sx={{ pl: 6 }}>
                     <Chip
                       size="small"
                       sx={{ width: 136, justifyContent: 'center' }}

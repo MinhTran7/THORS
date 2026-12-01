@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { TimedAlert } from 'components/FlashAlert';
 import {
   Alert,
   Autocomplete,
@@ -22,7 +23,7 @@ import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { getCategories } from 'services/categoryService';
 import { useWarehouse } from './WarehouseContext';
-import { Field, DialogClose, MoneyInput, useAutoHide } from './components';
+import { Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
 import { docCode, money, number, supplierKey, variantLabel } from './model';
 import VariantPicker from './VariantPicker';
 import QuickCreateDialog from './QuickCreateDialog';
@@ -43,6 +44,9 @@ const lineFrom = (v) => ({
  * Nothing is written until "Lưu phiếu nháp"; quick-created catalogue items are kept in state so a
  * failed save can be retried without creating them again.
  */
+// Các cột số / ô nhập số: cùng độ rộng, canh phải, để các cột cách đều nhau
+const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
+
 export default function PurchaseOrderForm({ document, onClose }) {
   const { data, run, reload, owner } = useWarehouse();
   // Owner reviewing an order a family member sent: edits keep it waiting for confirmation.
@@ -66,7 +70,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
   const [message, setMessage] = useState('');
   useAutoHide(message, () => setMessage(''));
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
@@ -179,7 +183,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
     );
     if (bad) {
       const v = variantById.get(bad.detailId) || bad.info;
-      return setError(`Kiểm tra dòng ${v ? variantLabel(v) : `#${bad.detailId}`}: số lượng 1–1.000.000, đơn giá nhập là số nguyên VNĐ.`);
+      return setError(`Kiểm tra dòng ${v ? variantLabel(v) : 'chưa rõ sản phẩm'}: số lượng 1–1.000.000, đơn giá nhập là số nguyên VNĐ.`);
     }
     savingRef.current = true;
     setSaving(true);
@@ -347,7 +351,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                 </Stack>
               </>
             ) : (
-              <Alert severity="warning">Chọn nhà cung cấp để bắt đầu thêm hàng.</Alert>
+              <TimedAlert severity="warning">Chọn nhà cung cấp để bắt đầu thêm hàng.</TimedAlert>
             )}
 
             {message && (
@@ -365,18 +369,18 @@ export default function PurchaseOrderForm({ document, onClose }) {
                       STT
                     </TableCell>
                     <TableCell>Sản phẩm · màu · size</TableCell>
-                    <TableCell align="right">Tồn hiện tại</TableCell>
-                    <TableCell align="right">Đang đặt từ NCC này</TableCell>
-                    <TableCell sx={{ minWidth: 110 }}>Số lượng đặt</TableCell>
-                    <TableCell sx={{ minWidth: 150 }}>Đơn giá nhập</TableCell>
-                    <TableCell align="right">Thành tiền</TableCell>
+                    <TableCell align="right" sx={NUM_COL}>Tồn hiện tại</TableCell>
+                    <TableCell align="right" sx={NUM_COL}>Đang đặt từ NCC này</TableCell>
+                    <TableCell align="right" sx={NUM_COL}>Số lượng đặt</TableCell>
+                    <TableCell align="right" sx={NUM_COL}>Đơn giá nhập</TableCell>
+                    <TableCell align="right" sx={NUM_COL}>Thành tiền</TableCell>
                     <TableCell />
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {items.map((item, idx) => {
                     const v = variantById.get(item.detailId) || item.info;
-                    const label = v ? variantLabel(v) : `Biến thể #${item.detailId}`;
+                    const label = v ? variantLabel(v) : 'Sản phẩm không còn trong danh sách';
                     const isNew = created.some((c) => c.detail_id === item.detailId);
                     return (
                       <TableRow key={item.detailId}>
@@ -393,17 +397,19 @@ export default function PurchaseOrderForm({ document, onClose }) {
                         </TableCell>
                         <TableCell align="right">{v?.stock_quantity != null ? number(v.stock_quantity) : '—'}</TableCell>
                         <TableCell align="right">{item.info?.on_order_supplier != null ? number(item.info.on_order_supplier) : '—'}</TableCell>
-                        <TableCell>
+                        <TableCell align="right">
                           <TextField
                             size="small"
+                            sx={{ width: 110 }}
                             value={item.quantity}
                             onChange={(e) => update(idx, { quantity: e.target.value.replace(/[^\d]/g, '') })}
                             slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': `Số lượng ${label}` } }}
                           />
                         </TableCell>
-                        <TableCell>
+                        <TableCell align="right">
                           <MoneyInput
                             fullWidth={false}
+                            sx={{ width: 150 }}
                             value={item.unitPrice}
                             placeholder="Nhập giá"
                             onChange={(v) => update(idx, { unitPrice: v })}
@@ -520,7 +526,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
               <ul>
                 {created.map((c) => (
                   <li key={c.detail_id}>
-                    #{c.detail_id} · {c.product_name} · {c.color} · {c.size}
+                    {c.product_name} · {c.color} · {c.size}
                   </li>
                 ))}
               </ul>

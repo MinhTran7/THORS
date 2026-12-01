@@ -38,12 +38,15 @@ public class WarehouseLayout {
 
         var variants = s.jdbc().queryForList("""
 SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.stock_quantity,d.status,p.product_name,
-  COALESCE(l.assigned,0) AS assigned_quantity,GREATEST(0,d.stock_quantity-COALESCE(l.assigned,0)) AS unassigned_quantity
+  COALESCE(l.assigned,0) AS assigned_quantity,CASE WHEN COALESCE(l.assigned,0)=0 THEN GREATEST(0,d.stock_quantity) ELSE 0 END AS unassigned_quantity
 FROM product_detail d JOIN product p ON p.product_id=d.product_id
-LEFT JOIN (SELECT detail_id,SUM(quantity) AS assigned FROM product_location GROUP BY detail_id) l ON l.detail_id=d.detail_id
+LEFT JOIN (SELECT detail_id,COUNT(*) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l ON l.detail_id=d.detail_id
 WHERE d.status<>'DELETED'
 ORDER BY p.product_name,d.color,d.size
 """);
+
+        // Đã bỏ trạng thái "Tạm khóa": tầng nào còn tạm khóa thì đưa về "Còn chỗ" như bình thường.
+        s.jdbc().update("UPDATE shelf_level SET status='AVAILABLE' WHERE status='BLOCKED'");
 
         var tiers = s.jdbc().queryForList(
                 "SELECT * FROM shelf_level ORDER BY rack_id,level_number DESC");
@@ -369,10 +372,21 @@ ORDER BY p.product_name,d.color,d.size
         s.one("SELECT * FROM rack WHERE rack_id=?", rack);
 
         if (id != null) {
-            s.one(
+            var current = s.one(
                     "SELECT * FROM shelf_level WHERE shelf_level_id=? AND rack_id=?",
                     id,
                     rack);
+
+            // Chỉ được chuyển tầng sang Bảo trì khi tầng không còn hàng
+            if ("MAINTENANCE".equals(r.status())
+                    && !is(current, "status", "MAINTENANCE")
+                    && s.count(
+                    "SELECT COALESCE(SUM(quantity),0) FROM product_location "
+                            + "WHERE shelf_level_id=?",
+                    id) > 0) {
+                throw invalid(
+                        "Tầng còn hàng nên chưa chuyển sang Bảo trì được. Hãy chuyển hết hàng sang tầng khác trước.");
+            }
 
             if (!r.active()
                     && s.count(
@@ -491,24 +505,13 @@ ORDER BY p.product_name,d.color,d.size
             return Map.of("message", "Thao tác đã được xử lý.");
         }
 
-        var variant = s.one(
+        // Kho không đếm số lượng theo vị trí: product_location chỉ đánh dấu "sản phẩm có ở tầng này"
+        // (quantity > 0 = có, 0 = đã chuyển đi). Xếp/chuyển kệ không cộng trừ số, tổng tồn giữ nguyên.
+        s.one(
                 "SELECT * FROM product_detail WHERE detail_id=? FOR UPDATE",
                 r.detailId());
 
-        long assigned = s.count(
-                "SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=?",
-                r.detailId());
-
-        if (assigned > num(variant, "stock_quantity")) {
-            throw invalid(
-                    "Tồn vị trí lớn hơn tổng tồn; cần đối soát trước.");
-        }
-
         if (r.fromLocationId() == null) {
-            if (r.quantity() > num(variant, "stock_quantity") - assigned) {
-                throw invalid("Không đủ hàng chưa xếp vị trí.");
-            }
-
             if (r.toShelfId() == null) {
                 throw invalid("Phải chọn vị trí đích.");
             }
@@ -518,9 +521,9 @@ ORDER BY p.product_name,d.color,d.size
                     r.fromLocationId());
 
             if (num(from, "detail_id") != r.detailId()
-                    || num(from, "quantity") < r.quantity()) {
+                    || num(from, "quantity") <= 0) {
                 throw invalid(
-                        "Vị trí nguồn không đủ đúng màu/size đã chọn.");
+                        "Sản phẩm này hiện không ở vị trí nguồn đã chọn.");
             }
 
             if (Objects.equals(
@@ -579,28 +582,18 @@ ORDER BY p.product_name,d.color,d.size
                 attach(destination, r.photoKeys());
             }
 
-            var dest = s.one(
-                    "SELECT * FROM product_location WHERE product_location_id=?",
-                    destination);
-
-            if ((long) num(dest, "quantity")
-                    + r.quantity() > Integer.MAX_VALUE) {
-                throw invalid(
-                        "Số lượng vị trí vượt giới hạn.");
-            }
-
+            // Đánh dấu sản phẩm có ở tầng đích
             s.jdbc().update(
-                    "UPDATE product_location SET quantity=quantity+?,"
+                    "UPDATE product_location SET quantity=1,"
                             + "updated_at=CURRENT_TIMESTAMP WHERE product_location_id=?",
-                    r.quantity(),
                     destination);
         }
 
         if (r.fromLocationId() != null) {
+            // Chuyển đi: sản phẩm không còn ở tầng nguồn
             s.jdbc().update(
-                    "UPDATE product_location SET quantity=quantity-?,"
+                    "UPDATE product_location SET quantity=0,"
                             + "updated_at=CURRENT_TIMESTAMP WHERE product_location_id=?",
-                    r.quantity(),
                     r.fromLocationId());
         }
 
@@ -619,7 +612,7 @@ VALUES(?,0,'Sắp xếp vị trí kho',?,'MOVE',?,?,?,?)
                 a.id(),
                 "LOCATION_MOVE",
                 id,
-                r.quantity() + " sản phẩm");
+                "");
 
         return Map.of(
                 "message",

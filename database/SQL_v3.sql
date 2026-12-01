@@ -5457,7 +5457,7 @@ INSERT INTO `promotion_product` (`promotion_id`, `product_id`) VALUES
 -- Dumping structure for table thors_restore.rack
 CREATE TABLE IF NOT EXISTS `rack` (
   `rack_id` int NOT NULL AUTO_INCREMENT,
-  `rack_code` varchar(20) NOT NULL COMMENT 'Lưu A, B, C, D; giao diện hiển thị Kệ A. Tọa độ có thể sửa.',
+  `rack_code` varchar(100) NOT NULL COMMENT 'Mã kệ, vd A, B, Quần1, Kệ Để Quần Jin. Tọa độ có thể sửa.',
   `zone` varchar(50) DEFAULT NULL COMMENT 'Khu vực',
   `coordinate_x` decimal(8,2) NOT NULL COMMENT 'Tọa độ trên bản đồ 2D',
   `coordinate_y` decimal(8,2) NOT NULL,

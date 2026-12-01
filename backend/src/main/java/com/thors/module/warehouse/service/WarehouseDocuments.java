@@ -832,8 +832,6 @@ public class WarehouseDocuments {
      */
     private Map<String, Object> dispatch(Account a, Map<String, Object> doc, List<Pick> picks) {
         int id = num(doc, "receipt_id");
-        if (picks == null || picks.isEmpty())
-            throw invalid("Chọn vị trí lấy hàng và số lượng lấy ở từng vị trí trước khi xuất trả.");
         if (is(doc, "status", "DRAFT") || is(doc, "status", "PENDING_CONFIRMATION")) approveReturn(a, doc);
         else if (!is(doc, "status", "APPROVED"))
             throw invalid("Chỉ xuất trả phiếu đã duyệt (chờ xuất trả).");
@@ -843,19 +841,10 @@ public class WarehouseDocuments {
         // a later one exceeding what is left fails here with "Trả vượt".
         validateExisting(doc);
         var lines = lines(id);
-        var byItem = new HashMap<Integer, List<Pick>>();
-        var seen = new HashSet<String>();
-        for (var p : picks) {
-            if (lines.stream().noneMatch(l -> num(l, "receipt_item_id") == p.itemId()))
-                throw invalid("Dòng lấy hàng không thuộc phiếu trả này.");
-            if (!seen.add(p.itemId() + ":" + p.locationId()))
-                throw invalid("Mỗi vị trí chỉ khai báo một lần cho mỗi dòng hàng.");
-            byItem.computeIfAbsent(p.itemId(), k -> new ArrayList<>()).add(p);
-        }
         String reason = "Trả NCC phiếu #" + id + ": " + doc.get("note");
         if (reason.length() > 255) reason = reason.substring(0, 255);
         for (var line : lines)
-            takeStock(a, line, byItem.getOrDefault(num(line, "receipt_item_id"), List.of()), reason);
+            takeStock(a, line, List.of(), reason);
         s.jdbc()
                 .update(
                         "UPDATE stock_receipt SET status='CONFIRMED' WHERE receipt_id=? AND status='APPROVED'", id);
@@ -864,13 +853,11 @@ public class WarehouseDocuments {
     }
 
     private void takeStock(Account a, Map<String, Object> line, List<Pick> picks, String reason) {
+        // Kho không đếm số lượng theo vị trí: xuất trả chỉ trừ tổng tồn, không chọn lấy ở kệ nào.
         int detail = num(line, "detail_id"),
                 qty = num(line, "quantity"),
                 item = num(line, "receipt_item_id");
         String label = line.get("product_name") + " · " + line.get("color") + " · " + line.get("size");
-        int picked = picks.stream().mapToInt(Pick::quantity).sum();
-        if (picked != qty)
-            throw invalid(String.format("%s: cần lấy %d nhưng phân bổ vị trí là %d.", label, qty, picked));
         var variant =
                 s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail);
         long stock = num(variant, "stock_quantity");
@@ -881,56 +868,7 @@ public class WarehouseDocuments {
             throw invalid(String.format(
                     "%s: tồn %d, đang giữ cho đơn bán %d — chỉ xuất trả được tối đa %d.",
                     label, stock, held, Math.max(0, stock - held)));
-        long assigned =
-                s.count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=?", detail);
-        if (assigned > stock)
-            throw invalid(label + ": tồn tại vị trí lớn hơn tổng tồn; cần đối soát trước khi xuất trả.");
-        for (var p : picks) {
-            if (p.locationId() == null) {
-                if (p.quantity() > stock - assigned)
-                    throw invalid(
-                            String.format(
-                                    "%s: hàng chưa xếp vị trí chỉ còn %d, không lấy được %d.",
-                                    label, stock - assigned, p.quantity()));
-                movement(a, detail, -p.quantity(), "SUPPLIER_RETURN", item, null, "return:" + item + ":unassigned", reason);
-                continue;
-            }
-            var rows =
-                    s.jdbc()
-                            .queryForList(
-                                    s.withTierLabel("""
-                SELECT l.quantity,l.detail_id,TIER_LABEL AS tier_label FROM product_location l
-                JOIN shelf_level t ON t.shelf_level_id=l.shelf_level_id JOIN rack r ON r.rack_id=t.rack_id
-                WHERE l.product_location_id=? FOR UPDATE
-                """),
-                                    p.locationId());
-            if (rows.isEmpty() || num(rows.get(0), "detail_id") != detail)
-                throw invalid(label + ": vị trí đã chọn không chứa biến thể này.");
-            var loc = rows.get(0);
-            String where = (String) loc.get("tier_label");
-            int changed =
-                    s.jdbc()
-                            .update(
-                                    "UPDATE product_location SET quantity=quantity-?,updated_at=CURRENT_TIMESTAMP"
-                                            + " WHERE product_location_id=? AND quantity>=?",
-                                    p.quantity(),
-                                    p.locationId(),
-                                    p.quantity());
-            if (changed != 1)
-                throw invalid(
-                        String.format(
-                                "%s: vị trí %s chỉ còn %d, không lấy được %d.",
-                                label, where, num(loc, "quantity"), p.quantity()));
-            movement(
-                    a,
-                    detail,
-                    -p.quantity(),
-                    "SUPPLIER_RETURN",
-                    item,
-                    p.locationId(),
-                    "return:" + item + ":" + p.locationId(),
-                    reason);
-        }
+        movement(a, detail, -qty, "SUPPLIER_RETURN", item, null, "return:" + item + ":unassigned", reason);
         int before = s.jdbc().queryForObject("SELECT stock_quantity FROM product_detail WHERE detail_id=?", Integer.class, detail);
         int changed =
                 s.jdbc()

@@ -356,13 +356,14 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC021 - A - Lệch do thiếu chứng từ (MISSING_DOCUMENT) → 409 WAREHOUSE_CONFLICT, phải lập chứng từ gốc")
+    @DisplayName("UTC021 - B - Lệch do quên lập phiếu (MISSING_DOCUMENT): xác nhận được, tồn không đổi, nhắc lập phiếu")
     void utc021() {
       int id = create(OWNER, 12, null, 5, "MISSING_DOCUMENT");
-      var e = fails(() -> counts.confirm(OWNER, id));
-      error(e, 409, "WAREHOUSE_CONFLICT", "Chênh lệch do thiếu chứng từ phải được lập đúng chứng từ gốc"
-          + " (phiếu nhập, đơn bán, trả NCC) trước: Áo thun · Đen · M · chưa xếp. Sau đó lưu lại phiếu kiểm kê.");
+      var result = run(() -> counts.confirm(OWNER, id));
+      assertEquals("CONFIRMED", result.get("status"));
       assertEquals(20, stock(1));
+      assertTrue(result.get("warnings").toString().contains("thiếu 7 cái, lập đơn bán hoặc phiếu trả NCC 7 cái"));
+      assertEquals(0, rows("SELECT COUNT(*) FROM stock_adjustment WHERE idempotency_key LIKE ?", "count:" + id + ":%"));
     }
 
     @Test

@@ -14,13 +14,13 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import FlashAlert from 'components/FlashAlert';
+import FlashAlert, { TimedAlert } from 'components/FlashAlert';
 import useSWR from 'swr';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { ActionDialog, DataTable, Metrics, Status, Title, useAutoHide } from './components';
-import { countCode, countReasonLabel, locationLabel, number, variantLabel, when } from './model';
+import { ActionDialog, DataTable, Metrics, Status, Title, useAutoHide, ERROR_MS } from './components';
+import { countCode, countReasonLabel, countReasonsFor, locationLabel, number, variantLabel, when } from './model';
 
 const historyNames = {
   COUNT_CREATE: 'Lập phiếu',
@@ -28,43 +28,52 @@ const historyNames = {
   COUNT_SUBMIT: 'Gửi xác nhận',
   COUNT_CONFIRM: 'Xác nhận, cập nhật tồn',
   COUNT_REJECT: 'Từ chối',
-  COUNT_CANCEL: 'Hủy phiếu'
+  COUNT_CANCEL: 'Hủy phiếu',
+  // Hiển thị gộp (không có trong audit_log): chủ cửa hàng lưu rồi xác nhận ngay trong một lần bấm
+  COUNT_CREATE_CONFIRM: 'Lập và xác nhận, cập nhật tồn',
+  COUNT_EDIT_CONFIRM: 'Sửa và xác nhận, cập nhật tồn'
 };
-
+// Chỉ hủy / từ chối mới có thông tin riêng (lý do); các thao tác khác chỉ ghi lại mã phiếu nên không hiện.
+const hasReason = (h) => h.action_type === 'COUNT_REJECT' || h.action_type === 'COUNT_CANCEL';
 /**
- * Lines for one variant with today's system figures: only locations that currently hold stock, plus the
- * unplaced part when it is > 0. A variant with no stock anywhere still gets the unplaced line to count.
+ * Lưu (lập / sửa) rồi xác nhận liền sau, cùng một người → gộp thành một dòng lịch sử.
+ * Chủ cửa hàng không có "Lưu nháp": lưu + xác nhận luôn là một lần bấm "Xác nhận kiểm kê".
  */
+const mergeHistory = (history = []) =>
+  history.reduce((rows, h) => {
+    const prev = rows[rows.length - 1];
+    if (
+      h.action_type === 'COUNT_CONFIRM' &&
+      (prev?.action_type === 'COUNT_CREATE' || prev?.action_type === 'COUNT_EDIT') &&
+      prev.actor_name === h.actor_name
+    ) {
+      rows[rows.length - 1] = { ...h, action_type: `${prev.action_type}_CONFIRM` };
+      return rows;
+    }
+    return [...rows, h];
+  }, []);
+
+/** Các kệ đang có màu/size này (chỉ để biết đi đếm ở đâu, không ghi số theo kệ). */
+const placesOf = (data, detailId) =>
+  data.locations
+    .filter((l) => l.detail_id === detailId && Number(l.quantity) > 0)
+    .map((l) => locationLabel(data, l.shelf_level_id))
+    .join(', ') || 'Chưa xếp kệ';
+
+/** Kho không đếm số lượng theo vị trí: mỗi màu/size một dòng, số trên máy = tổng tồn. */
 function linesFor(data, variant) {
-  const places = data.locations.filter((l) => l.detail_id === variant.detail_id && Number(l.quantity) > 0);
-  const unplaced = Number(variant.unassigned_quantity);
   return [
-    ...places.map((l) => ({
-      key: `${variant.detail_id}:${l.product_location_id}`,
+    {
+      key: String(variant.detail_id),
       detailId: variant.detail_id,
-      locationId: l.product_location_id,
+      locationId: null,
       label: variantLabel(variant),
-      place: locationLabel(data, l.shelf_level_id),
-      system: Number(l.quantity),
+      place: placesOf(data, variant.detail_id),
+      system: Number(variant.stock_quantity),
       counted: '',
       reason: '',
       note: ''
-    })),
-    ...(unplaced > 0 || !places.length
-      ? [
-          {
-            key: `${variant.detail_id}:unplaced`,
-            detailId: variant.detail_id,
-            locationId: null,
-            label: variantLabel(variant),
-            place: 'Chưa xếp vị trí',
-            system: Math.max(0, unplaced),
-            counted: '',
-            reason: '',
-            note: ''
-          }
-        ]
-      : [])
+    }
   ];
 }
 
@@ -73,27 +82,61 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
   const [requestKey] = useState(() => crypto.randomUUID());
   const [note, setNote] = useState(count?.note || '');
   const [lines, setLines] = useState(() => {
-    if (count)
-      return count.lines.map((l) => ({
-        key: `${l.detail_id}:${l.product_location_id ?? 'unplaced'}`,
-        detailId: l.detail_id,
-        locationId: l.product_location_id,
-        label: `${l.product_name} · ${l.color} · ${l.size}`,
-        place: l.location_label || 'Chưa xếp vị trí',
-        system: Number(l.current_quantity ?? l.system_quantity),
-        counted: String(l.counted_quantity),
-        reason: l.reason_code || '',
-        note: l.note || ''
-      }));
+    if (count) {
+      // Mỗi màu/size một dòng. Phiếu cũ còn tách theo vị trí thì gộp lại, cộng số đếm của các vị trí.
+      const merged = new Map();
+      for (const l of count.lines) {
+        const old = merged.get(l.detail_id);
+        if (old) {
+          old.counted = String(Number(old.counted) + Number(l.counted_quantity));
+          continue;
+        }
+        merged.set(l.detail_id, {
+          key: String(l.detail_id),
+          detailId: l.detail_id,
+          locationId: null,
+          label: `${l.product_name} · ${l.color} · ${l.size}`,
+          place: placesOf(data, l.detail_id),
+          system: Number(l.current_quantity ?? l.system_quantity),
+          counted: String(l.counted_quantity),
+          reason: l.reason_code || '',
+          note: l.note || ''
+        });
+      }
+      // Lý do không hợp chiều lệch thì bỏ chọn để chọn lại (số đã báo mất chưa biết lúc này nên tạm cho phép "tìm lại")
+      return [...merged.values()].map((l) =>
+        countReasonsFor(l.counted, l.system, Infinity).includes(l.reason) ? l : { ...l, reason: '' }
+      );
+    }
     const v = data.variants.find((x) => x.detail_id === initialVariant);
     return v ? linesFor(data, v) : [];
   });
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
-  const change = (key, patch) => setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
+  // Số hàng đã báo mất (ở phiếu kiểm kê đã xác nhận) mà chưa tìm lại, theo màu/size
+  const { data: recoverable } = useSWR('/warehouse/counts/recoverable', api);
+  const openLost = (l) => Number(recoverable?.[l.detailId] || 0);
+  // Đổi số đếm thì lý do phải hợp chiều lệch: chỉ còn một lý do thì tự chọn sẵn,
+  // lý do đang chọn không còn hợp thì bỏ chọn.
+  const fitReason = (l) => {
+    const allowed = countReasonsFor(l.counted, l.system, openLost(l));
+    if (l.counted === '' || Number(l.counted) === l.system) return l;
+    if (allowed.length === 1) return { ...l, reason: allowed[0] };
+    return allowed.includes(l.reason) ? l : { ...l, reason: '' };
+  };
+  const change = (key, patch) => setLines((all) => all.map((l) => (l.key === key ? fitReason({ ...l, ...patch }) : l)));
   const problems = lines.filter(
     (l) =>
-      l.counted === '' || Number(l.counted) < 0 || !Number.isInteger(Number(l.counted)) || (Number(l.counted) !== l.system && !l.reason)
+      l.counted === '' ||
+      Number(l.counted) < 0 ||
+      !Number.isInteger(Number(l.counted)) ||
+      (Number(l.counted) !== l.system && !l.reason) ||
+      // Tìm lại không được nhiều hơn số đã báo mất mà chưa tìm lại
+      (l.reason === 'FOUND' && Number(l.counted) - l.system > openLost(l))
+  );
+  // Dòng đang lệch mà chọn "Quên lập phiếu": phải lập phiếu gốc trước mới xác nhận được
+  const missingDocLines = lines.filter(
+    (l) => l.reason === 'MISSING_DOCUMENT' && l.counted !== '' && Number(l.counted) !== l.system
   );
   const payload = {
     note,
@@ -124,6 +167,28 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
     }
   };
   const used = new Set(lines.map((l) => l.detailId));
+  // Ô tìm: mỗi lần quét xong một mã thì xóa trắng, lần quét sau tìm mã mới (không nối vào chữ cũ)
+  const [search, setSearch] = useState('');
+  const [scanHint, setScanHint] = useState('');
+  const [listOpen, setListOpen] = useState(false);
+  useAutoHide(scanHint, () => setScanHint(''));
+  const addVariant = (v) => {
+    setSearch('');
+    if (used.has(v.detail_id)) return setScanHint(`${variantLabel(v)} đã có trong phiếu.`);
+    setScanHint('');
+    // Kiểm tra trùng ngay trong lúc cập nhật, phòng hai lần thêm liên tiếp trước khi giao diện kịp vẽ lại
+    setLines((all) => (all.some((l) => l.detailId === v.detail_id) ? all : [...all, ...linesFor(data, v)]));
+  };
+  const onSearch = (_, text, reason) => {
+    // Chỉ nhận mã vạch khi người dùng gõ / quét. Chọn một dòng trong danh sách cũng làm ô hiện tên dòng đó
+    // (có mã vạch ở cuối) — không được coi là vừa quét, nếu không sản phẩm bị thêm 2 lần.
+    if (reason !== 'input') return setSearch('');
+    // Chữ gõ/quét kết thúc bằng đúng một mã vạch → thêm luôn biến thể đó, bỏ phần chữ cũ phía trước
+    const upper = text.trim().toUpperCase();
+    const hit = upper && data.variants.find((v) => v.barcode && upper.endsWith(v.barcode.toUpperCase()));
+    if (hit) return addVariant(hit);
+    setSearch(text);
+  };
   return (
     <Dialog open onClose={() => !busy && onClose()} fullWidth maxWidth="lg">
       <DialogTitle>{count ? `Sửa phiếu kiểm kê ${countCode(count.count_id)}` : 'Lập phiếu kiểm kê'}</DialogTitle>
@@ -134,10 +199,25 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
           </FlashAlert>
           <Autocomplete
             options={data.variants.filter((v) => !used.has(v.detail_id))}
-            getOptionLabel={(v) => `${variantLabel(v)} · #${v.detail_id}${v.barcode ? ` · ${v.barcode}` : ''}`}
-            onChange={(_, v) => v && setLines((all) => [...all, ...linesFor(data, v)])}
+            getOptionLabel={(v) => `${variantLabel(v)}${v.barcode ? ` · ${v.barcode}` : ''}`}
+            onChange={(_, v) => v && addVariant(v)}
             value={null}
-            renderInput={(p) => <TextField {...p} size="small" label="Thêm biến thể cần kiểm (tên, màu, size, mã vạch)" />}
+            inputValue={search}
+            onInputChange={onSearch}
+            // Chỉ xổ danh sách khi đã gõ chữ; bấm vào ô trống thì không xổ
+            open={listOpen && search.trim() !== ''}
+            onOpen={() => setListOpen(true)}
+            onClose={() => setListOpen(false)}
+            forcePopupIcon={false}
+            noOptionsText="Không tìm thấy sản phẩm phù hợp."
+            renderInput={(p) => (
+              <TextField
+                {...p}
+                size="small"
+                label="Thêm biến thể cần kiểm (tên, màu, size, mã vạch)"
+                helperText={scanHint || undefined}
+              />
+            )}
           />
           <DataTable
             rows={lines.map((l) => ({ ...l, _key: l.key }))}
@@ -145,17 +225,17 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
             columns={[
               {
                 key: 'label',
-                label: 'Biến thể / vị trí',
+                label: 'Sản phẩm',
                 render: (l) => (
                   <>
                     <Typography variant="subtitle2">{l.label}</Typography>
                     <Typography variant="caption" color="text.secondary">
-                      #{l.detailId} · {l.place}
+                      Ở kệ: {l.place}
                     </Typography>
                   </>
                 )
               },
-              { key: 'system', label: 'Số hệ thống', align: 'right', render: (l) => number(l.system) },
+              { key: 'system', label: 'Số lượng trên hệ thống', align: 'right', render: (l) => number(l.system) },
               {
                 key: 'counted',
                 label: 'Thực đếm',
@@ -192,15 +272,22 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
                     <TextField
                       select
                       size="small"
-                      value={l.reason}
+                      value={countReasonsFor(l.counted, l.system, openLost(l)).includes(l.reason) ? l.reason : ''}
                       onChange={(e) => change(l.key, { reason: e.target.value })}
                       sx={{ minWidth: 200 }}
+                      error={l.reason === 'FOUND' && Number(l.counted) - l.system > openLost(l)}
+                      helperText={
+                        l.reason === 'FOUND' && Number(l.counted) - l.system > openLost(l)
+                          ? `Chỉ tìm lại được tối đa ${number(openLost(l))} cái. Phần dư còn lại phải lập phiếu nhập.`
+                          : undefined
+                      }
                       slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': `Lý do ${l.label} ${l.place}` } } }}
                     >
                       <MenuItem value="">Chọn lý do</MenuItem>
-                      {Object.entries(countReasonLabel).map(([k, v]) => (
+                      {countReasonsFor(l.counted, l.system, openLost(l)).map((k) => (
                         <MenuItem key={k} value={k}>
-                          {v}
+                          {countReasonLabel[k]}
+                          {k === 'FOUND' && ` (còn ${number(openLost(l))} cái đã báo mất)`}
                         </MenuItem>
                       ))}
                     </TextField>
@@ -231,9 +318,21 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
               }
             ]}
           />
-          {lines.some((l) => l.reason === 'MISSING_DOCUMENT' && Number(l.counted) !== l.system) && (
-            <Alert severity="warning">
-              Hàng lệch do quên lập phiếu thì hãy lập phiếu nhập / đơn bán / phiếu trả còn thiếu trước, rồi lưu lại phiếu kiểm kê.
+          {/* Hiện suốt khi còn dòng chọn "Quên lập phiếu"; đổi sang lý do khác thì mới ẩn */}
+          {missingDocLines.length > 0 && (
+            <Alert severity="error">
+              Phiếu kiểm kê không sửa tồn các dòng này. Tồn sẽ đúng khi bạn lập phiếu còn thiếu:
+              {missingDocLines.map((l) => {
+                const diff = Number(l.counted) - l.system;
+                return (
+                  <div key={l.key}>
+                    • {l.label}:{' '}
+                    {diff > 0
+                      ? `dư ${number(diff)} cái → lập phiếu nhập ${number(diff)} cái.`
+                      : `thiếu ${number(-diff)} cái → lập đơn bán hoặc phiếu trả NCC ${number(-diff)} cái.`}
+                  </div>
+                );
+              })}
             </Alert>
           )}
           <TextField
@@ -306,10 +405,10 @@ function CountDetail({ id, onClose, onEdit }) {
             )}
             {c.rejection_reason && <Alert severity="warning">Lý do: {c.rejection_reason}</Alert>}
             {open && stale && (
-              <Alert severity="warning">
+              <TimedAlert severity="warning">
                 Có dòng đã phát sinh biến động sau lúc đếm (cột “Hiện tại”). Không thể xác nhận bằng số đếm cũ — mở “Sửa / đếm lại” để kiểm
                 tra và lưu lại.
-              </Alert>
+              </TimedAlert>
             )}
             {result?.warnings?.map((w) => (
               <Alert key={w} severity="warning">
@@ -321,19 +420,20 @@ function CountDetail({ id, onClose, onEdit }) {
               columns={[
                 {
                   key: 'name',
-                  label: 'Biến thể / vị trí',
+                  label: 'Sản phẩm',
                   render: (l) => (
                     <>
                       <Typography variant="subtitle2">
                         {l.product_name} · {l.color} · {l.size}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
-                        #{l.detail_id} · {l.location_label || 'Chưa xếp vị trí'}
+                        {/* Phiếu cũ lập theo vị trí vẫn hiện vị trí đã ghi; phiếu mới không ghi theo vị trí */}
+                        {l.location_label || ''}
                       </Typography>
                     </>
                   )
                 },
-                { key: 'system_quantity', label: 'Số hệ thống lúc đếm', align: 'right', render: (l) => number(l.system_quantity) },
+                { key: 'system_quantity', label: 'Số lượng trên hệ thống lúc đếm', align: 'right', render: (l) => number(l.system_quantity) },
                 { key: 'counted_quantity', label: 'Thực đếm', align: 'right', render: (l) => number(l.counted_quantity) },
                 {
                   key: 'difference',
@@ -359,12 +459,14 @@ function CountDetail({ id, onClose, onEdit }) {
             />
             <Typography variant="subtitle1">Lịch sử phiếu</Typography>
             <DataTable
-              rows={c.history.map((h, i) => ({ ...h, _key: i }))}
+              rows={mergeHistory(c.history).map((h, i) => ({ ...h, _key: i }))}
               columns={[
                 { key: 'performed_at', label: 'Thời gian', render: (h) => when(h.performed_at) },
                 { key: 'action_type', label: 'Thao tác', render: (h) => historyNames[h.action_type] || h.action_type },
                 { key: 'actor_name', label: 'Người thực hiện' },
-                { key: 'new_value', label: 'Chi tiết' }
+                ...(c.history.some(hasReason)
+                  ? [{ key: 'new_value', label: 'Lý do', render: (h) => (hasReason(h) ? h.new_value : '—') }]
+                  : [])
               ]}
             />
           </Stack>
@@ -426,9 +528,10 @@ function CountDetail({ id, onClose, onEdit }) {
 }
 
 export default function CountsPage() {
-  const { owner } = useWarehouse();
+  const { owner, data: warehouse } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const variant = Number(params.get('variant')) || null;
+  const filtered = warehouse.variants.find((v) => v.detail_id === variant);
   const [status, setStatus] = useState('');
   const [form, setForm] = useState(() => (params.get('new') ? { variant } : null));
   const [detail, setDetail] = useState(() => (params.get('id') ? Number(params.get('id')) : null));
@@ -484,7 +587,7 @@ export default function CountsPage() {
                 setParams(next, { replace: true });
               }}
             >
-              Bỏ lọc biến thể #{variant}
+              Bỏ lọc {filtered ? variantLabel(filtered) : 'sản phẩm'}
             </Button>
           )}
         </Stack>
@@ -501,18 +604,23 @@ export default function CountsPage() {
             onRow={(c) => setDetail(c.count_id)}
             columns={[
               { key: 'code', label: 'Mã phiếu', render: (c) => countCode(c.count_id) },
-              { key: 'counted_at', label: 'Đếm lúc', render: (c) => when(c.counted_at) },
-              { key: 'creator_name', label: 'Người lập' },
-              { key: 'line_count', label: 'Số dòng', align: 'right', render: (c) => number(c.line_count) },
-              { key: 'diff_lines', label: 'Dòng lệch', align: 'right', render: (c) => number(c.diff_lines) },
+              { key: 'counted_at', label: 'Ngày đếm', render: (c) => when(c.counted_at) },
+              { key: 'creator_name', label: 'Người đếm' },
+              { key: 'line_count', label: 'Số mặt hàng đã đếm', align: 'right', render: (c) => number(c.line_count) },
+              { key: 'diff_lines', label: 'Số mặt hàng bị lệch', align: 'right', render: (c) => number(c.diff_lines) },
               {
                 key: 'net_difference',
-                label: 'Chênh lệch ròng',
-                align: 'right',
-                render: (c) => `${c.net_difference > 0 ? '+' : ''}${number(c.net_difference)}`
+                label: 'So với số lượng trên hệ thống',
+                // Nói bằng lời: đếm được nhiều hơn / ít hơn số máy đang ghi bao nhiêu sản phẩm
+                render: (c) =>
+                  c.net_difference > 0
+                    ? `Dư ${number(c.net_difference)} sản phẩm`
+                    : c.net_difference < 0
+                      ? `Thiếu ${number(-c.net_difference)} sản phẩm`
+                      : 'Khớp'
               },
               { key: 'status', label: 'Trạng thái', render: (c) => <Status value={c.status} /> },
-              { key: 'confirmer_name', label: 'Người xác nhận', render: (c) => c.confirmer_name || '—' }
+              { key: 'confirmer_name', label: 'Người duyệt', render: (c) => c.confirmer_name || '—' }
             ]}
           />
         )}

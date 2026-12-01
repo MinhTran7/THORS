@@ -22,12 +22,12 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import FlashAlert from 'components/FlashAlert';
+import FlashAlert, { TimedAlert } from 'components/FlashAlert';
 import { CloseOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { createCategory, getCategories, sortCategoriesAsTree } from 'services/categoryService';
 import CategoryTreeSelect from './CategoryTreeSelect';
-import { Field, DialogClose, moneyDigits, useAutoHide } from './components';
+import { Field, DialogClose, moneyDigits, useAutoHide, ERROR_MS } from './components';
 import { money, number } from './model';
 
 const MAX_MONEY = 999999999999;
@@ -210,7 +210,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const [allowSimilar, setAllowSimilar] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const created = useRef(null);
@@ -428,7 +428,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
                 {similar.map((p) => (
                   <Stack key={p.product_id} direction="row" spacing={1} sx={{ alignItems: 'center', mt: 0.5, flexWrap: 'wrap' }}>
                     <Typography variant="body2">
-                      #{p.product_id} · {p.product_name} · {p.category_name || 'Không danh mục'}
+                      {p.product_name} · {p.category_name || 'Không danh mục'}
                       {p.variants.length ? ` (${p.variants.map((v) => `${v.color}/${v.size}`).join(', ')})` : ''}
                     </Typography>
                   </Stack>
@@ -442,7 +442,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
               />
             )}
           </>
-          {showErrors && headerError && <Alert severity="warning">{headerError}</Alert>}
+          {showErrors && headerError && <TimedAlert severity="warning">{headerError}</TimedAlert>}
 
           <Typography variant="subtitle2">Biến thể cần tạo</Typography>
           <Box sx={{ overflowX: 'auto', maxHeight: 380, overflowY: 'auto' }}>
