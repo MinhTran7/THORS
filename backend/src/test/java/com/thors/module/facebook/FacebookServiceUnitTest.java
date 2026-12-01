@@ -133,7 +133,7 @@ class FacebookServiceUnitTest {
         Map<String, Object> res = service.createOrderFromFacebook(req);
 
         assertEquals(101, res.get("orderId"));
-        assertTrue(String.valueOf(res.get("orderNumber")).matches("ORD-\\d{8}-FB[0-9A-F]{4}"), String.valueOf(res.get("orderNumber")));
+        assertTrue(String.valueOf(res.get("orderNumber")).matches("FB-\\d{8}-[0-9A-F]{6}"), String.valueOf(res.get("orderNumber")));
         assertEquals("PENDING_CONFIRMATION", res.get("status"));
         assertEquals("COD", res.get("paymentMethod"));
         assertEquals("0912345678", res.get("deliveryPhone"));

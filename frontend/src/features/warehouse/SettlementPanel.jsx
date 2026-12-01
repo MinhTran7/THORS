@@ -3,6 +3,7 @@ import { TimedAlert } from 'components/FlashAlert';
 import useSWR from 'swr';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import { api } from 'services/http';
+import DateInput from 'components/DateInput';
 import { useWarehouse } from './WarehouseContext';
 import { ActionDialog, Choice, DataTable, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
 import {
@@ -154,14 +155,17 @@ function SettlementDialog({ doc, type, info, onClose }) {
               ))}
             </Choice>
           )}
-          <Field
-            id="settlement-date"
-            label="Ngày giao dịch"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            slotProps={{ htmlInput: { max: today() } }}
-          />
+          <Field id="settlement-date" label="Ngày giao dịch">
+            {/* Hiện ngày/tháng/năm thay vì định dạng theo ngôn ngữ máy */}
+            <DateInput
+              id="settlement-date"
+              size="small"
+              fullWidth
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              slotProps={{ htmlInput: { max: today() } }}
+            />
+          </Field>
           {problem && <TimedAlert severity="warning">{problem}</TimedAlert>}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>

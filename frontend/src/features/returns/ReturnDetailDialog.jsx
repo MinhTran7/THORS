@@ -66,7 +66,7 @@ const COLORS = {
 
 // Lý do từ chối hay gặp (bấm để điền nhanh, vẫn sửa được)
 const REJECT_REASONS = [
-  'Quá thời hạn 7 ngày trả hàng',
+  'Quá thời hạn 3 ngày trả hàng',
   'Sản phẩm đã qua sử dụng, giặt tẩy hoặc mất tem mác',
   'Ảnh / video không thấy lỗi như mô tả',
   'Không liên hệ được khách để xác nhận'
@@ -317,6 +317,8 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
   const data = currentData || returnData;
   // Sửa thông tin nhận tiền: chỉ khi phiếu chưa hoàn tất / chưa bị từ chối
   const canEditRefundInfo = ['PENDING', 'APPROVED', 'RECEIVED'].includes(data?.status);
+  // Đơn có tài khoản khách mà khách chưa báo gửi hàng (chưa có mã vận đơn): chưa được bấm "Đã nhận hàng"
+  const notShippedYet = data?.status === 'APPROVED' && Boolean(data?.orderHasAccount) && !data?.returnTrackingCode;
 
   // extra: thêm trường vào payload (vd ảnh giao dịch khi hoàn tất)
   const handleAction = async (action, itemsPayload = null, shippingFee = null, extra = null) => {
@@ -420,6 +422,24 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
               <Typography fontSize={13} color={COLORS.muted}>
                 Mã đơn hàng: <strong style={{ color: '#0E7A88' }}>{data.orderNumber}</strong>
               </Typography>
+              {/* Đơn Facebook: không có biên lai cước, phí ship thỏa thuận với khách qua Messenger */}
+              {data.facebookOrder && (
+                <Box
+                  sx={{
+                    display: 'inline-block',
+                    mt: 0.75,
+                    px: 1.25,
+                    py: 0.4,
+                    borderRadius: '999px',
+                    bgcolor: '#E7F0FF',
+                    color: '#1D4ED8',
+                    fontSize: 12,
+                    fontWeight: 700
+                  }}
+                >
+                  Đơn Facebook – phí ship thỏa thuận qua Messenger
+                </Box>
+              )}
               <Typography fontSize={13} color={COLORS.muted} sx={{ mt: 0.5 }}>
                 Khách hàng: <strong>{data.customerName || 'Khách vãng lai'}</strong> — SĐT: {data.customerPhone || '—'}
               </Typography>
@@ -903,7 +923,9 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
                         value={Number(shippingReimbursement) ? Number(shippingReimbursement).toLocaleString('vi-VN') : ''}
                         onChange={(e) => setShippingReimbursement(Number(e.target.value.replace(/\D/g, '').slice(0, 9)) || 0)}
                         helperText={
-                          data.returnShippingPayer === 'SHOP'
+                          data.facebookOrder
+                            ? 'Đơn Facebook: nhập tiền ship đã hứa hoàn cho khách khi nhắn tin (nếu có), không thì để trống.'
+                            : data.returnShippingPayer === 'SHOP'
                             ? data.customerShippingFee != null
                               ? `Lỗi do Shop: đã điền sẵn cước khách khai (${formatPrice(data.customerShippingFee)}). Đối chiếu biên lai, sai thì sửa.`
                               : 'Lỗi do Shop: nhập tiền cước khách đã trả để bồi hoàn (nếu có).'
@@ -1087,10 +1109,18 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
           </Button>
         )}
 
+        {status === 'APPROVED' && notShippedYet && (
+          <Typography fontSize={12} color={COLORS.muted} sx={{ mr: 1 }}>
+            Chờ khách báo đã gửi hàng (mã vận đơn)
+          </Typography>
+        )}
+
         {status === 'APPROVED' && (
           <Button
             variant="contained"
-            disabled={processing}
+            // Đơn có tài khoản khách: chỉ bấm được khi khách đã báo gửi hàng (khớp backend RECEIVE)
+            disabled={processing || notShippedYet}
+            title={notShippedYet ? 'Khách chưa báo đã gửi hàng, chưa thể ghi nhận nhận hàng' : undefined}
             onClick={() => handleAction('RECEIVE')}
             sx={primaryActionSx}
           >

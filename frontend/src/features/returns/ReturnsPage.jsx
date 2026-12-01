@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -17,15 +18,17 @@ import {
   Alert,
   CircularProgress,
   Divider,
+  MenuItem,
   Tab,
   Tabs
 } from '@mui/material';
-import { FilterField, FilterResetButton, filterInputSx, Pager, Toolbar } from 'features/account/components/Blocks';
+import { DateRangeFilter, FilterField, FilterResetButton, filterInputSx, Pager, Toolbar } from 'features/account/components/Blocks';
 import { useDebounced } from 'features/account/hooks';
 import { brand, cardSx as panelSx } from 'features/account/tokens';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 import { SearchOutlined, PlusOutlined } from '@ant-design/icons';
 import { StatusPill } from 'features/account/components/Chips';
+import { BrandButton, OutlineButton } from 'features/account/components/Brand';
 import AutoDismissAlert from 'components/AutoDismissAlert';
 import { getReturnRequests, getReturnRequestById } from '../../services/returnService';
 import CreateReturnDialog from './CreateReturnDialog';
@@ -44,15 +47,17 @@ const COLORS = {
 
 const PAGE_SIZE = 8;
 
+// Kênh bán của đơn bị đổi trả
+const CHANNELS = [
+  { value: '', label: 'Tất cả' },
+  { value: 'IN_STORE', label: 'Tại quầy' },
+  { value: 'WEB', label: 'Website' },
+  { value: 'FACEBOOK', label: 'Facebook' }
+];
+
 // Thông báo trên trang: cùng kiểu trang Danh mục
 const alertSx = { mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 };
 
-const cardSx = {
-  border: `1px solid ${COLORS.border}`,
-  borderRadius: 2,
-  boxShadow: 'none',
-  bgcolor: '#FFFFFF'
-};
 
 function formatPrice(val) {
   if (val == null) return '0 ₫';
@@ -80,27 +85,25 @@ function getStatusChip(status) {
   }
 }
 
-// Loại yêu cầu: viên màu như nhãn vai trò (tránh xanh lá / vàng / đỏ đã dành cho trạng thái)
-const TYPE_TONES = {
-  RETURN: ['#E0E7FF', '#3730A3'], // chàm
-  EXCHANGE: ['#FBCFE8', '#831843'] // hồng
+// Đã duyệt nhưng khách (có tài khoản) chưa báo gửi hàng: cửa hàng chưa có việc gì, chờ khách gửi
+const awaitingShipment = (r) => r?.status === 'APPROVED' && r.orderHasAccount && !r.returnTrackingCode;
+
+// Chữ trên nút thao tác theo bước kế tiếp: Duyệt -> (chờ khách gửi) -> Nhận hàng -> Nhập kho
+const actionLabel = (r) => {
+  if (r.status === 'PENDING') return 'Duyệt';
+  if (r.status === 'APPROVED') return awaitingShipment(r) ? 'Chờ khách gửi' : 'Nhận hàng';
+  if (r.status === 'RECEIVED') return 'Nhập kho';
+  return 'Xem';
 };
 
-// Nút thao tác dạng chữ, giống nút "Xem" ở trang Thành viên gia đình.
-// Việc cần làm tiếp có màu để nổi lên (Duyệt: xanh ngọc, Nhập kho: xanh lá), "Xem" giữ màu chữ thường.
+// Trạng thái còn việc cửa hàng phải làm (Duyệt / Nhận hàng / Nhập kho) -> nút chính;
+// đang chờ khách gửi hàng hoặc đã xong -> nút viền.
 const ACTION_COLOR = { PENDING: '#0E7490', APPROVED: '#168B70', RECEIVED: '#168B70' };
-const actionButtonSx = (status) => {
-  const color = ACTION_COLOR[status];
-  return {
-    color: color || brand.ink,
-    fontWeight: color ? 700 : 600,
-    minWidth: 0,
-    px: 1.25,
-    textTransform: 'none',
-    whiteSpace: 'nowrap',
-    '&:hover': { bgcolor: color ? `${color}14` : 'rgba(15,23,42,0.04)' }
-  };
-};
+// Nút trong bảng cùng cỡ nút "Xác nhận đơn" ở trang đơn hàng
+const rowButtonSx = { fontSize: 12.5, py: 0.5, px: 1, whiteSpace: 'nowrap', maxWidth: 140 };
+
+// Khung bảng giống trang đơn hàng
+const tableCardSx = { bgcolor: '#FFFFFF', borderRadius: 3.5, border: '1px solid #E2E8F0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)', overflow: 'hidden' };
 
 export default function ReturnsPage() {
   const [returnList, setReturnList] = useState([]);
@@ -116,6 +119,11 @@ export default function ReturnsPage() {
   // Gõ xong mới tìm (giống trang Đơn hàng online), không gọi API sau mỗi phím
   const query = useDebounced(search.trim());
   const [page, setPage] = useState(1);
+  // Lọc thêm giống trang Đơn hàng: kênh bán và khoảng ngày gửi yêu cầu
+  const [channel, setChannel] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const filtered = Boolean(search || channel || dateFrom || dateTo);
 
   // Dialogs
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -133,6 +141,9 @@ export default function ReturnsPage() {
       const res = await getReturnRequests({
         status: activeTab,
         search: query,
+        channel,
+        dateFrom,
+        dateTo,
         page,
         pageSize: PAGE_SIZE
       });
@@ -146,7 +157,7 @@ export default function ReturnsPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [activeTab, query, page]);
+  }, [activeTab, query, channel, dateFrom, dateTo, page]);
 
   useEffect(() => {
     loadData();
@@ -176,6 +187,30 @@ export default function ReturnsPage() {
     }
   };
 
+  // Mở từ thông báo (/returns?id=27): bật hộp thoại của phiếu đó rồi bỏ ?id khỏi địa chỉ (tải lại trang không mở lại)
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openId = searchParams.get('id');
+  useEffect(() => {
+    const id = Number(openId);
+    if (!openId || !Number.isInteger(id) || id <= 0) return;
+    // Tải đủ phiếu rồi mới mở (hộp thoại cần đủ dữ liệu như một dòng của bảng)
+    getReturnRequestById(id)
+      .then((full) => {
+        setSelectedReturn(full);
+        setDetailDialogOpen(true);
+      })
+      .catch((err) => setError(err?.message || 'Không mở được yêu cầu trả hàng.'));
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('id');
+        return next;
+      },
+      { replace: true }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId]);
+
   const tabs = [
     { key: 'ALL', label: 'Tất cả' },
     { key: 'PENDING', label: 'Chờ xử lý' },
@@ -196,11 +231,9 @@ export default function ReturnsPage() {
       >
         <Box>
           <Typography variant="h3" sx={{ ...pageTitleSx, color: COLORS.text }}>
-            Quản lý đổi trả & hoàn hàng
+            Quản lý trả hàng & hoàn tiền
           </Typography>
-          <Typography color={COLORS.muted} sx={{ ...pageSubtitleSx, mt: 0.75 }}>
-            Theo dõi các yêu cầu đổi trả của khách hàng, phê duyệt, nhận hàng và tự động cập nhật lại tồn kho.
-          </Typography>
+          {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
         </Box>
 
         <Button
@@ -218,7 +251,7 @@ export default function ReturnsPage() {
             '&:hover': { bgcolor: '#6DDDE9', boxShadow: 'none' }
           }}
         >
-          Đổi trả tại quầy
+          Trả hàng tại quầy
         </Button>
       </Stack>
 
@@ -248,7 +281,7 @@ export default function ReturnsPage() {
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
-          aria-label="Lọc yêu cầu đổi trả theo trạng thái"
+          aria-label="Lọc yêu cầu trả hàng theo trạng thái"
           sx={{
             minHeight: 44,
             '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
@@ -279,7 +312,7 @@ export default function ReturnsPage() {
             <TextField
               fullWidth
               size="small"
-              placeholder="Tìm theo mã phiếu, mã đơn hàng, tên khách hàng hoặc SĐT..."
+              placeholder="Tìm theo mã đơn, mã hóa đơn, tên khách hàng hoặc SĐT..."
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -293,15 +326,48 @@ export default function ReturnsPage() {
                     </InputAdornment>
                   )
                 },
-                htmlInput: { 'aria-label': 'Tìm kiếm yêu cầu đổi trả' }
+                htmlInput: { 'aria-label': 'Tìm kiếm yêu cầu trả hàng' }
               }}
               sx={filterInputSx()}
             />
           </FilterField>
+          <FilterField label="Kênh" width={150}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              value={channel}
+              onChange={(e) => {
+                setChannel(e.target.value);
+                setPage(1);
+              }}
+              slotProps={{ select: { displayEmpty: true }, htmlInput: { 'aria-label': 'Kênh bán' } }}
+              sx={filterInputSx()}
+            >
+              {CHANNELS.map((c) => (
+                <MenuItem key={c.value} value={c.value}>
+                  {c.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          </FilterField>
+          {/* Ngày gửi yêu cầu: ô lọc ngày dùng chung (Hôm nay / 7 ngày / 30 ngày / Tháng này / Từ – Đến) */}
+          <DateRangeFilter
+            from={dateFrom}
+            to={dateTo}
+            onChange={({ from, to }) => {
+              setDateFrom(from);
+              setDateTo(to);
+              setPage(1);
+            }}
+          />
           <FilterResetButton
-            disabled={!search}
+            disabled={!filtered}
             onClick={() => {
               setSearch('');
+              setChannel('');
+              setDateFrom('');
+              setDateTo('');
               setPage(1);
             }}
           />
@@ -309,31 +375,36 @@ export default function ReturnsPage() {
       </Toolbar>
 
       {/* DATA TABLE */}
-      <Card sx={cardSx}>
+      {/* Cùng kiểu bảng "Danh sách đơn hàng" / hóa đơn bán tại quầy */}
+      <Card sx={tableCardSx}>
         <TableContainer sx={{ overflowX: 'auto' }}>
-          <Table sx={{ minWidth: 950, '& .MuiTableCell-root': { borderColor: COLORS.border } }}>
+          <Table size="medium" sx={{ minWidth: 960 }}>
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F7F9FC' }}>
-                {['STT', 'Mã yêu cầu', 'Mã đơn hàng', 'Khách hàng', 'Lý do', 'Loại', 'Tiền hoàn', 'Ngày yêu cầu', 'Trạng thái', 'Thao tác'].map((label) => (
-                  <TableCell
-                    key={label}
-                    align={label === 'Thao tác' || label === 'STT' ? 'center' : label === 'Tiền hoàn' ? 'right' : 'left'}
-                    sx={{ fontSize: PAGE_TYPE.th, fontWeight: 600, color: COLORS.muted, py: 1.75, whiteSpace: 'nowrap', ...(label === 'STT' ? { width: 56 } : {}) }}
-                  >
-                    {label.toUpperCase()}
-                  </TableCell>
-                ))}
+              <TableRow
+                sx={{ '& th': { borderBottom: '1px solid #E2E8F0', py: 1.75, bgcolor: '#F8FAFC', color: '#475569', fontSize: PAGE_TYPE.th, fontWeight: 600 } }}
+              >
+                <TableCell align="center" sx={{ width: 64 }}>
+                  STT
+                </TableCell>
+                <TableCell>Mã đơn hàng</TableCell>
+                <TableCell>Thời gian</TableCell>
+                <TableCell>Khách hàng</TableCell>
+                <TableCell>Tiền hoàn</TableCell>
+                <TableCell>Trạng thái</TableCell>
+                <TableCell align="center" sx={{ width: 160 }}>
+                  Thao tác
+                </TableCell>
               </TableRow>
             </TableHead>
 
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
                     <Stack alignItems="center" spacing={1}>
                       <CircularProgress size={28} />
                       <Typography fontSize={PAGE_TYPE.td} color={COLORS.muted}>
-                        Đang tải danh sách đổi trả...
+                        Đang tải danh sách trả hàng...
                       </Typography>
                     </Stack>
                   </TableCell>
@@ -342,12 +413,12 @@ export default function ReturnsPage() {
 
               {!loading && returnList.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
                     <Typography fontSize={PAGE_TYPE.td} fontWeight={600} color={COLORS.text}>
                       Chưa có yêu cầu hoàn hàng nào
                     </Typography>
                     <Typography fontSize={PAGE_TYPE.tdSub} color={COLORS.muted} sx={{ mt: 1 }}>
-                      Bấm &quot;Đổi trả tại quầy&quot; để tạo yêu cầu hoàn hàng mới.
+                      Bấm &quot;Trả hàng tại quầy&quot; để tạo yêu cầu hoàn hàng mới.
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -364,76 +435,63 @@ export default function ReturnsPage() {
                     aria-label={`Xem chi tiết yêu cầu #${row.returnRequestId}`}
                     sx={{
                       cursor: 'pointer',
-                      '&:last-child td': { borderBottom: 0 },
-                      '&:focus-visible': { outline: `2px solid ${COLORS.cyan}`, outlineOffset: '-2px' }
+                      '&:hover': { bgcolor: '#FAFCFE' },
+                      '&:focus-visible': { outline: `2px solid ${COLORS.cyan}`, outlineOffset: '-2px' },
+                      '& td': { borderBottom: '1px solid #F1F5F9', py: 2 }
                     }}
                     onClick={() => handleOpenDetail(row)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && e.target === e.currentTarget) handleOpenDetail(row);
                     }}
                   >
-                    <TableCell align="center">
-                      <Typography fontSize={PAGE_TYPE.td} color={COLORS.muted}>
-                        {(page - 1) * PAGE_SIZE + index + 1}
-                      </Typography>
+                    <TableCell align="center" sx={{ fontSize: PAGE_TYPE.td, color: '#64748B' }}>
+                      {(page - 1) * PAGE_SIZE + index + 1}
                     </TableCell>
+
+                    {/* Mã đơn hàng */}
                     <TableCell>
-                      <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.text}>
-                        #{row.returnRequestId}
-                      </Typography>
+                      <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: '#1E293B', whiteSpace: 'nowrap' }}>{row.orderNumber}</Typography>
                     </TableCell>
 
+                    {/* Thời gian yêu cầu: ngày đậm, giờ nhạt bên dưới */}
                     <TableCell>
-                      <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.text} noWrap>
-                        {row.orderNumber}
+                      <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: '#1E293B' }}>
+                        {row.requestedAt ? new Date(row.requestedAt).toLocaleDateString('vi-VN') : '—'}
+                      </Typography>
+                      <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: '#94A3B8' }}>
+                        {row.requestedAt ? new Date(row.requestedAt).toLocaleTimeString('vi-VN', { hour12: false }) : ''}
                       </Typography>
                     </TableCell>
 
+                    {/* Khách hàng */}
                     <TableCell>
-                      <Typography fontSize={PAGE_TYPE.td} fontWeight={600} color={COLORS.text}>
-                        {row.customerName || 'Khách vãng lai'}
-                      </Typography>
-                      {row.customerPhone && (
-                        <Typography fontSize={PAGE_TYPE.tdSub} color={COLORS.muted}>
-                          {row.customerPhone}
-                        </Typography>
-                      )}
+                      <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: '#1E293B' }}>{row.customerName || 'Khách vãng lai'}</Typography>
+                      <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: '#94A3B8' }}>{row.customerPhone || '—'}</Typography>
                     </TableCell>
 
-                    <TableCell sx={{ maxWidth: 200 }}>
-                      <Typography fontSize={PAGE_TYPE.td} color={COLORS.text} noWrap>
-                        {row.reason}
-                      </Typography>
-                    </TableCell>
-
+                    {/* Tiền hoàn */}
                     <TableCell>
-                      <Chip
-                        label={row.requestType === 'EXCHANGE' ? 'Đổi hàng' : 'Trả hàng'}
-                        size="small"
-                        sx={pillSx(...(TYPE_TONES[row.requestType] ?? TYPE_TONES.RETURN))}
-                      />
-                    </TableCell>
-
-                    <TableCell align="right">
                       {/* nowrap: không để "₫" rơi xuống dòng riêng */}
-                      <Typography fontSize={PAGE_TYPE.td} fontWeight={700} color={COLORS.green} noWrap>
+                      <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: '#1E293B', whiteSpace: 'nowrap' }}>
                         {formatPrice(row.totalRefundAmount)}
                       </Typography>
                     </TableCell>
 
-                    <TableCell>
-                      <Typography fontSize={PAGE_TYPE.td} color={COLORS.muted}>
-                        {row.requestedAt ? new Date(row.requestedAt).toLocaleDateString('vi-VN') : '—'}
-                      </Typography>
-                    </TableCell>
+                    {/* Trạng thái: các nhãn rộng bằng nhau (theo nhãn dài nhất "Đã nhận hàng"), chữ ở giữa */}
+                    <TableCell sx={{ '& .MuiChip-root': { width: 124, justifyContent: 'center' } }}>{getStatusChip(row.status)}</TableCell>
 
-                    <TableCell>{getStatusChip(row.status)}</TableCell>
-
-                    <TableCell align="center" onClick={(e) => e.stopPropagation()}>
-                      {/* Mỗi dòng một nút chữ: việc cần làm tiếp (Duyệt / Nhập kho), xong rồi thì Xem */}
-                      <Button size="small" onClick={() => handleOpenDetail(row)} sx={actionButtonSx(row.status)}>
-                        {row.status === 'PENDING' ? 'Duyệt' : row.status === 'APPROVED' || row.status === 'RECEIVED' ? 'Nhập kho' : 'Xem'}
-                      </Button>
+                    <TableCell align="center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} sx={{ cursor: 'default' }}>
+                      {/* Việc cửa hàng cần làm tiếp (Duyệt / Nhận hàng / Nhập kho) là nút chính;
+                          đang chờ khách gửi hàng hoặc xong rồi thì nút viền ("Chờ khách gửi" / "Xem") */}
+                      {ACTION_COLOR[row.status] && !awaitingShipment(row) ? (
+                        <BrandButton size="small" fullWidth disableElevation onClick={() => handleOpenDetail(row)} sx={rowButtonSx}>
+                          {actionLabel(row)}
+                        </BrandButton>
+                      ) : (
+                        <OutlineButton size="small" fullWidth onClick={() => handleOpenDetail(row)} sx={{ ...rowButtonSx, color: brand.ink, borderColor: brand.line }}>
+                          {actionLabel(row)}
+                        </OutlineButton>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

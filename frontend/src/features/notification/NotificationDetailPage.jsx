@@ -16,6 +16,7 @@ const BACK = { to: '/notifications', label: 'Tất cả thông báo', icon: <Bel
 
 const RELATED_LABEL = {
   ORDER: 'Xem đơn hàng',
+  RETURN_REQUEST: 'Xem yêu cầu trả hàng',
   USER: 'Mở trang tài khoản',
   PROMOTION: 'Xem khuyến mãi',
   PRODUCT_SALE: 'Xem sản phẩm giảm giá',

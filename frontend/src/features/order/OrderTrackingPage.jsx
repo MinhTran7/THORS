@@ -1,13 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
-  Container,
   Box,
+  Container,
   Typography,
   Paper,
   Stack,
   Button,
-  Grid,
   Chip,
   Divider,
   TextField,
@@ -42,18 +41,181 @@ import {
 } from '@ant-design/icons';
 import { confirmReceivedPublic, trackOrderPublic } from '../../services/returnService';
 import CustomerReturnDialog from '../returns/CustomerReturnDialog';
-import { orderStatusMeta, shipmentStatusLabel, formatVnd } from './constants';
+import { RETURN_STATUS, orderStatusMeta, shipmentStatusLabel, formatVnd } from './constants';
+import { carrierLabel } from './orderActions';
+import { useAuth } from 'features/auth/AuthProvider';
+import PropTypes from 'prop-types';
+import { C, CARD_SHADOW, FONT_URL, RADIUS, SANS } from 'features/shop/storeTheme';
+import { StatusText, pageTitleSx } from './storeStyle';
 
+// Màu theo giao diện cửa hàng (storeTheme): chữ đen, viền be, nhấn đỏ đô
 const COLORS = {
-  text: '#1E293B',
-  muted: '#64748B',
-  border: '#E2E8F0',
-  primary: '#0284C7',
-  primaryLight: '#E0F2FE',
-  success: '#10B981',
-  warning: '#F59E0B',
-  danger: '#EF4444'
+  text: C.ink,
+  muted: C.muted,
+  border: C.line,
+  primary: C.accent,
+  primaryLight: '#F5ECEC',
+  success: '#2F6B3F',
+  warning: '#8A5A00',
+  danger: '#C2185B'
 };
+
+/**
+ * Khung trang tra cứu: nền kem + nạp font cửa hàng; mọi thẻ / nút / bảng / thanh tiến trình bên trong lấy kiểu cửa hàng
+ * (thẻ trắng bo 24px có bóng nhẹ, nút đen bo 14px, chữ Be Vietnam Pro) cho giống trang chi tiết đơn của khách.
+ */
+function TrackingShell({ sx, children }) {
+  useEffect(() => {
+    if (document.querySelector(`link[href="${FONT_URL}"]`)) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = FONT_URL;
+    document.head.appendChild(link);
+  }, []);
+  return (
+    <Box sx={{ bgcolor: C.cream, minHeight: '100vh' }}>
+      {/* Phải là Container của MUI (không phải TrackingShell), nếu không khung tự gọi lại chính nó vô hạn và treo trang */}
+      <Container maxWidth="lg" sx={{ ...trackingSx, ...sx }}>
+        {children}
+      </Container>
+    </Box>
+  );
+}
+
+TrackingShell.propTypes = { sx: PropTypes.object, children: PropTypes.node };
+
+const trackingSx = {
+  color: C.ink,
+  '&, & .MuiTypography-root, & .MuiButton-root, & .MuiChip-root, & .MuiTableCell-root, & .MuiStepLabel-label, & .MuiAlert-message': {
+    fontFamily: SANS
+  },
+  '& .MuiPaper-root': { borderRadius: RADIUS.card, boxShadow: CARD_SHADOW, border: 'none' },
+  '& .MuiButton-contained': {
+    bgcolor: C.ink,
+    color: '#fff',
+    borderRadius: RADIUS.box,
+    boxShadow: 'none',
+    textTransform: 'none',
+    fontWeight: 700,
+    '&:hover': { bgcolor: '#333', boxShadow: 'none' },
+    // Nút bị khóa phải nhìn ra là không bấm được
+    '&.Mui-disabled': { bgcolor: '#E5E0D8', color: '#9A948B' }
+  },
+  '& .MuiButton-outlined': { borderColor: C.ink, color: C.ink, borderRadius: RADIUS.box, textTransform: 'none', fontWeight: 700 },
+  '& .MuiButton-text': { color: C.ink },
+  '& .MuiTableCell-root': { borderColor: C.line },
+  '& .MuiTableHead-root .MuiTableCell-root': { color: C.muted, fontWeight: 700, bgcolor: C.cream },
+  // Thanh tiến trình giống trang chi tiết đơn: xong = đen, đang chờ = đỏ đô, chưa tới = nhạt
+  '& .MuiStepIcon-root': { color: '#D9D3CA' },
+  '& .MuiStepIcon-root.Mui-completed': { color: C.ink },
+  '& .MuiStepIcon-root.Mui-active': { color: C.accent },
+  '& .MuiStepLabel-label.Mui-completed': { color: C.ink, fontWeight: 500 },
+  '& .MuiStepLabel-label.Mui-active': { color: C.accent, fontWeight: 700 },
+  '& .MuiStepConnector-line': { borderColor: '#CFC8BD' }
+};
+
+/**
+ * Khối giới thiệu website cho khách mua qua Facebook / tại quầy mở link tra cứu đơn:
+ * lợi ích đặt hàng trên web + nút vào cửa hàng / tạo tài khoản.
+ */
+const PROMO_PERKS = [
+  ['Xem đủ mẫu, size, màu', 'Ảnh thật và tồn kho cập nhật, không cần chờ nhắn tin hỏi hàng.'],
+  ['Ưu đãi đơn online', 'Mã giảm giá và chương trình khuyến mãi áp dụng ngay khi thanh toán.'],
+  ['Theo dõi & đổi trả dễ dàng', 'Mọi đơn hàng nằm trong tài khoản, gửi yêu cầu đổi trả trực tuyến.']
+];
+
+function ShopPromo() {
+  const auth = useAuth();
+  const loggedIn = Boolean(auth?.account);
+
+  return (
+    <Box sx={{ mb: 3 }}>
+      <Box
+        sx={{
+          p: { xs: 3, sm: 4 },
+          borderRadius: RADIUS.card,
+          bgcolor: C.ink,
+          color: '#fff',
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', md: '1.1fr 1fr' },
+          gap: { xs: 3, md: 4 },
+          alignItems: 'center'
+        }}
+      >
+        <Box>
+          <Typography sx={{ fontFamily: SANS, fontSize: 12, fontWeight: 700, letterSpacing: '0.12em', color: '#E9C9C9' }}>
+            MUA SẮM TRÊN WEBSITE THORS
+          </Typography>
+          <Typography sx={{ fontFamily: SANS, fontSize: { xs: 22, sm: 28 }, fontWeight: 800, lineHeight: 1.25, mt: 1, color: '#fff' }}>
+            Lần sau đặt trực tiếp trên website, nhanh hơn nhắn tin
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 2.5 }}>
+            <Button
+              component={RouterLink}
+              to="/"
+              sx={{
+                bgcolor: '#fff',
+                color: C.ink,
+                fontWeight: 700,
+                textTransform: 'none',
+                borderRadius: RADIUS.box,
+                px: 3,
+                py: 1.1,
+                '&:hover': { bgcolor: '#F1EDE6' }
+              }}
+            >
+              Khám phá cửa hàng
+            </Button>
+            {!loggedIn && (
+              <Button
+                component={RouterLink}
+                to="/register"
+                sx={{
+                  color: '#fff !important',
+                  border: '1px solid rgba(255,255,255,0.6)',
+                  fontWeight: 700,
+                  textTransform: 'none',
+                  borderRadius: RADIUS.box,
+                  px: 3,
+                  py: 1.1,
+                  '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,0.08)' }
+                }}
+              >
+                Tạo tài khoản
+              </Button>
+            )}
+          </Stack>
+        </Box>
+        <Stack spacing={1.75}>
+          {PROMO_PERKS.map(([title, text]) => (
+            <Box key={title} sx={{ display: 'flex', gap: 1.5 }}>
+              <CheckCircleOutlined style={{ fontSize: 18, color: '#E9C9C9', marginTop: 2 }} />
+              <Box>
+                <Typography sx={{ fontFamily: SANS, fontSize: 14.5, fontWeight: 700, color: '#fff' }}>{title}</Typography>
+                <Typography sx={{ fontFamily: SANS, fontSize: 13, color: 'rgba(255,255,255,0.72)' }}>{text}</Typography>
+              </Box>
+            </Box>
+          ))}
+        </Stack>
+      </Box>
+    </Box>
+  );
+}
+
+/** Một dòng thông tin trong thẻ: nhãn nhạt bên trái, giá trị bên phải (giống trang chi tiết đơn của khách). */
+function InfoRow({ label, children }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, py: 0.75 }}>
+      <Typography sx={{ fontSize: 14, color: COLORS.muted, flexShrink: 0 }}>{label}</Typography>
+      <Box sx={{ fontSize: 14, fontWeight: 500, color: COLORS.text, textAlign: 'right', minWidth: 0, wordBreak: 'break-word' }}>{children}</Box>
+    </Box>
+  );
+}
+
+InfoRow.propTypes = { label: PropTypes.node, children: PropTypes.node };
+
+// Tiêu đề thẻ thông tin
+const cardTitleSx = { fontSize: 16, fontWeight: 700, color: COLORS.text };
 
 const STEP_LABELS = ['Đặt hàng', 'Xác nhận đơn', 'Đang vận chuyển', 'Đã giao hàng', 'Hoàn tất'];
 
@@ -164,20 +326,24 @@ export default function OrderTrackingPage() {
   const isCanceled = ['CANCELLED', 'REJECTED', 'EXPIRED'].includes(order?.orderStatus);
 
   // Can request return if delivered/completed and not having active return
-  const canRequestReturn = ['DELIVERED', 'COMPLETED'].includes(order?.orderStatus) && !order?.activeReturnId;
+  // Còn sản phẩm trả được (đã trả hết thì thôi) và chưa có phiếu trả hàng
+  const canRequestReturn =
+    ['DELIVERED', 'COMPLETED'].includes(order?.orderStatus) &&
+    !order?.activeReturnId &&
+    (order?.items || []).some((item) => Number(item.quantityReturnable) > 0);
 
   if (loading) {
     return (
-      <Container maxWidth="md" sx={{ py: 8, textAlign: 'center' }}>
+      <TrackingShell sx={{ py: 8, textAlign: 'center' }}>
         <CircularProgress size={40} sx={{ color: COLORS.primary, mb: 2 }} />
         <Typography color={COLORS.muted}>Đang tra cứu hành trình đơn hàng...</Typography>
-      </Container>
+      </TrackingShell>
     );
   }
 
   if (error || !order) {
     return (
-      <Container maxWidth="md" sx={{ py: 6 }}>
+      <TrackingShell sx={{ py: 6 }}>
         <Paper elevation={0} sx={{ p: 4, textAlign: 'center', border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
           <ShoppingOutlined style={{ fontSize: 50, color: COLORS.muted, marginBottom: 16 }} />
           <Typography variant="h6" fontWeight={700} color={COLORS.text} gutterBottom>
@@ -196,28 +362,17 @@ export default function OrderTrackingPage() {
             Quay về Cửa hàng
           </Button>
         </Paper>
-      </Container>
+      </TrackingShell>
     );
   }
 
   const statusMeta = orderStatusMeta(order.orderStatus);
 
   return (
-    <Container maxWidth="md" sx={{ py: 4 }}>
-      {/* TOP BAR / BACK NAVIGATION */}
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
-        <Button
-          startIcon={<ArrowLeftOutlined />}
-          component={RouterLink}
-          to="/"
-          sx={{ color: COLORS.muted, textTransform: 'none', fontWeight: 600 }}
-        >
-          Trang chủ Cửa hàng
-        </Button>
-        <Typography fontSize={13} color={COLORS.muted}>
-          Tra cứu đơn hàng trực tuyến
-        </Typography>
-      </Stack>
+    <TrackingShell sx={{ py: 4 }}>
+      {/* Bỏ thanh trên cùng ("Trang chủ Cửa hàng"): băng giới thiệu bên dưới đã có nút "Khám phá cửa hàng" */}
+      {/* GIỚI THIỆU WEBSITE (đầu trang): kéo khách Facebook / tại quầy sang mua online */}
+      <ShopPromo />
 
       {successBanner && (
         <Alert severity="success" sx={{ mb: 3 }} onClose={() => setSuccessBanner('')}>
@@ -233,7 +388,7 @@ export default function OrderTrackingPage() {
           mb: 3,
           borderRadius: 3,
           border: `1px solid ${COLORS.border}`,
-          background: 'linear-gradient(135deg, #F0F9FF 0%, #FFFFFF 100%)'
+          bgcolor: '#fff'
         }}
       >
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}>
@@ -241,9 +396,7 @@ export default function OrderTrackingPage() {
             <Typography fontSize={12} fontWeight={700} color={COLORS.primary} sx={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>
               Mã đơn hàng
             </Typography>
-            <Typography variant="h5" fontWeight={800} color={COLORS.text}>
-              {order.orderNumber}
-            </Typography>
+            <Typography sx={{ ...pageTitleSx, fontSize: { xs: 24, sm: 30 }, mt: 0.5 }}>{order.orderNumber}</Typography>
             <Typography fontSize={12} color={COLORS.muted} sx={{ mt: 0.5 }}>
               {/* API trả về orderDate (trước đây đọc nhầm createdAt nên luôn hiện "—") */}
               Thời gian đặt:{' '}
@@ -251,11 +404,7 @@ export default function OrderTrackingPage() {
             </Typography>
           </Box>
           <Box sx={{ textAlign: { sm: 'right' } }}>
-            <Chip
-              label={statusMeta.label}
-              color={statusMeta.tone === 'success' ? 'success' : statusMeta.tone === 'danger' ? 'error' : 'warning'}
-              sx={{ fontWeight: 700, fontSize: 13, px: 1 }}
-            />
+            <StatusText tone={statusMeta.tone} label={statusMeta.label} sx={{ fontSize: 13 }} />
             <Typography fontSize={13} fontWeight={600} color={COLORS.text} sx={{ mt: 0.8 }}>
               Tổng tiền: {formatVnd(order.totalAmount)}
             </Typography>
@@ -372,7 +521,7 @@ export default function OrderTrackingPage() {
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                 <RollbackOutlined style={{ fontSize: 18, color: '#D48806' }} />
                 <Typography fontSize={14} fontWeight={700} color={COLORS.text}>
-                  Yêu cầu Trả hàng / Hoàn tiền: {order.activeReturnStatus}
+                  Yêu cầu trả hàng: {RETURN_STATUS[order.activeReturnStatus]?.label || order.activeReturnStatus}
                 </Typography>
               </Stack>
               <Typography fontSize={12} color={COLORS.muted} sx={{ mt: 0.5 }}>
@@ -398,8 +547,10 @@ export default function OrderTrackingPage() {
                     📞 Người nhận: Bộ phận Đổi trả THORS — SĐT: 038.686.8686
                   </Typography>
                   <Typography fontSize={11} color={COLORS.muted} sx={{ mt: 0.5 }}>
-                    * Quý khách thanh toán cước trực tiếp cho bên vận chuyển. Shop sẽ kiểm nhận kiện hàng và chuyển khoản hoàn tiền ngay vào
-                    tài khoản ngân hàng của quý khách.
+                    {/* Đơn Facebook: phí ship thỏa thuận với nhân viên qua Messenger, không áp quy định cước của đơn web */}
+                    {order.facebookOrder
+                      ? '* Cách gửi hàng và phí vận chuyển nhân viên sẽ trao đổi với quý khách qua Messenger. Shop kiểm nhận kiện hàng xong sẽ chuyển khoản hoàn tiền vào tài khoản ngân hàng của quý khách.'
+                      : '* Quý khách thanh toán cước trực tiếp cho bên vận chuyển. Shop sẽ kiểm nhận kiện hàng và chuyển khoản hoàn tiền ngay vào tài khoản ngân hàng của quý khách.'}
                   </Typography>
                 </Box>
               )}
@@ -425,64 +576,41 @@ export default function OrderTrackingPage() {
       )}
 
       {/* MAIN DETAILS GRID */}
-      <Grid container spacing={3} sx={{ mb: 3 }}>
+      {/* 2 thẻ chia đôi bằng CSS grid (MUI 9 bỏ Grid item xs nên Grid cũ làm thẻ co hẹp) */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 3, mb: 3 }}>
         {/* SHIPPING / CARRIER CARD */}
-        <Grid item xs={12} sm={6}>
-          <Paper elevation={0} sx={{ p: 2.5, height: '100%', border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
+        <Box>
+          <Paper elevation={0} sx={{ p: 3, height: '100%', border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
-              <CarOutlined style={{ fontSize: 18, color: COLORS.primary }} />
-              <Typography fontSize={14} fontWeight={700} color={COLORS.text}>
-                Thông tin Vận chuyển
-              </Typography>
+              <CarOutlined style={{ fontSize: 18, color: COLORS.text }} />
+              <Typography sx={cardTitleSx}>Vận chuyển</Typography>
             </Stack>
 
-            <Stack spacing={1.2}>
-              <Box>
-                <Typography fontSize={11} color={COLORS.muted}>
-                  Đơn vị vận chuyển:
-                </Typography>
-                <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
-                  {order.shippingCarrier || 'Cửa hàng tự giao / Chờ cập nhật'}
-                </Typography>
-              </Box>
-
-              <Box>
-                <Typography fontSize={11} color={COLORS.muted}>
-                  Mã vận đơn tra cứu:
-                </Typography>
-                {order.trackingNumber ? (
-                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                    <Typography fontSize={13} fontWeight={700} color={COLORS.primary}>
-                      {order.trackingNumber}
-                    </Typography>
-                    <Tooltip title={copiedCode ? 'Đã sao chép!' : 'Sao chép mã vận đơn'}>
-                      <IconButton size="small" onClick={handleCopyTrackingNumber}>
-                        {copiedCode ? <CheckCircleOutlined style={{ color: COLORS.success }} /> : <CopyOutlined />}
-                      </IconButton>
-                    </Tooltip>
-                  </Stack>
-                ) : (
-                  <Typography fontSize={13} color={COLORS.muted}>
-                    Chưa có mã vận đơn
-                  </Typography>
-                )}
-              </Box>
-
-              <Box>
-                <Typography fontSize={11} color={COLORS.muted}>
-                  Trạng thái kiện hàng:
-                </Typography>
-                <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
-                  {shipmentStatusLabel(order.shipmentStatus)}
-                </Typography>
-              </Box>
-            </Stack>
+            {/* SELF / GHN... -> tên tiếng Việt */}
+            <InfoRow label="Đơn vị">{order.shippingCarrier ? carrierLabel(order.shippingCarrier) : 'Chờ cập nhật'}</InfoRow>
+            <InfoRow label="Mã vận đơn">
+              {order.trackingNumber ? (
+                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontWeight: 700 }}>
+                  {order.trackingNumber}
+                  <Tooltip title={copiedCode ? 'Đã sao chép!' : 'Sao chép mã vận đơn'}>
+                    <IconButton size="small" onClick={handleCopyTrackingNumber}>
+                      {copiedCode ? <CheckCircleOutlined style={{ color: COLORS.success }} /> : <CopyOutlined />}
+                    </IconButton>
+                  </Tooltip>
+                </Box>
+              ) : (
+                <Box component="span" sx={{ color: COLORS.muted }}>
+                  Chưa có
+                </Box>
+              )}
+            </InfoRow>
+            <InfoRow label="Trạng thái">{shipmentStatusLabel(order.shipmentStatus)}</InfoRow>
           </Paper>
-        </Grid>
+        </Box>
 
         {/* RECIPIENT & PRIVACY CARD */}
-        <Grid item xs={12} sm={6}>
-          <Paper elevation={0} sx={{ p: 2.5, height: '100%', border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
+        <Box>
+          <Paper elevation={0} sx={{ p: 3, height: '100%', border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                 {order.verified ? (
@@ -490,9 +618,7 @@ export default function OrderTrackingPage() {
                 ) : (
                   <LockOutlined style={{ fontSize: 18, color: COLORS.warning }} />
                 )}
-                <Typography fontSize={14} fontWeight={700} color={COLORS.text}>
-                  Người nhận hàng
-                </Typography>
+                <Typography sx={cardTitleSx}>Người nhận</Typography>
               </Stack>
               <Chip
                 label={order.verified ? 'Đã xác thực' : 'Bảo mật thông tin'}
@@ -502,40 +628,15 @@ export default function OrderTrackingPage() {
               />
             </Stack>
 
-            <Stack spacing={1}>
-              <Box>
-                <Typography fontSize={11} color={COLORS.muted}>
-                  Tên người nhận:
-                </Typography>
-                <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
-                  {order.customerName || 'Khách hàng'}
-                </Typography>
-              </Box>
-
-              <Box>
-                <Typography fontSize={11} color={COLORS.muted}>
-                  Số điện thoại:
-                </Typography>
-                <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
-                  {order.customerPhone || '—'}
-                </Typography>
-              </Box>
-
-              <Box>
-                <Typography fontSize={11} color={COLORS.muted}>
-                  Địa chỉ giao hàng:
-                </Typography>
-                <Typography fontSize={13} color={COLORS.text}>
-                  {order.deliveryAddress || '—'}
-                </Typography>
-              </Box>
-            </Stack>
+            <InfoRow label="Họ tên">{order.customerName || 'Khách hàng'}</InfoRow>
+            <InfoRow label="Điện thoại">{order.customerPhone || '—'}</InfoRow>
+            <InfoRow label="Địa chỉ">{order.deliveryAddress || '—'}</InfoRow>
 
             {/* UNLOCK PROMPT FOR GUEST USERS */}
             {!order.verified && (
               <Box sx={{ mt: 2, pt: 1.5, borderTop: `1px dashed ${COLORS.border}` }}>
-                <Typography fontSize={11} color={COLORS.muted} sx={{ mb: 1 }}>
-                  🔒 Nhập 4 số cuối SĐT người nhận để mở khóa địa chỉ đầy đủ & gửi yêu cầu đổi trả:
+                <Typography fontSize={13} color={COLORS.muted} sx={{ mb: 1 }}>
+                  Nhập 4 số cuối SĐT người nhận để xem đầy đủ địa chỉ và gửi yêu cầu đổi trả
                 </Typography>
                 <Box component="form" onSubmit={handleVerifyPin}>
                   <Stack direction="row" spacing={1}>
@@ -544,7 +645,8 @@ export default function OrderTrackingPage() {
                       placeholder="Ví dụ: 0971"
                       value={phonePin}
                       onChange={(e) => setPhonePin(e.target.value)}
-                      slotProps={{ htmlInput: { maxLength: 10, style: { fontSize: 12, padding: '6px 10px' } } }}
+                      slotProps={{ htmlInput: { maxLength: 10, style: { fontSize: 13.5, padding: '8px 12px' } } }}
+                      sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: RADIUS.box } }}
                     />
                     <Button
                       variant="outlined"
@@ -552,7 +654,7 @@ export default function OrderTrackingPage() {
                       type="submit"
                       disabled={verifyingPin}
                       startIcon={verifyingPin ? <CircularProgress size={12} /> : <UnlockOutlined />}
-                      sx={{ textTransform: 'none', fontWeight: 600 }}
+                      sx={{ textTransform: 'none', fontWeight: 700, px: 2.5, flexShrink: 0 }}
                     >
                       Mở khóa
                     </Button>
@@ -566,14 +668,12 @@ export default function OrderTrackingPage() {
               </Box>
             )}
           </Paper>
-        </Grid>
-      </Grid>
+        </Box>
+      </Box>
 
       {/* ITEMS IN ORDER */}
-      <Paper elevation={0} sx={{ p: 2.5, mb: 3, border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
-        <Typography fontSize={14} fontWeight={700} color={COLORS.text} sx={{ mb: 2 }}>
-          Danh sách sản phẩm trong đơn ({order.items?.length || 0})
-        </Typography>
+      <Paper elevation={0} sx={{ p: 3, mb: 3, border: `1px solid ${COLORS.border}`, borderRadius: 3 }}>
+        <Typography sx={{ ...cardTitleSx, mb: 2 }}>Sản phẩm ({order.items?.length || 0})</Typography>
 
         <TableContainer>
           <Table size="small">
@@ -639,41 +739,37 @@ export default function OrderTrackingPage() {
           sx={{
             p: 3,
             mb: 3,
-            bgcolor: '#F0FDF4',
-            border: '1px solid #BBF7D0',
-            borderRadius: 3,
-            textAlign: 'center'
+            display: 'flex',
+            flexDirection: { xs: 'column', sm: 'row' },
+            alignItems: { sm: 'center' },
+            justifyContent: 'space-between',
+            gap: 2
           }}
         >
-          <Typography variant="h6" fontWeight={700} color="#166534" gutterBottom>
-            Sản phẩm chưa vừa ý hoặc gặp vấn đề?
-          </Typography>
-          <Typography fontSize={13} color="#15803D" sx={{ maxWidth: 560, mx: 'auto', mb: 2 }}>
-            Quý khách có thể gửi yêu cầu Trả hàng & Hoàn tiền trực tuyến tại đây. Cửa hàng luôn hỗ trợ giải quyết nhanh chóng trong 24 giờ!
-          </Typography>
+          <Box>
+            <Typography sx={cardTitleSx}>Sản phẩm chưa vừa ý?</Typography>
+            <Typography fontSize={13.5} color={COLORS.muted} sx={{ mt: 0.5 }}>
+              {/* Chưa mở khóa (chưa nhập đúng 4 số cuối SĐT) thì chưa cho gửi yêu cầu */}
+              {order.verified
+                ? 'Gửi yêu cầu trả hàng và hoàn tiền trực tuyến, cửa hàng phản hồi trong 24 giờ.'
+                : 'Nhập 4 số cuối SĐT người nhận ở mục "Người nhận" và bấm Mở khóa để gửi yêu cầu trả hàng.'}
+            </Typography>
+          </Box>
           <Button
             variant="contained"
-            size="large"
+            disabled={!order.verified}
             onClick={() => setReturnDialogOpen(true)}
             startIcon={<RollbackOutlined />}
-            sx={{
-              bgcolor: '#16A34A',
-              fontWeight: 700,
-              textTransform: 'none',
-              px: 4,
-              py: 1.2,
-              borderRadius: 2,
-              '&:hover': { bgcolor: '#15803D' }
-            }}
+            sx={{ px: 3, py: 1.1, flexShrink: 0 }}
           >
-            Yêu cầu Trả hàng / Hoàn tiền
+            Yêu cầu trả hàng
           </Button>
         </Paper>
       )}
 
       {/* SHOP CONTACT FOOTER */}
       <Box sx={{ textAlign: 'center', py: 2 }}>
-        <Typography fontSize={12} color={COLORS.muted}>
+        <Typography fontSize={13} color={COLORS.muted}>
           Cần hỗ trợ thêm về đơn hàng? Vui lòng liên hệ Hotline: <strong>038.686.8686</strong> hoặc nhắn tin trực tiếp qua Fanpage.
         </Typography>
       </Box>
@@ -692,6 +788,6 @@ export default function OrderTrackingPage() {
           }}
         />
       )}
-    </Container>
+    </TrackingShell>
   );
 }

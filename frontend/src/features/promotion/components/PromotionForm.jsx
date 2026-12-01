@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Box, Button, CircularProgress, InputAdornment, TextField, Typography } from '@mui/material';
 import { SaveOutlined } from '@ant-design/icons';
 import { pageTitleSx } from 'themes/pageType';
+import DateInput from 'components/DateInput';
 import { useOtherProductPromotions } from '../hooks';
 import { C, fieldSx } from '../theme';
 import {
@@ -196,7 +197,7 @@ export default function PromotionForm({
             sx={{ ...fieldSx, mb: 2 }}
           />
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-            <TextField
+            <DateInput
               label="Bắt đầu"
               type="datetime-local"
               value={form.startDate}
@@ -210,7 +211,7 @@ export default function PromotionForm({
               }}
               sx={fieldSx}
             />
-            <TextField
+            <DateInput
               label="Kết thúc"
               type="datetime-local"
               value={form.endDate}

@@ -8,10 +8,10 @@ import { MinusOutlined, PlusOutlined } from '@ant-design/icons';
  *    cả khung quản lý, vì nhiều trang ghi cỡ chữ cố định nên chỉ phóng tỉ lệ mới đều được).
  *  - "table": chỉ chữ trong bảng, cộng thẳng vào cỡ chữ bảng (PAGE_TYPE.th / td / tdSub dùng biến CSS này).
  * Trang cửa hàng của khách không bị ảnh hưởng: hiệu lực chỉ khi ThorsLayout đang mở (useFontScaleEffect).
+ * Đã bỏ tùy chọn "Toàn bộ chữ" (phóng cả khung bằng zoom làm vỡ bố cục): "all" luôn là 0, giá trị cũ đã lưu bị bỏ qua.
  */
 
 const KEY = 'thors.fontScale';
-const BASE = 14;
 export const FONT_STEP_MIN = -3;
 export const FONT_STEP_MAX = 4;
 const clamp = (n) => Math.max(FONT_STEP_MIN, Math.min(FONT_STEP_MAX, Math.round(Number(n) || 0)));
@@ -19,7 +19,7 @@ const clamp = (n) => Math.max(FONT_STEP_MIN, Math.min(FONT_STEP_MAX, Math.round(
 function read() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return { all: clamp(raw.all), table: clamp(raw.table) };
+    return { all: 0, table: clamp(raw.table) };
   } catch {
     return { all: 0, table: 0 };
   }
@@ -33,7 +33,7 @@ const subscribe = (fn) => {
 };
 
 export function setFontScale(patch) {
-  state = { all: clamp(patch.all ?? state.all), table: clamp(patch.table ?? state.table) };
+  state = { all: 0, table: clamp(patch.table ?? state.table) };
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
@@ -46,17 +46,15 @@ export const useFontScale = () => useSyncExternalStore(subscribe, () => state);
 
 /** Gắn vào layout trang quản lý: áp cỡ chữ đang chọn, gỡ ra khi rời layout (sang trang cửa hàng). */
 export function useFontScaleEffect(enabled = true) {
-  const { all, table } = useFontScale();
+  const { table } = useFontScale();
   useEffect(() => {
     if (!enabled) return undefined;
     const root = document.documentElement;
     root.style.setProperty('--thors-fs-table', `${table}px`);
-    root.style.zoom = all ? String((BASE + all) / BASE) : '';
     return () => {
       root.style.removeProperty('--thors-fs-table');
-      root.style.zoom = '';
     };
-  }, [all, table, enabled]);
+  }, [table, enabled]);
 }
 
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
@@ -95,10 +93,10 @@ function StepRow({ label, hint, value, onChange }) {
 
 /** Nút "Aa" trên header: mở bảng chỉnh cỡ chữ. */
 export function FontScaleButton() {
-  const { all, table } = useFontScale();
+  const { table } = useFontScale();
   const anchor = useRef(null);
   const [open, setOpen] = useState(false);
-  const changed = all !== 0 || table !== 0;
+  const changed = table !== 0;
   return (
     <>
       <Tooltip title="Cỡ chữ">
@@ -122,9 +120,8 @@ export function FontScaleButton() {
         slotProps={{ paper: { sx: { mt: 1, p: 2, width: 320, maxWidth: 'calc(100vw - 32px)', borderRadius: 2 } } }}
       >
         <Typography sx={{ fontSize: 15, fontWeight: 700, mb: 0.5 }}>Cỡ chữ</Typography>
-        <StepRow label="Toàn bộ chữ" hint="Mọi chữ trên trang quản lý" value={all} onChange={(v) => setFontScale({ all: v })} />
         <StepRow label="Chữ trong bảng" hint="Chỉ các bảng danh sách" value={table} onChange={(v) => setFontScale({ table: v })} />
-        <Button size="small" disabled={!changed} onClick={() => setFontScale({ all: 0, table: 0 })} sx={{ mt: 1, textTransform: 'none' }}>
+        <Button size="small" disabled={!changed} onClick={() => setFontScale({ table: 0 })} sx={{ mt: 1, textTransform: 'none' }}>
           Về mặc định
         </Button>
       </Popover>

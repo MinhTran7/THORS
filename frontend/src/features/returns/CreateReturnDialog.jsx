@@ -1,14 +1,15 @@
 import { useState } from 'react';
+import PropTypes from 'prop-types';
 import {
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
   Button,
+  IconButton,
   TextField,
   Typography,
   Box,
-  Stack,
   Alert,
   CircularProgress,
   Table,
@@ -17,13 +18,11 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Checkbox,
-  Divider,
-  Paper,
-  Chip,
-  FormControlLabel
+  Checkbox
 } from '@mui/material';
-import { SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CloseOutlined, SearchOutlined } from '@ant-design/icons';
+import { Stack } from '../account/components/Flex';
+import { BrandButton } from '../account/components/Brand';
 import { getReturnableOrder, createReturnRequest } from '../../services/returnService';
 
 const COLORS = {
@@ -34,6 +33,22 @@ const COLORS = {
   cyanLight: '#EAFBFD',
   green: '#25856A',
   red: '#D04D4D'
+};
+
+// Tiêu đề từng bước
+const stepSx = { fontSize: 14, fontWeight: 700, color: COLORS.text, mb: 1 };
+
+// Ô nhập bo góc như các ô khác trong trang Đổi trả
+const inputSx = { '& .MuiOutlinedInput-root': { borderRadius: '10px', bgcolor: '#FFF' } };
+
+// Nút chính cùng màu nút "Duyệt yêu cầu" / "Xác nhận hoàn tất & nhập kho" ở hộp xử lý đổi trả
+const primaryActionSx = {
+  bgcolor: '#0E7A88',
+  color: '#FFF',
+  textTransform: 'none',
+  fontWeight: 700,
+  boxShadow: 'none',
+  '&:hover': { bgcolor: '#095B66', boxShadow: 'none' }
 };
 
 function formatPrice(val) {
@@ -72,7 +87,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
 
   const handleSearchOrder = async () => {
     if (!orderNumber.trim()) {
-      setSearchError('Vui lòng nhập mã đơn hàng (Ví dụ: ORD-...).');
+      setSearchError('Vui lòng nhập mã hóa đơn (INV-...) hoặc mã đơn hàng (ORD-...).');
       return;
     }
 
@@ -182,7 +197,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
 
       handleClose();
       if (onSuccess) {
-        onSuccess(`Cửa hàng đã hoàn tất đổi trả & tự động cộng lại tồn kho cho đơn ${orderData.orderNumber}!`);
+        onSuccess(`Cửa hàng đã hoàn tất trả hàng & tự động cộng lại tồn kho cho đơn ${orderData.orderNumber}!`);
       }
     } catch (err) {
       console.error('Submit return request failed:', err);
@@ -194,192 +209,165 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
 
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ fontWeight: 700, color: COLORS.text }}>
-        Tạo phiếu đổi trả trực tiếp tại quầy
+      {/* Cùng kiểu hộp "Xác nhận & Xử lý hoàn hàng": tiêu đề + dòng phụ, nút ✕ ở góc */}
+      <DialogTitle sx={{ pb: 1, pr: 7, position: 'relative' }}>
+        <Typography fontSize={18} fontWeight={700} color={COLORS.text}>
+          Trả hàng tại quầy
+        </Typography>
+        <Typography fontSize={12.5} color={COLORS.muted}>
+          Kiểm hàng khách mang tới, hoàn tiền trực tiếp; hàng còn bán được tự cộng lại tồn kho.
+        </Typography>
+        <IconButton
+          aria-label="Đóng"
+          onClick={handleClose}
+          disabled={submitting}
+          sx={{ position: 'absolute', top: 12, right: 12, color: COLORS.muted }}
+        >
+          <CloseOutlined style={{ fontSize: 16 }} />
+        </IconButton>
       </DialogTitle>
 
       <DialogContent dividers>
-        {/* STEP 1: SEARCH ORDER */}
-        <Box sx={{ mb: 2.5 }}>
-          <Typography fontSize={13} fontWeight={700} color={COLORS.text} sx={{ mb: 1 }}>
-            Bước 1: Tra cứu đơn hàng cần hoàn trả
-          </Typography>
-          <Stack direction="row" spacing={1}>
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="Nhập mã đơn hàng (Ví dụ: ORD-...)"
-              value={orderNumber}
-              disabled={searching || submitting}
-              onChange={(e) => setOrderNumber(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleSearchOrder();
-                }
-              }}
-            />
-            <Button
-              variant="contained"
-              startIcon={searching ? <CircularProgress size={16} color="inherit" /> : <SearchOutlined />}
-              disabled={searching || submitting}
-              onClick={handleSearchOrder}
+        {/* BƯỚC 1: TRA ĐƠN */}
+        <Typography sx={stepSx}>1. Tra cứu đơn hàng</Typography>
+        <Stack direction="row" spacing={1}>
+          <TextField
+            size="small"
+            fullWidth
+            placeholder="Mã hóa đơn (INV-...) hoặc mã đơn hàng (ORD-...)"
+            value={orderNumber}
+            disabled={searching || submitting}
+            onChange={(e) => setOrderNumber(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSearchOrder();
+              }
+            }}
+            sx={inputSx}
+          />
+          <BrandButton
+            disableElevation
+            startIcon={searching ? <CircularProgress size={16} color="inherit" /> : <SearchOutlined />}
+            disabled={searching || submitting}
+            onClick={handleSearchOrder}
+            sx={{ minWidth: 120, flexShrink: 0 }}
+          >
+            {searching ? 'Đang tìm...' : 'Tra cứu'}
+          </BrandButton>
+        </Stack>
+
+        {searchError && (
+          <Alert severity="error" sx={{ mt: 1.5 }}>
+            {searchError}
+          </Alert>
+        )}
+
+        {/* BƯỚC 2: CHỌN SẢN PHẨM */}
+        {orderData && (
+          <Box sx={{ mt: 2.5 }}>
+            {/* Thông tin đơn: một dòng gọn */}
+            <Box
               sx={{
-                bgcolor: COLORS.cyan,
-                color: COLORS.text,
-                fontWeight: 600,
-                textTransform: 'none',
-                minWidth: 120,
-                '&:hover': { bgcolor: '#6DDDE9' }
+                p: 1.75,
+                mb: 2.5,
+                bgcolor: '#F8FAFC',
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 2,
+                display: 'flex',
+                flexWrap: 'wrap',
+                columnGap: 3,
+                rowGap: 0.5,
+                fontSize: 13,
+                color: COLORS.muted
               }}
             >
-              {searching ? 'Đang tìm...' : 'Tra cứu'}
-            </Button>
-          </Stack>
+              <span>
+                Đơn: <strong style={{ color: COLORS.text }}>{orderData.orderNumber}</strong>
+              </span>
+              <span>
+                Tổng đơn: <strong style={{ color: COLORS.text }}>{formatPrice(orderData.totalAmount)}</strong>
+              </span>
+            </Box>
 
-          {searchError && (
-            <Alert severity="error" sx={{ mt: 1.5 }}>
-              {searchError}
-            </Alert>
-          )}
-        </Box>
+            <Typography sx={stepSx}>2. Chọn sản phẩm khách trả</Typography>
 
-        {/* STEP 2: ORDER INFO & ITEMS */}
-        {orderData && (
-          <Box>
-            <Divider sx={{ mb: 2 }} />
-
-            {/* PROCESSING BANNER */}
-            <Paper sx={{ p: 1.5, mb: 2, bgcolor: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 2 }}>
-              <Typography fontSize={12} fontWeight={700} color={COLORS.green}>
-                ⚡ Đổi trả trực tiếp tại quầy (In-Store Retail Return)
-              </Typography>
-              <Typography fontSize={11} color={COLORS.muted} sx={{ mt: 0.25 }}>
-                Khách mang sản phẩm đến quầy. Nhân viên kiểm tra hàng thực tế, hoàn tiền trực tiếp và hệ thống sẽ tự động cộng lại tồn kho.
-              </Typography>
-            </Paper>
-
-            <Paper sx={{ p: 2, mb: 2.5, bgcolor: '#F7F9FC', border: `1px solid ${COLORS.border}`, borderRadius: 2 }}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
-                <Box>
-                  <Typography fontSize={14} fontWeight={700} color={COLORS.text}>
-                    Đơn hàng: {orderData.orderNumber}
-                  </Typography>
-                  <Typography fontSize={12} color={COLORS.muted} sx={{ mt: 0.5 }}>
-                    Khách hàng: <strong>{orderData.customerName || 'Khách vãng lai'}</strong> — SĐT: {orderData.customerPhone || '—'}
-                  </Typography>
-                </Box>
-                <Box sx={{ textAlign: { sm: 'right' } }}>
-                  <Chip label={orderData.orderStatus} size="small" sx={{ bgcolor: '#E8F6F0', color: COLORS.green, fontWeight: 700 }} />
-                  <Typography fontSize={12} color={COLORS.muted} sx={{ mt: 0.5 }}>
-                    Tổng tiền đơn: <strong>{formatPrice(orderData.totalAmount)}</strong>
-                  </Typography>
-                </Box>
-              </Stack>
-            </Paper>
-
-            <Typography fontSize={13} fontWeight={700} color={COLORS.text} sx={{ mb: 1 }}>
-              Bước 2: Chọn sản phẩm và số lượng muốn hoàn trả
-            </Typography>
-
-            <TableContainer component={Paper} sx={{ border: `1px solid ${COLORS.border}`, borderRadius: 2, mb: 2.5 }}>
+            <TableContainer sx={{ border: `1px solid ${COLORS.border}`, borderRadius: 2, mb: 2.5 }}>
               <Table size="small">
-                <TableHead sx={{ bgcolor: '#F7F9FC' }}>
-                  <TableRow>
+                <TableHead>
+                  <TableRow sx={{ '& th': { bgcolor: '#F8FAFC', color: '#475569', fontSize: 12.5, fontWeight: 600, py: 1.25, whiteSpace: 'nowrap' } }}>
                     <TableCell padding="checkbox" />
-                    <TableCell align="center" sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted, width: 48 }}>
-                      STT
-                    </TableCell>
-                    <TableCell sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>SẢN PHẨM</TableCell>
-                    <TableCell sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>ĐƠN GIÁ</TableCell>
-                    <TableCell align="center" sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>ĐÃ MUA</TableCell>
-                    <TableCell align="center" sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>CÒN ĐƯỢC TRẢ</TableCell>
-                    <TableCell align="center" sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>SL TRẢ</TableCell>
-                    <TableCell align="center" sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>
-                      NHẬP LẠI KHO?
-                    </TableCell>
-                    <TableCell sx={{ fontSize: 11, fontWeight: 600, color: COLORS.muted }}>LÝ DO CHI TIẾT</TableCell>
+                    <TableCell>Sản phẩm</TableCell>
+                    <TableCell align="right">Đơn giá</TableCell>
+                    <TableCell align="center">Đã mua</TableCell>
+                    <TableCell align="center">Còn trả được</TableCell>
+                    <TableCell align="center">SL trả</TableCell>
+                    <TableCell align="center">Nhập lại kho</TableCell>
+                    <TableCell>Ghi chú</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {orderData.items?.map((item, index) => {
+                  {orderData.items?.map((item) => {
                     const itemState = selectedItems[item.orderItemId] || { checked: false, quantity: 1, itemReason: '', restock: true };
                     const isReturnable = item.quantityReturnable > 0;
 
                     return (
-                      <TableRow key={item.orderItemId} hover sx={{ opacity: isReturnable ? 1 : 0.5 }}>
+                      <TableRow key={item.orderItemId} hover sx={{ opacity: isReturnable ? 1 : 0.5, '& td': { fontSize: 13, color: COLORS.text } }}>
                         <TableCell padding="checkbox">
                           <Checkbox
+                            size="small"
                             checked={itemState.checked}
                             disabled={!isReturnable || submitting}
                             onChange={(e) => handleItemCheck(item.orderItemId, e.target.checked)}
                           />
                         </TableCell>
-                        <TableCell align="center">
-                          <Typography fontSize={12} color={COLORS.muted}>
-                            {index + 1}
-                          </Typography>
-                        </TableCell>
                         <TableCell>
-                          <Typography fontSize={12} fontWeight={600} color={COLORS.text}>
+                          <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
                             {item.productName}
                           </Typography>
-                          <Typography fontSize={11} color={COLORS.muted}>
-                            Size: {item.size} | Màu: {item.color}
+                          <Typography fontSize={12} color={COLORS.muted}>
+                            {[item.size, item.color].filter(Boolean).join(' · ')}
                           </Typography>
                         </TableCell>
-                        <TableCell>
-                          <Typography fontSize={12} color={COLORS.text}>
-                            {formatPrice(item.unitPrice)}
-                          </Typography>
+                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                          {formatPrice(item.unitPrice)}
                         </TableCell>
-                        <TableCell align="center">
-                          <Typography fontSize={12} color={COLORS.text}>
-                            {item.quantityPurchased}
-                          </Typography>
+                        <TableCell align="center">{item.quantityPurchased}</TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 700, ...(isReturnable ? {} : { color: `${COLORS.red} !important` }) }}>
+                          {item.quantityReturnable}
                         </TableCell>
-                        <TableCell align="center">
-                          <Typography fontSize={12} fontWeight={700} color={item.quantityReturnable > 0 ? COLORS.green : COLORS.red}>
-                            {item.quantityReturnable}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="center" sx={{ width: 90 }}>
+                        <TableCell align="center" sx={{ width: 80 }}>
                           <TextField
                             size="small"
                             type="number"
                             disabled={!itemState.checked || submitting}
                             value={itemState.quantity}
-                            slotProps={{ htmlInput: { min: 1, max: item.quantityReturnable, style: { textAlign: 'center', fontSize: 12, padding: '4px 6px' } } }}
+                            slotProps={{ htmlInput: { min: 1, max: item.quantityReturnable, style: { textAlign: 'center', fontSize: 13, padding: '5px 6px' } } }}
                             onChange={(e) => handleItemQtyChange(item.orderItemId, e.target.value, item.quantityReturnable)}
+                            sx={inputSx}
                           />
                         </TableCell>
-                        <TableCell align="center" sx={{ minWidth: 150 }}>
-                          <FormControlLabel
-                            control={
-                              <Checkbox
-                                size="small"
-                                checked={itemState.restock !== false}
-                                disabled={!itemState.checked || submitting}
-                                onChange={(e) => handleItemRestockToggle(item.orderItemId, e.target.checked)}
-                                sx={{ color: COLORS.green, '&.Mui-checked': { color: COLORS.green }, p: 0.5 }}
-                              />
-                            }
-                            label={
-                              <Typography fontSize={11} fontWeight={600} color={itemState.restock !== false ? COLORS.green : COLORS.muted}>
-                                {itemState.restock !== false ? 'Cộng tồn kho' : 'Hàng lỗi (Bỏ)'}
-                              </Typography>
-                            }
+                        <TableCell align="center">
+                          {/* Bỏ tích = hàng lỗi, không cộng lại tồn kho */}
+                          <Checkbox
+                            size="small"
+                            checked={itemState.restock !== false}
+                            disabled={!itemState.checked || submitting}
+                            onChange={(e) => handleItemRestockToggle(item.orderItemId, e.target.checked)}
+                            slotProps={{ input: { 'aria-label': 'Nhập lại kho' } }}
+                            title={itemState.restock !== false ? 'Cộng lại tồn kho' : 'Hàng lỗi, không cộng tồn kho'}
                           />
                         </TableCell>
-                        <TableCell sx={{ minWidth: 140 }}>
+                        <TableCell sx={{ minWidth: 150 }}>
                           <TextField
                             size="small"
                             fullWidth
-                            placeholder="Lý do chi tiết"
+                            placeholder="Không bắt buộc"
                             disabled={!itemState.checked || submitting}
                             value={itemState.itemReason}
-                            slotProps={{ htmlInput: { style: { fontSize: 11, padding: '4px 8px' } } }}
+                            slotProps={{ htmlInput: { style: { fontSize: 13, padding: '5px 8px' } } }}
                             onChange={(e) => handleItemReasonChange(item.orderItemId, e.target.value)}
+                            sx={inputSx}
                           />
                         </TableCell>
                       </TableRow>
@@ -389,24 +377,28 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
               </Table>
             </TableContainer>
 
-            {/* STEP 3: REASON */}
-            <Typography fontSize={13} fontWeight={700} color={COLORS.text} sx={{ mb: 1 }}>
-              Bước 3: Lý do hoàn trả chung
+            {/* BƯỚC 3: LÝ DO */}
+            <Typography sx={stepSx}>
+              3. Lý do trả hàng{' '}
+              {/* Bắt buộc nhập */}
+              <Box component="span" sx={{ color: COLORS.red }}>
+                *
+              </Box>
             </Typography>
             <TextField
               size="small"
               fullWidth
               multiline
               rows={2}
-              placeholder="Nhập lý do khách trả hàng (Ví dụ: Khách mặc chật đổi size L, lỗi khóa kéo, không ưng màu...)"
+              placeholder="Ví dụ: chật, muốn đổi size L; lỗi khóa kéo; không ưng màu..."
               disabled={submitting}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              sx={{ mb: 2 }}
+              sx={inputSx}
             />
 
             {submitError && (
-              <Alert severity="error" sx={{ mb: 2 }}>
+              <Alert severity="error" sx={{ mt: 2 }}>
                 {submitError}
               </Alert>
             )}
@@ -414,26 +406,26 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
         )}
       </DialogContent>
 
-      <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={handleClose} disabled={submitting} sx={{ color: COLORS.muted, textTransform: 'none' }}>
-          Hủy
-        </Button>
-        <Button
-          variant="contained"
-          disabled={!orderData || submitting}
-          onClick={handleSubmit}
-          startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : <ThunderboltOutlined />}
-          sx={{
-            bgcolor: COLORS.green,
-            color: '#FFFFFF',
-            fontWeight: 700,
-            textTransform: 'none',
-            '&:hover': { bgcolor: '#1E6B55' }
-          }}
-        >
-          {submitting ? 'Đang xử lý...' : 'Xác nhận hoàn hàng & Nhập kho ngay'}
-        </Button>
-      </DialogActions>
+      {/* Chỉ hiện nút xác nhận khi đã tra được đơn; đóng hộp bằng ✕ */}
+      {orderData && (
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button
+            variant="contained"
+            disabled={submitting}
+            onClick={handleSubmit}
+            startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : undefined}
+            sx={primaryActionSx}
+          >
+            {submitting ? 'Đang xử lý...' : 'Xác nhận hoàn hàng & nhập kho'}
+          </Button>
+        </DialogActions>
+      )}
     </Dialog>
   );
 }
+
+CreateReturnDialog.propTypes = {
+  open: PropTypes.bool,
+  onClose: PropTypes.func.isRequired,
+  onSuccess: PropTypes.func
+};

@@ -1012,8 +1012,8 @@ export default function OrderListPage({ fixedSource }) {
                       })()}
                     </TableCell>
 
-                    {/* Trạng thái đơn */}
-                    <TableCell>
+                    {/* Trạng thái đơn: các nhãn rộng bằng nhau (theo nhãn dài nhất "Chờ thanh toán"), chữ ở giữa */}
+                    <TableCell sx={{ '& .MuiChip-root': { width: 128, justifyContent: 'center' } }}>
                       <Stack spacing={0.5} alignItems="flex-start">
                         <StatusPill tone={statusMeta.tone} label={statusMeta.label} />
                         {prep && (

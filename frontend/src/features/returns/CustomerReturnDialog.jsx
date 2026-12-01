@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -157,6 +157,11 @@ export default function CustomerReturnDialog({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  // Báo lỗi xong thì cuộn tới khung lỗi để khách thấy ngay mình thiếu gì
+  const errorRef = useRef(null);
+  useEffect(() => {
+    if (submitError) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [submitError]);
 
   const normalizedItems = useMemo(() => {
     if (orderData?.items && orderData.items.length > 0) return orderData.items;
@@ -390,6 +395,9 @@ export default function CustomerReturnDialog({
     ? { sx: { display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1.5, mt: 3 } }
     : { sx: { px: 3, py: 2 } };
 
+  // Đơn Facebook (backend trả facebookOrder): phí ship thỏa thuận qua Messenger
+  const fbOrder = Boolean(orderData?.facebookOrder);
+
   return (
     <Root {...rootProps}>
       <Head {...headProps}>
@@ -406,7 +414,28 @@ export default function CustomerReturnDialog({
       </Head>
 
       <Body {...bodyProps}>
-        {/* POLICY ALERT BANNER - OPTION 1 TRANSPARENT POLICY */}
+        {/* Đơn Facebook: phí ship do nhân viên thỏa thuận qua Messenger, không áp quy định cước của đơn web */}
+        {fbOrder && (
+          <Paper elevation={0} sx={{ p: 2, mb: 2.5, bgcolor: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: 2 }}>
+            <Typography fontSize={13} fontWeight={700} color="#0369A1" sx={{ mb: 0.5 }}>
+              📦 Gửi hàng trả & phí vận chuyển
+            </Typography>
+            <Typography fontSize={12} color={COLORS.text} sx={{ mb: 0.5 }}>
+              • Đơn của bạn đặt qua Facebook, nên <strong>cách gửi hàng trả và phí vận chuyển nhân viên sẽ trao đổi với bạn qua Messenger</strong> sau
+              khi cửa hàng duyệt yêu cầu.
+            </Typography>
+            <Typography fontSize={12} color={COLORS.text}>
+              • Cửa hàng hoàn <strong>100% tiền hàng</strong> vào tài khoản ngân hàng của bạn sau khi kiểm nhận hàng trả về.
+            </Typography>
+            <Divider sx={{ my: 1, borderColor: '#BAE6FD' }} />
+            <Typography fontSize={11} color="#B45309" sx={{ fontStyle: 'italic' }}>
+              ⚠️ Sản phẩm phải còn nguyên tem mác, chưa qua sử dụng hoặc giặt tẩy.
+            </Typography>
+          </Paper>
+        )}
+
+        {/* POLICY ALERT BANNER - OPTION 1 TRANSPARENT POLICY (đơn đặt trên website) */}
+        {!fbOrder && (
         <Paper
           elevation={0}
           sx={{
@@ -434,6 +463,7 @@ export default function CustomerReturnDialog({
             ⚠️ Lưu ý kiểm định: Shop quay video đồng kiểm khi mở gói hàng hoàn. Sản phẩm phải còn nguyên tem mác, chưa qua sử dụng hoặc giặt tẩy. Nếu khách báo lỗi shop nhưng kiểm tra hàng không có lỗi, shop sẽ không bồi hoàn tiền cước gửi hàng.
           </Typography>
         </Paper>
+        )}
 
         {/* STEP 1: SELECT ITEMS */}
         <Typography fontSize={13} fontWeight={700} color={COLORS.text} sx={{ mb: 1 }}>
@@ -535,7 +565,7 @@ export default function CustomerReturnDialog({
         </Typography>
 
         <Grid container spacing={2} sx={{ mb: 2.5 }}>
-          <Grid size={{ xs: 12, sm: 8 }}>
+          <Grid size={{ xs: 12, sm: fbOrder ? 12 : 8 }}>
             <Typography component="label" htmlFor="return-reason" sx={refundLabelSx}>
               Lý do <span style={{ color: COLORS.red }}>*</span>
             </Typography>
@@ -557,6 +587,7 @@ export default function CustomerReturnDialog({
               </Select>
             </FormControl>
           </Grid>
+          {!fbOrder && (
           <Grid size={{ xs: 12, sm: 4 }}>
             {/* Nhãn phía trên để hộp cước thẳng hàng với ô chọn lý do */}
             <Typography sx={refundLabelSx}>Cước gửi hàng về shop</Typography>
@@ -580,6 +611,7 @@ export default function CustomerReturnDialog({
               </Typography>
             </Paper>
           </Grid>
+          )}
           <Grid size={12}>
             <Typography component="label" htmlFor="return-note" sx={refundLabelSx}>
               Mô tả thêm{' '}
@@ -913,7 +945,7 @@ export default function CustomerReturnDialog({
                 Cước phí gửi hàng về kho shop:
               </Typography>
               <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
-                Khách tự thanh toán cho bên vận chuyển theo cước thực tế
+                {fbOrder ? 'Trao đổi với nhân viên qua Messenger' : 'Khách tự thanh toán cho bên vận chuyển theo cước thực tế'}
               </Typography>
             </Stack>
 
@@ -927,14 +959,16 @@ export default function CustomerReturnDialog({
                 {formatPrice(totalItemRefund)}
               </Typography>
             </Stack>
-            <Typography fontSize={11} color={COLORS.muted} sx={{ fontStyle: 'italic' }}>
-              * Nếu xác nhận lỗi do Shop, cửa hàng sẽ chuyển khoản hoàn 100% tiền hàng + bồi hoàn tiền cước gửi hàng cho quý khách.
-            </Typography>
+            {!fbOrder && (
+              <Typography fontSize={11} color={COLORS.muted} sx={{ fontStyle: 'italic' }}>
+                * Nếu xác nhận lỗi do Shop, cửa hàng sẽ chuyển khoản hoàn 100% tiền hàng + bồi hoàn tiền cước gửi hàng cho quý khách.
+              </Typography>
+            )}
           </Stack>
         </Paper>
 
         {submitError && (
-          <Alert severity="error" sx={{ mt: 2 }}>
+          <Alert ref={errorRef} severity="error" sx={{ mt: 2 }}>
             {submitError}
           </Alert>
         )}
@@ -947,7 +981,8 @@ export default function CustomerReturnDialog({
         <Button
           variant="contained"
           onClick={handleSubmit}
-          disabled={submitting || totalItemRefund === 0 || !refundConfirmed}
+          // Chỉ khoá khi đang gửi; thiếu thông tin thì handleSubmit báo lỗi cụ thể (trước đây khoá im lặng, khách không biết thiếu gì)
+          disabled={submitting}
           startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : <CheckCircleOutlined />}
           sx={{
             bgcolor: COLORS.primary,

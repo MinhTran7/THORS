@@ -19,7 +19,6 @@ import {
   FormControlLabel,
   IconButton,
   InputAdornment,
-  MenuItem,
   Radio,
   RadioGroup,
   Select,
@@ -45,16 +44,25 @@ import {
   CopyOutlined,
   CloseOutlined,
   BulbOutlined,
-  SwapOutlined
+  SwapOutlined,
+  ScanOutlined,
+  LeftOutlined,
+  RightOutlined
 } from '@ant-design/icons';
 import { getProducts, getProductById } from '../../services/productService';
+// Mã vạch biến thể (TH…) dùng chung với Bán hàng tại quầy: gõ / quét đúng mã là thêm thẳng vào giỏ
+import { useSaleCodes } from '../sales/hooks';
+import { normalizeCode } from '../sales/utils';
+import CameraScanDialog from 'features/warehouse/CameraScanDialog';
+import AutoDismissAlert from 'components/AutoDismissAlert';
+import useBarcodeScanner from 'features/warehouse/useBarcodeScanner';
 import { getVouchers } from '../../services/promotionService';
 import { api } from '../../services/http';
 import { useAuth } from '../auth/AuthProvider';
 import { useCrumbs } from '../../layouts/crumbs';
 import { brand } from '../account/tokens';
 import { ordersApi, refreshAllOrders } from '../order/api';
-import { pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { pageTitleSx } from 'themes/pageType';
 import ShippingAddressFields from './ShippingAddressFields';
 import { composeAddress, findPhoneInText, normalizePhone, parseAddressText, stripPhones } from './addressParser';
 
@@ -92,6 +100,24 @@ const getId = (p) => p?.productId ?? p?.id;
 const getStock = (v) => Number(v?.sellableQuantity ?? v?.stockQuantity ?? v?.stock ?? 0);
 const getPrice = (v) => Number(v?.price ?? v?.salePrice ?? 0);
 
+// Nút ‹ › của hàng biến thể trượt ngang: tròn nhỏ, nằm đè mép trái / phải
+const variantArrowSx = (side) => ({
+  position: 'absolute',
+  top: '50%',
+  [side]: -10,
+  transform: 'translateY(-50%)',
+  zIndex: 1,
+  width: 24,
+  height: 24,
+  bgcolor: '#fff',
+  border: '1px solid #E2E8F0',
+  color: '#0F172A',
+  '&:hover': { bgcolor: '#F0FCFE', borderColor: '#8EECF5' }
+});
+
+// Thông báo trên trang: cùng kiểu trang Danh mục
+const pageAlertSx = { mb: 1.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600, flexShrink: 0 };
+
 export default function FacebookPOSPage() {
   useCrumbs(['Bán hàng Facebook']);
   const { account } = useAuth();
@@ -108,8 +134,25 @@ export default function FacebookPOSPage() {
   // Sản phẩm trong kho THORS
   const [products, setProducts] = useState([]);
   const [searchProd, setSearchProd] = useState('');
+  const { codes: saleCodes, reload: reloadSaleCodes } = useSaleCodes();
+  // Mã TH đang chờ thêm thẳng vào giỏ (sau khi tải xong giá / tồn của sản phẩm đó)
+  const [pendingAddCode, setPendingAddCode] = useState(null);
+  // Thông tin khách đã đủ thì thu gọn 1 dòng; bấm Sửa để mở lại
+  const [editCustomer, setEditCustomer] = useState(false);
+  // Danh sách sản phẩm chỉ xổ ra khi gõ tìm hoặc bấm "Xem tất cả" (không chiếm chỗ cố định)
+  const [showAllProducts, setShowAllProducts] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false); // hộp thoại quét mã bằng camera
+  useEffect(() => {
+    reloadSaleCodes().catch(() => {});
+  }, [reloadSaleCodes]);
+  // Gõ / quét đúng mã TH của một màu/size đang bán
+  const codeMatch = useMemo(() => {
+    const code = normalizeCode(searchProd);
+    return code ? saleCodes.find((entry) => entry.code === code) || null : null;
+  }, [saleCodes, searchProd]);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [variants, setVariants] = useState([]);
+  const variantRowRef = useRef(null); // hàng biến thể trượt ngang
   const [loadingVariants, setLoadingVariants] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [cart, setCart] = useState([]);
@@ -311,9 +354,17 @@ export default function FacebookPOSPage() {
         });
         setVariants(vList);
         if (vList.length > 0) {
-          // Ưu tiên chọn biến thể còn hàng
+          // Đang tìm bằng đúng mã TH của một màu/size -> chọn sẵn biến thể đó; không thì ưu tiên biến thể còn hàng
+          const typedCode = searchProd.trim().toUpperCase();
+          const byCode = typedCode ? vList.find((v) => String(v.code || '').toUpperCase() === typedCode) : null;
           const inStock = vList.find((v) => getStock(v) > 0) || vList[0];
-          setSelectedVariant(inStock);
+          setSelectedVariant(byCode || inStock);
+          if (pendingAddCode && byCode && String(byCode.code || '').toUpperCase() === pendingAddCode) {
+            addToCart(selectedProduct, byCode);
+            setPendingAddCode(null);
+            setSearchProd('');
+            setSelectedProduct(null);
+          }
         } else {
           setSelectedVariant(null);
         }
@@ -324,6 +375,17 @@ export default function FacebookPOSPage() {
       })
       .finally(() => setLoadingVariants(false));
   }, [selectedProduct]);
+
+  // Ô biến thể đang chọn nằm ngoài khung (vd chọn sẵn theo mã TH) -> trượt hàng ngang tới ô đó
+  useEffect(() => {
+    const row = variantRowRef.current;
+    const vid = selectedVariant?.detailId ?? selectedVariant?.variantId ?? selectedVariant?.id;
+    if (!row || vid == null) return;
+    const el = row.querySelector(`[data-vid="${vid}"]`);
+    if (el && (el.offsetLeft < row.scrollLeft || el.offsetLeft + el.offsetWidth > row.scrollLeft + row.clientWidth)) {
+      row.scrollTo({ left: el.offsetLeft, behavior: 'smooth' });
+    }
+  }, [selectedVariant]);
 
   // Chuyển đổi mốc thời gian sang millisecond để sắp xếp chuẩn xác 100%
   const parseMsgTime = (msg) => {
@@ -569,8 +631,23 @@ export default function FacebookPOSPage() {
   const filteredProducts = useMemo(() => {
     if (!products || !products.length) return [];
     if (!searchProd.trim()) return products.slice(0, 10);
-    const kw = searchProd.toLowerCase().trim();
-    return products.filter((p) => (p.productName || '').toLowerCase().includes(kw));
+    // Tìm theo tên, mã SKU (vd TH00012), mã biến thể (searchText) hoặc #id, không phân biệt dấu / hoa thường (giống trang Sản phẩm)
+    const norm = (v) =>
+      String(v ?? '')
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/đ/gi, 'd')
+        .toLowerCase()
+        .trim();
+    const kw = norm(searchProd);
+    const idMatch = kw.match(/^#?(\d+)$/);
+    return products.filter(
+      (p) =>
+        (idMatch && String(p.productId) === idMatch[1]) ||
+        norm(p.productName).includes(kw) ||
+        norm(p.sku).includes(kw) ||
+        norm(p.searchText).includes(kw)
+    );
   }, [products, searchProd]);
 
   // Kiểm tra tính hợp lệ dữ liệu (Validation)
@@ -578,6 +655,8 @@ export default function FacebookPOSPage() {
   const phoneValid = normalizePhone(customerPhone) !== null;
   const addressValid = Boolean(addressParts.province && addressParts.ward && addressParts.street.trim().length >= 2);
   const cartValid = cart.length > 0;
+  const customerComplete = nameValid && phoneValid && addressValid;
+  const customerSummary = customerComplete && !editCustomer;
 
   // Tách địa chỉ khách nhắn (vd. "12 Lê Lợi, P. Bến Thành, Sài Gòn") thành Tỉnh / Phường / Số nhà rồi điền form.
   // psid: chỉ điền nếu nhân viên vẫn đang ở đúng hội thoại đó khi tách xong (tách cần tải danh sách địa giới).
@@ -691,7 +770,10 @@ export default function FacebookPOSPage() {
   }, [detectedAddress]);
 
   // Thêm sản phẩm vào giỏ chốt đơn
-  const addToCart = () => {
+  const addToCart = (product = selectedProduct, variant = selectedVariant) => {
+    // Gọi từ quét mã: truyền thẳng sản phẩm + biến thể; gọi từ nút: dùng cái đang chọn
+    const selectedProduct = product;
+    const selectedVariant = variant;
     if (!selectedProduct || !selectedVariant) return;
     const vId = selectedVariant.detailId ?? selectedVariant.variantId ?? selectedVariant.id;
     const stock = getStock(selectedVariant);
@@ -717,6 +799,7 @@ export default function FacebookPOSPage() {
         {
           productId: getId(selectedProduct),
           productName: selectedProduct.productName,
+          image: selectedProduct.primaryImageUrl || selectedProduct.imageUrl || '',
           variantId: vId,
           size: selectedVariant.size,
           color: selectedVariant.color,
@@ -729,6 +812,47 @@ export default function FacebookPOSPage() {
     });
     setErrorMsg('');
   };
+
+  // Thêm theo mã TH: chọn sản phẩm của mã, đánh dấu chờ thêm -> khi tải xong biến thể sẽ tự thêm đúng màu/size vào giỏ
+  const addByCode = (entry) => {
+    if (!entry || entry.stock <= 0) {
+      setErrorMsg('Mã này hiện đã hết hàng trong kho!');
+      return { ok: false, message: 'Mã này đã hết hàng' };
+    }
+    const product = products.find((p) => Number(getId(p)) === Number(entry.productId));
+    if (!product) {
+      setErrorMsg('Sản phẩm của mã này không còn bán.');
+      return { ok: false, message: 'Sản phẩm không còn bán' };
+    }
+    // Sản phẩm đang mở sẵn: biến thể đã tải, thêm luôn đúng màu/size
+    if (selectedProduct && Number(getId(selectedProduct)) === Number(entry.productId)) {
+      const v = variants.find((x) => String(x.code || '').toUpperCase() === entry.code);
+      if (v) {
+        addToCart(selectedProduct, v);
+        setSearchProd('');
+        return { ok: true, message: `Đã thêm ${entry.productName} (${[entry.color, entry.size].filter(Boolean).join(' / ')})` };
+      }
+    }
+    // Đặt ô tìm = mã để bước tải biến thể chọn đúng màu/size, rồi tự thêm vào giỏ
+    setSearchProd(entry.code);
+    setPendingAddCode(entry.code);
+    setSelectedProduct(product);
+    return { ok: true, message: `Đã thêm ${entry.productName} (${[entry.color, entry.size].filter(Boolean).join(' / ')})` };
+  };
+
+  // Mã từ camera / máy quét cầm tay
+  const addScannedCode = (raw) => {
+    const code = normalizeCode(raw);
+    const entry = saleCodes.find((c) => c.code === code);
+    if (!entry) {
+      setErrorMsg(`Không tìm thấy sản phẩm đang bán có mã ${code}.`);
+      return { ok: false, message: `Không tìm thấy mã ${code}` };
+    }
+    return addByCode(entry);
+  };
+
+  // Máy quét cầm tay (USB / Bluetooth): bóp cò là thêm vào giỏ, không cần bấm vào ô tìm; hook tự bỏ qua khi đang gõ trong ô nhập
+  useBarcodeScanner(addScannedCode, !cameraOpen);
 
   const updateQuantity = (variantId, delta) => {
     setCart((prev) =>
@@ -753,6 +877,8 @@ export default function FacebookPOSPage() {
     setCart((prev) => prev.filter((item) => item.variantId !== variantId));
   };
 
+  // Tổng số món (cộng số lượng từng dòng)
+  const cartQty = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = useMemo(() => {
     return cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   }, [cart]);
@@ -1090,39 +1216,33 @@ export default function FacebookPOSPage() {
               }}
             />
           </Stack>
-          <Typography sx={{ ...pageSubtitleSx, color: C.muted, mt: 0.5 }}>
-            Đồng bộ tin nhắn Messenger • Chốt đơn giữ hàng, chủ shop xác nhận mới trừ kho • Tự động gửi link thanh toán PayOS
-          </Typography>
         </Box>
         {/* Không còn giờ cập nhật + nút đồng bộ tay: trang tự tải tin mỗi 3,5 giây, backend tự kéo từ Facebook mỗi 10 giây */}
       </Stack>
 
-      {/* Thông báo thành công / lỗi */}
+      {/* Thông báo cùng kiểu trang Danh mục: chữ 13.5 đậm vừa, bo góc; tự tắt (thành công 4 giây, lỗi 6 giây),
+          thanh thời gian ở đáy, rê chuột để tạm dừng */}
       {orderSuccessMsg && (
-        <Alert
-          severity="success"
-          sx={{ mb: 1.5, py: 0.25, borderRadius: 2, flexShrink: 0 }}
-          action={
-            <Button component={RouterLink} to="/facebook-orders" color="inherit" size="small" sx={{ fontWeight: 700, textTransform: 'none', whiteSpace: 'nowrap' }}>
-              Xem đơn Facebook
-            </Button>
-          }
-          onClose={() => setOrderSuccessMsg('')}
-        >
-          {orderSuccessMsg}
-        </Alert>
+        <AutoDismissAlert severity="success" onClose={() => setOrderSuccessMsg('')} sx={pageAlertSx}>
+          {orderSuccessMsg}{' '}
+          <Box component={RouterLink} to="/facebook-orders" sx={{ color: 'inherit', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            Xem đơn Facebook →
+          </Box>
+        </AutoDismissAlert>
       )}
       {errorMsg && (
-        <Alert severity="error" sx={{ mb: 1.5, py: 0.25, borderRadius: 2, flexShrink: 0 }} onClose={() => setErrorMsg('')}>
+        // Lỗi cũng tự tắt (6 giây, dài hơn thông báo thành công để kịp đọc); rê chuột để giữ lại
+        <AutoDismissAlert severity="error" duration={6000} onClose={() => setErrorMsg('')} sx={pageAlertSx}>
           {errorMsg}
-        </Alert>
+        </AutoDismissAlert>
       )}
 
       {/* Bố cục 3 Cột chuẩn Sapo / Pancake POS — chiếm hết phần còn lại, mỗi cột tự cuộn */}
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', md: '280px minmax(0, 1fr) 360px', xl: '320px minmax(0, 1fr) 400px' },
+          // Cột hội thoại hẹp lại để khung chat ở giữa rộng hơn
+          gridTemplateColumns: { xs: '1fr', md: '220px minmax(0, 1fr) 360px', xl: '250px minmax(0, 1fr) 400px' },
           gridTemplateRows: { md: 'minmax(0, 1fr)' },
           gap: 2,
           flex: 1,
@@ -1130,7 +1250,8 @@ export default function FacebookPOSPage() {
           // Cho phép từng cột co lại theo chiều cao khung (nội dung cuộn bên trong cột)
           '& > *': { minHeight: 0 },
           // Màn hình nhỏ: 3 cột xếp dọc, mỗi cột cao cố định để vẫn chat / lên đơn được
-          '& > .MuiCard-root': { height: { xs: '75vh', md: 'auto' } }
+          // Không đổ bóng quanh 3 khung (chỉ giữ viền)
+          '& > .MuiCard-root': { height: { xs: '75vh', md: 'auto' }, boxShadow: 'none' }
         }}
       >
         {/* ==================== CỘT 1: DANH SÁCH KHÁCH HÀNG / HỘI THOẠI ==================== */}
@@ -1144,8 +1265,8 @@ export default function FacebookPOSPage() {
             overflow: 'hidden'
           }}
         >
-          <Box sx={{ p: 1.75, borderBottom: `1px solid ${C.border}` }}>
-            <Typography sx={{ fontWeight: 700, fontSize: 15, color: C.text, mb: 1 }}>
+          <Box sx={{ px: 1.5, py: 1, flexShrink: 0, borderBottom: `1px solid ${C.border}` }}>
+            <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text, mb: 0.75 }}>
               Hội thoại Messenger ({conversations.length})
             </Typography>
             <TextField
@@ -1154,13 +1275,16 @@ export default function FacebookPOSPage() {
               placeholder="Tìm khách hàng..."
               value={searchConv}
               onChange={(e) => setSearchConv(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchOutlined style={{ color: C.muted }} />
-                  </InputAdornment>
-                ),
-                sx: { borderRadius: '8px', fontSize: 13, bgcolor: '#F8FAFC' }
+              // MUI 9 bỏ InputProps (biểu tượng trong ô bị bỏ qua) -> dùng slotProps.input
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchOutlined style={{ color: C.muted }} />
+                    </InputAdornment>
+                  ),
+                  sx: { borderRadius: '8px', fontSize: 13, bgcolor: '#F8FAFC', height: 34 }
+                }
               }}
             />
           </Box>
@@ -1199,7 +1323,7 @@ export default function FacebookPOSPage() {
                       }}
                     >
                       <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-                        <Avatar src={c.avatar} sx={{ bgcolor: isSelected ? '#087F8C' : '#94A3B8', width: 38, height: 38, fontSize: 14 }}>
+                        <Avatar src={c.avatar} sx={{ bgcolor: isSelected ? '#087F8C' : '#94A3B8', width: 32, height: 32, fontSize: 13 }}>
                           {c.name ? c.name[0] : <UserOutlined />}
                         </Avatar>
                         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -1242,17 +1366,18 @@ export default function FacebookPOSPage() {
           }}
         >
           {/* Header khung chat */}
-          <Box sx={{ p: 1.75, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
+          <Box sx={{ px: 1.5, py: 0.75, flexShrink: 0, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-                <Avatar src={activeConversation?.avatar} sx={{ bgcolor: '#087F8C', width: 34, height: 34, fontSize: 13 }}>
+                <Avatar src={activeConversation?.avatar} sx={{ bgcolor: '#087F8C', width: 28, height: 28, fontSize: 12 }}>
                   {activeConversation?.name ? activeConversation.name[0] : <UserOutlined />}
                 </Avatar>
-                <Box>
-                  <Typography sx={{ fontWeight: 700, fontSize: 15, color: C.text }}>
+                {/* Tên + trạng thái trên một dòng cho gọn */}
+                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>
                     {activeConversation?.name || (selectedPsid ? `Khách hàng Facebook (#${selectedPsid})` : 'Chọn khách hàng để chat')}
                   </Typography>
-                  <Typography sx={{ fontSize: 12, color: C.success, fontWeight: 600 }}>● Đang trực tuyến qua Messenger</Typography>
+                  <Typography sx={{ fontSize: 11.5, color: C.success, fontWeight: 600 }}>● Messenger</Typography>
                 </Box>
               </Stack>
             </Stack>
@@ -1285,21 +1410,22 @@ export default function FacebookPOSPage() {
                         mb: 1.75
                       }}
                     >
-                      <Box sx={{ maxWidth: '75%', minWidth: 0 }}>
+                      {/* Bong bóng rộng hơn (90%), đệm và giãn dòng nhỏ lại: tin dài (xác nhận đơn) thấp hơn, thấy được nhiều tin */}
+                      <Box sx={{ maxWidth: '90%', minWidth: 0 }}>
                         <Box
                           sx={{
-                            p: 1.5,
+                            px: 1.5,
+                            py: 1,
                             borderRadius: isShop ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
                             bgcolor: isShop ? '#E6FAFC' : '#fff',
                             color: C.text,
                             border: isShop ? '1px solid #BDEFF5' : `1px solid ${C.border}`,
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
                             whiteSpace: 'pre-wrap',
                             // Link / chuỗi dài tự xuống dòng thay vì làm tràn ngang khung chat
                             overflowWrap: 'anywhere',
                             wordBreak: 'break-word',
-                            fontSize: 13.5,
-                            lineHeight: 1.45
+                            fontSize: 13,
+                            lineHeight: 1.35
                           }}
                         >
                           {msg.imageUrl && (
@@ -1317,7 +1443,8 @@ export default function FacebookPOSPage() {
                               }}
                             />
                           )}
-                          {msg.text ? renderMessageText(msg.text) : msg.imageUrl ? '' : '👍 [Nhãn dán / Hình ảnh]'}
+                          {/* Không có chữ: chỉ hiện ảnh / nhãn dán (nếu có); không còn dòng chữ thay thế */}
+                          {msg.text ? renderMessageText(msg.text) : null}
                         </Box>
                         <Typography
                           sx={{
@@ -1365,8 +1492,23 @@ export default function FacebookPOSPage() {
             )}
           </Box>
 
-          {/* Các nút trả lời nhanh */}
-          <Box sx={{ px: 1.5, pt: 1, bgcolor: '#fff', borderTop: `1px solid ${C.border}`, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          {/* Các nút trả lời nhanh: một hàng, kéo ngang khi không đủ chỗ (không xuống nhiều dòng chiếm chỗ khung tin nhắn) */}
+          <Box
+            sx={{
+              px: 1.25,
+              pt: 0.75,
+              bgcolor: '#fff',
+              borderTop: `1px solid ${C.border}`,
+              display: 'flex',
+              gap: 0.75,
+              flexWrap: 'nowrap',
+              overflowX: 'auto',
+              flexShrink: 0,
+              scrollbarWidth: 'none',
+              '&::-webkit-scrollbar': { display: 'none' },
+              '& .MuiChip-root': { flexShrink: 0 }
+            }}
+          >
             {quickReplies.map((qr, index) => (
               <Chip
                 key={index}
@@ -1375,9 +1517,9 @@ export default function FacebookPOSPage() {
                 clickable
                 onClick={() => handleSendMessage(qr)}
                 sx={{
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: 500,
-                  height: 28,
+                  height: 24,
                   bgcolor: '#fff',
                   border: `1px solid ${C.border}`,
                   borderRadius: '999px',
@@ -1388,7 +1530,7 @@ export default function FacebookPOSPage() {
           </Box>
 
           {/* Ô nhập tin nhắn */}
-          <Box sx={{ p: 1.5, bgcolor: '#fff' }}>
+          <Box sx={{ px: 1.25, py: 0.75, flexShrink: 0, bgcolor: '#fff' }}>
             <Stack direction="row" spacing={1}>
               <TextField
                 fullWidth
@@ -1435,16 +1577,40 @@ export default function FacebookPOSPage() {
             overflow: 'hidden'
           }}
         >
-          <Box sx={{ p: 1.75, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
+          <Box sx={{ px: 1.5, py: 1, flexShrink: 0, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <ShoppingOutlined style={{ fontSize: 18, color: '#087F8C' }} />
-              <Typography sx={{ fontWeight: 700, fontSize: 15, color: C.text }}>Tạo đơn nhanh</Typography>
+              <ShoppingOutlined style={{ fontSize: 16, color: '#087F8C' }} />
+              <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>Tạo đơn nhanh</Typography>
             </Stack>
           </Box>
 
           <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2 }}>
-            {/* 1. Thông tin giao hàng */}
-            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>1. Thông tin người nhận</Typography>
+            {/* 1. Người nhận: đủ họ tên + SĐT + địa chỉ thì gọn thành 1 dòng (Sửa để mở lại); thiếu / bấm chốt bị lỗi thì mở form */}
+            {customerSummary ? (
+              <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, p: 1.25, mb: 1.5, borderRadius: '10px', border: `1px solid ${C.border}`, bgcolor: '#F8FAFC' }}>
+                <UserOutlined style={{ fontSize: 15, color: '#087F8C', marginTop: 2 }} />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }} noWrap>
+                    {customerName.trim()} · {normalizePhone(customerPhone) || customerPhone}
+                  </Typography>
+                  <Typography sx={{ fontSize: 12, color: C.muted, lineHeight: 1.35 }}>
+                    {[addressParts.street, addressParts.ward?.name, addressParts.province?.name].filter(Boolean).join(', ')}
+                  </Typography>
+                </Box>
+                <Button size="small" onClick={() => setEditCustomer(true)} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
+                  Sửa
+                </Button>
+              </Box>
+            ) : (
+              <>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }}>1. Thông tin người nhận</Typography>
+              {customerComplete && (
+                <Button size="small" onClick={() => setEditCustomer(false)} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
+                  Xong
+                </Button>
+              )}
+            </Box>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mb: 2 }}>
               {/* Họ tên */}
               <Box>
@@ -1538,6 +1704,9 @@ export default function FacebookPOSPage() {
               </Box>
             </Box>
 
+              </>
+            )}
+
             <Divider sx={{ my: 1.5, borderColor: C.border }} />
 
             {/* 2. Chọn sản phẩm từ Kho THORS */}
@@ -1596,26 +1765,94 @@ export default function FacebookPOSPage() {
                 <TextField
                   fullWidth
                   size="small"
-                  placeholder="Gõ tên sản phẩm để tìm nhanh..."
+                  placeholder="Gõ tên, nhập hoặc quét mã (TH...)"
                   value={searchProd}
                   onChange={(e) => setSearchProd(e.target.value)}
-                  InputProps={{
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchOutlined style={{ color: C.muted, fontSize: 13 }} />
-                      </InputAdornment>
-                    ),
-                    endAdornment: searchProd ? (
-                      <InputAdornment position="end">
-                        <IconButton size="small" onClick={() => setSearchProd('')} sx={{ p: 0.25 }}>
-                          <CloseOutlined style={{ fontSize: 11.5 }} />
-                        </IconButton>
-                      </InputAdornment>
-                    ) : null
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && codeMatch) {
+                      e.preventDefault();
+                      addByCode(codeMatch);
+                    }
+                  }}
+                  // MUI 9 bỏ InputProps (biểu tượng trong ô bị bỏ qua) -> dùng slotProps.input
+                  slotProps={{
+                    input: {
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <SearchOutlined style={{ color: C.muted, fontSize: 13 }} />
+                        </InputAdornment>
+                      ),
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          {searchProd && (
+                            <IconButton size="small" aria-label="Xóa ô tìm" onClick={() => setSearchProd('')} sx={{ p: 0.25 }}>
+                              <CloseOutlined style={{ fontSize: 11.5 }} />
+                            </IconButton>
+                          )}
+                          <IconButton
+                            size="small"
+                            aria-label="Quét mã bằng camera"
+                            title="Có máy quét: cứ bóp cò là thêm vào giỏ. Không có máy quét: bấm để quét bằng camera."
+                            onClick={() => setCameraOpen(true)}
+                            sx={{ p: 0.25, ml: 0.25 }}
+                          >
+                            <ScanOutlined style={{ fontSize: 15, color: C.muted }} />
+                          </IconButton>
+                        </InputAdornment>
+                      )
+                    }
                   }}
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: 12.5 } }}
                 />
 
+                {/* Đúng mã TH: hiện đúng màu/size (ảnh, mã · màu · size, tồn), Thêm hoặc Enter là vào giỏ */}
+                {codeMatch && (
+                  <Box
+                    onClick={() => addByCode(codeMatch)}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1.25,
+                      p: 1,
+                      borderRadius: '8px',
+                      border: '1.5px solid #8EECF5',
+                      bgcolor: '#F0FCFE',
+                      cursor: codeMatch.stock > 0 ? 'pointer' : 'not-allowed',
+                      opacity: codeMatch.stock > 0 ? 1 : 0.6
+                    }}
+                  >
+                    <Avatar src={codeMatch.image || undefined} variant="rounded" sx={{ width: 40, height: 40, bgcolor: '#E0F2FE', color: '#0284C7' }}>
+                      {(codeMatch.productName || 'P').charAt(0).toUpperCase()}
+                    </Avatar>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap>
+                        {codeMatch.productName}
+                      </Typography>
+                      <Typography sx={{ fontSize: 11.5, color: C.muted }} noWrap>
+                        <Box component="span" sx={{ fontFamily: 'monospace', fontWeight: 600, color: C.text }}>
+                          {codeMatch.code}
+                        </Box>
+                        {[codeMatch.color, codeMatch.size].filter(Boolean).map((part) => ` · ${part}`)}
+                        {codeMatch.stock > 0 ? ` · Tồn ${codeMatch.stock}` : ' · Hết hàng'}
+                      </Typography>
+                    </Box>
+                    <Chip
+                      size="small"
+                      label={pendingAddCode === codeMatch.code ? 'Đang thêm…' : 'Thêm ↵'}
+                      sx={{ fontSize: 11.5, height: 22, bgcolor: '#087F8C', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+                    />
+                  </Box>
+                )}
+
+                {!searchProd.trim() && !showAllProducts ? (
+                  <Button
+                    size="small"
+                    onClick={() => setShowAllProducts(true)}
+                    sx={{ alignSelf: 'flex-start', px: 0.5, fontSize: 12, fontWeight: 600, textTransform: 'none', color: '#087F8C' }}
+                  >
+                    Xem tất cả sản phẩm ▾
+                  </Button>
+                ) : (
                 <Box
                   sx={{
                     maxHeight: 210,
@@ -1632,7 +1869,8 @@ export default function FacebookPOSPage() {
                   ) : (
                     filteredProducts.map((p) => {
                       const pId = getId(p);
-                      const pImg = p.imageUrl || p.images?.[0]?.imageUrl;
+                      // API /products trả ảnh chính ở primaryImageUrl (giống trang Sản phẩm); imageUrl / images để dự phòng
+                      const pImg = p.primaryImageUrl || p.imageUrl || p.images?.[0]?.imageUrl;
                       return (
                         <Box
                           key={pId}
@@ -1663,8 +1901,14 @@ export default function FacebookPOSPage() {
                             <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }} noWrap>
                               {p.productName}
                             </Typography>
-                            <Typography sx={{ fontSize: 12, color: '#087F8C', fontWeight: 600 }}>
+                            {/* Giá + mã SKU (vd AO-0002) để đối chiếu khi khách gửi mã */}
+                            <Typography sx={{ fontSize: 12, color: '#087F8C', fontWeight: 600 }} noWrap>
                               {p.priceRange || (p.minPrice != null ? money(p.minPrice) : 'Liên hệ')}
+                              {p.sku && (
+                                <Box component="span" sx={{ color: C.muted, fontWeight: 500, ml: 0.75 }}>
+                                  · {p.sku}
+                                </Box>
+                              )}
                             </Typography>
                           </Box>
                           <Chip
@@ -1677,6 +1921,12 @@ export default function FacebookPOSPage() {
                     })
                   )}
                 </Box>
+                )}
+                {showAllProducts && !searchProd.trim() && (
+                  <Button size="small" onClick={() => setShowAllProducts(false)} sx={{ alignSelf: 'flex-start', px: 0.5, fontSize: 12, textTransform: 'none', color: C.muted }}>
+                    Thu gọn ▴
+                  </Button>
+                )}
               </Stack>
             ) : (
               /* Đã chọn sản phẩm -> Hiển thị thông tin & Các biến thể trực quan */
@@ -1737,7 +1987,41 @@ export default function FacebookPOSPage() {
                 ) : (
                   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
                     {/* Lưới biến thể: số "Còn bán" = tồn − hàng đang giữ cho đơn khác chờ xác nhận */}
-                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 0.75 }}>
+                    {/* Một hàng trượt ngang (2 ô mỗi lần nhìn), nhiều hơn thì bấm ‹ › hoặc vuốt ngang */}
+                    <Box sx={{ position: 'relative' }}>
+                    {variants.length > 2 && (
+                      <>
+                        <IconButton
+                          size="small"
+                          aria-label="Xem biến thể trước"
+                          onClick={() => variantRowRef.current?.scrollBy({ left: -variantRowRef.current.clientWidth, behavior: 'smooth' })}
+                          sx={variantArrowSx('left')}
+                        >
+                          <LeftOutlined style={{ fontSize: 11 }} />
+                        </IconButton>
+                        <IconButton
+                          size="small"
+                          aria-label="Xem biến thể tiếp"
+                          onClick={() => variantRowRef.current?.scrollBy({ left: variantRowRef.current.clientWidth, behavior: 'smooth' })}
+                          sx={variantArrowSx('right')}
+                        >
+                          <RightOutlined style={{ fontSize: 11 }} />
+                        </IconButton>
+                      </>
+                    )}
+                    <Box
+                      ref={variantRowRef}
+                      sx={{
+                        display: 'flex',
+                        gap: 0.75,
+                        overflowX: 'auto',
+                        scrollSnapType: 'x mandatory',
+                        scrollbarWidth: 'none',
+                        '&::-webkit-scrollbar': { display: 'none' },
+                        // Mỗi ô rộng nửa khung (thấy 2 ô), không co lại
+                        '& > [data-vid]': { flex: '0 0 calc(50% - 3px)', minWidth: 0, scrollSnapAlign: 'start' }
+                      }}
+                    >
                       {variants.map((v) => {
                         const vId = v.detailId ?? v.variantId ?? v.id;
                         const stock = getStock(v);
@@ -1749,6 +2033,7 @@ export default function FacebookPOSPage() {
                         return (
                           <Box
                             key={vId}
+                            data-vid={vId}
                             role="button"
                             aria-pressed={Boolean(isSelected)}
                             onClick={() => {
@@ -1775,6 +2060,12 @@ export default function FacebookPOSPage() {
                               </Typography>
                               {isSelected && <CheckOutlined style={{ fontSize: 12, color: '#0E7490' }} />}
                             </Box>
+                            {/* Mã TH (mã vạch) của màu/size này, để đối chiếu khi khách gửi mã */}
+                            {v.code && (
+                              <Typography sx={{ fontSize: 11, color: '#64748B', fontFamily: 'monospace', letterSpacing: 0.2 }} noWrap>
+                                {v.code}
+                              </Typography>
+                            )}
                             <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mt: 0.25, flexWrap: 'wrap' }}>
                               <Typography
                                 sx={{
@@ -1817,11 +2108,12 @@ export default function FacebookPOSPage() {
                         );
                       })}
                     </Box>
+                    </Box>
 
                     <Button
                       fullWidth
                       variant="contained"
-                      onClick={addToCart}
+                      onClick={() => addToCart()}
                       disabled={!selectedVariant || getStock(selectedVariant) <= 0}
                       startIcon={<ShoppingOutlined />}
                       sx={{
@@ -1837,9 +2129,7 @@ export default function FacebookPOSPage() {
                         '&.Mui-disabled': { bgcolor: '#E2E8F0', color: '#94A3B8' }
                       }}
                     >
-                      {selectedVariant
-                        ? `Thêm ${selectedVariant.size} / ${selectedVariant.color} vào giỏ`
-                        : 'Chọn size / màu để thêm vào giỏ'}
+                      {selectedVariant ? 'Thêm vào giỏ hàng' : 'Chọn size / màu để thêm vào giỏ'}
                     </Button>
                   </Box>
                 )}
@@ -1849,7 +2139,7 @@ export default function FacebookPOSPage() {
             <Divider sx={{ my: 1.5, borderColor: C.border }} />
 
             {/* 3. Giỏ hàng chốt đơn */}
-            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>3. Giỏ hàng ({cart.length} món)</Typography>
+            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>Giỏ hàng ({cartQty} món)</Typography>
 
             {submitAttempted && !cartValid && (
               <Alert severity="error" sx={{ mb: 1, py: 0.5, fontSize: 12 }}>
@@ -1861,145 +2151,54 @@ export default function FacebookPOSPage() {
             ) : (
               <Stack spacing={1} sx={{ mb: 2 }}>
                 {cart.map((item) => (
-                  <Box
-                    key={item.variantId}
-                    sx={{
-                      p: 1,
-                      bgcolor: '#F8FAFC',
-                      borderRadius: '8px',
-                      border: `1px solid ${C.border}`
-                    }}
-                  >
-                    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Box sx={{ flex: 1, minWidth: 0, pr: 1 }}>
-                        <Typography sx={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.2 }}>{item.productName}</Typography>
-                        <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.2 }}>
-                          {item.size} / {item.color} • {money(item.price)}
-                          {Number(item.originalPrice) > item.price && (
-                            <Box component="span" sx={{ ml: 0.5, textDecoration: 'line-through', color: '#94A3B8' }}>
-                              {money(item.originalPrice)}
-                            </Box>
-                          )}
-                        </Typography>
-                      </Box>
-
-                      {/* Tăng giảm số lượng */}
-                      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                        <IconButton size="small" onClick={() => updateQuantity(item.variantId, -1)} sx={{ p: 0.5 }}>
-                          <MinusOutlined style={{ fontSize: 11.5 }} />
-                        </IconButton>
-                        <Typography sx={{ fontSize: 12.5, fontWeight: 700, minWidth: 18, textAlign: 'center' }}>{item.quantity}</Typography>
-                        <IconButton size="small" onClick={() => updateQuantity(item.variantId, 1)} sx={{ p: 0.5 }}>
-                          <PlusOutlined style={{ fontSize: 11.5 }} />
-                        </IconButton>
-                        <IconButton size="small" color="error" onClick={() => removeFromCart(item.variantId)} sx={{ p: 0.5 }}>
+                  <Box key={item.variantId} sx={{ display: 'flex', gap: 1.25, p: 1, borderRadius: '10px', border: `1px solid ${C.border}`, bgcolor: '#fff' }}>
+                    <Avatar src={item.image || undefined} variant="rounded" sx={{ width: 44, height: 44, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 13, fontWeight: 700 }}>
+                      {(item.productName || 'P').charAt(0).toUpperCase()}
+                    </Avatar>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.25, color: C.text }}>{item.productName}</Typography>
+                        <IconButton size="small" aria-label="Bỏ khỏi giỏ" onClick={() => removeFromCart(item.variantId)} sx={{ p: 0.25, color: '#94A3B8', '&:hover': { color: C.danger } }}>
                           <DeleteOutlined style={{ fontSize: 12 }} />
                         </IconButton>
                       </Stack>
-                    </Stack>
+                      <Typography sx={{ fontSize: 11.5, color: C.muted }}>
+                        {item.size} / {item.color} · {money(item.price)}
+                        {Number(item.originalPrice) > item.price && (
+                          <Box component="span" sx={{ ml: 0.5, textDecoration: 'line-through', color: '#94A3B8' }}>
+                            {money(item.originalPrice)}
+                          </Box>
+                        )}
+                      </Typography>
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mt: 0.5 }}>
+                        <Stack direction="row" sx={{ alignItems: 'center', border: `1px solid ${C.border}`, borderRadius: '8px' }}>
+                          <IconButton size="small" aria-label="Bớt 1" onClick={() => updateQuantity(item.variantId, -1)} sx={{ p: 0.4 }}>
+                            <MinusOutlined style={{ fontSize: 10.5 }} />
+                          </IconButton>
+                          <Typography sx={{ fontSize: 12.5, fontWeight: 700, minWidth: 22, textAlign: 'center' }}>{item.quantity}</Typography>
+                          <IconButton size="small" aria-label="Thêm 1" onClick={() => updateQuantity(item.variantId, 1)} sx={{ p: 0.4 }}>
+                            <PlusOutlined style={{ fontSize: 10.5 }} />
+                          </IconButton>
+                        </Stack>
+                        <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }}>{money(item.price * item.quantity)}</Typography>
+                      </Stack>
+                    </Box>
                   </Box>
                 ))}
 
-                {/* Mã giảm giá & Phí vận chuyển */}
-                <Box sx={{ pt: 1, borderTop: `1px dashed ${C.border}`, display: 'grid', gap: 1 }}>
-                  <TextField
-                    select
-                    fullWidth
-                    size="small"
-                    label="Mã giảm giá đơn hàng"
-                    value={selectedPromotionId}
-                    onChange={(e) => setSelectedPromotionId(e.target.value)}
-                    sx={formInputSx}
-                  >
-                    <MenuItem value="">Không áp dụng mã</MenuItem>
-                    {vouchers.map((v) => {
-                      const discountText =
-                        v.discountType === 'PERCENT' ? `Giảm ${Number(v.discountValue)}%` : `Giảm ${money(v.discountValue)}`;
-                      const minText = Number(v.minOrderValue) > 0 ? ` · Đơn từ ${money(v.minOrderValue)}` : '';
-                      return (
-                        <MenuItem key={v.promotionId} value={String(v.promotionId)}>
-                          <Typography sx={{ fontSize: 12.5 }} noWrap>
-                            {v.name} ({discountText}{minText})
-                          </Typography>
-                        </MenuItem>
-                      );
-                    })}
-                  </TextField>
-                  {selectedVoucher && !voucherEvaluation.eligible && (
-                    <Typography sx={{ fontSize: 12, color: '#B45309', mt: -0.5 }}>
-                      {voucherEvaluation.reason}
-                    </Typography>
-                  )}
-
-                  <Box>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                      <TextField
-                        fullWidth
-                        size="small"
-                        label="Phí vận chuyển (₫)"
-                        value={shippingFeeInput}
-                        onChange={(e) => setShippingFeeInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
-                        slotProps={{ htmlInput: { inputMode: 'numeric' } }}
-                        sx={formInputSx}
-                      />
-                      {[0, 20000, 30000].map((preset) => (
-                        <Button
-                          key={preset}
-                          size="small"
-                          variant={shippingFee === preset ? 'contained' : 'outlined'}
-                          onClick={() => setShippingFeeInput(String(preset))}
-                          sx={{
-                            minWidth: 0,
-                            px: 1,
-                            py: 0.75,
-                            fontSize: 12,
-                            textTransform: 'none',
-                            borderRadius: '8px',
-                            whiteSpace: 'nowrap',
-                            ...(shippingFee === preset
-                              ? { bgcolor: '#087F8C', color: '#fff', boxShadow: 'none' }
-                              : { borderColor: C.border, color: C.text })
-                          }}
-                        >
-                          {preset === 0 ? 'Free' : `${preset / 1000}k`}
-                        </Button>
-                      ))}
-                    </Stack>
-                  </Box>
-                </Box>
-
-                <Stack spacing={0.5} sx={{ pt: 1, borderTop: `1px dashed ${C.border}` }}>
-                  <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 12.5, color: C.muted }}>Tiền hàng:</Typography>
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }}>{money(cartTotal)}</Typography>
-                  </Stack>
-                  {voucherDiscount > 0 && (
-                    <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                      <Typography sx={{ fontSize: 12.5, color: '#15803D' }}>
-                        Giảm giá ({selectedVoucher?.name}):
-                      </Typography>
-                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#15803D' }}>
-                        -{money(voucherDiscount)}
-                      </Typography>
-                    </Stack>
-                  )}
-                  <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 12.5, color: C.muted }}>Phí vận chuyển:</Typography>
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }}>
-                      {shippingFee > 0 ? money(shippingFee) : 'Miễn phí'}
-                    </Typography>
-                  </Stack>
-                  <Stack direction="row" sx={{ justifyContent: 'space-between', pt: 0.5 }}>
-                    <Typography sx={{ fontWeight: 700, fontSize: 13, color: C.text }}>Tổng thanh toán:</Typography>
-                    <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#087F8C' }}>{money(finalTotal)}</Typography>
-                  </Stack>
-                </Stack>
               </Stack>
             )}
           </Box>
 
           {/* Chọn phương thức thanh toán & Chốt đơn */}
-          <Box sx={{ p: 1.75, borderTop: `1px solid ${C.border}`, bgcolor: '#fff' }}>
+          <Box sx={{ p: 1.75, flexShrink: 0, borderTop: `1px solid ${C.border}`, bgcolor: '#fff' }}>
+            {/* Tổng tiền luôn thấy (đơn Facebook không áp mã, phí vận chuyển 0 ₫) */}
+            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
+              <Typography sx={{ fontSize: 12.5, color: C.muted }}>
+                Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} · {shippingFee > 0 ? `ship ${money(shippingFee)}` : 'miễn phí ship'}
+              </Typography>
+              <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
+            </Stack>
             <Box sx={{ mb: 1.25 }}>
               <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
                 Hình thức thanh toán
@@ -2205,6 +2404,9 @@ export default function FacebookPOSPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Quét mã bằng camera (không có máy quét): mỗi mã quét được thêm vào giỏ, camera vẫn bật cho món tiếp theo */}
+      {cameraOpen && <CameraScanDialog title="Quét mã thêm vào giỏ" onDetected={addScannedCode} onClose={() => setCameraOpen(false)} />}
     </Box>
   );
 }

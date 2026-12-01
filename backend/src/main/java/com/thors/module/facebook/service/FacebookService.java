@@ -251,6 +251,9 @@ public class FacebookService {
                     msgRecord.put("senderName", customerName);
                     msgRecord.put("senderAvatar", customerAvatar);
                     msgRecord.put("text", text);
+                    // Nhãn dán / ảnh khách gửi: lấy link ảnh trong attachments để hiện đúng hình (không chỉ chữ thay thế)
+                    String imageUrl = webhookImageUrl(message);
+                    if (imageUrl != null) msgRecord.put("imageUrl", imageUrl);
                     msgRecord.put("timestamp",
                             LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy")));
                     msgRecord.put("from", "CUSTOMER");
@@ -282,6 +285,14 @@ public class FacebookService {
      * Gửi tin nhắn trả lời khách hàng qua Messenger API (trả về chi tiết kết quả)
      */
     public Map<String, Object> sendMessageToCustomerWithDetails(String recipientPsid, String text) {
+        return sendMessageToCustomerWithDetails(recipientPsid, text, null);
+    }
+
+    /**
+     * Như trên; tag khác null thì gửi kèm nhãn tin (messaging_type = MESSAGE_TAG) để gửi được ngoài cửa sổ 24 giờ
+     * (vd. POST_PURCHASE_UPDATE cho cập nhật sau mua hàng như trả hàng / hoàn tiền).
+     */
+    public Map<String, Object> sendMessageToCustomerWithDetails(String recipientPsid, String text, String tag) {
         if (pageToken == null || pageToken.isBlank()) {
             log.warn("Chưa cấu hình thors.facebook.page-token, không thể gửi tin nhắn");
             return Map.of("success", false, "error", "Chưa cấu hình Facebook Page Token trên hệ thống.");
@@ -290,9 +301,13 @@ public class FacebookService {
         try {
             String url = "https://graph.facebook.com/v21.0/me/messages?access_token=" + pageToken;
 
-            Map<String, Object> body = Map.of(
-                    "recipient", Map.of("id", recipientPsid),
-                    "message", Map.of("text", text));
+            Map<String, Object> body = new HashMap<>();
+            body.put("recipient", Map.of("id", recipientPsid));
+            body.put("message", Map.of("text", text));
+            if (tag != null && !tag.isBlank()) {
+                body.put("messaging_type", "MESSAGE_TAG");
+                body.put("tag", tag);
+            }
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
@@ -526,8 +541,11 @@ public class FacebookService {
                 // Tải tin nhắn của cuộc trò chuyện này
                 try {
                     String msgUrl = "https://graph.facebook.com/v21.0/" + convId
-                            + "/messages?fields=id,created_time,from,message&limit=50&access_token=" + pageToken;
-                    Map<String, Object> msgResp = restTemplate.getForObject(msgUrl, Map.class);
+                            // sticker: link ảnh nhãn dán; attachments: ảnh khách / shop gửi (image_data.url)
+                            // Dấu { } phải mã hoá sẵn (%7B %7D) và gửi dạng URI: getForObject(String) coi {…} là biến mẫu -> lỗi
+                            + "/messages?fields=id,created_time,from,message,sticker,attachments%7Bimage_data,mime_type,file_url%7D"
+                            + "&limit=50&access_token=" + pageToken;
+                    Map<String, Object> msgResp = restTemplate.getForObject(java.net.URI.create(msgUrl), Map.class);
                     if (msgResp != null && msgResp.containsKey("data")) {
                         List<Map<String, Object>> msgList = (List<Map<String, Object>>) msgResp.get("data");
                         if (msgList != null) {
@@ -536,8 +554,16 @@ public class FacebookService {
 
                             for (Map<String, Object> m : chronologicalList) {
                                 String mid = String.valueOf(m.get("id"));
-                                if (existingMids.contains(mid))
+                                if (existingMids.contains(mid)) {
+                                    // Tin đã có nhưng trước đây chưa lấy ảnh (nhãn dán / hình): bổ sung link ảnh
+                                    String img = graphImageUrl(m);
+                                    if (img != null) {
+                                        recentMessages.stream()
+                                                .filter(r -> mid.equals(r.get("mid")) && r.get("imageUrl") == null)
+                                                .forEach(r -> r.put("imageUrl", img));
+                                    }
                                     continue;
+                                }
 
                                 String text = m.get("message") != null ? String.valueOf(m.get("message")) : "";
                                 Map<String, Object> fromObj = (Map<String, Object>) m.get("from");
@@ -563,6 +589,8 @@ public class FacebookService {
                                 record.put("senderName", isShop ? "THORS" : finalCustomerName);
                                 record.put("senderAvatar", isShop ? "" : finalCustomerAvatar);
                                 record.put("text", text);
+                                String graphImage = graphImageUrl(m);
+                                if (graphImage != null) record.put("imageUrl", graphImage);
                                 record.put("rawTime", rawTime);
                                 record.put("timestamp", formatFacebookTime(rawTime));
                                 record.put("from", isShop ? "SHOP" : "CUSTOMER");
@@ -582,6 +610,48 @@ public class FacebookService {
         } catch (Exception e) {
             log.error("Lỗi khi đồng bộ hội thoại từ Facebook Graph API: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * Link ảnh của tin nhắn webhook: message.attachments[].payload.url (nhãn dán cũng là type "image" kèm sticker_id).
+     * null nếu tin không có ảnh (chỉ chữ, hoặc video / tệp).
+     */
+    static String webhookImageUrl(Map<String, Object> message) {
+        if (message == null || !(message.get("attachments") instanceof List<?> list)) return null;
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> att)) continue;
+            Object type = att.get("type");
+            if (type != null && !"image".equals(String.valueOf(type))) continue;
+            if (att.get("payload") instanceof Map<?, ?> payload && payload.get("url") != null) {
+                String url = String.valueOf(payload.get("url"));
+                if (url.startsWith("http")) return url;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Link ảnh của tin nhắn lấy qua Graph API: trường sticker (link nhãn dán), hoặc attachments.data[].image_data.url
+     * (ảnh; không có url thì preview_url). null nếu không có ảnh.
+     */
+    static String graphImageUrl(Map<String, Object> m) {
+        if (m == null) return null;
+        Object sticker = m.get("sticker");
+        if (sticker != null && String.valueOf(sticker).startsWith("http")) return String.valueOf(sticker);
+        if (m.get("attachments") instanceof Map<?, ?> attachments && attachments.get("data") instanceof List<?> data) {
+            for (Object item : data) {
+                if (!(item instanceof Map<?, ?> att)) continue;
+                if (att.get("image_data") instanceof Map<?, ?> img) {
+                    Object url = img.get("url") != null ? img.get("url") : img.get("preview_url");
+                    if (url != null && String.valueOf(url).startsWith("http")) return String.valueOf(url);
+                }
+                Object mime = att.get("mime_type");
+                if (mime != null && String.valueOf(mime).startsWith("image/") && att.get("file_url") != null) {
+                    return String.valueOf(att.get("file_url"));
+                }
+            }
+        }
+        return null;
     }
 
     public String formatFacebookTime(Object timeObj) {
@@ -808,9 +878,11 @@ public class FacebookService {
         }
 
         long totalAmount = Math.max(0L, itemsAmount - promotionDiscount) + shippingFee;
-        String dateStr = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
+        // Mã đơn Facebook có tiền tố riêng cùng khuôn với ORD- (web), POS- / INV- (tại quầy):
+        // FB-ngàyVN-6 ký tự, để nhìn mã là biết đơn từ kênh nào (trước đây là ORD-...-FBxxxx, lẫn với đơn web)
+        String dateStr = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.BASIC_ISO_DATE);
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
-        String orderNumber = "ORD-" + dateStr + "-FB" + suffix.substring(0, 4);
+        String orderNumber = "FB-" + dateStr + "-" + suffix;
 
         String initialStatus = "PENDING_CONFIRMATION";
 
@@ -899,6 +971,61 @@ public class FacebookService {
                 log.warn("Lỗi gửi tin nhắn Messenger cho đơn {}: {}", event.orderNumber(), ex.getMessage());
             }
         });
+    }
+
+    /**
+     * Nhắn Messenger cho khách đơn Facebook khi phiếu trả hàng đổi trạng thái (chạy sau commit, chạy ngầm, lỗi chỉ ghi log:
+     * gửi tin không được thì không làm hỏng việc duyệt / từ chối / hoàn tiền). Thử gửi thường trước; nếu quá 24 giờ kể từ
+     * tin cuối của khách (lỗi 2018278) thì gửi lại kèm nhãn POST_PURCHASE_UPDATE. Vẫn không được thì nhân viên nhắn tay.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onFacebookReturnStatusChanged(com.thors.module.returns.service.ReturnService.FacebookReturnStatusEvent event) {
+        if (event == null || event.psid() == null || event.psid().isBlank()) return;
+        CompletableFuture.runAsync(() -> {
+            try {
+                String message = buildReturnStatusMessage(event);
+                if (message == null) return;
+                Map<String, Object> res = sendMessageToCustomerWithDetails(event.psid(), message);
+                if (!Boolean.TRUE.equals(res.get("success")) && String.valueOf(res.get("error")).contains("24h")) {
+                    res = sendMessageToCustomerWithDetails(event.psid(), message, "POST_PURCHASE_UPDATE");
+                }
+                if (!Boolean.TRUE.equals(res.get("success"))) {
+                    log.warn("Không nhắn được Messenger cho phiếu trả hàng #{} ({}) đơn {}: {}",
+                            event.returnRequestId(), event.status(), event.orderNumber(), res.get("error"));
+                }
+            } catch (Exception ex) {
+                log.warn("Lỗi nhắn Messenger cho phiếu trả hàng #{}: {}", event.returnRequestId(), ex.getMessage());
+            }
+        });
+    }
+
+    String buildReturnStatusMessage(com.thors.module.returns.service.ReturnService.FacebookReturnStatusEvent e) {
+        String base = settings != null && settings.frontendUrl() != null && !settings.frontendUrl().isBlank()
+                ? settings.frontendUrl().replaceAll("/+$", "")
+                : "http://localhost:3000";
+        String trackingUrl = base + "/tracking/" + URLEncoder.encode(e.orderNumber(), StandardCharsets.UTF_8);
+        String order = "đơn " + e.orderNumber();
+        return switch (e.status()) {
+            case "APPROVED" -> "✅ Shop đã duyệt yêu cầu trả hàng " + order + ".\n"
+                    + "Nhân viên sẽ nhắn bạn ngay tại đây cách gửi hàng trả và phí vận chuyển.\n"
+                    + "🔍 Theo dõi: " + trackingUrl;
+            case "REJECTED" -> "❌ Yêu cầu trả hàng " + order + " chưa được chấp nhận.\n"
+                    + (e.reason() != null && !e.reason().isBlank() ? "Lý do: " + e.reason() + "\n" : "")
+                    + "Bạn cần hỗ trợ thêm cứ nhắn shop nhé!\n"
+                    + "🔍 Chi tiết: " + trackingUrl;
+            case "RECEIVED" -> "📦 Shop đã nhận được hàng trả của " + order + " và đang kiểm tra để hoàn tiền cho bạn.\n"
+                    + "🔍 Theo dõi: " + trackingUrl;
+            case "COMPLETED" -> {
+                String money = e.refundAmount() != null && e.refundAmount().signum() > 0
+                        ? NumberFormat.getInstance(Locale.forLanguageTag("vi-VN")).format(e.refundAmount()) + " ₫"
+                        : null;
+                yield "💰 Shop đã hoàn tất trả hàng " + order
+                        + (money != null ? " và chuyển khoản hoàn " + money + " vào tài khoản của bạn" : "") + ".\n"
+                        + "Cảm ơn bạn đã mua sắm tại THORS!\n"
+                        + "🔍 Chi tiết: " + trackingUrl;
+            }
+            default -> null;
+        };
     }
 
     String buildOrderStatusMessage(OrderService.FacebookOrderStatusEvent e) {

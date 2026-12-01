@@ -32,12 +32,7 @@ const inputSx = {
 const CHECK_VIEW = {
   HOUSE: { bg: '#E7F6F1', color: '#168B70', icon: <CheckCircleFilled />, text: 'Tìm thấy chính xác trên bản đồ.' },
   STREET: { bg: '#E7F6F1', color: '#168B70', icon: <CheckCircleFilled />, text: 'Tìm thấy tên đường trên bản đồ (chưa có số nhà).' },
-  AREA: {
-    bg: '#FFF7AE',
-    color: '#713F12',
-    icon: <InfoCircleFilled />,
-    text: 'Chỉ khớp tới phường/xã — nên hỏi lại khách số nhà, tên đường cho rõ.'
-  },
+  // AREA (chỉ khớp tới phường/xã): không hiện khung nhắc nữa
   NOT_FOUND: {
     bg: '#FEE2E2',
     color: '#B91C1C',

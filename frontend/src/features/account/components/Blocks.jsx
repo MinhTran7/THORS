@@ -2,9 +2,11 @@ import { Box, Button, IconButton, InputAdornment, MenuItem, TableCell, TableRow,
 import { Stack } from './Flex';
 import { InfoCircleOutlined, LeftOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { brand, cardSx, fs } from '../tokens';
-import { PAGE_TYPE, pageSubtitleSx, pageTitleSx } from 'themes/pageType';
+import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
+import DateInput from 'components/DateInput';
 
 // Không có nút "Quay lại": đường dẫn (breadcrumb) trên header đã có link về trang trước
+// eslint-disable-next-line no-unused-vars
 export function PageHeader({ title, subtitle, action }) {
   return (
     <Box sx={{ mb: 3 }}>
@@ -13,7 +15,7 @@ export function PageHeader({ title, subtitle, action }) {
           <Typography variant="h3" sx={{ ...pageTitleSx, color: brand.ink }}>
             {title}
           </Typography>
-          {subtitle && <Typography sx={{ ...pageSubtitleSx, color: brand.muted, mt: 0.75 }}>{subtitle}</Typography>}
+          {/* Không hiện dòng mô tả nhỏ dưới tiêu đề (thừa); prop subtitle giữ lại để các trang đang truyền không lỗi */}
         </Box>
         {action}
       </Stack>
@@ -221,7 +223,8 @@ export function DateRangeFilter({
   const field = (label, value, set, input) => (
     <Box sx={{ minWidth: 0, width: { xs: '100%', md: width }, flexShrink: 0 }}>
       <Typography sx={{ fontSize: 13, fontWeight: 600, color: brand.ink, mb: 0.75 }}>{label}</Typography>
-      <TextField
+      {/* Ô ngày luôn hiện ngày/tháng/năm (ô gốc của trình duyệt ra mm/dd/yyyy trên máy tiếng Anh) */}
+      <DateInput
         fullWidth
         size="small"
         type="date"
