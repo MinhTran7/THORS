@@ -890,6 +890,9 @@ public class FacebookService {
                 actorId, orderNumber, initialStatus, paymentMethod,
                 itemsAmount, promotionId, promotionName, promotionDiscount, shippingFee, totalAmount,
                 customerName, customerPhone, customerAddress, deliveryLat, deliveryLng, psid));
+        // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
+        String shippingPayer = "SHOP".equalsIgnoreCase(String.valueOf(req.get("shippingPayer"))) ? "SHOP" : "CUSTOMER";
+        orders.setShippingPayer(orderId, shippingPayer);
 
         for (Map<String, Object> line : validItems) {
             int detailId = ((Number) line.get("detail_id")).intValue();
@@ -917,6 +920,7 @@ public class FacebookService {
             result.put("promotionName", promotionName);
         }
         result.put("shippingFee", shippingFee);
+        result.put("shippingPayer", shippingPayer);
         result.put("totalAmount", totalAmount);
         result.put("deliveryName", customerName);
         result.put("deliveryPhone", customerPhone);

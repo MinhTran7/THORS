@@ -59,6 +59,18 @@ public class FacebookOrderRepository {
         return held == null ? 0 : held;
     }
 
+    /**
+     * Ghi ai chịu phí ship của đơn Facebook (SHOP / CUSTOMER) - chỉ để xem lại thỏa thuận, không cộng vào tổng đơn.
+     * DB chưa chạy migration 2026-12-01_order_shipping_payer.sql thì bỏ qua, vẫn tạo đơn bình thường.
+     */
+    public void setShippingPayer(int orderId, String payer) {
+        try {
+            jdbc.update("UPDATE orders SET shipping_payer = ? WHERE order_id = ?", payer, orderId);
+        } catch (DataAccessException ignored) {
+            // thiếu cột shipping_payer
+        }
+    }
+
     /** Thêm đơn vào bảng orders, trả order_id vừa tạo. */
     public int insertOrder(NewOrder o) {
         KeyHolder keyHolder = new GeneratedKeyHolder();

@@ -60,6 +60,9 @@ public class ProductService {
     private final ProductImageRepository productImageRepository;
     // Mã sản phẩm (SKU) + mã biến thể
     private final ProductCodes codes;
+    // Người đang xem (tuỳ chọn: test dựng bằng constructor thì không có) - giá nhập chỉ trả cho Chủ cửa hàng
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.thors.security.SessionAccess sessionAccess;
 
     public ProductService(
             ProductRepository productRepository,
@@ -104,6 +107,15 @@ public class ProductService {
     // VIEW PRODUCT DETAIL
     // ==========================================
 
+    private boolean isOwnerViewing() {
+        try {
+            var account = sessionAccess != null ? sessionAccess.current() : null;
+            return account != null && "OWNER".equalsIgnoreCase(account.role());
+        } catch (RuntimeException e) {
+            return false; // chưa đăng nhập
+        }
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> getProductById(int productId) {
 
@@ -130,6 +142,16 @@ public class ProductService {
         for (Map<String, Object> variant : variants) {
             Object id = variant.get("detailId");
             variant.put("minStockQuantity", id instanceof Number n ? minStock.get(n.intValue()) : null);
+        }
+
+        // Giá nhập gần nhất (lần nhập hàng đã xác nhận mới nhất): số liệu riêng của chủ cửa hàng nên chỉ trả cho OWNER,
+        // nhân viên / khách xem chi tiết sản phẩm không thấy. Biến thể chưa có lần nhập kèm đơn giá -> null.
+        if (isOwnerViewing()) {
+            Map<Integer, BigDecimal> latestCost = productRepository.findLatestCostByProductId(productId);
+            for (Map<String, Object> variant : variants) {
+                Object id = variant.get("detailId");
+                variant.put("latestCost", id instanceof Number n ? latestCost.get(n.intValue()) : null);
+            }
         }
 
         // Get product images

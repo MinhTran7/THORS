@@ -93,6 +93,47 @@ public class ReturnService {
                 returnReq.getReturnRequestId(), returnReq.getOrderNumber(), psid, status, reason, refundAmount));
     }
 
+    /**
+     * Tỉ lệ khách thực trả cho tiền hàng = (tổng đơn - phí ship) / tiền hàng trước giảm giá (voucher, giảm tay ở quầy).
+     * Đơn không giảm giá = 1. Trước đây hoàn theo đơn giá x số lượng nên đơn có voucher bị hoàn dư phần đã giảm.
+     */
+    PaidRatio paidRatio(int orderId) {
+        ReturnRepository.OrderAmounts a = returnRepository.orderAmounts(orderId);
+        if (a == null || a.itemsAmount() == null || a.totalAmount() == null || a.itemsAmount().signum() <= 0) {
+            return PaidRatio.FULL;
+        }
+        BigDecimal paidForItems = a.totalAmount().subtract(a.shippingFee() != null ? a.shippingFee() : BigDecimal.ZERO);
+        if (paidForItems.signum() < 0) paidForItems = BigDecimal.ZERO;
+        if (paidForItems.compareTo(a.itemsAmount()) >= 0) return PaidRatio.FULL;
+        return new PaidRatio(paidForItems, a.itemsAmount());
+    }
+
+    /** Tỉ lệ dạng phân số paid / items (giữ nguyên tử - mẫu để nhân trước chia sau, không sai số làm tròn). */
+    record PaidRatio(BigDecimal paid, BigDecimal items) {
+        static final PaidRatio FULL = new PaidRatio(BigDecimal.ONE, BigDecimal.ONE);
+    }
+
+    /** Tiền hoàn mặc định của một món = đơn giá x số lượng x paid / items, làm tròn xuống tới đồng. */
+    static BigDecimal defaultRefund(BigDecimal unitPrice, int qty, PaidRatio ratio) {
+        if (unitPrice == null) return BigDecimal.ZERO;
+        return unitPrice.multiply(BigDecimal.valueOf(qty)).multiply(ratio.paid())
+                .divide(ratio.items(), 0, java.math.RoundingMode.DOWN);
+    }
+
+    /** Không cho tổng tiền hoàn của một đơn (các phiếu đã hoàn tất + phiếu này) vượt số khách đã trả cho tiền hàng. */
+    void ensureRefundWithinPaid(int orderId, BigDecimal thisRefund) {
+        ReturnRepository.OrderAmounts a = returnRepository.orderAmounts(orderId);
+        if (a == null || a.totalAmount() == null || thisRefund == null) return;
+        BigDecimal cap = a.totalAmount().subtract(a.shippingFee() != null ? a.shippingFee() : BigDecimal.ZERO);
+        BigDecimal done = returnRepository.completedRefundTotal(orderId);
+        BigDecimal remaining = cap.subtract(done != null ? done : BigDecimal.ZERO).max(BigDecimal.ZERO);
+        if (thisRefund.compareTo(remaining) > 0) {
+            throw new ApiException(400, "REFUND_EXCEEDS_PAID",
+                    "Tổng tiền hoàn vượt số khách đã trả cho tiền hàng của đơn (còn hoàn tối đa "
+                            + java.text.NumberFormat.getInstance(java.util.Locale.forLanguageTag("vi-VN")).format(remaining) + " ₫).");
+        }
+    }
+
     public ReturnService(ReturnRepository returnRepository, SessionAccess sessionAccess) {
         this(returnRepository, sessionAccess, null);
     }
@@ -339,6 +380,7 @@ public class ReturnService {
         );
 
         BigDecimal totalRefund = BigDecimal.ZERO;
+        PaidRatio ratio = paidRatio(order.getOrderId());
 
         for (CreateReturnRequest.ItemRequest itemReq : items) {
             ReturnableOrderResponse.OrderItemDetail detail = orderItemMap.get(itemReq.getOrderItemId());
@@ -351,7 +393,7 @@ public class ReturnService {
                     : 0;
             BigDecimal refund = itemReq.getRefundAmount() != null
                     ? itemReq.getRefundAmount()
-                    : detail.getUnitPrice().multiply(BigDecimal.valueOf(isInstant ? qtyReceived : qtyReturned));
+                    : defaultRefund(detail.getUnitPrice(), isInstant ? qtyReceived : qtyReturned, ratio);
 
             int returnRequestItemId = returnRepository.insertReturnRequestItem(
                     returnRequestId,
@@ -382,6 +424,7 @@ public class ReturnService {
         }
 
         if (isInstant) {
+            ensureRefundWithinPaid(order.getOrderId(), totalRefund);
             returnRepository.updateReturnRequestStatus(returnRequestId, "COMPLETED", currentUser.id(), now);
             if (totalRefund.compareTo(BigDecimal.ZERO) > 0) {
                 returnRepository.updatePaymentRefund(order.getOrderId(), totalRefund);
@@ -536,6 +579,7 @@ public class ReturnService {
                         .collect(Collectors.toMap(ReturnRequestResponse.ItemDetail::getReturnRequestItemId, i -> i));
 
                 BigDecimal totalRefund = BigDecimal.ZERO;
+                PaidRatio ratio = paidRatio(returnReq.getOrderId());
 
                 List<ProcessReturnRequest.ProcessItemRequest> processItems = request.getItems();
                 if (processItems == null || processItems.isEmpty()) {
@@ -545,7 +589,7 @@ public class ReturnService {
                         int qtyRestock = existing.getQuantityRestocked() > 0 ? existing.getQuantityRestocked() : qtyRecv;
                         BigDecimal refund = existing.getRefundAmount().compareTo(BigDecimal.ZERO) > 0
                                 ? existing.getRefundAmount()
-                                : existing.getUnitPrice().multiply(BigDecimal.valueOf(qtyRecv));
+                                : defaultRefund(existing.getUnitPrice(), qtyRecv, ratio);
 
                         returnRepository.updateReturnRequestItem(
                                 existing.getReturnRequestItemId(),
@@ -577,7 +621,7 @@ public class ReturnService {
                         int qtyRestock = itemReq.getQuantityRestocked() != null ? itemReq.getQuantityRestocked() : 0;
                         BigDecimal refund = itemReq.getRefundAmount() != null
                                 ? itemReq.getRefundAmount()
-                                : existing.getUnitPrice().multiply(BigDecimal.valueOf(qtyRecv));
+                                : defaultRefund(existing.getUnitPrice(), qtyRecv, ratio);
 
                         // Validations
                         if (qtyRecv > existing.getQuantityReturned()) {
@@ -612,6 +656,9 @@ public class ReturnService {
                         totalRefund = totalRefund.add(refund);
                     }
                 }
+
+                // Tổng hoàn không vượt số khách đã trả (lỗi thì rollback cả phiếu, kể cả nhập kho ở trên)
+                ensureRefundWithinPaid(returnReq.getOrderId(), totalRefund);
 
                 // Chuyển phiếu sang COMPLETED TRƯỚC rồi mới cập nhật trạng thái tiền của đơn: updatePaymentRefund cộng
                 // tiền hoàn của các phiếu COMPLETED, làm ngược lại thì phiếu này chưa được tính nên đơn trả hết tiền

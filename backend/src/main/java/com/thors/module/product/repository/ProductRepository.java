@@ -10,6 +10,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 
@@ -192,6 +193,31 @@ public class ProductRepository {
     }
 
     /** Ngưỡng tồn tối thiểu từng biến thể; DB chưa chạy migration thì trả map rỗng. */
+    /**
+     * Giá nhập gần nhất từng biến thể: đơn giá của lần NHẬP HÀNG đã xác nhận mới nhất (phiếu RECEIPT, CONFIRMED).
+     * Không lấy phiếu đặt hàng NCC (hàng chưa về), phiếu trả NCC, phiếu nháp / đã hủy - cùng nằm trong stock_receipt_item.
+     * Biến thể chưa có lần nhập nào kèm đơn giá: không có trong map.
+     */
+    public Map<Integer, BigDecimal> findLatestCostByProductId(int productId) {
+        Map<Integer, BigDecimal> result = new java.util.HashMap<>();
+        jdbcTemplate.query(
+                """
+                SELECT ri.detail_id, ri.unit_price
+                FROM stock_receipt_item ri
+                JOIN stock_receipt r ON r.receipt_id = ri.receipt_id
+                JOIN product_detail pd ON pd.detail_id = ri.detail_id
+                WHERE pd.product_id = ? AND r.receipt_type = 'RECEIPT' AND r.status = 'CONFIRMED'
+                  AND ri.unit_price IS NOT NULL AND ri.quantity > 0
+                ORDER BY COALESCE(r.confirmed_at, r.receipt_date) DESC, ri.receipt_item_id DESC
+                """,
+                rs -> {
+                    // Sắp mới nhất trước: dòng đầu tiên của mỗi biến thể là giá nhập gần nhất
+                    result.putIfAbsent(rs.getInt("detail_id"), rs.getBigDecimal("unit_price"));
+                },
+                productId);
+        return result;
+    }
+
     public Map<Integer, Integer> findMinStockByProductId(int productId) {
         Map<Integer, Integer> result = new java.util.HashMap<>();
         try {

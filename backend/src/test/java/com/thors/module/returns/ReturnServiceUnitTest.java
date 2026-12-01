@@ -202,17 +202,18 @@ class ReturnServiceUnitTest {
     }
 
     @Test
-    void createReturnRequest_customerAfterSevenDays_returnNotAllowed() {
+    void createReturnRequest_customerAfterReturnWindow_returnNotAllowed() {
+        // Hạn trả hàng là ReturnService.RETURN_DAYS (đã đổi 7 -> 3 ngày); giao từ RETURN_DAYS + 1 ngày trước là quá hạn
         when(sessionAccess.current()).thenReturn(account(10, "CUSTOMER"));
         order.setUserId(10);
-        order.setDeliveredAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(8));
+        order.setDeliveredAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(ReturnService.RETURN_DAYS + 1));
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.createReturnRequest(request("Hàng lỗi", 201, 1)));
 
         assertEquals(400, ex.status);
         assertEquals("RETURN_NOT_ALLOWED", ex.code);
-        assertTrue(ex.getMessage().startsWith("Đã quá hạn 7 ngày kể từ lúc giao hàng (hạn trả đến "), ex.getMessage());
+        assertTrue(ex.getMessage().startsWith("Đã quá hạn " + ReturnService.RETURN_DAYS + " ngày kể từ lúc giao hàng (hạn trả đến "), ex.getMessage());
         verify(repo, never()).insertReturnRequest(anyInt(), any(), any(), any(), any(), anyInt(), any(), any(),
                 any(), any(), any(), any(), any(), any(), any(), any());
     }

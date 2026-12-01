@@ -898,8 +898,8 @@ export default function DocumentsPage({ type }) {
                       const [, label, color] = returnStages.find(([v]) => v === stage) || [stage, stage, 'default'];
                       return (
                         <>
-                          {/* Cùng một độ rộng cho mọi trạng thái để các ô thẳng hàng */}
-                          <Chip size="small" variant="outlined" color={color} label={label} sx={{ width: 160 }} />
+                          {/* Cùng một độ rộng cho mọi trạng thái để các ô thẳng hàng; nền đặc giống nhãn trang Đặt hàng nhập */}
+                          <Chip size="small" color={color} label={label} sx={{ width: 160 }} />
                           {['UNPAID', 'PARTIAL'].includes(stage) && (
                             <Typography variant="caption" color="text.secondary" component="div">
                               Còn nợ {money(d.unsettled_amount)}

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import useMediaQuery from '@mui/material/useMediaQuery';
@@ -169,6 +169,9 @@ export default function FacebookPOSPage() {
   const [selectedPromotionId, setSelectedPromotionId] = useState('');
   const [shippingFeeInput, setShippingFeeInput] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState('ONLINE');
+  // Ai chịu phí ship (thỏa thuận qua tin nhắn): khách trả cho bên giao hàng hoặc shop chịu. Không cộng vào tổng đơn,
+  // chỉ ghi vào tin nhắn chốt + lưu vào đơn (orders.shipping_payer) để xem lại khi cần.
+  const [shippingPayer, setShippingPayer] = useState('CUSTOMER');
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [orderSuccessMsg, setOrderSuccessMsg] = useState('');
@@ -877,6 +880,42 @@ export default function FacebookPOSPage() {
     setCart((prev) => prev.filter((item) => item.variantId !== variantId));
   };
 
+  // Giỏ chưa giữ hàng (chỉ giữ khi chốt đơn) nên trong lúc soạn đơn, quầy / web / đơn khác có thể mua mất:
+  // cứ vài giây tải lại "Còn bán" của các món trong giỏ để báo đỏ ngay, nhân viên kịp báo khách trước khi chốt.
+  const cartProductKey = useMemo(() => [...new Set(cart.map((c) => c.productId))].sort().join(','), [cart]);
+  const refreshCartStock = useCallback(async () => {
+    const ids = cartProductKey ? cartProductKey.split(',') : [];
+    if (ids.length === 0) return;
+    const maps = await Promise.all(ids.map((pid) => api(`/in-store-sales/prices/${pid}`).catch(() => null)));
+    const available = {};
+    maps.forEach((m) => {
+      Object.entries(m || {}).forEach(([detailId, info]) => {
+        if (info?.available != null) available[detailId] = Number(info.available);
+      });
+    });
+    setCart((prev) =>
+      prev.map((item) =>
+        available[item.variantId] != null && available[item.variantId] !== item.stock ? { ...item, stock: available[item.variantId] } : item
+      )
+    );
+  }, [cartProductKey]);
+
+  useEffect(() => {
+    if (!cartProductKey) return undefined;
+    refreshCartStock();
+    const timer = setInterval(() => document.visibilityState === 'visible' && refreshCartStock(), 8000);
+    window.addEventListener('focus', refreshCartStock);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshCartStock);
+    };
+  }, [cartProductKey, refreshCartStock]);
+
+  // Món trong giỏ nhiều hơn số còn bán (bị mua mất trong lúc soạn đơn)
+  const cartShortages = cart.filter((item) => item.quantity > Number(item.stock ?? 0));
+  const shortageText = (item) =>
+    Number(item.stock) > 0 ? `chỉ còn ${item.stock}, giỏ đang có ${item.quantity}` : 'đã hết hàng';
+
   // Tổng số món (cộng số lượng từng dòng)
   const cartQty = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = useMemo(() => {
@@ -984,6 +1023,14 @@ export default function FacebookPOSPage() {
       setErrorMsg('Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!');
       return;
     }
+    if (cartShortages.length > 0) {
+      setErrorMsg(
+        'Không đủ hàng: ' +
+          cartShortages.map((item) => `${item.productName} (${item.size}/${item.color}) ${shortageText(item)}`).join('; ') +
+          '. Giảm số lượng hoặc bỏ món rồi chốt lại.'
+      );
+      return;
+    }
     // Địa chỉ không có trên bản đồ: Owner sẽ bị chặn khi xác nhận đơn => hỏi lại trước khi tạo
     if (
       addressCheck?.status === 'NOT_FOUND' &&
@@ -1021,7 +1068,8 @@ export default function FacebookPOSPage() {
           psid: selectedPsid,
           paymentMethod,
           promotionId: voucherEvaluation.eligible ? selectedVoucher.promotionId : null,
-          shippingFee
+          shippingFee,
+          shippingPayer
         }
       });
 
@@ -1080,7 +1128,12 @@ export default function FacebookPOSPage() {
         (promoDiscountApplied > 0
           ? `\n🎁 Giảm giá (${promoNameApplied}): -${money(promoDiscountApplied)}`
           : '') +
-        (shippingApplied > 0 ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)}` : '');
+        (shippingApplied > 0
+          ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)}`
+          : // Phí ship không tính vào đơn: ghi rõ thỏa thuận để khách không bất ngờ khi nhận hàng
+            shippingPayer === 'SHOP'
+            ? '\n🚛 Miễn phí vận chuyển (shop chịu phí ship)'
+            : '\n🚛 Phí ship bạn thanh toán trực tiếp cho bên giao hàng khi nhận hàng');
 
       const paymentMsg =
         `🎉 Cảm ơn bạn đã đặt hàng tại THORS!\n\n` +
@@ -1169,7 +1222,13 @@ export default function FacebookPOSPage() {
         .catch(() => {});
       await fetchConversationsAndMessages();
     } catch (e) {
-      setErrorMsg('Lỗi tạo đơn: ' + (e.message || 'Vui lòng thử lại'));
+      if (e?.code === 'OUT_OF_STOCK' || /chỉ còn/.test(e?.message || '')) {
+        // Giữ nguyên giỏ, cập nhật số còn bán để món thiếu hiện đỏ; nhân viên sửa rồi chốt lại
+        refreshCartStock();
+        setErrorMsg('Không đủ hàng: ' + (e.message || '') + ' Giỏ đã cập nhật số còn bán, sửa số lượng rồi chốt lại.');
+      } else {
+        setErrorMsg('Lỗi tạo đơn: ' + (e.message || 'Vui lòng thử lại'));
+      }
     } finally {
       setCreatingOrder(false);
     }
@@ -2151,7 +2210,18 @@ export default function FacebookPOSPage() {
             ) : (
               <Stack spacing={1} sx={{ mb: 2 }}>
                 {cart.map((item) => (
-                  <Box key={item.variantId} sx={{ display: 'flex', gap: 1.25, p: 1, borderRadius: '10px', border: `1px solid ${C.border}`, bgcolor: '#fff' }}>
+                  <Box
+                    key={item.variantId}
+                    sx={{
+                      display: 'flex',
+                      gap: 1.25,
+                      p: 1,
+                      borderRadius: '10px',
+                      // Bị mua mất trong lúc soạn đơn: viền đỏ để nhân viên thấy ngay
+                      border: `1px solid ${item.quantity > Number(item.stock ?? 0) ? '#FCA5A5' : C.border}`,
+                      bgcolor: item.quantity > Number(item.stock ?? 0) ? '#FEF2F2' : '#fff'
+                    }}
+                  >
                     <Avatar src={item.image || undefined} variant="rounded" sx={{ width: 44, height: 44, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 13, fontWeight: 700 }}>
                       {(item.productName || 'P').charAt(0).toUpperCase()}
                     </Avatar>
@@ -2182,6 +2252,11 @@ export default function FacebookPOSPage() {
                         </Stack>
                         <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }}>{money(item.price * item.quantity)}</Typography>
                       </Stack>
+                      {item.quantity > Number(item.stock ?? 0) && (
+                        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#B91C1C', mt: 0.5 }}>
+                          Không đủ hàng: {shortageText(item)}
+                        </Typography>
+                      )}
                     </Box>
                   </Box>
                 ))}
@@ -2195,10 +2270,31 @@ export default function FacebookPOSPage() {
             {/* Tổng tiền luôn thấy (đơn Facebook không áp mã, phí vận chuyển 0 ₫) */}
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
               <Typography sx={{ fontSize: 12.5, color: C.muted }}>
-                Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} · {shippingFee > 0 ? `ship ${money(shippingFee)}` : 'miễn phí ship'}
+                Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
+                {shippingFee > 0 ? `ship ${money(shippingFee)}` : shippingPayer === 'SHOP' ? 'shop chịu ship' : 'khách trả ship'}
               </Typography>
               <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
             </Stack>
+            {/* Phí ship: chỉ để ghi vào tin nhắn chốt & lưu lại thỏa thuận, không cộng vào tổng */}
+            <Box sx={{ mb: 0.5 }}>
+              <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
+                Phí ship
+              </Typography>
+              <RadioGroup row value={shippingPayer} onChange={(e) => setShippingPayer(e.target.value)} sx={{ gap: 1 }}>
+                <FormControlLabel
+                  value="CUSTOMER"
+                  control={<Radio size="small" />}
+                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Khách trả ship</Typography>}
+                  sx={{ mr: 1 }}
+                />
+                <FormControlLabel
+                  value="SHOP"
+                  control={<Radio size="small" />}
+                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Shop chịu ship</Typography>}
+                  sx={{ mr: 0 }}
+                />
+              </RadioGroup>
+            </Box>
             <Box sx={{ mb: 1.25 }}>
               <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
                 Hình thức thanh toán

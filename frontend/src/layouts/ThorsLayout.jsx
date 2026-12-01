@@ -18,7 +18,6 @@ import { homeFor } from 'features/auth/validation';
 import { ROLE_LABEL, STORE_NAME } from 'features/account/constants';
 import { brand } from 'features/account/tokens';
 import UserAvatar from 'features/account/components/UserAvatar';
-import AppFooter from './AppFooter';
 import AppHeader from './AppHeader';
 import { CrumbsContext } from './crumbs';
 import { navFor } from './navigation';
@@ -272,7 +271,7 @@ export default function ThorsLayout() {
             )}
             <Outlet />
           </Box>
-          <AppFooter />
+          {/* Bỏ chân trang (chỉ có câu khẩu hiệu) cho gọn; component AppFooter vẫn giữ nếu cần dùng lại */}
         </Box>
       </Box>
     </CrumbsContext.Provider>
