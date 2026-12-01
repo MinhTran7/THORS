@@ -28,6 +28,21 @@ import { useWarehouse } from './WarehouseContext';
 import { BarChartOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, FileTextOutlined, StopOutlined } from '@ant-design/icons';
 import StatusCard from 'components/StatusCard';
 export const active = (v) => Boolean(Number(v));
+/**
+ * Ô tìm nhận mã từ máy quét: máy quét "gõ" mã rồi bấm Enter. Nếu ô còn mã cũ thì hai mã bị nối
+ * (TH000006TH000006) → chỉ giữ mã quét sau cùng. Chữ gõ tay bình thường giữ nguyên.
+ */
+export const lastScannedCode = (text) => {
+  const m = String(text).match(/TH\d{6}(?:-\d{4})?$/i);
+  if (!m || m.index === 0) return text;
+  return /TH\d{6}/i.test(text.slice(0, m.index)) ? m[0] : text;
+};
+/** Bấm Enter (máy quét luôn gửi Enter sau mã) → bôi đen chữ trong ô để lần quét sau ghi đè, không nối. */
+export const selectOnEnter = (e) => {
+  if (e.key === 'Enter') e.target.select();
+};
+/** Báo lỗi (màu đỏ) hiện lâu hơn để kịp đọc: 6 giây. */
+export const ERROR_MS = 6000;
 /** Thông báo thành công (màu xanh) tự ẩn sau 3 giây. value: nội dung đang hiện; clear: hàm xóa nó. */
 export function useAutoHide(value, clear, ms = 3000) {
   useEffect(() => {
@@ -185,6 +200,8 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
   // Cột STT (mọi bảng đều có): đếm tiếp theo trang; dòng con (_noIndex, vd biến thể xổ ra dưới sản phẩm) không đánh số
   let counter = current * size;
   const numbers = visible.map((row) => (row._noIndex ? '' : ++counter));
+  // Cột chữ đứng ngay sau cột số canh phải (vd Tổng tiền → Trạng thái): tự cách ra một khoảng cho dễ nhìn
+  const cellSx = (c, i) => ({ ...(i > 0 && columns[i - 1].align === 'right' && c.align !== 'right' ? { pl: 6 } : {}), ...c.sx });
   return (
     <>
       <TableContainer>
@@ -194,8 +211,8 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
               <TableCell align="center" sx={{ width: 56 }}>
                 STT
               </TableCell>
-              {columns.map((c) => (
-                <TableCell key={c.key} align={c.align} sx={c.sx}>
+              {columns.map((c, i) => (
+                <TableCell key={c.key} align={c.align} sx={cellSx(c, i)}>
                   {c.label}
                 </TableCell>
               ))}
@@ -220,8 +237,8 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
                   <TableCell align="center" sx={{ color: 'text.secondary' }}>
                     {numbers[index]}
                   </TableCell>
-                  {columns.map((c) => (
-                    <TableCell key={c.key} align={c.align} sx={c.sx}>
+                  {columns.map((c, i) => (
+                    <TableCell key={c.key} align={c.align} sx={cellSx(c, i)}>
                       {c.render ? c.render(row) : row[c.key]}
                     </TableCell>
                   ))}
@@ -251,7 +268,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
 export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh thực tế tại vị trí (JPG/PNG, tối đa 5 MB/ảnh)' }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const { owner } = useWarehouse();
   return (
     <Stack spacing={1}>
@@ -316,7 +333,7 @@ export function ActionDialog({ title, text, reason = false, onConfirm, onClose, 
     if (!value.trim() || value === lastSuggestion) setValue(suggestedReason);
   }
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [waiting, setWaiting] = useState(false);
   return (
     <Dialog open onClose={() => !waiting && onClose()} maxWidth="sm" fullWidth>

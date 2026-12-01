@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
+import { TimedAlert } from 'components/FlashAlert';
 import useSWR from 'swr';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import { api } from 'services/http';
 import DateInput from 'components/DateInput';
 import { useWarehouse } from './WarehouseContext';
-import { ActionDialog, Choice, DataTable, Field, DialogClose, MoneyInput, useAutoHide } from './components';
+import { ActionDialog, Choice, DataTable, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
 import {
   docCode,
   money,
@@ -55,7 +56,7 @@ function SettlementDialog({ doc, type, info, onClose }) {
   const [method, setMethod] = useState('CASH');
   const [date, setDate] = useState(today());
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [waiting, setWaiting] = useState(false);
 
   const targetDebt = Number(documents.find((d) => d.receipt_id === Number(target))?.debt_amount || 0);
@@ -165,7 +166,7 @@ function SettlementDialog({ doc, type, info, onClose }) {
               slotProps={{ htmlInput: { max: today() } }}
             />
           </Field>
-          {problem && <Alert severity="warning">{problem}</Alert>}
+          {problem && <TimedAlert severity="warning">{problem}</TimedAlert>}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
@@ -217,7 +218,7 @@ function BasisDialog({ doc, debt, onClose }) {
   const max = Number(debt.value) - Number(debt.paid_amount) - Number(debt.offset_amount);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const bad = value === '' || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > max;
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -332,10 +333,10 @@ export default function SettlementPanel({ doc, readOnly = false }) {
             </Typography>
           ))}
       {!isReturn && !known && (
-        <Alert severity="warning">
+        <TimedAlert severity="warning">
           Phiếu nhập được xác nhận trước khi theo dõi công nợ nên chưa biết đã thanh toán bao nhiêu. Cần khai báo trước khi ghi thanh toán
           hoặc đối trừ.
-        </Alert>
+        </TimedAlert>
       )}
       {canAct && isReturn && open > 0 && (
         <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>

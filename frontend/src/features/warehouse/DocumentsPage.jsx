@@ -20,7 +20,7 @@ import {
   Tooltip,
   Typography
 } from '@mui/material';
-import FlashAlert from 'components/FlashAlert';
+import FlashAlert, { TimedAlert } from 'components/FlashAlert';
 import { CloseOutlined } from '@ant-design/icons';
 import { brand, cardSx } from 'features/account/tokens';
 import MainCard from 'components/MainCard';
@@ -32,7 +32,6 @@ import OrderDetail from './OrderDetail';
 import ReceiptCheck from './ReceiptCheck';
 import ReturnDispatchDialog from './ReturnDispatchDialog';
 import SettlementPanel from './SettlementPanel';
-import { MoveForm } from './LocationsPage';
 import {
   docCode,
   handledQty,
@@ -43,7 +42,6 @@ import {
   reservedReturnQty,
   returnableQty,
   statusText,
-  receiptShelved,
   stockedQty,
   totalQty,
   typeLabel,
@@ -99,17 +97,12 @@ function ReturnHistory({ id }) {
       ))}
       {data.movements.length > 0 && (
         <>
-          <Typography variant="subtitle2">Lịch sử kho (vị trí đã lấy hàng)</Typography>
+          <Typography variant="subtitle2">Lịch sử kho</Typography>
           <DataTable
             rows={data.movements.map((m) => ({ ...m, _key: m.adjustment_id }))}
             columns={[
               { key: 'adjusted_at', label: 'Thời điểm', render: (m) => when(m.adjusted_at) },
               { key: 'variant', label: 'Sản phẩm · màu · size', render: variantLabel },
-              {
-                key: 'location',
-                label: 'Vị trí lấy',
-                render: (m) => (m.source_location_id ? m.tier_label || `${m.rack_code}${m.level_number}` : 'Chưa xếp vị trí')
-              },
               { key: 'quantity_change', label: 'Thay đổi tồn', align: 'right', render: (m) => number(m.quantity_change) },
               { key: 'actor_name', label: 'Người thực hiện' }
             ]}
@@ -131,10 +124,9 @@ function BackToOrder({ to }) {
 }
 
 export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false, backTo = null }) {
-  const { documents, owner, account, busy, data } = useWarehouse();
+  const { documents, owner, account, busy } = useWarehouse();
   const [nested, setNested] = useState(null);
   const [returnForm, setReturnForm] = useState(false);
-  const [placing, setPlacing] = useState(null);
   const d = documents.find((x) => x.receipt_id === id);
   if (!d) return null;
   if (d.receipt_type === 'SUPPLIER_RETURN')
@@ -155,18 +147,13 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   const returnFull = canReturn && d.items.every((i) => returnableQty(i) - reservedReturnQty(documents, i.receipt_item_id) <= 0);
   // Confirmed receipt waiting for its labels to be scanned; stock is unchanged until the check is closed.
   const checking = d.receipt_type === 'RECEIPT' && d.status === 'APPROVED';
-  const canPlace = canAct && d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED';
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ pr: 7 }}>
         {docCode(d)} · {typeLabel[d.receipt_type]}{' '}
-        {/* Phiếu nhập đã nhập kho: Chờ xếp kệ (còn hàng chưa xếp) hoặc Hoàn tất (đã xếp hết lên kệ) */}
+        {/* Phiếu nhập đã nhập kho = Hoàn tất (kệ được chọn ngay lúc nhập kho) */}
         {d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED' ? (
-          receiptShelved(d, data.variants) ? (
-            <Chip size="small" color="success" label="Hoàn tất" />
-          ) : (
-            <Chip size="small" color="warning" label="Chờ xếp kệ" />
-          )
+          <Chip size="small" color="success" label="Hoàn tất" />
         ) : (
           <Status value={d.status} type={d.receipt_type} />
         )}
@@ -235,31 +222,6 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
                 },
                 { key: 'unit_price', label: 'Đơn giá nhập', align: 'right', render: (i) => money(i.unit_price) },
                 { key: 'amount', label: 'Thành tiền', align: 'right', render: (i) => money(i.quantity * i.unit_price) },
-                // Phiếu nhập đã nhập kho: xếp hàng vừa nhận lên kệ ngay tại đây.
-                ...(canPlace
-                  ? [
-                      {
-                        key: 'place',
-                        label: 'Xếp lên kệ',
-                        render: (i) => {
-                          const v = data.variants.find((x) => x.detail_id === i.detail_id);
-                          const left = Number(v?.unassigned_quantity || 0);
-                          if (!v || !stockedQty(i)) return '—';
-                          if (!left) return <Chip size="small" color="success" variant="outlined" label="Đã xếp hết" />;
-                          return (
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              disabled={busy}
-                              onClick={() => setPlacing({ variant: v, initialQuantity: stockedQty(i) })}
-                            >
-                              Xếp lên kệ ({number(left)} chưa xếp)
-                            </Button>
-                          );
-                        }
-                      }
-                    ]
-                  : []),
                 // Phiếu nhập đã nhập kho: "Thực nhận" là số nhận với NCC (tính tiền, trả NCC); cột này là số thực vào kho
                 // (đã đếm, đã dán tem). Khác nhau khi hàng mất trong cửa hàng lúc kiểm.
                 ...(d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED'
@@ -350,7 +312,6 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
         )}
       </DialogActions>
       {returnForm && <DocumentForm type="SUPPLIER_RETURN" source={d} onClose={() => setReturnForm(false)} />}
-      {placing && <MoveForm {...placing} mode="place" onClose={() => setPlacing(null)} />}
     </Dialog>
   );
 }
@@ -368,13 +329,9 @@ function ReturnDetail({ d, onClose, onEdit, onAction, readOnly, backTo }) {
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ pr: 7 }}>
         {docCode(d)} · {typeLabel[d.receipt_type]}{' '}
-        {/* Phiếu nhập đã nhập kho: Chờ xếp kệ (còn hàng chưa xếp) hoặc Hoàn tất (đã xếp hết lên kệ) */}
+        {/* Phiếu nhập đã nhập kho = Hoàn tất (kệ được chọn ngay lúc nhập kho) */}
         {d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED' ? (
-          receiptShelved(d, data.variants) ? (
-            <Chip size="small" color="success" label="Hoàn tất" />
-          ) : (
-            <Chip size="small" color="warning" label="Chờ xếp kệ" />
-          )
+          <Chip size="small" color="success" label="Hoàn tất" />
         ) : (
           <Status value={d.status} type={d.receipt_type} />
         )}
@@ -430,7 +387,7 @@ function ReturnDetail({ d, onClose, onEdit, onAction, readOnly, backTo }) {
           </Typography>
           <SettlementPanel doc={d} readOnly={readOnly} />
           {canAct && pending && !hasReason && (
-            <Alert severity="warning">Nhập lý do trả hàng (Sửa nháp) trước khi gửi duyệt hoặc xác nhận.</Alert>
+            <TimedAlert severity="warning">Nhập lý do trả hàng (Sửa nháp) trước khi gửi duyệt hoặc xác nhận.</TimedAlert>
           )}
           <ReturnHistory id={d.receipt_id} />
         </Stack>
@@ -568,7 +525,7 @@ export function DocumentAction({ action, onClose, onDone }) {
 const STATUS_CHIP_SX = { width: 124, justifyContent: 'center' };
 
 export default function DocumentsPage({ type }) {
-  const { documents, owner, account, data } = useWarehouse();
+  const { documents, owner, account } = useWarehouse();
   const [params] = useSearchParams();
   // ?back=... : mở từ chi tiết đơn đặt hàng; chỉ nhận đường dẫn nội bộ của kho.
   const back = params.get('back');
@@ -623,12 +580,10 @@ export default function DocumentsPage({ type }) {
       .includes(search.toLocaleLowerCase('vi'));
   // Receipts page groups document statuses into the three that matter: waiting, received, cancelled.
   // Family: chủ cửa hàng xác nhận phiếu nhập là Family thấy "Đã nhận" luôn (bước kiểm hàng do chủ cửa hàng lo).
-  // Nhóm trạng thái phiếu nhập. Đã nhập kho thì tách: Chờ xếp kệ (còn hàng chưa xếp) / Hoàn tất (đã xếp hết).
+  // Nhóm trạng thái phiếu nhập. Đã nhập kho là Hoàn tất (kệ được chọn ngay lúc nhập kho).
   const receiptGroup = (d) =>
     d.status === 'CONFIRMED'
-      ? receiptShelved(d, data?.variants)
-        ? 'DONE'
-        : 'SHELVING'
+      ? 'DONE'
       : d.status === 'APPROVED'
         ? 'CHECKING'
         : ['CANCELLED', 'REJECTED'].includes(d.status)
@@ -656,7 +611,6 @@ export default function DocumentsPage({ type }) {
         ['ALL', 'Tất cả', waiting.length + docs.length],
         ['WAITING', 'Chờ nhập hàng', waiting.length + docs.filter((d) => receiptGroup(d) === 'WAITING').length],
         ['CHECKING', 'Nhập kho', docs.filter((d) => receiptGroup(d) === 'CHECKING').length],
-        ['SHELVING', 'Chờ xếp kệ', docs.filter((d) => receiptGroup(d) === 'SHELVING').length],
         ['DONE', 'Hoàn tất', docs.filter((d) => receiptGroup(d) === 'DONE').length],
         ['CANCELLED', 'Đã hủy', docs.filter((d) => receiptGroup(d) === 'CANCELLED').length]
       ]
@@ -713,10 +667,6 @@ export default function DocumentsPage({ type }) {
                       `${number(docs.filter((d) => d.status === 'APPROVED').length)} phiếu đang chờ quét tem`
                     ]
                   : ['Chờ xác nhận', docs.filter((d) => d.status === 'PENDING_CONFIRMATION').length, 'Cần chủ cửa hàng xử lý'],
-                // Nhắc phiếu đã nhập kho nhưng chưa xếp hết hàng lên kệ
-                ...(isReceipt
-                  ? [['Chờ xếp kệ', docs.filter((d) => receiptGroup(d) === 'SHELVING').length, 'Phiếu còn hàng chưa xếp lên kệ']]
-                  : []),
                 [
                   type === 'PURCHASE_ORDER' ? 'Còn thiếu' : 'Số lượng đã nhận',
                   docs
@@ -950,7 +900,7 @@ export default function DocumentsPage({ type }) {
                     key: 'status',
                     label: 'Trạng thái',
                     // Cách cột Tổng tiền ra một khoảng, nhãn trạng thái không dính vào số tiền
-                    sx: { pl: 4 },
+                    sx: { pl: 6 },
                     render: (d) =>
                       d._waiting ? (
                         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -966,13 +916,13 @@ export default function DocumentsPage({ type }) {
                               color={
                                 ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status)
                                   ? 'default'
-                                  : { WAITING: 'warning', CHECKING: 'info', SHELVING: 'warning', DONE: 'success', CANCELLED: 'default' }[receiptGroup(d)]
+                                  : { WAITING: 'warning', CHECKING: 'info', DONE: 'success', CANCELLED: 'default' }[receiptGroup(d)]
                               }
                               // Phiếu nhập Family gửi (và phiếu đang nhập dở) đều là "Nháp", không có bước "chờ duyệt nhập"
                               label={
                                 ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status)
                                   ? 'Nháp'
-                                  : { WAITING: 'Chờ nhập hàng', CHECKING: 'Nhập kho', SHELVING: 'Chờ xếp kệ', DONE: 'Hoàn tất', CANCELLED: 'Đã hủy' }[
+                                  : { WAITING: 'Chờ nhập hàng', CHECKING: 'Nhập kho', DONE: 'Hoàn tất', CANCELLED: 'Đã hủy' }[
                                       receiptGroup(d)
                                     ]
                               }

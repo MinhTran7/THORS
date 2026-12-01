@@ -152,6 +152,12 @@ public class WarehouseController {
         return counts.list(sessions.current(), detail);
     }
 
+    // Màu/size còn hàng đã báo mất chưa tìm lại (detail_id -> số cái), cho lý do "Tìm lại hàng đã báo mất"
+    @GetMapping("/counts/recoverable")
+    public Object countRecoverable() {
+        return counts.recoverable(sessions.current());
+    }
+
     @GetMapping("/counts/{id}")
     public Object count(@PathVariable int id) {
         return counts.detail(sessions.current(), id);

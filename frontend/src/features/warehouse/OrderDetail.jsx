@@ -30,11 +30,8 @@ export function Progress({ value }) {
 }
 
 const dash = (v) => (Number(v) ? number(v) : '—');
-// No receiving obligation before confirmation (draft/pending/rejected/cancelled): show "—", not 0.
-const shortfall = (d, line) =>
-  d.progress === 'NOT_APPLICABLE'
-    ? '—'
-    : number(d.status === 'CLOSED' ? line.closed_short_quantity : line.remaining_quantity);
+// Độ rộng chung của các cột số trong bảng hàng đặt
+const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
 /** Purchase order detail; every number comes from GET /warehouse/orders/{id}. */
 export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocument }) {
@@ -111,14 +108,13 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                     STT
                   </TableCell>
                   <TableCell>Sản phẩm · màu · size</TableCell>
-                  <TableCell align="right">Đơn giá đặt</TableCell>
-                  <TableCell align="right">Đặt</TableCell>
-                  <TableCell align="right">Đã nhập</TableCell>
-                  {hasSub && <TableCell align="right">Nhận thay thế</TableCell>}
-                  {hasOver && <TableCell align="right">Nhận vượt</TableCell>}
-                  <TableCell align="right">{d.status === 'CLOSED' ? 'Đã đóng thiếu' : 'Còn thiếu'}</TableCell>
-                  {hasReturn && <TableCell align="right">Đã trả NCC</TableCell>}
-                  <TableCell align="right">Thành tiền đặt</TableCell>
+                  {/* Các cột số cùng một độ rộng, cột sản phẩm chiếm phần còn lại: các cột cách đều nhau */}
+                  <TableCell align="right" sx={NUM_COL}>Đơn giá đặt</TableCell>
+                  <TableCell align="right" sx={NUM_COL}>Số lượng đặt</TableCell>
+                  {hasSub && <TableCell align="right" sx={NUM_COL}>Nhận thay thế</TableCell>}
+                  {hasOver && <TableCell align="right" sx={NUM_COL}>Nhận vượt</TableCell>}
+                  {hasReturn && <TableCell align="right" sx={NUM_COL}>Đã trả NCC</TableCell>}
+                  <TableCell align="right" sx={NUM_COL}>Thành tiền đặt</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -130,10 +126,8 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                     <TableCell>{variantLabel(i)}</TableCell>
                     <TableCell align="right">{money(i.unit_price)}</TableCell>
                     <TableCell align="right">{number(i.ordered_quantity)}</TableCell>
-                    <TableCell align="right">{number(i.received_exact)}</TableCell>
                     {hasSub && <TableCell align="right">{dash(i.received_substitute)}</TableCell>}
                     {hasOver && <TableCell align="right">{dash(i.over_quantity)}</TableCell>}
-                    <TableCell align="right">{shortfall(d, i)}</TableCell>
                     {hasReturn && <TableCell align="right">{dash(i.returned_quantity)}</TableCell>}
                     <TableCell align="right">{money(i.ordered_quantity * i.unit_price)}</TableCell>
                   </TableRow>
@@ -142,9 +136,7 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
             </Table>
           </Box>
           <Typography variant="h5">
-            Đặt {number(d.ordered_quantity)} · đã nhập {number(d.fulfilled_quantity)} ·{' '}
-            {d.status === 'CLOSED' ? `đóng thiếu ${shortfall(d, d)}` : `còn thiếu ${shortfall(d, d)}`} · Tổng
-            tiền đặt {money(d.total_amount)}
+            Đặt {number(d.ordered_quantity)} · Tổng tiền đặt {money(d.total_amount)}
           </Typography>
           
           {!d.related.length && <Typography color="text.secondary">Chưa có phiếu nhập nào.</Typography>}

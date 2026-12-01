@@ -12,7 +12,7 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import { useAutoHide } from './components';
+import { useAutoHide, ERROR_MS } from './components';
 
 const SAME_CODE_PAUSE_MS = 2500; // a label held in front of the camera is read many times per second
 const ANY_CODE_PAUSE_MS = 800;
@@ -43,7 +43,7 @@ export default function CameraScanDialog({ title = 'Quét mã bằng camera', on
   const [deviceId, setDeviceId] = useState('');
   const [state, setState] = useState('starting'); // starting | on | off
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [log, setLog] = useState([]);
 
   const release = useCallback(() => {

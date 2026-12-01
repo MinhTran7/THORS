@@ -5,7 +5,7 @@ import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { ActionDialog } from './components';
-import { number, when } from './model';
+import { when } from './model';
 
 const STATUS = {
   PENDING: ['Chờ xác nhận', 'warning'],
@@ -57,7 +57,7 @@ export default function MoveRequestsPanel() {
             >
               <Box sx={{ flex: 1, minWidth: 260 }}>
                 <Typography sx={{ fontWeight: 600 }}>
-                  {r.product_name} · {r.color} · {r.size} — {number(r.quantity)} sản phẩm
+                  {r.product_name} · {r.color} · {r.size}
                 </Typography>
                 <Typography variant="body2">{describe(r)}</Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -94,7 +94,7 @@ export default function MoveRequestsPanel() {
           }
           text={
             action.kind === 'approve'
-              ? `${describe(action.r)}: ${number(action.r.quantity)} ${action.r.product_name} · ${action.r.color} · ${action.r.size}. Vị trí trong hệ thống sẽ được cập nhật ngay; tổng tồn không đổi.`
+              ? `${describe(action.r)}: ${action.r.product_name} · ${action.r.color} · ${action.r.size}. Vị trí trong hệ thống sẽ được cập nhật ngay; tổng tồn không đổi.`
               : action.kind === 'reject'
                 ? 'Kho không thay đổi. Người gửi sẽ nhận thông báo kèm lý do để đưa hàng về chỗ cũ.'
                 : 'Kho không thay đổi. Nhớ đưa hàng về chỗ cũ nếu đã chuyển.'

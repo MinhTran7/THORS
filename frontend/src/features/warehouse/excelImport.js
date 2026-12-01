@@ -537,7 +537,7 @@ export function checkImport(
 
       if (quantity > 1000000 || (limit != null && quantity > limit)) {
         issues.push(
-          `Cộng thêm ${variants.find((v) => v.detail_id === i.detailId)?.product_name || `#${i.detailId}`} vượt giới hạn số lượng cho phép (${limit ?? 1000000}).`
+          `Cộng thêm ${variants.find((v) => v.detail_id === i.detailId)?.product_name || 'sản phẩm'} vượt giới hạn số lượng cho phép (${limit ?? 1000000}).`
         );
       }
 

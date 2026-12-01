@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Stack, Typography } from '@mui/material';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
@@ -20,7 +20,8 @@ export const receiveLines = (doc) =>
 
 /**
  * Bước cất hàng khi xác nhận nhập kho, hiện trên trang sơ đồ kho (?receive=<mã phiếu>).
- * Chọn một màu/size rồi bấm vào tầng trên sơ đồ để đặt hàng; mỗi màu/size phải đặt đủ số đã quét.
+ * Chọn một màu/size rồi bấm vào tầng trên sơ đồ để chọn kệ; mỗi màu/size cần ít nhất một kệ.
+ * Kho không đếm số lượng theo vị trí nên không chia số cho từng kệ.
  * Bấm "Xác nhận nhập kho" thì tồn tăng và hàng lên kệ cùng lúc.
  */
 export default function ReceivePlacement({ doc, places, setPlaces, current, setCurrent, hint }) {
@@ -40,10 +41,8 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     );
 
   const lines = receiveLines(doc);
-  const placedOf = (detail) => (places[detail] || []).reduce((n, r) => n + Number(r.quantity || 0), 0);
-  const ready = lines.every((i) => placedOf(i.detail_id) === i.need && (places[i.detail_id] || []).every((r) => Number(r.quantity) > 0));
-  const update = (detail, shelfId, quantity) =>
-    setPlaces((m) => ({ ...m, [detail]: (m[detail] || []).map((r) => (r.shelfId === shelfId ? { ...r, quantity } : r)) }));
+  const shelvesOf = (detail) => (places[detail] || []).length;
+  const ready = lines.every((i) => shelvesOf(i.detail_id) > 0);
   const remove = (detail, shelfId) => setPlaces((m) => ({ ...m, [detail]: (m[detail] || []).filter((r) => r.shelfId !== shelfId) }));
 
   const confirm = async () => {
@@ -63,7 +62,7 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
           surplus: pending.surplus || null,
           lost: Boolean(pending.lost),
           places: Object.entries(places).flatMap(([detailId, rows]) =>
-            rows.map((r) => ({ detailId: Number(detailId), shelfId: r.shelfId, quantity: Number(r.quantity) }))
+            rows.map((r) => ({ detailId: Number(detailId), shelfId: r.shelfId, quantity: 1 }))
           )
         }
       });
@@ -98,15 +97,14 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     >
       <Stack spacing={1.5}>
         <Typography color="text.secondary">
-          Chọn một màu/size bên dưới rồi bấm vào tầng trên sơ đồ để đặt hàng (bấm nhiều tầng để chia ra). Đặt đủ số của mọi dòng thì
-          bấm "Xác nhận nhập kho": tồn kho tăng và hàng lên kệ cùng lúc.
+          Chọn một màu/size bên dưới rồi bấm vào tầng trên sơ đồ để chọn kệ cất hàng (để ở nhiều kệ thì bấm nhiều tầng). Mọi dòng
+          đã có kệ thì bấm "Xác nhận nhập kho": tồn kho tăng và hàng lên kệ cùng lúc.
           {owner ? '' : ' Vị trí sẽ được cập nhật khi chủ cửa hàng xác nhận.'}
         </Typography>
         {hint && <Alert severity="warning">{hint}</Alert>}
         {error && <Alert severity="error">{error}</Alert>}
         {lines.map((i) => {
-          const placed = placedOf(i.detail_id);
-          const done = placed === i.need;
+          const done = shelvesOf(i.detail_id) > 0;
           const chosen = current === i.detail_id;
           return (
             <Box
@@ -122,39 +120,27 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
               }}
             >
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-                <Typography sx={{ fontWeight: 600 }}>{variantLabel(i)}</Typography>
+                <Typography sx={{ fontWeight: 600 }}>
+                  {variantLabel(i)} · nhập {number(i.need)}
+                </Typography>
                 <Chip
                   size="small"
                   variant="outlined"
-                  color={done ? 'success' : placed > i.need ? 'error' : 'warning'}
-                  label={done ? `Đã đặt đủ ${number(i.need)}` : `Đã đặt ${number(placed)} / ${number(i.need)}`}
+                  color={done ? 'success' : 'warning'}
+                  label={done ? 'Đã chọn kệ' : 'Chưa chọn kệ'}
                 />
-                {chosen && !done && (
+                {chosen && (
                   <Typography variant="caption" color="primary">
-                    Bấm vào tầng trên sơ đồ để đặt {number(Math.max(0, i.need - placed))} sản phẩm còn lại
+                    Bấm vào tầng trên sơ đồ để chọn kệ cất màu/size này
                   </Typography>
                 )}
               </Stack>
-              {(places[i.detail_id] || []).map((r) => (
-                <Stack key={r.shelfId} direction="row" spacing={1} sx={{ alignItems: 'center', mt: 1 }} onClick={(e) => e.stopPropagation()}>
-                  <Typography sx={{ minWidth: 120 }}>{locationLabel(data, r.shelfId)}</Typography>
-                  <TextField
-                    size="small"
-                    type="number"
-                    value={r.quantity}
-                    onChange={(e) => update(i.detail_id, r.shelfId, e.target.value)}
-                    sx={{ width: 90 }}
-                    slotProps={{ htmlInput: { min: 1, max: i.need, step: 1, 'aria-label': `Số lượng đặt ở ${locationLabel(data, r.shelfId)}` } }}
-                  />
-                  <Button size="small" color="error" onClick={() => remove(i.detail_id, r.shelfId)}>
-                    Bỏ
-                  </Button>
+              {(places[i.detail_id] || []).length > 0 && (
+                <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }} onClick={(e) => e.stopPropagation()}>
+                  {(places[i.detail_id] || []).map((r) => (
+                    <Chip key={r.shelfId} label={locationLabel(data, r.shelfId)} onDelete={() => remove(i.detail_id, r.shelfId)} />
+                  ))}
                 </Stack>
-              ))}
-              {placed > i.need && (
-                <Typography variant="caption" color="error">
-                  Đang đặt nhiều hơn số nhập kho {number(placed - i.need)} sản phẩm.
-                </Typography>
               )}
             </Box>
           );

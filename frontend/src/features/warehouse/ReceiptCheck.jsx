@@ -226,6 +226,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
           {
             key: 'barcode',
             label: 'Mã biến thể',
+            sx: { width: 170 },
             render: (i) =>
               i.barcode || (
                 <Typography color="error" variant="caption">
@@ -233,13 +234,15 @@ export default function ReceiptCheck({ doc, readOnly }) {
                 </Typography>
               )
           },
-          { key: 'quantity', label: 'Trên phiếu', align: 'right', render: (i) => number(i.quantity) },
+          // Ba cột số canh giữa, cùng độ rộng: số trên phiếu, ô đếm và chênh lệch thẳng hàng với tiêu đề
+          { key: 'quantity', label: 'Trên phiếu', align: 'center', sx: { width: 170 }, render: (i) => number(i.quantity) },
           {
             key: 'scanned',
             label: 'Đã đếm',
-            align: 'right',
+            align: 'center',
+            sx: { width: 230 },
             render: (i) => (
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', justifyContent: 'flex-end' }}>
+              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', justifyContent: 'center' }}>
                 {readOnly ? (
                   <b>{number(scannedOf(i))}</b>
                 ) : (
@@ -277,7 +280,8 @@ export default function ReceiptCheck({ doc, readOnly }) {
             // Chênh lệch = đã đếm − trên phiếu. Khớp thì 0 (xám); lệch thì số đỏ đậm để dễ thấy dòng chưa đếm đủ.
             key: 'diff',
             label: 'Chênh lệch',
-            align: 'right',
+            align: 'center',
+            sx: { width: 170 },
             render: (i) => {
               const diff = scannedOf(i) - Number(i.quantity);
               return (

@@ -30,7 +30,8 @@ public class WarehouseCounts {
                     "COUNT_ERROR", "Sai lệch ghi nhận trước đây",
                     "DAMAGED", "Hàng hư hỏng",
                     "LOST", "Thất lạc / mất",
-                    "FOUND", "Tìm thấy hàng",
+                    // Mã FOUND giữ nguyên trong DB, nghĩa nay là "tìm lại hàng đã báo mất" (chỉ trong số đã báo mất)
+                    "FOUND", "Tìm lại hàng đã báo mất",
                     "MISSING_DOCUMENT", "Thiếu chứng từ (nhập/bán/trả chưa ghi)");
 
     private final WarehouseStore s;
@@ -49,38 +50,79 @@ public class WarehouseCounts {
         return s.migrated(() -> s.one("SELECT * FROM stock_count WHERE count_id=?", id));
     }
 
-    /** Current system quantity of a line target; null location = unplaced part. Locks the rows. */
+    /** Số trên máy của một màu/size = tổng tồn (kho không đếm số lượng theo vị trí). Khóa dòng. */
     private int current(int detail, Integer location) {
-        var variant = s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail);
-        if (location != null) {
-            var rows = s.jdbc().queryForList(
-                    "SELECT detail_id,quantity FROM product_location WHERE product_location_id=? FOR UPDATE", location);
-            if (rows.isEmpty() || num(rows.get(0), "detail_id") != detail)
-                throw invalid("Vị trí kiểm kê không chứa biến thể #" + detail + ".");
-            return num(rows.get(0), "quantity");
+        return num(s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail), "stock_quantity");
+    }
+
+    /**
+     * Số hàng đã báo "Thất lạc / mất" ở các phiếu kiểm kê đã xác nhận mà chưa được tìm lại, theo màu/size.
+     * Tìm lại hàng (lý do FOUND) không được vượt số này. {@code except} = phiếu đang xét (không tính chính nó).
+     */
+    private Map<Integer, Long> recoverable(Integer detail, Integer except) {
+        var result = new HashMap<Integer, Long>();
+        for (var row : s.jdbc().queryForList(
+                """
+                SELECT i.detail_id,
+                  SUM(CASE WHEN i.reason_code='LOST' AND i.counted_quantity<i.system_quantity
+                           THEN i.system_quantity-i.counted_quantity ELSE 0 END)
+                  - SUM(CASE WHEN i.reason_code='FOUND' AND i.counted_quantity>i.system_quantity
+                             THEN i.counted_quantity-i.system_quantity ELSE 0 END) AS open_lost
+                FROM stock_count_item i JOIN stock_count c ON c.count_id=i.count_id
+                WHERE c.status='CONFIRMED' AND (? IS NULL OR i.detail_id=?) AND (? IS NULL OR c.count_id<>?)
+                GROUP BY i.detail_id
+                """,
+                detail, detail, except, except)) {
+            long open = ((Number) row.get("open_lost")).longValue();
+            if (open > 0) result.put(num(row, "detail_id"), open);
         }
-        long assigned = s.count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=?", detail);
-        long unplaced = num(variant, "stock_quantity") - assigned;
-        if (unplaced < 0)
-            throw invalid("Biến thể #" + detail + ": tồn vị trí lớn hơn tổng tồn, cần đối soát trước khi kiểm kê.");
-        return (int) unplaced;
+        return result;
+    }
+
+    /** Cho form kiểm kê: màu/size nào còn hàng đã báo mất chưa tìm lại, bao nhiêu cái. */
+    @Transactional(propagation = Propagation.SUPPORTS)
+    public Map<Integer, Long> recoverable(Account a) {
+        policy.view(a);
+        return s.migrated(() -> recoverable(null, null));
+    }
+
+    /** Các phiếu kiểm kê đã báo mất màu/size này (để ghi nguồn gốc khi tìm lại). */
+    private List<String> lossCounts(int detail) {
+        return s.jdbc().queryForList(
+                        "SELECT DISTINCT c.count_id FROM stock_count_item i JOIN stock_count c ON c.count_id=i.count_id"
+                                + " WHERE c.status='CONFIRMED' AND i.detail_id=? AND i.reason_code='LOST'"
+                                + " AND i.counted_quantity<i.system_quantity ORDER BY c.count_id",
+                        Integer.class, detail)
+                .stream().map(WarehouseCounts::code).toList();
     }
 
     private void writeLines(int id, Count r) {
         var seen = new HashSet<String>();
         for (var l : r.lines()) {
-            if (!seen.add(l.detailId() + ":" + l.locationId()))
-                throw invalid("Một biến thể chỉ kiểm một lần tại mỗi vị trí (và một lần cho phần chưa xếp).");
-            int system = current(l.detailId(), l.locationId());
+            if (!seen.add(String.valueOf(l.detailId())))
+                throw invalid("Mỗi màu/size chỉ kiểm một lần trong phiếu.");
+            int system = current(l.detailId(), null);
             boolean differs = l.counted() != system;
             if (differs && l.reason() == null)
                 throw invalid("Dòng #" + l.detailId() + " lệch " + (l.counted() - system) + ": cần chọn lý do chênh lệch.");
+            // Mọi hàng tăng thêm phải có nguồn gốc: đếm dư chỉ được "Quên lập phiếu" (lập phiếu nhập) hoặc
+            // "Tìm lại hàng đã báo mất" (không vượt số đã báo mất mà chưa tìm lại).
+            if (l.counted() > system && !"MISSING_DOCUMENT".equals(l.reason()) && !"FOUND".equals(l.reason()))
+                throw invalid("Dòng #" + l.detailId() + " đếm dư " + (l.counted() - system)
+                        + ": chọn \"Quên lập phiếu\" (lập phiếu nhập) hoặc \"Tìm lại hàng đã báo mất\".");
+            if (differs && "FOUND".equals(l.reason())) {
+                if (l.counted() < system) throw invalid("Dòng #" + l.detailId() + " đếm thiếu: không chọn được \"Tìm lại hàng đã báo mất\".");
+                long open = recoverable(l.detailId(), id).getOrDefault(l.detailId(), 0L);
+                if (l.counted() - system > open)
+                    throw invalid("Dòng #" + l.detailId() + ": chỉ tìm lại được tối đa " + open
+                            + " cái (số đã báo mất mà chưa tìm lại), đang ghi dư " + (l.counted() - system) + ".");
+            }
             s.insert(
                     "INSERT INTO stock_count_item(count_id,detail_id,product_location_id,system_quantity,counted_quantity,reason_code,note)"
                             + " VALUES(?,?,?,?,?,?,?)",
                     id,
                     l.detailId(),
-                    l.locationId(),
+                    null, // không ghi theo vị trí
                     system,
                     l.counted(),
                     differs ? l.reason() : null,
@@ -164,22 +206,34 @@ public class WarehouseCounts {
                 WHERE i.count_id=? ORDER BY i.detail_id,i.count_item_id
                 """,
                 id);
-        var labels = new HashMap<Integer, String>();
-        for (var row : s.jdbc().queryForList(
-                s.withTierLabel("SELECT l.product_location_id,TIER_LABEL AS tier_label FROM product_location l JOIN shelf_level t"
-                        + " ON t.shelf_level_id=l.shelf_level_id JOIN rack r ON r.rack_id=t.rack_id")))
-            labels.put(num(row, "product_location_id"), (String) row.get("tier_label"));
+        // Phiếu lập theo cách cũ (tách theo vị trí) có số máy là số ở kệ, sẽ khác tổng tồn nên bị chặn bên dưới
+        // cho tới khi mở phiếu lưu lại.
         var changed = new ArrayList<String>();
         var missing = new ArrayList<String>();
+        var needDocs = new ArrayList<String>();
         for (var l : lines) {
-            Integer location = l.get("product_location_id") == null ? null : num(l, "product_location_id");
-            String label = l.get("product_name") + " · " + l.get("color") + " · " + l.get("size") + " · "
-                    + (location == null ? "chưa xếp" : labels.getOrDefault(location, "?"));
-            int now = current(num(l, "detail_id"), location);
+            String label = l.get("product_name") + " · " + l.get("color") + " · " + l.get("size");
+            int surplus = num(l, "counted_quantity") - num(l, "system_quantity");
+            // "Quên lập phiếu": kiểm kê không sửa tồn dòng này, tồn được sửa bằng chính phiếu nhập / đơn bán / phiếu trả
+            // người dùng lập (trước hay sau đều được) → không chặn xác nhận, không so số tồn.
+            if (surplus != 0 && is(l, "reason_code", "MISSING_DOCUMENT")) {
+                needDocs.add(label + (surplus > 0
+                        ? ": dư " + surplus + " cái, lập phiếu nhập " + surplus + " cái."
+                        : ": thiếu " + -surplus + " cái, lập đơn bán hoặc phiếu trả NCC " + -surplus + " cái."));
+                continue;
+            }
+            int now = current(num(l, "detail_id"), null);
             if (now != num(l, "system_quantity"))
                 changed.add(label + ": lúc đếm " + num(l, "system_quantity") + ", hiện " + now);
-            if (num(l, "counted_quantity") != num(l, "system_quantity") && is(l, "reason_code", "MISSING_DOCUMENT"))
+            if (surplus > 0 && !is(l, "reason_code", "FOUND"))
                 missing.add(label);
+            // Tìm lại hàng đã báo mất: kiểm lại lúc xác nhận (phiếu khác có thể vừa tìm lại trước)
+            if (surplus > 0 && is(l, "reason_code", "FOUND")) {
+                long open = recoverable(num(l, "detail_id"), id).getOrDefault(num(l, "detail_id"), 0L);
+                if (surplus > open)
+                    throw invalid(label + ": chỉ còn " + open + " cái đã báo mất chưa tìm lại, không ghi tìm lại "
+                            + surplus + " được. Mở phiếu, sửa số đếm hoặc lập phiếu nhập cho phần dư.");
+            }
         }
         if (!changed.isEmpty())
             throw new ApiException(
@@ -191,18 +245,12 @@ public class WarehouseCounts {
             throw invalid("Chênh lệch do thiếu chứng từ phải được lập đúng chứng từ gốc (phiếu nhập, đơn bán, trả NCC) trước: "
                     + String.join("; ", missing) + ". Sau đó lưu lại phiếu kiểm kê.");
         var warnings = new ArrayList<String>();
+        for (var n : needDocs) warnings.add("Chưa cập nhật tồn — " + n);
         for (var l : lines) {
             int detail = num(l, "detail_id");
             int diff = num(l, "counted_quantity") - num(l, "system_quantity");
-            if (diff == 0) continue;
-            Integer location = l.get("product_location_id") == null ? null : num(l, "product_location_id");
-            if (location != null
-                    && s.jdbc().update(
-                                    "UPDATE product_location SET quantity=?,updated_at=CURRENT_TIMESTAMP WHERE product_location_id=? AND quantity=?",
-                                    num(l, "counted_quantity"),
-                                    location,
-                                    num(l, "system_quantity"))
-                            != 1) throw invalid("Vị trí vừa thay đổi, hãy tải lại.");
+            if (diff == 0 || is(l, "reason_code", "MISSING_DOCUMENT")) continue;
+            Integer location = null; // chỉ sửa tổng tồn, không đụng tới kệ
             int before = s.jdbc().queryForObject("SELECT stock_quantity FROM product_detail WHERE detail_id=?", Integer.class, detail);
             if (s.jdbc().update(
                             "UPDATE product_detail SET stock_quantity=stock_quantity+? WHERE detail_id=? AND stock_quantity+?>=0",
@@ -220,6 +268,7 @@ public class WarehouseCounts {
                     diff,
                     trim(
                             "Kiểm kê " + code(id) + ": " + REASONS.get((String) l.get("reason_code"))
+                                    + (is(l, "reason_code", "FOUND") ? " (đã báo mất ở " + String.join(", ", lossCounts(detail)) + ")" : "")
                                     + (l.get("note") == null ? "" : " — " + l.get("note"))),
                     a.id(),
                     Math.abs(diff),
@@ -329,11 +378,11 @@ public class WarehouseCounts {
             line.put("difference", num(row, "counted_quantity") - num(row, "system_quantity"));
             line.put("reason_label", row.get("reason_code") == null ? null : REASONS.get((String) row.get("reason_code")));
             if (open) {
-                long now = row.get("product_location_id") == null
-                        ? num(row, "stock_quantity") - ((Number) row.get("assigned_now")).longValue()
-                        : num(row, "location_now");
+                long now = num(row, "stock_quantity");
                 line.put("current_quantity", now);
-                line.put("changed_since_count", now != num(row, "system_quantity"));
+                // Dòng "Quên lập phiếu" không sửa tồn khi xác nhận nên tồn đổi (do vừa lập phiếu) cũng không sao
+                line.put("changed_since_count", now != num(row, "system_quantity")
+                        && !"MISSING_DOCUMENT".equals(row.get("reason_code")));
             }
             lines.add(line);
         }

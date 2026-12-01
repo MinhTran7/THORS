@@ -248,27 +248,8 @@ public class WarehouseDefects {
         if (stock - 1 < held)
             throw invalid("Biến thể này đang giữ " + held + " cho đơn bán, tồn chỉ còn " + stock
                     + ". Xử lý đơn trước rồi mới bỏ chiếc lỗi.");
-        Integer location = unit.get("product_location_id") == null ? null : num(unit, "product_location_id");
-        if (location != null
-                && s.count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE product_location_id=? AND detail_id=?",
-                                location, detail) < 1) location = null;
-        if (location == null) {
-            long assigned = s.count("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=?", detail);
-            if (stock - assigned < 1) {
-                var fullest = s.jdbc().queryForList(
-                        "SELECT product_location_id FROM product_location WHERE detail_id=? AND quantity>0"
-                                + " ORDER BY quantity DESC,product_location_id LIMIT 1",
-                        Integer.class,
-                        detail);
-                if (!fullest.isEmpty()) location = fullest.get(0);
-            }
-        }
-        if (location != null
-                && s.jdbc().update(
-                                "UPDATE product_location SET quantity=quantity-1,updated_at=CURRENT_TIMESTAMP WHERE product_location_id=?"
-                                        + " AND quantity>=1",
-                                location)
-                        != 1) throw invalid("Ô kệ vừa thay đổi, hãy tải lại.");
+        // Kho không đếm số lượng theo vị trí: bỏ hàng lỗi chỉ trừ tổng tồn, không đụng tới kệ
+        Integer location = null;
         if (s.jdbc().update("UPDATE product_detail SET stock_quantity=stock_quantity-1 WHERE detail_id=? AND stock_quantity>=1", detail) != 1)
             throw invalid("Tồn vừa thay đổi, hãy tải lại.");
         String text = trim("Bỏ hàng lỗi " + code + " (" + unit.get("defect_types") + "): " + reason);

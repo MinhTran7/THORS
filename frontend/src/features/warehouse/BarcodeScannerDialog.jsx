@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { TimedAlert } from 'components/FlashAlert';
 import { Link } from 'react-router-dom';
 import {
   Alert,
@@ -16,7 +17,7 @@ import {
 } from '@mui/material';
 import { api } from 'services/http';
 import { number, variantLabel } from './model';
-import { useAutoHide } from './components';
+import { useAutoHide, ERROR_MS } from './components';
 
 function cameraError(error) {
   if (error.name === 'NotAllowedError' || error.name === 'SecurityError')
@@ -47,7 +48,7 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
   const [scanning, setScanning] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  useAutoHide(error, () => setError('')); // báo lỗi tự ẩn sau 3 giây
+  useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [result, setResult] = useState(null);
 
   const releaseCamera = useCallback(() => {
@@ -163,9 +164,9 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
       <DialogTitle>Quét mã tìm hàng</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <Alert severity="info" icon={false}>
+          <TimedAlert severity="info" icon={false}>
             Dùng máy quét, gõ mã vào ô bên dưới, hoặc bật camera.
-          </Alert>
+          </TimedAlert>
           <Box
             component="form"
             onSubmit={(event) => {
@@ -210,7 +211,7 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
                 </Alert>
               )}
               <Typography>
-                Tổng tồn: {number(result.variant.stock_quantity)} · Chưa xếp: {number(result.variant.unassigned_quantity)}
+                Tổng tồn: {number(result.variant.stock_quantity)}
               </Typography>
               <Typography variant="subtitle2">Vị trí lưu kho</Typography>
               {result.locations.length ? (
