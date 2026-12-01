@@ -379,12 +379,12 @@ public class ProductService {
                 );
             }
 
-            // Validate price: cho phép 0 vì Kho (WarehouseCatalog quick-create) gửi 0 làm giá tạm
-            // khi chưa có giá bán rồi đặt lại NULL; form Thêm sản phẩm tự bắt giá > 0 ở frontend.
-            if (price == null
-                    || price.compareTo(BigDecimal.ZERO) < 0
+            // Validate price: không bắt buộc — để trống (NULL) = chưa có giá bán, biến thể đó chưa
+            // bật bán online được. Cho phép 0 vì Kho (WarehouseCatalog quick-create) gửi 0 làm giá tạm.
+            if (price != null
+                    && (price.compareTo(BigDecimal.ZERO) < 0
                     || price.stripTrailingZeros().scale() > 0
-                    || price.compareTo(MAX_PRICE) > 0) {
+                    || price.compareTo(MAX_PRICE) > 0)) {
                 throw new IllegalArgumentException(
                         "Giá bán phải là số nguyên không âm (VNĐ)."
                 );
@@ -798,11 +798,12 @@ public class ProductService {
                 throw badRequest("VARIANT_COLOR", "Màu sắc là bắt buộc và không quá 30 ký tự.");
             }
 
-            // Validate price
-            if (price == null
-                    || price.compareTo(BigDecimal.ZERO) < 0
+            // Validate price: không bắt buộc — để trống (NULL) = chưa có giá, biến thể tự tắt bán online
+            // (xem ProductRepository.updateVariant)
+            if (price != null
+                    && (price.compareTo(BigDecimal.ZERO) < 0
                     || price.stripTrailingZeros().scale() > 0
-                    || price.compareTo(MAX_PRICE) > 0) {
+                    || price.compareTo(MAX_PRICE) > 0)) {
                 throw badRequest("VARIANT_PRICE", "Giá bán phải là số nguyên không âm hợp lệ (VNĐ).");
             }
 

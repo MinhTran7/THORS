@@ -5,9 +5,6 @@ export const isPaid = (sale) => sale.orderStatus === 'COMPLETED';
 export const transferMemo = (orderNumber) => `DH ${orderNumber.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 25);
 
 export const isActive = (item) => String(item?.status ?? '').toUpperCase() === 'ACTIVE';
-export const getStock = (v) => Number(v?.stockQuantity ?? 0);
-export const getPrice = (v) => Number(v?.price ?? 0);
-export const getProductStock = (p) => Number(p?.totalStock ?? 0);
 export const lineLabel = (line) => `${line.name} · ${line.color} · ${line.size}`;
 
 // ---- Mã vạch biến thể (TH + 6 số mã biến thể, có thể kèm hậu tố -số) ----
@@ -18,19 +15,20 @@ export const normalizeCode = (value) =>
     .replace(/\s+/g, '')
     .toUpperCase();
 
+// Chữ để so khớp khi tìm: bỏ dấu tiếng Việt, chữ thường ("Thắt Lưng Đen" -> "that lung den")
+export const searchText = (value) =>
+  String(value ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd');
+
 // Đơn cũ không lưu cách thanh toán được coi là tiền mặt
 export const isCashMethod = (method) => !method || method === 'CASH';
 
 // ---- Tiền ----
 
 export const money = (value) => `${Number(value || 0).toLocaleString('vi-VN')} đ`;
-
-export const priceRangeText = (min, max) =>
-  min == null
-    ? 'Liên hệ'
-    : max == null || Number(min) === Number(max)
-      ? money(min)
-      : `${Number(min).toLocaleString('vi-VN')}–${Number(max).toLocaleString('vi-VN')} đ`;
 
 export const formatNumberInput = (val) => {
   const digits = String(val ?? '')
@@ -39,7 +37,7 @@ export const formatNumberInput = (val) => {
   return digits ? Number(digits).toLocaleString('vi-VN') : '';
 };
 
-export const parseNumberInput = (val) => Number(String(val || '').replace(/\D/g, '')) || 0;
+const parseNumberInput = (val) => Number(String(val || '').replace(/\D/g, '')) || 0;
 
 // Tiền giảm tay theo VNĐ hoặc % trên tổng tiền hàng
 export const discountAmount = (type, value, subtotal) => {

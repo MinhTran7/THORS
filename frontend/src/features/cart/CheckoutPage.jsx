@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -26,6 +26,7 @@ import { TagOutlined, CloseOutlined, ShoppingCartOutlined, DownOutlined, StarFil
 import { StoreCrumb } from 'features/account/components/StoreAccount';
 import { api } from 'services/http';
 import { useAuth } from 'features/auth/AuthProvider';
+import { toLocalPhone } from 'features/account/validation';
 import { fetchProvinces, fetchWards } from './vnAddress';
 import { ordersApi } from 'features/order/api';
 import PayOSPaymentModal from 'features/order/components/PayOSPaymentModal';
@@ -39,7 +40,8 @@ const PAYMENT_METHODS = [
   { value: 'ONLINE', label: 'Thanh toán trực tuyến (PayOS / VietQR)', hint: 'Quét mã VietQR chuyển khoản nhanh 24/7 qua mọi ứng dụng ngân hàng.' }
 ];
 
-const NEW = 'new'; 
+const NEW = 'new';
+const ONE_OFF = 'one-off'; // địa chỉ chỉ dùng cho đơn này (không lưu vào sổ địa chỉ)
 const STORAGE_KEY = 'thors:checkout';
 const readStored = () => {
   try {
@@ -99,7 +101,7 @@ const NAME_MAX = 30;
 // Số mới nhập: 10 chữ số, bắt đầu bằng 0. Số +84… chỉ được khi đã có sẵn (số tài khoản, địa chỉ đã lưu)
 const PHONE_RE = /^0\d{9}$/;
 
-function validateAddress(f, knownPhones = []) {
+function validateAddress(f) {
   const e = {};
   const name = cleanName(f.receiverName);
   if (!name) e.receiverName = 'Vui lòng nhập họ tên người nhận';
@@ -108,8 +110,8 @@ function validateAddress(f, knownPhones = []) {
   else if (name.length > NAME_MAX) e.receiverName = `Họ tên tối đa ${NAME_MAX} ký tự`;
   const phone = f.receiverPhone.trim();
   if (!phone) e.receiverPhone = 'Vui lòng nhập số điện thoại';
-  else if (!PHONE_RE.test(phone) && !knownPhones.includes(phone))
-    e.receiverPhone = 'Số điện thoại gồm 10 chữ số, bắt đầu bằng 0 (vd. 0912345678)';
+  // Cùng luật với trang Địa chỉ giao hàng: đúng 10 chữ số, bắt đầu bằng 0
+  else if (!PHONE_RE.test(phone)) e.receiverPhone = 'Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.';
   if (!f.province) e.province = 'Vui lòng chọn tỉnh / thành phố';
   if (!f.ward) e.ward = 'Vui lòng chọn phường / xã';
   if (!f.address.trim()) e.address = 'Vui lòng nhập địa chỉ cụ thể';
@@ -160,13 +162,16 @@ export default function CheckoutPage() {
 
   
   const [addresses, setAddresses] = useState([]);
+  // Địa chỉ nhập trong hộp thoại nhưng KHÔNG tick "Lưu địa chỉ này": chỉ dùng cho đơn này, không vào sổ địa chỉ
+  const [oneOffAddress, setOneOffAddress] = useState(null);
   const [addrLoading, setAddrLoading] = useState(true);
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [saveAddress, setSaveAddress] = useState(true);
   const [errors, setErrors] = useState({});
   const [addr, setAddr] = useState({
     receiverName: account?.fullName ?? '',
-    receiverPhone: account?.phone ?? '',
+    // Số cũ dạng +84… đổi về 0… (giống trang Địa chỉ giao hàng)
+    receiverPhone: toLocalPhone(account?.phone ?? ''),
     province: null, 
     ward: null, 
     address: ''
@@ -181,6 +186,11 @@ export default function CheckoutPage() {
   // Thanh toán trực tuyến: đặt hàng xong hiện mã QR ngay tại trang (giống Shopee / TikTok Shop)
   // { data: link PayOS, successState: dữ liệu cho trang đặt hàng thành công, paid }
   const [payment, setPayment] = useState(null);
+  // Mã chống gửi trùng cho lần đặt hàng này: gửi lại cùng mã (bấm 2 lần, mạng tự gửi lại) thì backend trả về
+  // đúng đơn đã tạo thay vì tạo đơn thứ hai. Đặt lỗi thì backend bỏ mã, bấm lại vẫn đặt bình thường.
+  const requestIdRef = useRef(
+    typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
 
   useEffect(() => {
     if (state?.itemIds?.length || state?.buyNow) {
@@ -282,9 +292,26 @@ export default function CheckoutPage() {
   };
 
   const handleSaveNewAddress = async () => {
-    const found = validateAddress(addr, knownPhones);
+    const found = validateAddress(addr);
     setErrors(found);
     if (Object.keys(found).length) return;
+
+    // Không tick "Lưu địa chỉ này cho lần mua sau": không lưu vào sổ địa chỉ, chỉ giao đơn này tới địa chỉ vừa nhập
+    if (!saveAddress) {
+      const fields = {
+        recipientName: cleanName(addr.receiverName),
+        phone: addr.receiverPhone.trim(),
+        provinceName: addr.province.name,
+        wardName: addr.ward.name,
+        addressDetail: addr.address.trim()
+      };
+      setOneOffAddress({ ...normalizeAddress({ id: ONE_OFF, ...fields }), oneOff: true, fields });
+      setSelectedAddressId(ONE_OFF);
+      setAddressError('');
+      setIsCreatingAddress(false);
+      setOpenAddressDialog(false);
+      return;
+    }
 
     setAddressError('');
     setSavingAddress(true);
@@ -404,14 +431,15 @@ export default function CheckoutPage() {
   if (!buyNow && !itemIds?.length) return <Navigate to="/cart" replace />;
 
   const isNew = selectedAddressId === NEW;
-  const chosen = addresses.find((a) => String(a.id) === selectedAddressId);
+  // Danh sách để chọn: địa chỉ chỉ dùng cho đơn này (nếu có) + các địa chỉ đã lưu
+  const allAddresses = oneOffAddress ? [oneOffAddress, ...addresses] : addresses;
+  const chosen = allAddresses.find((a) => String(a.id) === selectedAddressId);
 
   // Số điện thoại / họ tên đã có sẵn trong database (tài khoản, địa chỉ đã lưu) được giữ nguyên dạng cũ
-  const knownPhones = [account?.phone, ...addresses.map((a) => a.phone)].filter(Boolean).map((p) => String(p).trim());
 
   const setAddrField = (key) => (event) => {
     let value = event.target.value;
-    if (key === 'receiverPhone') value = value.replace(/[^\d+]/g, '').slice(0, 12); // chỉ số (và dấu + của số cũ)
+    if (key === 'receiverPhone') value = value.replace(/\D/g, '').slice(0, 10); // chỉ số, tối đa 10 chữ số (giống trang Địa chỉ giao hàng)
     if (key === 'receiverName') value = value.slice(0, NAME_MAX);
     setAddr((a) => ({ ...a, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
@@ -420,20 +448,27 @@ export default function CheckoutPage() {
 
   const submit = async () => {
     setSubmitError('');
+    // Bắt buộc có địa chỉ nhận hàng trước khi đặt. Form nhập địa chỉ chỉ nằm trong hộp thoại, nên khách chưa có
+    // địa chỉ nào (hoặc chưa chọn) thì báo lỗi rõ ràng và mở luôn hộp thoại; trước đây bấm Đặt hàng không có phản hồi.
+    if (!chosen) {
+      setSubmitError(addresses.length ? 'Vui lòng chọn địa chỉ nhận hàng.' : 'Vui lòng thêm địa chỉ nhận hàng trước khi đặt hàng.');
+      setIsCreatingAddress(addresses.length === 0);
+      setOpenAddressDialog(true);
+      return;
+    }
     if (isNew) {
-      const found = validateAddress(addr, knownPhones);
+      const found = validateAddress(addr);
       setErrors(found);
       if (Object.keys(found).length) return;
-    } else if (!chosen) {
-      setSubmitError('Vui lòng chọn địa chỉ nhận hàng');
-      return;
     }
 
     setSubmitting(true);
     try {
       
       let addressPart;
-      if (chosen && !isNew) {
+      if (chosen?.oneOff) {
+        addressPart = { shippingAddress: chosen.fields };
+      } else if (chosen && !isNew) {
         addressPart = { shippingAddressId: chosen.id };
       } else {
         const fields = {
@@ -449,7 +484,15 @@ export default function CheckoutPage() {
           
           // Lưu không được (vd. đã đủ 5 địa chỉ) thì vẫn đặt hàng bằng địa chỉ vừa nhập, chỉ là không lưu lại
           const saved = await api('/addresses', { method: 'POST', body: { ...fields, isDefault: addresses.length === 0 } }).catch(() => null);
-          addressPart = saved?.id != null ? { shippingAddressId: saved.id } : { shippingAddress: fields };
+          if (saved?.id != null) {
+            addressPart = { shippingAddressId: saved.id };
+            // Đã lưu thì chuyển sang dùng địa chỉ vừa lưu: nếu bước đặt hàng lỗi, bấm lại không lưu thêm bản trùng
+            const savedAddress = normalizeAddress({ id: saved.id, ...fields, isDefault: addresses.length === 0 });
+            setAddresses((list) => [savedAddress, ...list.filter((a) => a.id !== saved.id)]);
+            setSelectedAddressId(String(saved.id));
+          } else {
+            addressPart = { shippingAddress: fields };
+          }
         } else {
           addressPart = { shippingAddress: fields };
         }
@@ -458,7 +501,12 @@ export default function CheckoutPage() {
       
       
       const appliedPromoId = voucherResult?.eligible ? voucher.promotionId : null;
-      const base = { ...addressPart, paymentMethod: form.paymentMethod, ...(appliedPromoId != null && { promotionId: appliedPromoId }) };
+      const base = {
+        ...addressPart,
+        paymentMethod: form.paymentMethod,
+        requestId: requestIdRef.current,
+        ...(appliedPromoId != null && { promotionId: appliedPromoId })
+      };
       const body = buyNow
         ? { ...base, items: [{ productVariantId: buyNow.variantId, quantity: buyNow.quantity }] }
         : { ...base, cartItemIds: items.map((i) => i.id) };
@@ -517,7 +565,7 @@ export default function CheckoutPage() {
       )}
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
         <TextField label="Họ tên người nhận" value={addr.receiverName} onChange={setAddrField('receiverName')} error={!!errors.receiverName} helperText={errors.receiverName} required />
-        <TextField label="Số điện thoại" value={addr.receiverPhone} onChange={setAddrField('receiverPhone')} error={!!errors.receiverPhone} helperText={errors.receiverPhone} required slotProps={{ htmlInput: { inputMode: 'numeric', placeholder: '0912345678' } }} />
+        <TextField label="Số điện thoại" value={addr.receiverPhone} onChange={setAddrField('receiverPhone')} error={!!errors.receiverPhone} helperText={errors.receiverPhone} required slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 10, placeholder: 'Nhập số điện thoại (10 chữ số)' } }} />
         <Autocomplete
           options={provinces}
           value={addr.province}
@@ -664,6 +712,9 @@ export default function CheckoutPage() {
                         label="Mặc định"
                         sx={{ height: 20, fontSize: 11, flexShrink: 0 }}
                       />
+                    )}
+                    {chosen.oneOff && (
+                      <Chip size="small" variant="outlined" label="Chỉ dùng cho đơn này" sx={{ height: 20, fontSize: 11, flexShrink: 0 }} />
                     )}
                   </Box>
                 </Box>
@@ -1092,7 +1143,7 @@ export default function CheckoutPage() {
             <>
               {newAddressForm}
             </>
-          ) : addresses.length === 0 ? (
+          ) : allAddresses.length === 0 ? (
             <Box sx={{ textAlign: 'center', py: 4 }}>
               <Typography sx={{ fontSize: 14, color: '#6B7280' }}>
                 Chưa có địa chỉ nào được lưu.
@@ -1100,7 +1151,7 @@ export default function CheckoutPage() {
             </Box>
           ) : (
             <Stack spacing={1.5}>
-              {addresses.map((a) => {
+              {allAddresses.map((a) => {
                 const isCurrent = selectedAddressId === String(a.id);
                 return (
                   <Card
@@ -1134,6 +1185,7 @@ export default function CheckoutPage() {
                           {a.isDefault && (
                             <Chip size="small" color="primary" variant="outlined" label="Mặc định" sx={{ height: 20, fontSize: 11 }} />
                           )}
+                          {a.oneOff && <Chip size="small" variant="outlined" label="Chỉ dùng cho đơn này" sx={{ height: 20, fontSize: 11 }} />}
                         </Stack>
                         <Typography sx={{ fontSize: 12.5, color: '#4B5563', lineHeight: 1.4 }}>
                           {fullAddress(a)}

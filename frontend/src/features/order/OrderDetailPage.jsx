@@ -604,7 +604,6 @@ function StaffView({
   onAction,
   actionError,
   back,
-  onPayNow,
   payLoading,
   payError,
   onCheckPayOS,
@@ -730,6 +729,8 @@ function StaffView({
                 </Box>
               </Box>
             )}
+            {/* Không có nút tạo mã thanh toán ở đây: đơn online do khách tự thanh toán trong trang đơn của khách.
+                Cửa hàng chỉ kiểm tra trạng thái PayOS hoặc xác nhận đã thu tiền. */}
             {order.paymentMethod === 'ONLINE' && !isSettledPayment(order.paymentStatus) && !CLOSED.includes(order.orderStatus) && (
               <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px dashed ${brand.line}`, display: 'grid', gap: 1 }}>
                 {payError && (
@@ -742,22 +743,6 @@ function StaffView({
                     {payCheckMsg.text}
                   </Alert>
                 )}
-                <Button
-                  fullWidth
-                  variant="contained"
-                  startIcon={payLoading ? <CircularProgress size={16} color="inherit" /> : <QrcodeOutlined />}
-                  disabled={payLoading || payChecking || confirmPaidBusy}
-                  onClick={onPayNow}
-                  sx={{
-                    bgcolor: '#16a34a',
-                    '&:hover': { bgcolor: '#15803d' },
-                    textTransform: 'none',
-                    fontWeight: 600,
-                    py: 0.75
-                  }}
-                >
-                  {payLoading ? 'Đang tạo mã…' : 'Tạo mã thanh toán PayOS / VietQR'}
-                </Button>
                 <Button
                   fullWidth
                   variant="outlined"

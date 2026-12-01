@@ -5,6 +5,7 @@ import com.thors.module.warehouse.service.WarehouseCatalog;
 import com.thors.module.warehouse.service.WarehouseCounts;
 import com.thors.module.warehouse.service.WarehouseDefects;
 import com.thors.module.warehouse.service.WarehouseDocuments;
+import com.thors.module.warehouse.service.WarehouseReceiving;
 import com.thors.module.warehouse.service.WarehouseInventory;
 import com.thors.module.warehouse.service.WarehouseLayout;
 import com.thors.module.warehouse.service.WarehouseMoveRequests;
@@ -36,6 +37,40 @@ public class WarehouseController {
     private final WarehouseCounts counts;
     private final WarehouseMoveRequests moveRequests;
     private final WarehouseDefects defects;
+    // Nhập kho kèm xếp kệ bắt buộc. null = cách cũ (chỉ dùng khi test tự dựng controller).
+    private final WarehouseReceiving receiving;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public WarehouseController(
+            SessionAccess sessions,
+            WarehouseDocuments docs,
+            WarehouseLayout layout,
+            WarehousePhotos photos,
+            WarehousePolicy policy,
+            WarehouseBarcodes barcodes,
+            WarehouseOrders orders,
+            WarehouseCatalog catalog,
+            WarehouseSettlements settlements,
+            WarehouseInventory inventory,
+            WarehouseCounts counts,
+            WarehouseMoveRequests moveRequests,
+            WarehouseDefects defects,
+            WarehouseReceiving receiving) {
+        this.sessions = sessions;
+        this.docs = docs;
+        this.layout = layout;
+        this.photos = photos;
+        this.policy = policy;
+        this.barcodes = barcodes;
+        this.orders = orders;
+        this.catalog = catalog;
+        this.settlements = settlements;
+        this.inventory = inventory;
+        this.counts = counts;
+        this.moveRequests = moveRequests;
+        this.defects = defects;
+        this.receiving = receiving;
+    }
 
     public WarehouseController(
             SessionAccess sessions,
@@ -64,6 +99,7 @@ public class WarehouseController {
         this.counts = counts;
         this.moveRequests = moveRequests;
         this.defects = defects;
+        this.receiving = null;
     }
 
     /** Inventory list with metrics over every matching variant; all=true for the Excel export. */
@@ -298,6 +334,15 @@ public class WarehouseController {
     /** "Chốt nhận hàng": stock increases by the scanned quantities only. */
     @PostMapping("/documents/{id}/receive")
     public Object receive(@PathVariable int id, @Valid @RequestBody(required = false) Receive r) {
+        // Bắt buộc chọn kệ/tầng cho đủ số nhập kho; nhập kho và xếp kệ ghi cùng lúc
+        if (receiving != null)
+            return receiving.receive(
+                    sessions.current(),
+                    id,
+                    r == null ? null : r.reason(),
+                    r == null ? null : r.surplus(),
+                    r != null && Boolean.TRUE.equals(r.lost()),
+                    r == null ? null : r.places());
         return docs.receive(
                 sessions.current(),
                 id,

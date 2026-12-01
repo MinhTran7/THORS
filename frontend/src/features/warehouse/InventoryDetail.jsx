@@ -160,11 +160,8 @@ function StockCard({ id, kind, variant }) {
       {!moves && variant && (
         // Vị trí HIỆN TẠI của biến thể, để không nhầm với cột "Vị trí lúc ghi" của từng dòng lịch sử
         <Alert severity="info" icon={false}>
-          Hiện tại: tồn {number(variant.stock_quantity)} ·{' '}
-          {[
-            ...variant.location_rows.filter((l) => l.quantity > 0).map((l) => `${l.label}: ${number(l.quantity)}`),
-            ...(variant.unassigned_quantity > 0 ? [`Chưa xếp: ${number(variant.unassigned_quantity)}`] : [])
-          ].join(' · ') || 'chưa có hàng'}
+          Hiện tại: tồn {number(variant.stock_quantity)} · Vị trí:{' '}
+          {variant.location_rows.filter((l) => l.quantity > 0).map((l) => l.label).join(', ') || 'chưa xếp vị trí nào'}
         </Alert>
       )}
       {data?.ledger_gap ? (
@@ -270,8 +267,6 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
               <Stack spacing={2}>
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
                   <Figure label="Tổng tồn" value={number(v.stock_quantity)} />
-                  <Figure label="Đã xếp vị trí" value={number(v.assigned_quantity)} />
-                  <Figure label="Chưa xếp vị trí" value={number(v.unassigned_quantity)} />
                 </Box>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                   <Chip color={stockStateColor[v.stock_state]} variant="outlined" label={stockStateLabel[v.stock_state]} />
@@ -336,12 +331,12 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
             {tab === 1 && (
               <DataTable
                 rows={[
-                  ...v.location_rows.map((l) => ({ ...l, _key: l.product_location_id })),
-                  { _key: 'unplaced', label: 'Chưa xếp vị trí', quantity: v.unassigned_quantity }
+                  // Chỉ ghi mặt hàng đang ở vị trí nào, không ghi số lượng tại vị trí
+                  ...v.location_rows.filter((l) => l.quantity > 0).map((l) => ({ ...l, _key: l.product_location_id })),
+                  ...(v.unassigned_quantity > 0 ? [{ _key: 'unplaced', label: 'Chưa xếp vị trí', quantity: v.unassigned_quantity }] : [])
                 ]}
                 columns={[
                   { key: 'label', label: 'Vị trí' },
-                  { key: 'quantity', label: 'Số lượng', align: 'right', render: (l) => number(l.quantity) },
                   { key: 'description', label: 'Mô tả tại vị trí', render: (l) => l.description || '—' },
                   { key: 'updated_at', label: 'Cập nhật', render: (l) => (l.updated_at ? when(l.updated_at) : '—') },
                   ...(owner

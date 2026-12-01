@@ -56,7 +56,18 @@ public final class WarehouseRequests {
      * surplus: với dòng quét nhiều hơn phiếu, receipt_item_id -> BUY (mua thêm), GIFT (NCC tặng), RETURN (trả lại NCC).
      */
     // lost=true: nhập kho số đã đếm, phần thiếu là hàng mất trong cửa hàng (phiếu nhập và công nợ giữ nguyên)
-    public record Receive(@Size(max = 255) String reason, java.util.Map<Integer, String> surplus, Boolean lost) {}
+    // places: kệ/tầng cho hàng vào kho (bắt buộc đủ số đã quét của từng màu/size)
+    public record Receive(
+            @Size(max = 255) String reason,
+            java.util.Map<Integer, String> surplus,
+            Boolean lost,
+            @Size(max = 2000) List<@NotNull @Valid Place> places) {}
+
+    /** Một phần hàng vào kho được đặt lên một tầng: màu/size, tầng, số lượng. */
+    public record Place(
+            @NotNull @Positive Integer detailId,
+            @NotNull @Positive Integer shelfId,
+            @NotNull @Min(1) @Max(1000000) Integer quantity) {}
 
     /**
      * SUPPLIER_RETURN dispatch: how many units of one return line are physically taken from one

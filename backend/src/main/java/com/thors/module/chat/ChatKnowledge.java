@@ -1,15 +1,21 @@
 package com.thors.module.chat;
 
 import com.thors.module.chat.ChatKnowledgeRepository.ProductDoc;
-import com.thors.module.chat.ChatKnowledgeRepository.Stored;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.rag.content.ContentMetadata;
+import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
+import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.store.embedding.RelevanceScore;
+import dev.langchain4j.store.embedding.filter.MetadataFilterBuilder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,12 +27,15 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Kho tri thức của trợ lý AI (phần "Retrieval" của RAG).
- *
- * <p>Mỗi sản phẩm đang bán, mỗi câu hỏi thường gặp và mỗi chính sách là một đoạn chữ. {@link #sync()} tạo vector
- * embedding cho từng đoạn (Gemini) và lưu vào bảng chat_knowledge; đoạn nào không đổi nội dung (cùng hash) thì không
- * gọi Gemini lại. {@link #search} biến câu hỏi của khách thành vector rồi lấy các đoạn gần nghĩa nhất theo cosine.
- * Vector được giữ trong bộ nhớ (cửa hàng chỉ có vài trăm sản phẩm nên so lần lượt là đủ nhanh).
+ * Kho tri thức của trợ lý AI (RAG) dựng bằng LangChain4j, theo đúng các bước của mô hình vector store + retriever
+ * (như FAISS + as_retriever bên LangChain Python), chỉ khác kho vector là bảng MySQL:
+ * <ol>
+ *   <li>Load + Split: {@link ChatKnowledgeLoader} nạp sản phẩm / FAQ / chính sách thành Document rồi cắt chunk.
+ *   <li>Embed: {@link GeminiEmbeddings} (gemini-embedding-001, RETRIEVAL_DOCUMENT).
+ *   <li>Store: {@link MySqlEmbeddingStore} (EmbeddingStore trên bảng chat_knowledge). {@link #sync()} chỉ tạo
+ *       embedding cho chunk mới / đổi nội dung (so hash), xóa chunk không còn.
+ *   <li>Retrieve: {@link #search} dùng EmbeddingStoreContentRetriever (RETRIEVAL_QUERY, lọc theo loại, điểm tối thiểu).
+ * </ol>
  *
  * <p>Xem sơ đồ SD1, SD2 trong docs/CHAT_RAG.md.
  */
@@ -45,12 +54,9 @@ public class ChatKnowledge {
     static final double MIN_SCORE = 0.65;
     /** Chỉ giữ đoạn không thấp hơn điểm cao nhất quá bấy nhiêu. */
     static final double MAX_GAP = 0.05;
-    /** Mô tả sản phẩm cắt còn bấy nhiêu ký tự trước khi tạo embedding. */
-    static final int MAX_DESCRIPTION = 500;
 
-    static final String RETURN_POLICY =
-            "Chính sách đổi trả: khách được yêu cầu trả hàng trong 3 ngày kể từ lúc giao thành công, kèm lý do và"
-                    + " ảnh/video; cửa hàng duyệt rồi mới trả hàng. Yêu cầu trên website tại Đơn hàng > Trả hàng.";
+    /** Chính sách đổi trả, đọc từ resources/chat-knowledge/policies/return.txt. */
+    static final String RETURN_POLICY = ChatKnowledgeLoader.filePolicy("return");
 
     /** Một đoạn kiến thức tìm được và điểm giống nhau (cosine). */
     public record Hit(String type, String key, String content, double score) {}
@@ -58,22 +64,14 @@ public class ChatKnowledge {
     /** Kết quả một lần đồng bộ; skipped != null khi không chạy được (và lý do). */
     public record SyncResult(int total, int embedded, int removed, String skipped) {}
 
-    private record Doc(String type, String key, String content) {
-        String id() {
-            return type + ":" + key;
-        }
-    }
+    private final MySqlEmbeddingStore store;
+    private final GeminiEmbeddings embeddings;
+    private final ChatKnowledgeLoader loader;
 
-    private final ChatKnowledgeRepository repo;
-    private final GeminiClient gemini;
-    private final ChatAutoReply settings;
-    /** Chỉ mục trong bộ nhớ; null = chưa nạp lần nào. */
-    private volatile List<Stored> index;
-
-    public ChatKnowledge(ChatKnowledgeRepository repo, GeminiClient gemini, ChatAutoReply settings) {
-        this.repo = repo;
-        this.gemini = gemini;
-        this.settings = settings;
+    public ChatKnowledge(ChatKnowledgeRepository repo, MySqlEmbeddingStore store, GeminiEmbeddings embeddings, ChatAutoReply settings) {
+        this.store = store;
+        this.embeddings = embeddings;
+        this.loader = new ChatKnowledgeLoader(repo, settings);
     }
 
     // ------------------------------------------------------------------ Đồng bộ (SD1)
@@ -90,59 +88,59 @@ public class ChatKnowledge {
     }
 
     public SyncResult sync() {
-        if (!gemini.configured()) return new SyncResult(0, 0, 0, "Chưa cấu hình Gemini API key");
-        if (!repo.ready()) return new SyncResult(0, 0, 0, "Chưa chạy migration 2026-11-24_chat_rag.sql");
+        if (!embeddings.configured()) return new SyncResult(0, 0, 0, "Chưa cấu hình Gemini API key");
+        if (!store.ready()) return new SyncResult(0, 0, 0, "Chưa chạy migration 2026-11-24_chat_rag.sql");
 
-        String model = gemini.embeddingModel();
-        List<Doc> docs = documents();
-        Map<String, String> storedHash = new HashMap<>();
-        for (Stored s : repo.loadAll()) storedHash.put(s.id(), s.hash());
+        String model = embeddings.modelName();
+        List<TextSegment> chunks = loader.chunks();
+        Map<String, String> storedHash = store.storedHashes();
 
-        List<Doc> changed = new ArrayList<>();
-        for (Doc d : docs)
-            if (!hash(model, d.content()).equals(storedHash.get(d.id()))) changed.add(d);
-
-        for (int from = 0; from < changed.size(); from += GeminiClient.EMBED_BATCH) {
-            List<Doc> batch = changed.subList(from, Math.min(from + GeminiClient.EMBED_BATCH, changed.size()));
-            List<float[]> vectors = gemini.embed(batch.stream().map(Doc::content).toList(), "RETRIEVAL_DOCUMENT");
-            for (int i = 0; i < batch.size(); i++) {
-                Doc d = batch.get(i);
-                repo.upsert(d.type(), d.key(), d.content(), hash(model, d.content()), vectors.get(i), model);
-            }
-        }
+        // Chunk mới hoặc đổi nội dung: gắn hash + model vào metadata để store ghi vào bảng
         Set<String> keep = new LinkedHashSet<>();
-        for (Doc d : docs) keep.add(d.id());
-        int removed = repo.deleteExcept(keep);
-        reload();
-        return new SyncResult(docs.size(), changed.size(), removed, null);
+        List<String> changedIds = new ArrayList<>();
+        List<TextSegment> changed = new ArrayList<>();
+        for (TextSegment c : chunks) {
+            String id = idOf(c);
+            keep.add(id);
+            String h = hash(model, c.text());
+            if (h.equals(storedHash.get(id))) continue;
+            changedIds.add(id);
+            changed.add(TextSegment.from(c.text(), c.metadata().copy().put(MySqlEmbeddingStore.HASH, h).put(MySqlEmbeddingStore.MODEL, model)));
+        }
+
+        for (int from = 0; from < changed.size(); from += GeminiEmbeddings.BATCH) {
+            int to = Math.min(from + GeminiEmbeddings.BATCH, changed.size());
+            List<TextSegment> batch = changed.subList(from, to);
+            List<Embedding> vectors = embeddings.embedDocuments(batch).stream().map(Embedding::from).toList();
+            store.addAll(changedIds.subList(from, to), vectors, batch);
+        }
+
+        List<String> gone = storedHash.keySet().stream().filter(id -> !keep.contains(id)).toList();
+        store.removeAll(gone);
+        store.reload();
+        return new SyncResult(chunks.size(), changed.size(), gone.size(), null);
     }
 
-    /** Nạp lại chỉ mục trong bộ nhớ từ DB. */
+    /** Nạp lại bộ nhớ của kho vector từ DB. */
     void reload() {
-        index = List.copyOf(repo.loadAll());
+        store.reload();
     }
 
-    /** Các đoạn kiến thức hiện tại: sản phẩm đang bán, FAQ có đáp án, chính sách. */
-    private List<Doc> documents() {
-        List<Doc> docs = new ArrayList<>();
-        for (ProductDoc p : repo.productsForIndex()) docs.add(new Doc(PRODUCT, String.valueOf(p.id()), productText(p)));
-        for (ChatAutoReply.Faq f : settings.faqs())
-            if (f.answer() != null) docs.add(new Doc(FAQ, f.id(), "Hỏi: " + f.question() + "\nĐáp: " + f.answer()));
-        for (String[] p : policies(settings.workingHoursText())) docs.add(new Doc(POLICY, p[0], p[1]));
-        return docs;
+    private static String idOf(TextSegment s) {
+        return MySqlEmbeddingStore.id(s.metadata().getString(ChatKnowledgeLoader.TYPE), s.metadata().getString(ChatKnowledgeLoader.KEY));
     }
 
-    /** Chính sách cố định của cửa hàng: {mã, nội dung}. */
+    /** Chính sách của cửa hàng: {mã, nội dung} (file chat-knowledge/policies/*.txt rồi đến giờ làm việc). */
     static List<String[]> policies(String workingHours) {
-        return List.of(
-                new String[] {"return", RETURN_POLICY},
-                new String[] {"hours", "Giờ làm việc của nhân viên: " + workingHours + " (giờ Việt Nam)."});
+        return ChatKnowledgeLoader.policies(workingHours).stream()
+                .map(d -> new String[] {d.metadata().getString(ChatKnowledgeLoader.KEY), d.text()})
+                .toList();
     }
 
     static String productText(ProductDoc p) {
         String text = p.name() + ". Danh mục: " + p.category();
+        // Không cắt mô tả: đoạn dài được ChatKnowledgeLoader chia thành nhiều chunk
         String d = descriptionText(p.description());
-        if (d.length() > MAX_DESCRIPTION) d = d.substring(0, MAX_DESCRIPTION) + "…";
         return d.isEmpty() ? text : text + ". " + d;
     }
 
@@ -220,25 +218,30 @@ public class ChatKnowledge {
      */
     public List<Hit> search(String query, Set<String> types, int k) {
         if (query == null || query.isBlank()) return List.of();
-        List<Stored> all = index;
-        if (all == null) {
-            if (!repo.ready()) return List.of();
-            reload();
-            all = index;
-        }
-        List<Stored> candidates = all.stream().filter(s -> types.contains(s.type())).toList();
-        if (candidates.isEmpty()) return List.of();
+        if (!store.hasAny(types)) return List.of();
 
-        float[] q = gemini.embed(List.of(query.trim()), "RETRIEVAL_QUERY").get(0);
-        List<Hit> scored = candidates.stream()
-                .map(s -> new Hit(s.type(), s.key(), s.content(), cosine(q, s.vector())))
-                .sorted(Comparator.comparingDouble(Hit::score).reversed())
-                .toList();
-        double best = scored.get(0).score();
-        return scored.stream()
-                .filter(h -> h.score() >= MIN_SCORE && h.score() >= best - MAX_GAP)
-                .limit(k)
-                .toList();
+        ContentRetriever retriever = EmbeddingStoreContentRetriever.builder()
+                .embeddingStore(store)
+                .embeddingModel(embeddings.queryModel())
+                .filter(MetadataFilterBuilder.metadataKey(ChatKnowledgeLoader.TYPE).isIn(types))
+                .maxResults(k)
+                // store trả điểm theo quy ước LangChain4j (cos+1)/2 nên đổi ngưỡng cosine sang cùng thang
+                .minScore(RelevanceScore.fromCosineSimilarity(MIN_SCORE))
+                .build();
+        List<Content> found = GeminiEmbeddings.call(() -> retriever.retrieve(Query.from(query.trim())));
+        if (found.isEmpty()) return List.of();
+
+        List<Hit> hits = found.stream().map(ChatKnowledge::toHit).toList(); // điểm giảm dần
+        double best = hits.get(0).score();
+        return hits.stream().filter(h -> h.score() >= best - MAX_GAP).toList();
+    }
+
+    /** Content của retriever -> Hit; điểm đổi lại về cosine: cos = 2 * relevance - 1. */
+    private static Hit toHit(Content c) {
+        TextSegment s = c.textSegment();
+        Object relevance = c.metadata().get(ContentMetadata.SCORE);
+        double cos = relevance instanceof Number n ? 2 * n.doubleValue() - 1 : 0;
+        return new Hit(s.metadata().getString(ChatKnowledgeLoader.TYPE), s.metadata().getString(ChatKnowledgeLoader.KEY), s.text(), cos);
     }
 
     /** Độ giống nhau cosine; 0 khi khác số chiều hoặc có vector 0. */

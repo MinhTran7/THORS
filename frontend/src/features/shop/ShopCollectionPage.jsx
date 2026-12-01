@@ -23,7 +23,8 @@ import { C, SERIF, Icon, btnSx, container, focusRing, h2Sx, linkSx, srOnly } fro
 
 const COLLECTIONS = {
   best_selling: { title: 'Hàng bán chạy', path: '/shop/best-sellers', empty: 'Chưa có sản phẩm bán chạy.' },
-  newest: { title: 'Hàng mới về', path: '/shop/new-arrivals', empty: 'Chưa có sản phẩm mới.' },
+  // Hàng mới về: sản phẩm thêm trong 30 ngày gần đây (ngày thêm = lúc tải ảnh đầu tiên), mới nhất trước
+  newest: { title: 'Hàng mới về', path: '/shop/new-arrivals', empty: 'Chưa có sản phẩm mới trong 30 ngày qua.', apiSort: 'new_arrivals' },
   // Sale: sản phẩm đang có khuyến mãi (lấy danh sách khuyến mãi để lọc), xếp mới nhất
   sale: { title: 'Sale', path: '/shop/sale', empty: 'Hiện chưa có sản phẩm nào đang giảm giá.', apiSort: 'newest', onlyPromo: true }
 };

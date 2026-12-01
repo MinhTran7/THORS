@@ -115,8 +115,15 @@ export const safeReturn = (path) =>
     : '/workspace';
 
 /**
+ * Trang chủ theo vai trò. Chỉ chủ cửa hàng có Bảng điều khiển (/workspace);
+ * admin vào Quản lý tài khoản, thành viên gia đình vào Bán tại quầy, khách về cửa hàng.
+ */
+export const homeFor = (role) =>
+  ({ CUSTOMER: '/', ADMIN: '/accounts', FAMILY_MEMBER: '/in-store-sales' })[role] ?? '/workspace';
+
+/**
  * Trang mở ra ngay sau khi ĐĂNG NHẬP:
  *  - Khách hàng: quay lại trang đang xem dở (giỏ hàng, sản phẩm, đặt hàng...).
- *  - Owner / Family Member / Admin: luôn vào Dashboard (/workspace), không quay lại trang trước.
+ *  - Owner / Family Member / Admin: luôn vào trang chủ của vai trò (homeFor), không quay lại trang trước.
  */
-export const landingAfterLogin = (account, path) => (account?.role === 'CUSTOMER' ? safeReturn(path) : '/workspace');
+export const landingAfterLogin = (account, path) => (account?.role === 'CUSTOMER' ? safeReturn(path) : homeFor(account?.role));

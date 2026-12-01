@@ -39,7 +39,7 @@ public class AddressService {
             throw new IllegalArgumentException("Họ tên chỉ được gồm chữ cái và khoảng trắng (không số, ký tự đặc biệt, emoji).");
         }
         requireNameLength(name);
-        String phone = required(request.phone(), "Vui lòng nhập số điện thoại.");
+        String phone = normalizePhone(required(request.phone(), "Vui lòng nhập số điện thoại."));
         requirePhone(phone, addressRepository.knownPhones(userId));
         // province_code và ward_code là cột bắt buộc trong bảng shipping_address
         String provinceCode = required(request.provinceCode(), "Vui lòng chọn tỉnh / thành phố.");
@@ -56,6 +56,8 @@ public class AddressService {
             throw new IllegalArgumentException("Địa chỉ cụ thể tối đa 255 ký tự.");
         }
 
+        // Khóa theo khách rồi mới đếm: không vượt giới hạn khi gửi nhiều yêu cầu cùng lúc
+        addressRepository.lockCustomer(userId);
         int count = addressRepository.countByUser(userId);
         if (count >= MAX_ADDRESSES) {
             throw new IllegalArgumentException("Bạn chỉ được lưu tối đa " + MAX_ADDRESSES
@@ -78,6 +80,11 @@ public class AddressService {
         if (name.length() < 4) throw new IllegalArgumentException("Họ tên người nhận cần ít nhất 4 ký tự.");
         if (name.length() > NAME_MAX)
             throw new IllegalArgumentException("Họ tên người nhận tối đa " + NAME_MAX + " ký tự.");
+    }
+
+    /** Bỏ dấu cách, dấu chấm, gạch ngang người dùng gõ kèm (vd "091 234.5678"). Dùng chung cho mọi nơi lưu địa chỉ. */
+    public static String normalizePhone(String phone) {
+        return phone == null ? "" : phone.trim().replaceAll("[\\s.-]", "");
     }
 
     /** Số mới phải dạng 0xxxxxxxxx; số đã có sẵn của khách (tài khoản, địa chỉ cũ) thì giữ nguyên được. */

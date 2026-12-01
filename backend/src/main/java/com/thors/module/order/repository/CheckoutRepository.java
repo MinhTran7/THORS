@@ -22,6 +22,15 @@ public class CheckoutRepository {
     }
 
     /**
+     * Khóa dòng của khách tới hết transaction đặt hàng: hai lần đặt của cùng một khách chạy lần lượt.
+     * Phải là câu lệnh ĐẦU TIÊN của transaction (đọc khóa không tạo snapshot), để lần đặt thứ hai đọc giỏ hàng
+     * sau khi lần đầu đã commit và xóa món khỏi giỏ -> báo "không còn trong giỏ" thay vì tạo đơn trùng.
+     */
+    public void lockCustomer(int userId) {
+        jdbcTemplate.queryForList("SELECT user_id FROM `user` WHERE user_id = ? FOR UPDATE", Integer.class, userId);
+    }
+
+    /**
      * Biến thể + số lượng còn bán được = tồn kho − phần đang giữ cho các đơn chưa xuất kho
      * (order_item.reserved_quantity &gt; 0, cùng cách tính với màn hình Tồn kho).
      * FOR UPDATE: khóa dòng biến thể tới hết transaction đặt hàng, để hai khách đặt cùng lúc

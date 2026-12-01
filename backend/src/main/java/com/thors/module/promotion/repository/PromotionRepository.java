@@ -2,8 +2,9 @@ package com.thors.module.promotion.repository;
 
 import com.thors.module.promotion.dto.PromotionOrder;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
-import com.thors.module.promotion.dto.PromotionSaleItem;
+import com.thors.module.promotion.dto.PromotionSaleOrder;
 import com.thors.module.promotion.entity.Promotion;
+import com.thors.module.sales.repository.InStoreSalesRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -246,19 +247,22 @@ public class PromotionRepository {
                 promotionId);
     }
 
-    // Dòng hàng được giảm bởi khuyến mãi sản phẩm, lọc theo kênh bán (null = tất cả)
-    public List<PromotionSaleItem> findSaleItems(int promotionId, String channel) {
+    // Mỗi đơn một dòng: cộng các dòng hàng được giảm bởi khuyến mãi sản phẩm, lọc theo kênh bán (null = tất cả)
+    public List<PromotionSaleOrder> findSaleOrders(int promotionId, String channel) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_type, o.order_date,
-                       oi.product_name_snapshot, oi.size_snapshot, oi.color_snapshot, oi.quantity, oi.original_price, oi.unit_price
+                       SUM(oi.quantity) AS quantity,
+                       SUM(COALESCE(oi.original_price, oi.unit_price) * oi.quantity) AS original_amount,
+                       SUM(oi.unit_price * oi.quantity) AS revenue
                 FROM order_item oi
                 JOIN orders o ON o.order_id = oi.order_id
                 WHERE oi.promotion_id = ? AND o.%s AND (? IS NULL OR o.order_type = ?)
-                ORDER BY o.order_date DESC, o.order_id DESC, oi.order_item_id
-                """.formatted(COUNTED_ORDER), (rs, i) -> new PromotionSaleItem(rs.getInt("order_id"), rs.getString("order_number"),
-                        rs.getString("order_type"), rs.getTimestamp("order_date").toLocalDateTime(),
-                        rs.getString("product_name_snapshot"), rs.getString("size_snapshot"), rs.getString("color_snapshot"),
-                        rs.getInt("quantity"), rs.getBigDecimal("original_price"), rs.getBigDecimal("unit_price")),
+                GROUP BY o.order_id, o.order_number, o.order_type, o.order_date
+                ORDER BY o.order_date DESC, o.order_id DESC
+                """.formatted(COUNTED_ORDER), (rs, i) -> new PromotionSaleOrder(rs.getInt("order_id"), rs.getString("order_number"),
+                        rs.getString("order_type"), rs.getTimestamp("order_date").toLocalDateTime(), rs.getInt("quantity"),
+                        rs.getBigDecimal("original_amount"),
+                        rs.getBigDecimal("original_amount").subtract(rs.getBigDecimal("revenue")), rs.getBigDecimal("revenue")),
                 promotionId, channel, channel);
     }
 
@@ -282,16 +286,31 @@ public class PromotionRepository {
                 orderId, promotionId, promotionId).stream().findFirst();
     }
 
+    // Mọi dòng hàng của đơn, kèm ảnh đúng màu đã bán (cùng cách chọn ảnh với hóa đơn tại quầy)
     private List<PromotionOrderDetail.Line> findOrderLines(int promotionId, int orderId) {
+        Map<Integer, List<String>> images = new HashMap<>();
+        jdbc.query("""
+                SELECT pi.product_id, pi.image_url FROM product_image pi
+                WHERE pi.deleted_at IS NULL AND pi.product_id IN (
+                    SELECT pd.product_id FROM order_item oi JOIN product_detail pd ON pd.detail_id = oi.detail_id
+                    WHERE oi.order_id = ?)
+                ORDER BY pi.is_primary DESC, pi.image_id ASC
+                """, rs -> {
+                    images.computeIfAbsent(rs.getInt("product_id"), k -> new ArrayList<>()).add(rs.getString("image_url"));
+                }, orderId);
         return jdbc.query("""
-                SELECT product_name_snapshot, size_snapshot, color_snapshot, quantity, original_price, unit_price,
-                       promotion_id <=> ? AS promoted
-                FROM order_item
-                WHERE order_id = ?
-                ORDER BY order_item_id
+                SELECT oi.product_name_snapshot, oi.size_snapshot, oi.color_snapshot, oi.quantity, oi.original_price,
+                       oi.unit_price, oi.promotion_id <=> ? AS promoted, pd.product_id, p.description
+                FROM order_item oi
+                LEFT JOIN product_detail pd ON pd.detail_id = oi.detail_id
+                LEFT JOIN product p ON p.product_id = pd.product_id
+                WHERE oi.order_id = ?
+                ORDER BY oi.order_item_id
                 """, (rs, i) -> new PromotionOrderDetail.Line(rs.getString("product_name_snapshot"), rs.getString("size_snapshot"),
                         rs.getString("color_snapshot"), rs.getInt("quantity"), rs.getBigDecimal("original_price"),
-                        rs.getBigDecimal("unit_price"), rs.getBoolean("promoted")),
+                        rs.getBigDecimal("unit_price"), rs.getBoolean("promoted"),
+                        InStoreSalesRepository.colorImage(images.getOrDefault(rs.getInt("product_id"), List.of()),
+                                rs.getString("description"), rs.getString("color_snapshot"))),
                 promotionId, orderId);
     }
 

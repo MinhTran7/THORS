@@ -61,6 +61,13 @@ export default function CheckoutPanel({
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.5, overflowX: 'auto', pb: 0.25 }}>
         {orders.map((ord) => {
           const isActiveTab = ord.id === activeOrder.id;
+          // Tab đã thanh toán nhưng chưa in hóa đơn: nền xanh lá để người bán dễ thấy
+          const tone = isActiveTab
+            ? { bg: C.yellow, border: C.yellowBorder, text: C.yellowText }
+            : ord.paid
+              ? { bg: C.greenLight, border: C.greenBorder, text: C.greenText }
+              : { bg: C.borderLight, border: C.border, text: C.muted };
+          const status = ord.paid ? ' · ✓ Đã thanh toán' : ord.transfer ? ' · QR' : '';
 
           return (
             <Box
@@ -74,10 +81,10 @@ export default function CheckoutPanel({
                 py: 0.5,
                 borderRadius: 2,
                 cursor: 'pointer',
-                bgcolor: isActiveTab ? C.yellow : C.borderLight,
+                bgcolor: tone.bg,
                 border: '1.5px solid',
-                borderColor: isActiveTab ? C.yellowBorder : C.border,
-                color: isActiveTab ? C.yellowText : C.muted,
+                borderColor: tone.border,
+                color: tone.text,
                 fontWeight: 600,
                 fontSize: 12,
                 whiteSpace: 'nowrap',
@@ -85,7 +92,7 @@ export default function CheckoutPanel({
                 boxSizing: 'border-box'
               }}
             >
-              <span>{ord.transfer ? `${ord.label} · QR` : ord.label}</span>
+              <span>{ord.label + status}</span>
               {orders.length > 1 && (
                 <Box
                   component="span"
