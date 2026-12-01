@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, post } from 'services/http';
 import { checkoutFromCart } from './checkout';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { colorHex } from 'features/shop/ShopCommon';
 import { forgetProductDetail, loadProductDetail, productIdOf, productLink, resolveProductId } from './cartProduct';
 /**
@@ -19,6 +19,7 @@ const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 
 const toUi = (r) => ({
   id: r.cartItemId,
+  detailId: r.detailId,
   name: r.productName,
   variant: `Size ${r.size} · ${r.color}`,
   productId: productIdOf(r),
@@ -181,6 +182,9 @@ function VariantPicker({ item, productId, onApply }) {
 
 export default function CartPage({ onCheckout }) {
     const navigate = useNavigate();
+  const location = useLocation();
+  // "Mua lại" từ đơn hàng: các biến thể (detailId) vừa thêm lại vào giỏ -> đưa lên đầu danh sách và tick sẵn
+  const rebuyIds = useRef(Array.isArray(location.state?.rebuy) ? location.state.rebuy.map(Number) : []);
   const [items, setItems] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
   const [confirmIds, setConfirmIds] = useState(null);
@@ -191,15 +195,21 @@ export default function CartPage({ onCheckout }) {
   const load = useCallback(async (keepSelection, alsoSelect) => {
     try {
       const data = await api('/cart');
-      const list = (data.items || []).map(toUi);
+      let list = (data.items || []).map(toUi);
+      const pinned = rebuyIds.current;
+      if (pinned.length) {
+        const rank = (i) => (pinned.includes(i.detailId) ? pinned.indexOf(i.detailId) : pinned.length);
+        list = [...list].sort((a, b) => rank(a) - rank(b)); // sort ổn định: các món khác giữ thứ tự cũ
+      }
       setItems(list);
       // Mới vào giỏ hàng: chưa tick sản phẩm nào, khách tự chọn món muốn mua.
       // Tải lại sau khi đổi số lượng / xóa: giữ nguyên các món đang tick.
       // alsoSelect: tick thêm món vừa đổi phân loại (dòng mới có mã khác dòng cũ)
+      // Mua lại: lần tải đầu tick sẵn các món vừa thêm lại (nếu còn mua được)
       setSelected((prev) =>
         keepSelection
           ? new Set(list.filter((i) => canBuy(i) && (prev.has(i.id) || (alsoSelect && sameVariant(i, alsoSelect)))).map((i) => i.id))
-          : new Set()
+          : new Set(list.filter((i) => canBuy(i) && pinned.includes(i.detailId)).map((i) => i.id))
       );
     } catch (e) {
       setError(e.message);
