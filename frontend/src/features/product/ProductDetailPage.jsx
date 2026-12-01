@@ -713,6 +713,8 @@ export default function ProductDetailPage() {
                     <TableCell sx={{ pl: 3 }}>SIZE</TableCell>
                     <TableCell>MÀU</TableCell>
                     <TableCell>MÃ BIẾN THỂ</TableCell>
+                    {/* Giá nhập của lần nhập hàng gần nhất: chỉ Chủ cửa hàng thấy (backend cũng chỉ trả cho OWNER) */}
+                    {canEditSizeChart && <TableCell>GIÁ NHẬP</TableCell>}
                     <TableCell>GIÁ BÁN</TableCell>
                     <TableCell>TỒN KHO</TableCell>
                     <TableCell>CÓ THỂ BÁN</TableCell>
@@ -787,6 +789,21 @@ export default function ProductDetailPage() {
                             'Chưa có mã'
                           )}
                         </TableCell>
+
+                        {canEditSizeChart && (
+                          <TableCell sx={{ color: '#475569', whiteSpace: 'nowrap' }}>
+                            {variant.latestCost != null ? (
+                              formatPrice(variant.latestCost)
+                            ) : (
+                              // Chưa có phiếu nhập kèm đơn giá: lợi nhuận trên Bảng điều khiển sẽ thiếu giá vốn của biến thể này
+                              <Tooltip title="Chưa có phiếu nhập kèm đơn giá. Nhập hàng có đơn giá ở Kho › Nhập hàng để tính được giá vốn.">
+                                <Box component="span" sx={{ color: '#94A3B8' }}>
+                                  —
+                                </Box>
+                              </Tooltip>
+                            )}
+                          </TableCell>
+                        )}
 
                         <TableCell sx={{ fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap' }}>
                           {formatPrice(variant.price)}
@@ -915,7 +932,7 @@ export default function ProductDetailPage() {
                   {variants.length === 0 && (
                     <TableRow>
                       <TableCell
-                        colSpan={9}
+                        colSpan={canEditSizeChart ? 11 : 10}
                         align="center"
                         sx={{ py: 5 }}
                       >

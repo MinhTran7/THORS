@@ -8,7 +8,6 @@ import {
   FileAddOutlined,
   FileDoneOutlined,
   GiftOutlined,
-  GlobalOutlined,
   HistoryOutlined,
   HomeOutlined,
   IdcardOutlined,
@@ -75,8 +74,8 @@ const OWNER_MENU = [
     label: 'Kênh bán hàng',
     icon: <ShareAltOutlined />,
     children: [
-      { to: '/facebook', label: 'Facebook', icon: <FacebookOutlined /> },
-      { to: '/website', label: 'Website', icon: <GlobalOutlined /> }
+      { to: '/facebook', label: 'Facebook', icon: <FacebookOutlined /> }
+      // Website (cấu hình nội dung trang bán hàng) chuyển lên biểu tượng ở thanh đầu trang (AppHeader), không nằm ở menu
     ]
   },
   {

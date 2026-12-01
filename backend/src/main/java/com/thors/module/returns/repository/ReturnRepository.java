@@ -350,6 +350,7 @@ public class ReturnRepository {
                 (o.order_type <> 'In-Store' AND NOT EXISTS (
                     SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
                     WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order,
+                o.shipping_payer AS order_shipping_payer,
                 (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
                    AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
@@ -423,6 +424,7 @@ public class ReturnRepository {
             res.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
             res.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
             res.setFacebookOrder(rs.getBoolean("facebook_order"));
+            res.setOrderShippingPayer(rs.getString("order_shipping_payer"));
             res.setRejectReason(rs.getString("reject_reason"));
             rs.getInt("order_user_id");
             res.setOrderHasAccount(!rs.wasNull());
@@ -535,6 +537,7 @@ public class ReturnRepository {
                 (o.order_type <> 'In-Store' AND NOT EXISTS (
                     SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
                     WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order,
+                o.shipping_payer AS order_shipping_payer,
                 (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
                    AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
                 COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
@@ -583,6 +586,7 @@ public class ReturnRepository {
                 r.setCustomerShippingFee(rs.getBigDecimal("customer_shipping_fee"));
                 r.setShippingReceiptUrl(rs.getString("shipping_receipt_url"));
                 r.setFacebookOrder(rs.getBoolean("facebook_order"));
+                r.setOrderShippingPayer(rs.getString("order_shipping_payer"));
                 r.setRejectReason(rs.getString("reject_reason"));
                 rs.getInt("order_user_id");
                 r.setOrderHasAccount(!rs.wasNull());
@@ -808,6 +812,27 @@ public class ReturnRepository {
         } catch (org.springframework.jdbc.BadSqlGrammarException e) {
             return null;
         }
+    }
+
+    /** Tiền hàng (trước giảm giá), tổng khách trả và phí ship của đơn, để tính tiền hoàn đúng phần khách đã trả. */
+    public record OrderAmounts(BigDecimal itemsAmount, BigDecimal totalAmount, BigDecimal shippingFee) {}
+
+    public OrderAmounts orderAmounts(int orderId) {
+        List<OrderAmounts> rows = jdbcTemplate.query(
+                "SELECT items_amount, total_amount, shipping_fee FROM orders WHERE order_id = ?",
+                (rs, i) -> new OrderAmounts(rs.getBigDecimal("items_amount"), rs.getBigDecimal("total_amount"),
+                        rs.getBigDecimal("shipping_fee")),
+                orderId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** Tổng tiền hàng đã hoàn cho đơn qua các phiếu trả hàng đã hoàn tất. */
+    public BigDecimal completedRefundTotal(int orderId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(rri.refund_amount), 0) FROM return_request_item rri"
+                        + " JOIN return_request rr ON rr.return_request_id = rri.return_request_id"
+                        + " WHERE rr.order_id = ? AND rr.status = 'COMPLETED'",
+                BigDecimal.class, orderId);
     }
 
     public Integer orderOwnerId(int orderId) {

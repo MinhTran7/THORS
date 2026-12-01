@@ -179,6 +179,17 @@ export default function CustomerReturnDialog({
     return [];
   }, [orderData]);
 
+  // Tỉ lệ khách thực trả cho tiền hàng (đơn có voucher thì < 1), cùng cách backend tính tiền hoàn mặc định:
+  // (tổng đơn - phí ship) / tiền hàng trước giảm giá; không đủ dữ liệu thì 1
+  // Giữ dạng phân số paid / items, nhân trước chia sau (như backend) để không lệch 1 đồng do làm tròn tỉ lệ
+  const paidRatio = useMemo(() => {
+    const items = normalizedItems.reduce((sum, it) => sum + Number(it.unitPrice || 0) * Number(it.quantityPurchased || 0), 0);
+    const paid = Number(orderData?.totalAmount ?? 0) - Number(orderData?.shippingFee ?? 0);
+    if (!items || !(paid > 0) || paid >= items) return { paid: 1, items: 1 };
+    return { paid, items };
+  }, [normalizedItems, orderData]);
+  const refundOf = (item, qty) => Math.floor((Number(item.unitPrice || 0) * qty * paidRatio.paid) / paidRatio.items);
+
   // Pre-fill selected items when orderData changes
   const activeReason = useMemo(() => {
     return RETURN_REASONS.find((r) => r.id === selectedReasonKey) || RETURN_REASONS[0];
@@ -213,7 +224,7 @@ export default function CustomerReturnDialog({
     return normalizedItems.reduce((sum, item) => {
       const state = selectedItems[item.orderItemId];
       if (state?.checked) {
-        return sum + Number(item.unitPrice || 0) * (state.quantity || 1);
+        return sum + refundOf(item, state.quantity || 1);
       }
       return sum;
     }, 0);
@@ -490,7 +501,7 @@ export default function CustomerReturnDialog({
               {normalizedItems.map((item, index) => {
                 const itemState = selectedItems[item.orderItemId] || { checked: false, quantity: 1 };
                 const canReturn = (item.quantityReturnable || 0) > 0;
-                const subTotal = Number(item.unitPrice || 0) * (itemState.quantity || 1);
+                const subTotal = refundOf(item, itemState.quantity || 1);
 
                 return (
                   <TableRow key={item.orderItemId} hover sx={{ opacity: canReturn ? 1 : 0.5 }}>

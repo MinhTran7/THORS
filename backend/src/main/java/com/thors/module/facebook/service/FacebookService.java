@@ -176,6 +176,12 @@ public class FacebookService {
                 return cached;
             }
         }
+        // Lần trước Facebook từ chối (vd. 400: app chưa được duyệt quyền xem hồ sơ người này) -> không gọi lại
+        // trong PROFILE_RETRY_MS, tránh mỗi lần đồng bộ lại gọi API và ghi log cảnh báo lặp đi lặp lại
+        Long failedAt = profileFailedAt.get(psid);
+        if (failedAt != null && System.currentTimeMillis() - failedAt < PROFILE_RETRY_MS) {
+            return Map.of("name", "Khách FB #" + (psid.length() > 6 ? psid.substring(psid.length() - 6) : psid), "avatar", "");
+        }
 
         if (pageToken == null || pageToken.isBlank() || psid == null) {
             return Map.of("name",
@@ -196,12 +202,35 @@ public class FacebookService {
                 return profile;
             }
         } catch (Exception e) {
-            log.warn("Không lấy được profile khách {}: {}", psid, e.getMessage());
+            // Chỉ báo 1 lần mỗi PROFILE_RETRY_MS. KHÔNG in e.getMessage(): câu lỗi của RestTemplate chứa nguyên URL
+            // kèm access_token (page token) -> lộ token ra log. Chỉ in mã lỗi + lý do Facebook trả về.
+            profileFailedAt.put(psid, System.currentTimeMillis());
+            String reason = e instanceof org.springframework.web.client.HttpStatusCodeException se
+                    ? se.getStatusCode() + " " + graphErrorMessage(se.getResponseBodyAsString())
+                    : e.getClass().getSimpleName();
+            log.warn("Không lấy được profile khách {} (thử lại sau {} phút): {}", psid, PROFILE_RETRY_MS / 60000, reason);
         }
 
         return Map.of(
                 "name", "Khách FB #" + (psid.length() > 6 ? psid.substring(psid.length() - 6) : psid),
                 "avatar", "");
+    }
+
+    // Khách lấy hồ sơ thất bại -> thời điểm thất bại (không gọi lại Graph API trong 6 giờ)
+    private final Map<String, Long> profileFailedAt = new ConcurrentHashMap<>();
+    private static final long PROFILE_RETRY_MS = 6L * 60 * 60 * 1000;
+
+    /** Lấy "error.message" trong body lỗi của Graph API (không chứa token); không đọc được thì bỏ trống. */
+    private String graphErrorMessage(String body) {
+        try {
+            Map<String, Object> m = objectMapper.readValue(body, Map.class);
+            if (m.get("error") instanceof Map<?, ?> err && err.get("message") != null) {
+                return String.valueOf(err.get("message"));
+            }
+        } catch (Exception ignored) {
+            // body không phải JSON
+        }
+        return "";
     }
 
     /**
@@ -352,7 +381,8 @@ public class FacebookService {
                 return Map.of("success", true, "mid", finalMid);
             }
         } catch (Exception e) {
-            log.error("Lỗi khi gọi Facebook Send API tới PSID " + recipientPsid, e);
+            // Không in exception: câu lỗi chứa URL kèm access_token (lộ page token); body lỗi in ở dưới
+            log.error("Lỗi khi gọi Facebook Send API tới PSID {}: {}", recipientPsid, e.getClass().getSimpleName());
             String errMsg = "Lỗi gửi tin qua Facebook.";
             if (e instanceof org.springframework.web.client.HttpStatusCodeException se) {
                 String respBody = se.getResponseBodyAsString();
@@ -425,7 +455,8 @@ public class FacebookService {
                 sentRecord.put("mid", finalMid);
                 sentRecord.put("senderPsid", recipientPsid);
                 sentRecord.put("senderName", "THORS");
-                sentRecord.put("text", "[Hình ảnh mã QR VietQR]");
+                // Ảnh hiện thẳng trong khung chat; không ghi chữ "[Hình ảnh mã QR VietQR]" vì giờ gửi được cả ảnh mẫu sản phẩm
+                sentRecord.put("text", "");
                 sentRecord.put("imageUrl", imageUrl);
                 sentRecord.put("rawTime", nowIso);
                 sentRecord.put("timestamp", formattedTime);
@@ -445,7 +476,7 @@ public class FacebookService {
                 log.error("Lỗi khi gửi ảnh qua Facebook tới PSID {}: HTTP {} - {}", recipientPsid, se.getStatusCode(),
                         se.getResponseBodyAsString());
             } else {
-                log.error("Lỗi khi gửi ảnh qua Facebook tới PSID " + recipientPsid, e);
+                log.error("Lỗi khi gửi ảnh qua Facebook tới PSID {}: {}", recipientPsid, e.getClass().getSimpleName()); // không in URL kèm token
             }
         }
         return false;
@@ -890,6 +921,9 @@ public class FacebookService {
                 actorId, orderNumber, initialStatus, paymentMethod,
                 itemsAmount, promotionId, promotionName, promotionDiscount, shippingFee, totalAmount,
                 customerName, customerPhone, customerAddress, deliveryLat, deliveryLng, psid));
+        // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
+        String shippingPayer = "SHOP".equalsIgnoreCase(String.valueOf(req.get("shippingPayer"))) ? "SHOP" : "CUSTOMER";
+        orders.setShippingPayer(orderId, shippingPayer);
 
         for (Map<String, Object> line : validItems) {
             int detailId = ((Number) line.get("detail_id")).intValue();
@@ -917,6 +951,7 @@ public class FacebookService {
             result.put("promotionName", promotionName);
         }
         result.put("shippingFee", shippingFee);
+        result.put("shippingPayer", shippingPayer);
         result.put("totalAmount", totalAmount);
         result.put("deliveryName", customerName);
         result.put("deliveryPhone", customerPhone);

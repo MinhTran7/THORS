@@ -7,6 +7,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,7 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       (role CUSTOMER) tạo; Facebook = đơn Online do nhân viên tạo từ màn hình Social POS.
  *   <li><b>Doanh thu</b>: tổng total_amount của đơn đã thu tiền (payment_status PAID / REFUND_PENDING /
  *       PARTIALLY_REFUNDED / REFUNDED; COD được chuyển PAID khi giao thành công) trừ số tiền đã hoàn
- *       (payment.refunded_amount). Lọc theo ngày đặt đơn.
+ *       (payment.refunded_amount, hoặc tiền hoàn của phiếu trả hàng đã hoàn tất nếu lớn hơn - đơn COD không có
+ *       dòng payment). Lọc theo ngày đặt đơn.
  *   <li><b>Tồn kho</b>: cùng công thức với màn hình Tồn kho ({@code WarehouseInventory}): theo từng biến
  *       thể, có thể bán = tồn − đang giữ cho đơn; Hết hàng khi tồn = 0; Sắp hết khi có ngưỡng tối thiểu
  *       và có thể bán ≤ ngưỡng. Chỉ tính sản phẩm và biến thể đang hoạt động.
@@ -47,11 +50,40 @@ public class DashboardService {
             "CASE WHEN o.order_type = 'In-Store' THEN 'IN_STORE'"
                     + " WHEN cr.role_name = 'CUSTOMER' THEN 'WEB' ELSE 'FACEBOOK' END";
 
-    private static final String PAID_SQL =
-            "o.payment_status IN ('PAID','REFUND_PENDING','PARTIALLY_REFUNDED','REFUNDED')";
+    // Đơn đã thu tiền VÀ không bị hủy / từ chối / hết hạn. Đơn đã chuyển khoản rồi bị hủy (Chờ hoàn tiền -> Đã hoàn tiền)
+    // chỉ đổi trạng thái, không ghi số tiền hoàn, nên trước đây vẫn bị tính đủ doanh thu; đơn hủy không bán được hàng
+    // nên loại hẳn (cả doanh thu, giá vốn, sản phẩm bán chạy).
+    // orders.order_date lưu giờ UTC: mốc lọc phải đổi 0h giờ Việt Nam sang UTC, gom theo ngày / năm thì cộng 7 tiếng
+    // (Việt Nam không đổi giờ mùa hè) - trước đây so thẳng 0h VN với giờ UTC nên đơn 0h-7h sáng bị tính vào hôm trước.
+    private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final String VN_DATE_SQL = "DATE_ADD(o.order_date, INTERVAL 7 HOUR)";
 
+    /** 0h ngày {@code day} giờ Việt Nam, đổi sang giờ UTC để so với orders.order_date. */
+    static LocalDateTime vnStartOfDayUtc(LocalDate day) {
+        return day.atStartOfDay(VN).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+    }
+
+    private static final String PAID_SQL =
+            "(o.payment_status IN ('PAID','REFUND_PENDING','PARTIALLY_REFUNDED','REFUNDED')"
+                    + " AND o.order_status NOT IN ('CANCELLED','REJECTED','EXPIRED'))";
+
+    /**
+     * Tiền đã hoàn của từng đơn = lấy số LỚN HƠN giữa payment.refunded_amount và tổng refund_amount của các phiếu trả
+     * hàng đã hoàn tất. Đơn COD không có dòng payment nên trước đây trả hàng đơn COD không bị trừ doanh thu; đơn chuyển
+     * khoản / tại quầy thì hai số bằng nhau (hoàn tất trả hàng cũng cộng vào payment), hoàn tiền không qua trả hàng
+     * (vd. từ chối đơn đã thanh toán) vẫn lấy từ payment. Dùng MAX chứ không cộng để không trừ hai lần.
+     * Chặn trên bằng total_amount: không hoàn quá số khách đã trả (phiếu cũ hoàn theo đơn giá, bỏ qua voucher của đơn).
+     */
     private static final String REFUNDS_JOIN =
-            " LEFT JOIN (SELECT order_id, SUM(refunded_amount) AS refunded FROM payment GROUP BY order_id) rf"
+            " LEFT JOIN (SELECT rf_raw.order_id, LEAST(rf_raw.refunded, ro.total_amount) AS refunded FROM ("
+                    + " SELECT order_id, MAX(refunded) AS refunded FROM ("
+                    + " SELECT order_id, SUM(refunded_amount) AS refunded FROM payment GROUP BY order_id"
+                    + " UNION ALL"
+                    + " SELECT rr.order_id, SUM(rri.refund_amount) AS refunded FROM return_request rr"
+                    + " JOIN return_request_item rri ON rri.return_request_id = rr.return_request_id"
+                    + " WHERE rr.status = 'COMPLETED' GROUP BY rr.order_id"
+                    + ") refund_sources GROUP BY order_id) rf_raw"
+                    + " JOIN orders ro ON ro.order_id = rf_raw.order_id) rf"
                     + " ON rf.order_id = o.order_id";
 
     private static final List<String> CHANNELS = List.of("IN_STORE", "WEB", "FACEBOOK");
@@ -87,8 +119,8 @@ public class DashboardService {
 
         // Owner: cả cửa hàng; Family Member: chỉ đơn do mình tạo
         Integer onlyCreator = owner ? null : actor.id();
-        LocalDateTime fromTime = start.atStartOfDay();
-        LocalDateTime toTime = end.plusDays(1).atStartOfDay();
+        LocalDateTime fromTime = vnStartOfDayUtc(start);
+        LocalDateTime toTime = vnStartOfDayUtc(end.plusDays(1));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("scope", owner ? "SHOP" : "MINE");
@@ -194,7 +226,7 @@ public class DashboardService {
             boolean monthly) {
         List<Object> args = new ArrayList<>(List.of(from, to));
         String sql =
-                "SELECT CAST(o.order_date AS DATE) AS sale_day, " + CHANNEL_SQL + " AS channel,"
+                "SELECT CAST(" + VN_DATE_SQL + " AS DATE) AS sale_day, " + CHANNEL_SQL + " AS channel,"
                         + " COALESCE(SUM(o.total_amount - COALESCE(rf.refunded, 0)), 0) AS net"
                         + " FROM orders o"
                         + " JOIN `user` cu ON cu.user_id = o.created_by"
@@ -203,7 +235,7 @@ public class DashboardService {
                         + " WHERE " + PAID_SQL
                         + " AND o.order_date >= ? AND o.order_date < ?"
                         + creatorFilter(onlyCreator, args)
-                        + " GROUP BY CAST(o.order_date AS DATE), channel";
+                        + " GROUP BY CAST(" + VN_DATE_SQL + " AS DATE), channel";
 
         // Mốc = ngày (yyyy-MM-dd) hoặc tháng (yyyy-MM) khi lọc theo năm
         Map<String, Map<String, Object>> days = new LinkedHashMap<>();
@@ -256,7 +288,7 @@ public class DashboardService {
         }
 
         String sql =
-                "SELECT CAST(o.order_date AS DATE) AS sale_day, oi.order_item_id, oi.detail_id, oi.quantity,"
+                "SELECT CAST(" + VN_DATE_SQL + " AS DATE) AS sale_day, oi.order_item_id, oi.detail_id, oi.quantity,"
                         + " COALESCE(rs.restocked, 0) AS restocked"
                         + " FROM order_item oi"
                         + " JOIN orders o ON o.order_id = oi.order_id"
@@ -329,8 +361,8 @@ public class DashboardService {
      * Chi phí = giá vốn hàng bán (theo phiếu nhập có đơn giá). Lợi nhuận âm thì thuế TNCN theo lợi nhuận = 0.
      */
     private Map<String, Object> tax(int year, Map<Integer, BigDecimal> soldCost) {
-        LocalDateTime from = LocalDate.of(year, 1, 1).atStartOfDay();
-        LocalDateTime to = LocalDate.of(year + 1, 1, 1).atStartOfDay();
+        LocalDateTime from = vnStartOfDayUtc(LocalDate.of(year, 1, 1));
+        LocalDateTime to = vnStartOfDayUtc(LocalDate.of(year + 1, 1, 1));
         Map<String, Object> yearSales = sales(from, to, null);
         profit(yearSales, new ArrayList<>(), from, to, false, soldCost);
 
@@ -541,7 +573,7 @@ public class DashboardService {
     /** Các năm có doanh thu (đơn đã thu tiền), mới nhất trước — cho ô lọc "Năm". */
     private List<Integer> revenueYears(Integer onlyCreator) {
         List<Object> args = new ArrayList<>();
-        String sql = "SELECT DISTINCT YEAR(o.order_date) AS y FROM orders o WHERE " + PAID_SQL
+        String sql = "SELECT DISTINCT YEAR(" + VN_DATE_SQL + ") AS y FROM orders o WHERE " + PAID_SQL
                 + creatorFilter(onlyCreator, args) + " ORDER BY y DESC";
         List<Integer> years = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(sql, args.toArray())) {

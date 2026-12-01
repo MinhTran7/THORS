@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import useMediaQuery from '@mui/material/useMediaQuery';
@@ -29,6 +29,7 @@ import {
 } from '@mui/material';
 import {
   SendOutlined,
+  PictureOutlined,
   ShoppingOutlined,
   SearchOutlined,
   CheckCircleOutlined,
@@ -169,6 +170,9 @@ export default function FacebookPOSPage() {
   const [selectedPromotionId, setSelectedPromotionId] = useState('');
   const [shippingFeeInput, setShippingFeeInput] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState('ONLINE');
+  // Ai chịu phí ship (thỏa thuận qua tin nhắn): khách trả cho bên giao hàng hoặc shop chịu. Không cộng vào tổng đơn,
+  // chỉ ghi vào tin nhắn chốt + lưu vào đơn (orders.shipping_payer) để xem lại khi cần.
+  const [shippingPayer, setShippingPayer] = useState('CUSTOMER');
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [orderSuccessMsg, setOrderSuccessMsg] = useState('');
@@ -606,25 +610,45 @@ export default function FacebookPOSPage() {
     return null;
   }, [currentChatMessages]);
 
-  // Quét thông minh sản phẩm khách hoặc shop nhắc đến trong tin nhắn chat
-  const detectedProductSuggestion = useMemo(() => {
-    if (!products.length || !currentChatMessages.length) return null;
-    const recent = currentChatMessages.slice(-6);
-    for (let i = recent.length - 1; i >= 0; i--) {
-      const text = (recent[i].text || '').toLowerCase();
-      if (!text || text.length < 3) continue;
-
-      for (const p of products) {
-        const pName = (p.productName || '').toLowerCase();
-        if (pName && text.includes(pName)) {
-          return {
-            product: p,
-            rawText: recent[i].text
-          };
+  // Quét sản phẩm KHÁCH nhắc đến trong chat (10 tin gần nhất của khách), trả về NHIỀU sản phẩm:
+  //  - bỏ dấu / hoa thường, chỉ khớp NGUYÊN TỪ ("ab" không khớp "abc");
+  //  - tên nhiều từ: khớp đủ cụm tên, hoặc khớp phần lớn các từ (>= 2 từ và >= 2/3 số từ) để chịu gõ sai nhẹ
+  //    ("áo baby boll" vẫn gợi ý "Áo baby doll"); tên 1 từ: phải khớp nguyên từ.
+  // Chỉ là gợi ý: nhân viên vẫn bấm "Chọn" mới thêm. Tin cũ hơn / khớp kém hơn xếp sau, tối đa 5 gợi ý.
+  const detectedProductSuggestions = useMemo(() => {
+    if (!products.length || !currentChatMessages.length) return [];
+    const norm = (v) =>
+      String(v ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/gi, 'd')
+        .toLowerCase();
+    const words = (v) => norm(v).split(/[^a-z0-9]+/).filter(Boolean);
+    const customerMsgs = currentChatMessages.filter((m) => m.from === 'CUSTOMER' && m.text).slice(-10);
+    const found = new Map(); // productId -> { product, score }
+    customerMsgs.forEach((msg, idx) => {
+      const msgWords = words(msg.text);
+      if (!msgWords.length) return;
+      const msgSet = new Set(msgWords);
+      const msgText = ` ${msgWords.join(' ')} `;
+      const recency = idx / customerMsgs.length; // tin mới hơn điểm cao hơn
+      products.forEach((p) => {
+        const nameWords = words(p.productName);
+        if (!nameWords.length) return;
+        let score = 0;
+        if (msgText.includes(` ${nameWords.join(' ')} `)) {
+          score = 2; // khớp nguyên cụm tên
+        } else if (nameWords.length >= 2) {
+          const hit = nameWords.filter((w) => msgSet.has(w)).length;
+          if (hit >= 2 && hit / nameWords.length >= 2 / 3) score = hit / nameWords.length;
         }
-      }
-    }
-    return null;
+        if (!score) return;
+        const total = score + recency;
+        const id = getId(p);
+        if (!found.has(id) || found.get(id).score < total) found.set(id, { product: p, score: total });
+      });
+    });
+    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 5);
   }, [products, currentChatMessages]);
 
   // Bộ lọc tìm kiếm nhanh sản phẩm
@@ -877,6 +901,42 @@ export default function FacebookPOSPage() {
     setCart((prev) => prev.filter((item) => item.variantId !== variantId));
   };
 
+  // Giỏ chưa giữ hàng (chỉ giữ khi chốt đơn) nên trong lúc soạn đơn, quầy / web / đơn khác có thể mua mất:
+  // cứ vài giây tải lại "Còn bán" của các món trong giỏ để báo đỏ ngay, nhân viên kịp báo khách trước khi chốt.
+  const cartProductKey = useMemo(() => [...new Set(cart.map((c) => c.productId))].sort().join(','), [cart]);
+  const refreshCartStock = useCallback(async () => {
+    const ids = cartProductKey ? cartProductKey.split(',') : [];
+    if (ids.length === 0) return;
+    const maps = await Promise.all(ids.map((pid) => api(`/in-store-sales/prices/${pid}`).catch(() => null)));
+    const available = {};
+    maps.forEach((m) => {
+      Object.entries(m || {}).forEach(([detailId, info]) => {
+        if (info?.available != null) available[detailId] = Number(info.available);
+      });
+    });
+    setCart((prev) =>
+      prev.map((item) =>
+        available[item.variantId] != null && available[item.variantId] !== item.stock ? { ...item, stock: available[item.variantId] } : item
+      )
+    );
+  }, [cartProductKey]);
+
+  useEffect(() => {
+    if (!cartProductKey) return undefined;
+    refreshCartStock();
+    const timer = setInterval(() => document.visibilityState === 'visible' && refreshCartStock(), 8000);
+    window.addEventListener('focus', refreshCartStock);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshCartStock);
+    };
+  }, [cartProductKey, refreshCartStock]);
+
+  // Món trong giỏ nhiều hơn số còn bán (bị mua mất trong lúc soạn đơn)
+  const cartShortages = cart.filter((item) => item.quantity > Number(item.stock ?? 0));
+  const shortageText = (item) =>
+    Number(item.stock) > 0 ? `chỉ còn ${item.stock}, giỏ đang có ${item.quantity}` : 'đã hết hàng';
+
   // Tổng số món (cộng số lượng từng dòng)
   const cartQty = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = useMemo(() => {
@@ -918,6 +978,135 @@ export default function FacebookPOSPage() {
   const finalTotal = Math.max(0, cartTotal - voucherDiscount) + shippingFee;
 
   // 3. Gửi tin nhắn trả lời khách hàng qua Messenger API
+  // Gửi ảnh từ máy cho khách (khách xin ảnh mẫu): tải lên Cloudinary rồi gửi qua Messenger, mỗi ảnh một tin
+  const imageInputRef = useRef(null);
+  const [sendingImages, setSendingImages] = useState(0); // số ảnh còn đang gửi
+  const handleSendImages = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length || !selectedPsid) return;
+    const targetPsid = selectedPsid;
+    const bad = files.find((file) => !file.type.startsWith('image/') || file.size > 10 * 1024 * 1024);
+    if (bad) {
+      setErrorMsg(`"${bad.name}" không gửi được: chỉ nhận tệp ảnh, tối đa 10MB.`);
+      return;
+    }
+    setErrorMsg('');
+    setSendingImages(files.length);
+    let failed = 0;
+    for (const file of files) {
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        const up = await api('/facebook/webhook/upload-image', { method: 'POST', form });
+        const res = await api('/facebook/webhook/send-image', {
+          method: 'POST',
+          body: { recipientPsid: targetPsid, imageUrl: up.url }
+        });
+        if (res?.success === false) throw new Error('send failed');
+        const now = new Date();
+        setMessages((prev) => [
+          ...prev,
+          {
+            mid: 'local_img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            senderPsid: targetPsid,
+            senderName: 'THORS',
+            text: '',
+            imageUrl: up.url,
+            rawTime: now.toISOString(),
+            timestamp: now.toLocaleTimeString('vi-VN') + ' ' + now.toLocaleDateString('vi-VN'),
+            from: 'SHOP'
+          }
+        ]);
+      } catch {
+        failed++;
+      } finally {
+        setSendingImages((n) => Math.max(0, n - 1));
+      }
+    }
+    if (failed) {
+      setErrorMsg(
+        `Không gửi được ${failed}/${files.length} ảnh. Nếu khách đã quá 24h chưa nhắn cho Page, hãy nhờ khách gửi 1 tin rồi thử lại.`
+      );
+    }
+    fetchConversationsAndMessages();
+  };
+
+  // Gửi MẪU sản phẩm trong kho cho khách: tối đa 3 ảnh của sản phẩm + 1 tin (tên, giá, màu/size còn bán, link xem
+  // trên web). Chỉ liệt kê biến thể đang bán còn hàng để khách không chọn trúng mẫu đã hết.
+  const [sendingSampleId, setSendingSampleId] = useState(null);
+  const sendProductSample = async (product) => {
+    const pid = getId(product);
+    if (!pid || !selectedPsid || sendingSampleId) return;
+    const targetPsid = selectedPsid;
+    setSendingSampleId(pid);
+    setErrorMsg('');
+    try {
+      const [detail, saleMap] = await Promise.all([
+        getProductById(pid),
+        api(`/in-store-sales/prices/${pid}`).catch(() => ({}))
+      ]);
+      const variantsInStock = (detail?.variants ?? [])
+        .filter((v) => (v.status ?? 'ACTIVE') === 'ACTIVE')
+        .map((v) => {
+          const vId = v.detailId ?? v.variantId ?? v.id;
+          const sale = saleMap?.[vId];
+          return {
+            size: v.size,
+            color: v.color,
+            price: sale?.price != null ? Number(sale.price) : Number(v.price ?? 0),
+            available: sale?.available != null ? Number(sale.available) : getStock(v)
+          };
+        })
+        .filter((v) => v.available > 0);
+
+      const prices = variantsInStock.map((v) => v.price).filter((p) => p > 0);
+      const priceText = prices.length
+        ? Math.min(...prices) === Math.max(...prices)
+          ? money(Math.min(...prices))
+          : `${money(Math.min(...prices))} – ${money(Math.max(...prices))}`
+        : null;
+      const byColor = new Map();
+      variantsInStock.forEach((v) => {
+        const key = v.color || 'Mặc định';
+        if (!byColor.has(key)) byColor.set(key, []);
+        if (v.size && !byColor.get(key).includes(v.size)) byColor.get(key).push(v.size);
+      });
+      const stockText = byColor.size
+        ? [...byColor.entries()].map(([color, sizes]) => (sizes.length ? `${color} (${sizes.join(', ')})` : color)).join('; ')
+        : 'Tạm hết hàng';
+      const name = detail?.product?.productName || product.productName;
+      const text =
+        `👗 ${name}\n` +
+        (priceText ? `💰 Giá: ${priceText}\n` : '') +
+        `🎨 Còn hàng: ${stockText}\n` +
+        `🔗 Xem chi tiết: ${window.location.origin}/shop/products/${pid}`;
+
+      const imageUrls = (detail?.images ?? []).map((img) => img.imageUrl).filter(Boolean).slice(0, 3);
+      if (!imageUrls.length && (product.primaryImageUrl || product.imageUrl)) imageUrls.push(product.primaryImageUrl || product.imageUrl);
+
+      let failed = 0;
+      for (const imageUrl of imageUrls) {
+        const res = await api('/facebook/webhook/send-image', { method: 'POST', body: { recipientPsid: targetPsid, imageUrl } }).catch(
+          () => ({ success: false })
+        );
+        if (res?.success === false) failed++;
+      }
+      const sendRes = await api('/facebook/webhook/send', { method: 'POST', body: { recipientPsid: targetPsid, message: text } }).catch(
+        (e) => ({ success: false, error: e?.message })
+      );
+      if (sendRes?.success === false) {
+        setErrorMsg(sendRes.error || 'Không gửi được thông tin mẫu qua Facebook.');
+      } else if (failed) {
+        setErrorMsg(`Đã gửi thông tin mẫu nhưng ${failed}/${imageUrls.length} ảnh không gửi được.`);
+      }
+      await fetchConversationsAndMessages();
+    } catch (e) {
+      setErrorMsg('Không gửi được mẫu: ' + (e?.message || 'vui lòng thử lại'));
+    } finally {
+      setSendingSampleId(null);
+    }
+  };
+
   const handleSendMessage = async (textToSend) => {
     const text = textToSend || replyText;
     if (!text.trim() || !selectedPsid || sendingMsg) return;
@@ -984,6 +1173,14 @@ export default function FacebookPOSPage() {
       setErrorMsg('Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!');
       return;
     }
+    if (cartShortages.length > 0) {
+      setErrorMsg(
+        'Không đủ hàng: ' +
+          cartShortages.map((item) => `${item.productName} (${item.size}/${item.color}) ${shortageText(item)}`).join('; ') +
+          '. Giảm số lượng hoặc bỏ món rồi chốt lại.'
+      );
+      return;
+    }
     // Địa chỉ không có trên bản đồ: Owner sẽ bị chặn khi xác nhận đơn => hỏi lại trước khi tạo
     if (
       addressCheck?.status === 'NOT_FOUND' &&
@@ -1021,7 +1218,8 @@ export default function FacebookPOSPage() {
           psid: selectedPsid,
           paymentMethod,
           promotionId: voucherEvaluation.eligible ? selectedVoucher.promotionId : null,
-          shippingFee
+          shippingFee,
+          shippingPayer
         }
       });
 
@@ -1080,7 +1278,12 @@ export default function FacebookPOSPage() {
         (promoDiscountApplied > 0
           ? `\n🎁 Giảm giá (${promoNameApplied}): -${money(promoDiscountApplied)}`
           : '') +
-        (shippingApplied > 0 ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)}` : '');
+        (shippingApplied > 0
+          ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)}`
+          : // Phí ship không tính vào đơn: ghi rõ thỏa thuận để khách không bất ngờ khi nhận hàng
+            shippingPayer === 'SHOP'
+            ? '\n🚛 Miễn phí vận chuyển (shop chịu phí ship)'
+            : '\n🚛 Phí ship bạn thanh toán trực tiếp cho bên giao hàng khi nhận hàng');
 
       const paymentMsg =
         `🎉 Cảm ơn bạn đã đặt hàng tại THORS!\n\n` +
@@ -1169,7 +1372,13 @@ export default function FacebookPOSPage() {
         .catch(() => {});
       await fetchConversationsAndMessages();
     } catch (e) {
-      setErrorMsg('Lỗi tạo đơn: ' + (e.message || 'Vui lòng thử lại'));
+      if (e?.code === 'OUT_OF_STOCK' || /chỉ còn/.test(e?.message || '')) {
+        // Giữ nguyên giỏ, cập nhật số còn bán để món thiếu hiện đỏ; nhân viên sửa rồi chốt lại
+        refreshCartStock();
+        setErrorMsg('Không đủ hàng: ' + (e.message || '') + ' Giỏ đã cập nhật số còn bán, sửa số lượng rồi chốt lại.');
+      } else {
+        setErrorMsg('Lỗi tạo đơn: ' + (e.message || 'Vui lòng thử lại'));
+      }
     } finally {
       setCreatingOrder(false);
     }
@@ -1532,6 +1741,30 @@ export default function FacebookPOSPage() {
           {/* Ô nhập tin nhắn */}
           <Box sx={{ px: 1.25, py: 0.75, flexShrink: 0, bgcolor: '#fff' }}>
             <Stack direction="row" spacing={1}>
+              {/* Gửi ảnh mẫu cho khách: chọn 1 hoặc nhiều ảnh từ máy */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  handleSendImages(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <Tooltip title={sendingImages ? `Đang gửi ${sendingImages} ảnh...` : 'Gửi ảnh cho khách'}>
+                <span>
+                  <IconButton
+                    aria-label="Gửi ảnh cho khách"
+                    disabled={!selectedPsid || sendingImages > 0}
+                    onClick={() => imageInputRef.current?.click()}
+                    sx={{ border: `1px solid ${C.border}`, borderRadius: '10px', width: 40, height: 40, color: '#087F8C' }}
+                  >
+                    {sendingImages > 0 ? <CircularProgress size={16} /> : <PictureOutlined />}
+                  </IconButton>
+                </span>
+              </Tooltip>
               <TextField
                 fullWidth
                 size="small"
@@ -1712,34 +1945,45 @@ export default function FacebookPOSPage() {
             {/* 2. Chọn sản phẩm từ Kho THORS */}
             <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
 
-            {/* Gợi ý thông minh khi phát hiện tên sản phẩm trong đoạn chat */}
-            {detectedProductSuggestion && (!selectedProduct || getId(selectedProduct) !== getId(detectedProductSuggestion.product)) && (
+            {/* Gợi ý các sản phẩm khách nhắc trong chat (bỏ qua món đang mở / đã có trong giỏ) */}
+            {(() => {
+              const inCartIds = new Set(cart.map((c) => String(c.productId)));
+              const suggestions = detectedProductSuggestions.filter(
+                ({ product }) =>
+                  !inCartIds.has(String(getId(product))) && (!selectedProduct || getId(selectedProduct) !== getId(product))
+              );
+              if (!suggestions.length) return null;
+              return (
               <Box
                 sx={{
                   mb: 1.5,
                   p: 1.2,
                   borderRadius: '8px',
                   bgcolor: '#FEF9C3',
-                  border: '1px dashed #EAB308',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 1
+                  border: '1px dashed #EAB308'
                 }}
               >
-                <Box sx={{ minWidth: 0 }}>
-                  <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                    <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
-                    <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
-                  </Stack>
-                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600 }} noWrap>
-                    {detectedProductSuggestion.product.productName}
+                <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 0.5 }}>
+                  <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
+                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
+                </Stack>
+                {suggestions.map(({ product }) => (
+                <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
+                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0, flex: 1 }} noWrap>
+                    {product.productName}
                   </Typography>
-                </Box>
+                  <Button
+                    size="small"
+                    disabled={!selectedPsid || Boolean(sendingSampleId)}
+                    onClick={() => sendProductSample(product)}
+                    sx={{ fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#854D0E', px: 0.75, py: 0.3, minWidth: 'auto', whiteSpace: 'nowrap' }}
+                  >
+                    {sendingSampleId === getId(product) ? <CircularProgress size={12} color="inherit" /> : 'Gửi mẫu'}
+                  </Button>
                 <Button
                   size="small"
                   variant="contained"
-                  onClick={() => setSelectedProduct(detectedProductSuggestion.product)}
+                  onClick={() => setSelectedProduct(product)}
                   sx={{
                     bgcolor: '#EAB308',
                     color: '#713F12',
@@ -1754,10 +1998,13 @@ export default function FacebookPOSPage() {
                     '&:hover': { bgcolor: '#CA8A04', color: '#fff' }
                   }}
                 >
-                  + Chọn ngay
+                  + Chọn
                 </Button>
+                </Box>
+                ))}
               </Box>
-            )}
+              );
+            })()}
 
             {/* Tìm kiếm nhanh & Chọn sản phẩm */}
             {!selectedProduct ? (
@@ -1952,6 +2199,30 @@ export default function FacebookPOSPage() {
                       {selectedProduct.productName}
                     </Typography>
                   </Box>
+                  {/* Gửi ảnh + giá + màu/size còn hàng của sản phẩm này cho khách */}
+                  <Button
+                    size="small"
+                    variant="contained"
+                    disableElevation
+                    disabled={!selectedPsid || Boolean(sendingSampleId)}
+                    startIcon={
+                      sendingSampleId === getId(selectedProduct) ? <CircularProgress size={12} color="inherit" /> : <PictureOutlined />
+                    }
+                    onClick={() => sendProductSample(selectedProduct)}
+                    sx={{
+                      fontSize: 12,
+                      textTransform: 'none',
+                      bgcolor: '#0284C7',
+                      py: 0.25,
+                      px: 1,
+                      borderRadius: '6px',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      '&:hover': { bgcolor: '#0369A1' }
+                    }}
+                  >
+                    Gửi mẫu
+                  </Button>
                   <Button
                     size="small"
                     variant="outlined"
@@ -2151,7 +2422,18 @@ export default function FacebookPOSPage() {
             ) : (
               <Stack spacing={1} sx={{ mb: 2 }}>
                 {cart.map((item) => (
-                  <Box key={item.variantId} sx={{ display: 'flex', gap: 1.25, p: 1, borderRadius: '10px', border: `1px solid ${C.border}`, bgcolor: '#fff' }}>
+                  <Box
+                    key={item.variantId}
+                    sx={{
+                      display: 'flex',
+                      gap: 1.25,
+                      p: 1,
+                      borderRadius: '10px',
+                      // Bị mua mất trong lúc soạn đơn: viền đỏ để nhân viên thấy ngay
+                      border: `1px solid ${item.quantity > Number(item.stock ?? 0) ? '#FCA5A5' : C.border}`,
+                      bgcolor: item.quantity > Number(item.stock ?? 0) ? '#FEF2F2' : '#fff'
+                    }}
+                  >
                     <Avatar src={item.image || undefined} variant="rounded" sx={{ width: 44, height: 44, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 13, fontWeight: 700 }}>
                       {(item.productName || 'P').charAt(0).toUpperCase()}
                     </Avatar>
@@ -2182,6 +2464,11 @@ export default function FacebookPOSPage() {
                         </Stack>
                         <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }}>{money(item.price * item.quantity)}</Typography>
                       </Stack>
+                      {item.quantity > Number(item.stock ?? 0) && (
+                        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#B91C1C', mt: 0.5 }}>
+                          Không đủ hàng: {shortageText(item)}
+                        </Typography>
+                      )}
                     </Box>
                   </Box>
                 ))}
@@ -2195,10 +2482,31 @@ export default function FacebookPOSPage() {
             {/* Tổng tiền luôn thấy (đơn Facebook không áp mã, phí vận chuyển 0 ₫) */}
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
               <Typography sx={{ fontSize: 12.5, color: C.muted }}>
-                Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} · {shippingFee > 0 ? `ship ${money(shippingFee)}` : 'miễn phí ship'}
+                Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
+                {shippingFee > 0 ? `ship ${money(shippingFee)}` : shippingPayer === 'SHOP' ? 'shop chịu ship' : 'khách trả ship'}
               </Typography>
               <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
             </Stack>
+            {/* Phí ship: chỉ để ghi vào tin nhắn chốt & lưu lại thỏa thuận, không cộng vào tổng */}
+            <Box sx={{ mb: 0.5 }}>
+              <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
+                Phí ship
+              </Typography>
+              <RadioGroup row value={shippingPayer} onChange={(e) => setShippingPayer(e.target.value)} sx={{ gap: 1 }}>
+                <FormControlLabel
+                  value="CUSTOMER"
+                  control={<Radio size="small" />}
+                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Khách trả ship</Typography>}
+                  sx={{ mr: 1 }}
+                />
+                <FormControlLabel
+                  value="SHOP"
+                  control={<Radio size="small" />}
+                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Shop chịu ship</Typography>}
+                  sx={{ mr: 0 }}
+                />
+              </RadioGroup>
+            </Box>
             <Box sx={{ mb: 1.25 }}>
               <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
                 Hình thức thanh toán

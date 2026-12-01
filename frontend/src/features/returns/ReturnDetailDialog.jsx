@@ -774,7 +774,11 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
                                 ...prev[item.returnRequestItemId],
                                 quantityReceived: val,
                                 quantityRestocked: Math.min(prev[item.returnRequestItemId]?.quantityRestocked ?? val, val),
-                                refundAmount: Number(item.unitPrice) * val
+                                // Theo tiền hoàn / 1 chiếc đã tính lúc tạo phiếu (đã chia voucher của đơn), không theo đơn giá gốc
+                                refundAmount:
+                                  item.quantityReturned > 0 && Number(item.refundAmount) > 0
+                                    ? Math.floor((Number(item.refundAmount) / item.quantityReturned) * val)
+                                    : Number(item.unitPrice) * val
                               }
                             }));
                           }}

@@ -1,6 +1,6 @@
 import { Link as RouterLink, useLocation } from 'react-router-dom';
-import { IconButton, Typography } from '@mui/material';
-import { MenuOutlined, RightOutlined } from '@ant-design/icons';
+import { IconButton, Tooltip, Typography } from '@mui/material';
+import { GlobalOutlined, MenuOutlined, RightOutlined } from '@ant-design/icons';
 import { Stack } from 'features/account/components/Flex';
 import { brand } from 'features/account/tokens';
 import { useAuth } from 'features/auth/AuthProvider';
@@ -75,6 +75,14 @@ export default function AppHeader({ crumbs, onOpenMenu, onSignOut }) {
       {account?.role !== 'CUSTOMER' && <FontScaleButton />}
       {account?.role === 'CUSTOMER' && <CartButton />}
       <PendingCartHandler />
+      {/* Cấu hình website (thanh thông báo, chân trang...): chỉ Chủ cửa hàng, dạng biểu tượng thay cho mục menu */}
+      {account?.role === 'OWNER' && (
+        <Tooltip title="Cấu hình website">
+          <IconButton component={RouterLink} to="/website" aria-label="Cấu hình website" sx={{ color: pathname === '/website' ? brand.ink : brand.muted }}>
+            <GlobalOutlined style={{ fontSize: 18 }} />
+          </IconButton>
+        </Tooltip>
+      )}
       <ChatHeaderButton />
       <NotificationBell />
       <UserMenu onSignOut={onSignOut} />

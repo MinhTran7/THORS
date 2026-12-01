@@ -34,6 +34,16 @@ public class ReturnRequestResponse {
     private String shippingReceiptUrl;
     // Phiếu của đơn Facebook: phí ship do nhân viên thỏa thuận với khách qua Messenger, không dùng biên lai cước
     private boolean facebookOrder;
+    // Thỏa thuận phí ship lúc bán đơn Facebook (orders.shipping_payer): SHOP / CUSTOMER, null nếu không có
+    private String orderShippingPayer;
+
+    public String getOrderShippingPayer() {
+        return orderShippingPayer;
+    }
+
+    public void setOrderShippingPayer(String orderShippingPayer) {
+        this.orderShippingPayer = orderShippingPayer;
+    }
 
     public boolean isFacebookOrder() {
         return facebookOrder;
