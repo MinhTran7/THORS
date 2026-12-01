@@ -197,7 +197,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
 
       handleClose();
       if (onSuccess) {
-        onSuccess(`Cửa hàng đã hoàn tất đổi trả & tự động cộng lại tồn kho cho đơn ${orderData.orderNumber}!`);
+        onSuccess(`Cửa hàng đã hoàn tất trả hàng & tự động cộng lại tồn kho cho đơn ${orderData.orderNumber}!`);
       }
     } catch (err) {
       console.error('Submit return request failed:', err);

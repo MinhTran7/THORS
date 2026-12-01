@@ -44,7 +44,8 @@ import {
 
 import { useAuth } from 'features/auth/AuthProvider';
 import { getDashboardSummary } from '../../services/dashboardService';
-import PaymentShareChart from 'features/sales/components/PaymentShareChart';import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
+import PaymentShareChart from 'features/sales/components/PaymentShareChart';
+import { DATE_PRESETS, DateRangeFilter, filterInputSx, presetRange } from './components/Blocks';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from '../shippingaddress/theme';
 import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 
@@ -61,12 +62,12 @@ const T = {
 // color: cột biểu đồ / thanh tỷ trọng; tint + iconColor: ô icon và nhãn % trong khung "Tỷ trọng theo kênh"
 const CHANNELS = [
   { key: 'IN_STORE', label: 'Tại quầy', color: '#8EECF5', tint: '#E6FAFC', iconColor: '#0E7490', icon: <ShopOutlined /> },
-  { key: 'WEB', label: 'Website', color: '#0E7490', tint: '#E0F2F7', iconColor: '#0E7490', icon: <GlobalOutlined /> },
-  { key: 'FACEBOOK', label: 'Facebook', color: '#FCD34D', tint: '#FFF7AE', iconColor: '#713F12', icon: <FacebookOutlined /> }
+  { key: 'WEB', label: 'Website', color: '#A78BFA', tint: '#F5F3FF', iconColor: '#5B21B6', icon: <GlobalOutlined /> },
+  { key: 'FACEBOOK', label: 'Facebook', color: '#FDE68A', tint: '#FFF7AE', iconColor: '#713F12', icon: <FacebookOutlined /> }
 ];
 
 // Màu cột lợi nhuận trên biểu đồ doanh thu theo ngày
-const PROFIT_COLOR = '#16A34A';
+const PROFIT_COLOR = '#4ADE80';
 
 // ==========================================
 // HELPERS
@@ -789,7 +790,17 @@ function StoreDashboard({ account }) {
                           <TableCell align="center" sx={{ py: 1.75, width: 56, fontWeight: 800, color: index === 0 ? T.cyanText : C.muted }}>
                             {index + 1}
                           </TableCell>
-                          <TableCell sx={{ py: 1.75, fontSize: 13.5, fontWeight: 600, color: C.text }}>{p.productName}</TableCell>
+                          <TableCell sx={{ py: 1.25, fontSize: 13.5, fontWeight: 600, color: C.text }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                              <Box
+                                component={p.imageUrl ? 'img' : 'span'}
+                                src={p.imageUrl || undefined}
+                                alt={p.imageUrl ? p.productName : undefined}
+                                sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: 2, objectFit: 'cover', bgcolor: C.borderLight, border: `1px solid ${C.border}` }}
+                              />
+                              {p.productName}
+                            </Box>
+                          </TableCell>
                           <TableCell align="right" sx={{ py: 1.75, fontSize: 13.5, fontWeight: 700 }}>
                             {count(p.quantity)}
                           </TableCell>

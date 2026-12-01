@@ -1,15 +1,20 @@
 import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { FacebookIcon, GoogleIcon } from '../components/ShopAuthArt';
 import { LockOutlined, MailOutlined, SafetyOutlined, UserOutlined } from '@ant-design/icons';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Divider } from '@mui/material';
 import { FieldsForm } from '../components/AuthForm';
 import { useCapabilities } from '../components/ChannelPicker';
-import { registerSchema, tidyEmail, tidyName } from '../validation';
+import { registerSchema, safeReturn, tidyEmail, tidyName } from '../validation';
 import { post } from 'services/http';
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const capabilities = useCapabilities();
+  // Trang cần quay lại sau khi đăng ký / xác minh xong (vd /cart). Không có thì về trang chủ.
+  const returnParam = new URLSearchParams(location.search).get('returnTo');
+  const returnTo = returnParam ? safeReturn(returnParam) : '/';
+  const rememberReturn = () => sessionStorage.setItem('thorsReturnTo', returnTo);
   return (
     <ShopAuthShell variant="register" title="Tạo tài khoản" subtitle="Chào bạn! Cùng bắt đầu hành trình với THORS.">
       <FieldsForm
@@ -23,6 +28,7 @@ export default function RegisterPage() {
             fullName: tidyName(v.fullName),
             identifier: tidyEmail(v.identifier)
           });
+          rememberReturn(); // xác minh OTP xong (VerifyPage) sẽ đăng nhập rồi quay lại trang này
           navigate('/auth/verify', { state: { challenge } });
         }}
       >
@@ -79,7 +85,10 @@ export default function RegisterPage() {
           size="large"
           startIcon={<GoogleIcon />}
           disabled={!capabilities?.google}
-          onClick={() => window.location.assign('/oauth2/authorization/google')}
+          onClick={() => {
+            rememberReturn();
+            window.location.assign('/oauth2/authorization/google');
+          }}
         >
           Google
         </Button>
@@ -89,7 +98,7 @@ export default function RegisterPage() {
           startIcon={<FacebookIcon />}
           disabled={!capabilities?.facebook}
           onClick={() => {
-            sessionStorage.setItem('thorsReturnTo', '/');
+            rememberReturn();
             window.location.assign('/oauth2/authorization/facebook');
           }}
         >
@@ -97,7 +106,7 @@ export default function RegisterPage() {
         </Button>
       </div>
       <p className="shop-auth__switch">
-        Đã có tài khoản? <Link to="/login">Đăng nhập</Link>
+        Đã có tài khoản? <Link to={`/login${location.search}`}>Đăng nhập</Link>
       </p>
     </ShopAuthShell>
   );

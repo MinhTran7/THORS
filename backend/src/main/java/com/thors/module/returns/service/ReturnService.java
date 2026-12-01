@@ -2,6 +2,7 @@ package com.thors.module.returns.service;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.notification.service.NotificationTypes;
 import com.thors.module.returns.dto.CreateReturnRequest;
 import com.thors.module.returns.dto.ProcessReturnRequest;
 import com.thors.module.returns.dto.ReturnRequestResponse;
@@ -431,6 +432,15 @@ public class ReturnService {
             }
         }
 
+        // Trả tại quầy (hoàn tất ngay) không báo khách: khách đứng tại quầy, cửa hàng không biết chắc là tài khoản nào
+        if (!isInstant) {
+            notifyCustomer(order.getOrderId(), "Đã gửi yêu cầu trả hàng",
+                    "Yêu cầu trả hàng cho đơn " + orderNumber + " đã được gửi. Cửa hàng sẽ kiểm tra và phản hồi sớm nhất.");
+            notifyStore(returnRequestId, "Có yêu cầu trả hàng mới",
+                    "Đơn " + orderNumber + ": " + (customerName != null ? customerName : "khách") + " yêu cầu trả hàng. Lý do: "
+                            + reason.trim() + ". Vào Trả hàng để duyệt.");
+        }
+
         logger.info("Created return request {} (instant={}) for order {}", returnRequestId, isInstant, orderNumber);
         return returnRepository.findReturnRequestById(returnRequestId)
                 .orElseThrow(() -> new ApiException(500, "SYSTEM_ERROR", "Lỗi tạo yêu cầu hoàn hàng."));
@@ -511,6 +521,9 @@ public class ReturnService {
                     throw new ApiException(400, "INVALID_STATE", "Chỉ có thể phê duyệt yêu cầu ở trạng thái Chờ xử lý (PENDING).");
                 }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "APPROVED", currentUser.id(), now);
+                notifyCustomer(returnReq.getOrderId(), "Yêu cầu trả hàng đã được duyệt",
+                        "Yêu cầu trả hàng cho đơn " + returnReq.getOrderNumber() + " đã được duyệt."
+                                + " Vui lòng đóng gói, gửi hàng về cửa hàng rồi nhập mã vận đơn ở trang đơn hàng.");
                 publishFacebookReturnStatus(returnReq, "APPROVED", null, null);
             }
 
@@ -525,19 +538,20 @@ public class ReturnService {
                 }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "REJECTED", currentUser.id(), now);
                 returnRepository.audit(currentUser.id(), "RETURN_REJECTED", returnRequestId, rejectReason);
+                notifyCustomer(returnReq.getOrderId(), "Yêu cầu trả hàng không được chấp nhận",
+                        "Yêu cầu trả hàng cho đơn " + returnReq.getOrderNumber() + " bị từ chối. Lý do: " + rejectReason);
                 publishFacebookReturnStatus(returnReq, "REJECTED", rejectReason, null);
-                Integer customerId = returnRepository.orderOwnerId(returnReq.getOrderId());
-                if (customerId != null && notifications != null) {
-                    notifications.toUser(customerId, "RETURN_REQUEST", "Yêu cầu trả hàng không được chấp nhận",
-                            "Yêu cầu trả hàng #" + returnRequestId + " (đơn " + returnReq.getOrderNumber() + ") bị từ chối. Lý do: " + rejectReason,
-                            "ORDER", returnReq.getOrderId());
-                }
             }
 
             case "RECEIVE" -> {
                 // Đúng thứ tự bước: phải Duyệt (APPROVED) rồi mới ghi nhận đã nhận hàng (không nhận thẳng từ Chờ duyệt)
                 if (!"APPROVED".equals(currentStatus)) {
                     throw new ApiException(400, "INVALID_STATE", "Chỉ ghi nhận đã nhận hàng sau khi cửa hàng đã duyệt yêu cầu.");
+                }
+                // Đơn có tài khoản khách: phải chờ khách báo đã gửi hàng (mã vận đơn) rồi mới ghi nhận nhận hàng.
+                // Đơn khách vãng lai không có chỗ báo gửi nên không chặn.
+                if (returnReq.isOrderHasAccount() && (returnReq.getReturnTrackingCode() == null || returnReq.getReturnTrackingCode().isBlank())) {
+                    throw new ApiException(400, "NOT_SHIPPED_YET", "Khách chưa báo đã gửi hàng (chưa có mã vận đơn), chưa thể ghi nhận đã nhận hàng.");
                 }
 
                 if (request.getItems() != null && !request.getItems().isEmpty()) {
@@ -559,6 +573,9 @@ public class ReturnService {
                     }
                 }
                 returnRepository.updateReturnRequestStatus(returnRequestId, "RECEIVED", currentUser.id(), now);
+                notifyCustomer(returnReq.getOrderId(), "Cửa hàng đã nhận hàng trả",
+                        "Cửa hàng đã nhận được hàng trả của đơn " + returnReq.getOrderNumber() + "."
+                                + " Hàng đang được kiểm tra, tiền hoàn sẽ chuyển sau khi kiểm xong.");
                 publishFacebookReturnStatus(returnReq, "RECEIVED", null, null);
             }
 
@@ -669,9 +686,13 @@ public class ReturnService {
                     returnRepository.updatePaymentRefund(returnReq.getOrderId(), totalRefund);
                 }
                 logger.info("Completed return request {} with total refund {}", returnRequestId, totalRefund);
-                // Số tiền báo khách = tiền hàng + phí ship shop hoàn (nếu nhân viên có nhập)
+                // Số tiền báo khách = tiền hàng + phí ship shop hoàn (nếu nhân viên có nhập), chuông và Messenger như nhau
                 BigDecimal shipBack = request.getReturnShippingFee() != null ? request.getReturnShippingFee() : BigDecimal.ZERO;
-                publishFacebookReturnStatus(returnReq, "COMPLETED", null, totalRefund.add(shipBack));
+                BigDecimal paidBack = totalRefund.add(shipBack);
+                notifyCustomer(returnReq.getOrderId(), "Đã hoàn tiền trả hàng",
+                        "Yêu cầu trả hàng cho đơn " + returnReq.getOrderNumber() + " đã hoàn tất"
+                                + (paidBack.signum() > 0 ? ", cửa hàng đã hoàn " + money(paidBack) + " vào tài khoản của bạn." : "."));
+                publishFacebookReturnStatus(returnReq, "COMPLETED", null, paidBack);
 
                 // Báo khách qua email (gửi sau khi lưu xong, chạy ngầm; lỗi email không làm hỏng việc hoàn tất)
                 if (returnMailService != null) {
@@ -803,7 +824,35 @@ public class ReturnService {
         returnRepository.updateShippingReceipt(r.getReturnRequestId(), tracking, roundedFee, receiptUrl);
         returnRepository.audit(sessionAccess.current().id(), "RETURN_SHIPPING_RECEIPT", r.getReturnRequestId(),
                 "Khách báo đã gửi hàng: mã vận đơn " + tracking + ", cước " + roundedFee.toPlainString() + " ₫");
+        notifyStore(r.getReturnRequestId(), "Khách đã gửi hàng trả",
+                "Đơn " + r.getOrderNumber() + ": khách đã gửi hàng trả (yêu cầu #" + r.getReturnRequestId() + "), mã vận đơn " + tracking
+                        + ". Nhận được hàng thì vào Trả hàng bấm \"Đã nhận hàng\".");
         return getMyShippingReceipt(orderId);
+    }
+
+    // ==========================================
+    // THÔNG BÁO (giống thông báo đơn hàng)
+    // ==========================================
+
+    /** Báo khách có tài khoản của đơn; bấm vào mở trang đơn hàng. Đơn khách vãng lai / Facebook thì bỏ qua. */
+    private void notifyCustomer(int orderId, String title, String message) {
+        if (notifications == null) return;
+        Integer customerId = returnRepository.customerAccountId(orderId);
+        if (customerId == null) return;
+        notifications.toUser(customerId, NotificationTypes.RETURN_REQUEST, title, message,
+                NotificationTypes.ENTITY_ORDER, orderId);
+    }
+
+    /** Báo chủ shop (chỉ Owner xử lý trang Trả hàng); bấm vào mở thẳng phiếu trả hàng. */
+    private void notifyStore(int returnRequestId, String title, String message) {
+        if (notifications == null) return;
+        notifications.toRole("OWNER", NotificationTypes.RETURN_REQUEST, title, message,
+                NotificationTypes.ENTITY_RETURN_REQUEST, returnRequestId);
+    }
+
+    private static String money(BigDecimal amount) {
+        return String.format(java.util.Locale.ROOT, "%,d", amount.setScale(0, java.math.RoundingMode.HALF_UP).longValue())
+                .replace(',', '.') + " ₫";
     }
 
     /** Cắt khoảng trắng, rỗng thì null, dài quá thì cắt bớt. */

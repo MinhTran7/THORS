@@ -179,7 +179,7 @@ export default function LoginPage() {
             Tiếp tục với Facebook
           </Button>
           <p className="shop-auth__switch">
-            Chưa có tài khoản? <Link to="/register">Đăng ký</Link>
+            Chưa có tài khoản? <Link to={`/register${location.search}`}>Đăng ký</Link>
           </p>
         </>
       )}

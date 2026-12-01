@@ -344,6 +344,8 @@ public class ReturnRepository {
                 rr.evidence_urls,
                 rr.customer_shipping_fee,
                 rr.shipping_receipt_url,
+                (SELECT ou.user_id FROM `user` ou JOIN `role` orl ON orl.role_id = ou.role_id
+                   WHERE ou.user_id = o.user_id AND orl.role_name = 'CUSTOMER') AS order_user_id,
                 -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
                 (o.order_type <> 'In-Store' AND NOT EXISTS (
                     SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
@@ -424,6 +426,8 @@ public class ReturnRepository {
             res.setFacebookOrder(rs.getBoolean("facebook_order"));
             res.setOrderShippingPayer(rs.getString("order_shipping_payer"));
             res.setRejectReason(rs.getString("reject_reason"));
+            rs.getInt("order_user_id");
+            res.setOrderHasAccount(!rs.wasNull());
             return res;
         }, params.toArray());
 
@@ -527,6 +531,8 @@ public class ReturnRepository {
                 rr.evidence_urls,
                 rr.customer_shipping_fee,
                 rr.shipping_receipt_url,
+                (SELECT ou.user_id FROM `user` ou JOIN `role` orl ON orl.role_id = ou.role_id
+                   WHERE ou.user_id = o.user_id AND orl.role_name = 'CUSTOMER') AS order_user_id,
                 -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
                 (o.order_type <> 'In-Store' AND NOT EXISTS (
                     SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
@@ -582,6 +588,8 @@ public class ReturnRepository {
                 r.setFacebookOrder(rs.getBoolean("facebook_order"));
                 r.setOrderShippingPayer(rs.getString("order_shipping_payer"));
                 r.setRejectReason(rs.getString("reject_reason"));
+                rs.getInt("order_user_id");
+                r.setOrderHasAccount(!rs.wasNull());
                 return r;
             }, returnRequestId);
 
@@ -832,6 +840,15 @@ public class ReturnRepository {
             int id = rs.getInt(1);
             return rs.wasNull() ? null : id;
         }, orderId);
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    /** Tài khoản Khách hàng của đơn; null nếu đơn khách vãng lai hoặc đơn Facebook (gắn tài khoản nhân viên). */
+    public Integer customerAccountId(int orderId) {
+        List<Integer> ids = jdbcTemplate.queryForList(
+                "SELECT u.user_id FROM orders o JOIN `user` u ON u.user_id = o.user_id"
+                        + " JOIN `role` r ON r.role_id = u.role_id WHERE o.order_id = ? AND r.role_name = 'CUSTOMER'",
+                Integer.class, orderId);
         return ids.isEmpty() ? null : ids.get(0);
     }
 

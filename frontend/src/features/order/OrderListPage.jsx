@@ -422,7 +422,8 @@ export default function OrderListPage({ fixedSource }) {
       );
       return;
     }
-    navigate('/cart');
+    // Mở giỏ, đưa các sản phẩm vừa mua lại lên đầu danh sách và tick sẵn
+    navigate('/cart', { state: { rebuy: lines.map((line) => line.detailId) } });
   };
   const [rowError, setRowError] = useState('');
   const [dialog, setDialog] = useState(null); // { order, action } đang chờ chọn lý do hoặc chọn hình thức giao

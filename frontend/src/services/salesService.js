@@ -29,4 +29,12 @@ export const getVariantBarcodes = () => api('/warehouse/inventory?all=true').the
 // Tồn kho và vị trí lưu kho của một biến thể (API kho)
 export const getVariantInventory = (detailId) => api(`/warehouse/inventory/${detailId}`);
 
-export const cancelTransfer = (orderId) => api(`/sales/in-store/${orderId}/cancel`, { method: 'POST' });
+// draftKey: tab vẫn mở sau khi hủy, hàng chuyển sang giữ cho hóa đơn chờ đó
+export const cancelTransfer = (orderId, draftKey) => api(`/sales/in-store/${orderId}/cancel`, { method: 'POST', body: { draftKey } });
+
+// Giữ đúng giỏ hàng này cho hóa đơn chờ (kênh khác không mua được phần đang giữ).
+// Trả { lines: [{ detailId, quantity, max }] }, max = số tối đa hóa đơn này giữ được; không đủ hàng thì ném lỗi
+export const holdDraft = (draftKey, items) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'PUT', body: { items } });
+
+// Nhả hết hàng đang giữ của hóa đơn chờ (đóng tab / hủy hóa đơn)
+export const releaseDraft = (draftKey) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'DELETE' });

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -84,7 +85,19 @@ function getStatusChip(status) {
   }
 }
 
-// Trạng thái còn việc phải làm (Duyệt / Nhập kho) -> nút chính; còn lại là nút viền "Xem".
+// Đã duyệt nhưng khách (có tài khoản) chưa báo gửi hàng: cửa hàng chưa có việc gì, chờ khách gửi
+const awaitingShipment = (r) => r?.status === 'APPROVED' && r.orderHasAccount && !r.returnTrackingCode;
+
+// Chữ trên nút thao tác theo bước kế tiếp: Duyệt -> (chờ khách gửi) -> Nhận hàng -> Nhập kho
+const actionLabel = (r) => {
+  if (r.status === 'PENDING') return 'Duyệt';
+  if (r.status === 'APPROVED') return awaitingShipment(r) ? 'Chờ khách gửi' : 'Nhận hàng';
+  if (r.status === 'RECEIVED') return 'Nhập kho';
+  return 'Xem';
+};
+
+// Trạng thái còn việc cửa hàng phải làm (Duyệt / Nhận hàng / Nhập kho) -> nút chính;
+// đang chờ khách gửi hàng hoặc đã xong -> nút viền.
 const ACTION_COLOR = { PENDING: '#0E7490', APPROVED: '#168B70', RECEIVED: '#168B70' };
 // Nút trong bảng cùng cỡ nút "Xác nhận đơn" ở trang đơn hàng
 const rowButtonSx = { fontSize: 12.5, py: 0.5, px: 1, whiteSpace: 'nowrap', maxWidth: 140 };
@@ -174,6 +187,30 @@ export default function ReturnsPage() {
     }
   };
 
+  // Mở từ thông báo (/returns?id=27): bật hộp thoại của phiếu đó rồi bỏ ?id khỏi địa chỉ (tải lại trang không mở lại)
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openId = searchParams.get('id');
+  useEffect(() => {
+    const id = Number(openId);
+    if (!openId || !Number.isInteger(id) || id <= 0) return;
+    // Tải đủ phiếu rồi mới mở (hộp thoại cần đủ dữ liệu như một dòng của bảng)
+    getReturnRequestById(id)
+      .then((full) => {
+        setSelectedReturn(full);
+        setDetailDialogOpen(true);
+      })
+      .catch((err) => setError(err?.message || 'Không mở được yêu cầu trả hàng.'));
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('id');
+        return next;
+      },
+      { replace: true }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId]);
+
   const tabs = [
     { key: 'ALL', label: 'Tất cả' },
     { key: 'PENDING', label: 'Chờ xử lý' },
@@ -244,7 +281,7 @@ export default function ReturnsPage() {
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
-          aria-label="Lọc yêu cầu đổi trả theo trạng thái"
+          aria-label="Lọc yêu cầu trả hàng theo trạng thái"
           sx={{
             minHeight: 44,
             '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
@@ -289,7 +326,7 @@ export default function ReturnsPage() {
                     </InputAdornment>
                   )
                 },
-                htmlInput: { 'aria-label': 'Tìm kiếm yêu cầu đổi trả' }
+                htmlInput: { 'aria-label': 'Tìm kiếm yêu cầu trả hàng' }
               }}
               sx={filterInputSx()}
             />
@@ -367,7 +404,7 @@ export default function ReturnsPage() {
                     <Stack alignItems="center" spacing={1}>
                       <CircularProgress size={28} />
                       <Typography fontSize={PAGE_TYPE.td} color={COLORS.muted}>
-                        Đang tải danh sách đổi trả...
+                        Đang tải danh sách trả hàng...
                       </Typography>
                     </Stack>
                   </TableCell>
@@ -444,14 +481,15 @@ export default function ReturnsPage() {
                     <TableCell sx={{ '& .MuiChip-root': { width: 124, justifyContent: 'center' } }}>{getStatusChip(row.status)}</TableCell>
 
                     <TableCell align="center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} sx={{ cursor: 'default' }}>
-                      {/* Việc cần làm tiếp (Duyệt / Nhập kho) là nút chính; xong rồi thì nút viền "Xem" */}
-                      {ACTION_COLOR[row.status] ? (
+                      {/* Việc cửa hàng cần làm tiếp (Duyệt / Nhận hàng / Nhập kho) là nút chính;
+                          đang chờ khách gửi hàng hoặc xong rồi thì nút viền ("Chờ khách gửi" / "Xem") */}
+                      {ACTION_COLOR[row.status] && !awaitingShipment(row) ? (
                         <BrandButton size="small" fullWidth disableElevation onClick={() => handleOpenDetail(row)} sx={rowButtonSx}>
-                          {row.status === 'PENDING' ? 'Duyệt' : 'Nhập kho'}
+                          {actionLabel(row)}
                         </BrandButton>
                       ) : (
                         <OutlineButton size="small" fullWidth onClick={() => handleOpenDetail(row)} sx={{ ...rowButtonSx, color: brand.ink, borderColor: brand.line }}>
-                          Xem
+                          {actionLabel(row)}
                         </OutlineButton>
                       )}
                     </TableCell>
