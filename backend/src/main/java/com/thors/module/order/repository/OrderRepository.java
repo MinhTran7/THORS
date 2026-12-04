@@ -128,6 +128,7 @@ public class OrderRepository {
                             rs.getString("shipping_carrier"),
                             List.of(),
                             null,
+                            null,
                             null);
 
     /**
@@ -169,6 +170,26 @@ public class OrderRepository {
             String paymentFilter,
             String sourceFilter,
             Integer returnDays,
+            int page,
+            int size) {
+        return search(customerId, orderType, statuses, q, dateFrom, dateTo, paymentFilter, sourceFilter, returnDays, null, page, size);
+    }
+
+    /**
+     * Như trên; board != null là màn hình cửa hàng lọc theo tab kiểu Shopee (tab, tab con, đơn vị vận
+     * chuyển, sắp xếp). Mỗi dòng kèm StoreInfo (giao vận, mốc xác nhận / hủy, yêu cầu trả hàng mới nhất).
+     */
+    public Slice search(
+            Integer customerId,
+            String orderType,
+            List<String> statuses,
+            String q,
+            LocalDate dateFrom,
+            LocalDate dateTo,
+            String paymentFilter,
+            String sourceFilter,
+            Integer returnDays,
+            OrderBoard.Filter board,
             int page,
             int size) {
         var where = new StringBuilder(" WHERE o.order_type = ?");
@@ -222,6 +243,7 @@ public class OrderRepository {
             args.add(like);
             args.add(like);
         }
+        if (board != null) where.append(board.where());
 
         Long total =
                 db.queryForObject("SELECT COUNT(*) FROM orders o" + where, Long.class, args.toArray());
@@ -243,7 +265,9 @@ public class OrderRepository {
                         FROM orders o
                         """
                                 + where
-                                + " ORDER BY o.order_date DESC, o.order_id DESC LIMIT ? OFFSET ?",
+                                + " ORDER BY "
+                                + (board != null ? board.orderBy() : "o.order_date DESC, o.order_id DESC")
+                                + " LIMIT ? OFFSET ?",
                         listMapper,
                         pageArgs.toArray());
 
@@ -252,7 +276,119 @@ public class OrderRepository {
                 items.stream().map(it -> it.withLines(previews.getOrDefault(it.id(), List.of()))).toList();
         // Khách xem đơn của mình: kèm hạn trả hàng và trạng thái yêu cầu trả hàng để hiện trên thẻ đơn
         if (customerId != null) withLines = withReturnInfo(withLines, returnDays != null ? returnDays : RETURN_DAYS);
+        if (board != null) withLines = withStoreInfo(withLines);
         return new Slice(withLines, total == null ? 0 : total);
+    }
+
+    /** Gắn StoreInfo (giao vận, mốc xác nhận / hủy, lý do giao không thành công) cho các dòng của màn hình cửa hàng. */
+    private List<ListItem> withStoreInfo(List<ListItem> items) {
+        if (items.isEmpty()) return items;
+        String in = String.join(",", Collections.nCopies(items.size(), "?"));
+        Object[] ids = items.stream().map(ListItem::id).toArray();
+        Map<Integer, StoreInfo> infos = new HashMap<>();
+        String base =
+                "SELECT order_id, shipment_status, tracking_number, confirmed_at, cancelled_at, cancel_reason,"
+                        + " shipment_delivered_at";
+        String from = " FROM orders WHERE order_id IN (" + in + ")";
+        org.springframework.jdbc.core.RowCallbackHandler read =
+                rs -> {
+                    int id = rs.getInt("order_id");
+                    infos.put(
+                            id,
+                            new StoreInfo(
+                                    rs.getString("shipment_status"),
+                                    rs.getString("tracking_number"),
+                                    time(rs, "confirmed_at"),
+                                    time(rs, "cancelled_at"),
+                                    rs.getString("cancel_reason"),
+                                    time(rs, "shipment_delivered_at"),
+                                    hasColumn(rs, "delivery_fail_reason") ? rs.getString("delivery_fail_reason") : null));
+                };
+        try {
+            db.query(base + ", delivery_fail_reason" + from, read, ids);
+        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
+            db.query(base + from, read, ids); // chưa chạy migration 2026-12-05_order_delivery_fail_reason.sql
+        }
+        return items.stream().map(it -> it.withStore(infos.get(it.id()))).toList();
+    }
+
+    // ------------------------------------------------------------------
+    // Giao không thành công (cửa hàng tự giao; đơn GHN do GHN báo về)
+    // ------------------------------------------------------------------
+
+    /** Đơn đang giao, không phải GHN, chưa có sự cố giao. */
+    private static final String SELF_SHIPPING =
+            " WHERE order_id = ? AND order_status = 'SHIPPING' AND COALESCE(shipping_carrier, '') <> 'GHN'";
+
+    /**
+     * Ghi nhận giao không thành công: shipment_status = FAILED, đơn vẫn "Đang giao" để chủ shop giao lại
+     * hoặc hủy. Lưu lý do vào delivery_fail_reason nếu DB đã có cột. false = đơn không còn ở trạng thái đó.
+     */
+    public boolean markDeliveryFailed(int orderId, String reason) {
+        String where = SELF_SHIPPING + " AND COALESCE(shipment_status, '') NOT IN ('FAILED', 'RETURNING', 'RETURNED')";
+        try {
+            return db.update(
+                            "UPDATE orders SET shipment_status = 'FAILED', shipment_updated_at = NOW(),"
+                                    + " delivery_fail_reason = ?" + where,
+                            reason,
+                            orderId)
+                    > 0;
+        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
+            // chưa chạy migration: vẫn ghi nhận, chỉ không lưu lý do
+            return db.update("UPDATE orders SET shipment_status = 'FAILED', shipment_updated_at = NOW()" + where, orderId) > 0;
+        }
+    }
+
+    /** Giao lại đơn đã báo giao không thành công: shipment_status về IN_TRANSIT. */
+    public boolean redeliver(int orderId) {
+        return db.update(
+                        "UPDATE orders SET shipment_status = 'IN_TRANSIT', shipment_updated_at = NOW()"
+                                + SELF_SHIPPING + " AND shipment_status = 'FAILED'",
+                        orderId)
+                > 0;
+    }
+
+    /**
+     * Hủy đơn sau khi giao không thành công: CANCELLED, hàng coi như đã hoàn về shop (shipment RETURNED).
+     * Không cộng lại kho ở đây (hàng đã xuất kho lúc xác nhận; nhập lại là việc của module kho).
+     */
+    public boolean cancelFailedDelivery(int orderId, String reason) {
+        boolean changed =
+                db.update(
+                                "UPDATE orders SET order_status = 'CANCELLED', cancel_reason = ?, cancelled_at = NOW(),"
+                                        + " shipment_status = 'RETURNED', shipment_updated_at = NOW()"
+                                        + SELF_SHIPPING + " AND shipment_status = 'FAILED'",
+                                reason,
+                                orderId)
+                        > 0;
+        if (changed) db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
+        return changed;
+    }
+
+    /**
+     * Số đơn cho thanh tab của màn hình cửa hàng: khóa "TAB" và "TAB.SUB" (xem OrderBoard). Đếm trên mọi
+     * đơn của loại / nguồn đó, không theo ô tìm kiếm.
+     */
+    public Map<String, Long> boardCounts(String orderType, String sourceFilter) {
+        return countGroup(orderType, sourceFilter, OrderBoard.countKeys());
+    }
+
+    private Map<String, Long> countGroup(String orderType, String sourceFilter, List<Map.Entry<String, String>> keys) {
+        var select = new StringBuilder("SELECT ");
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) select.append(", ");
+            select.append("COALESCE(SUM(CASE WHEN ").append(keys.get(i).getValue()).append(" THEN 1 ELSE 0 END), 0) AS c").append(i);
+        }
+        var where = new StringBuilder(" FROM orders o WHERE o.order_type = ?");
+        appendSourceFilter(where, sourceFilter);
+        Map<String, Long> out = new java.util.LinkedHashMap<>();
+        db.query(
+                select.toString() + where,
+                rs -> {
+                    for (int i = 0; i < keys.size(); i++) out.put(keys.get(i).getKey(), rs.getLong("c" + i));
+                },
+                orderType);
+        return out;
     }
 
     /** Số ngày khách được yêu cầu trả hàng, tính từ lúc giao thành công (trùng mốc tự hoàn thành đơn). */
@@ -319,7 +455,9 @@ public class OrderRepository {
                                             shipStatus,
                                             time(rs, "shipment_created_at"),
                                             time(rs, "shipment_picked_up_at"),
-                                            time(rs, "shipment_delivered_at"));
+                                            time(rs, "shipment_delivered_at"),
+                                            // o.* chỉ có cột này sau migration 2026-12-05_order_delivery_fail_reason.sql
+                                            hasColumn(rs, "delivery_fail_reason") ? rs.getString("delivery_fail_reason") : null);
                             Customer customer =
                                     includeStaffInfo
                                             ? new Customer(

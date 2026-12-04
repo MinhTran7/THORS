@@ -8,6 +8,7 @@ import com.thors.module.order.delivery.GhnShippingService;
 import com.thors.module.order.dto.OrderViews;
 import com.thors.module.order.dto.OrderViews.Detail;
 import com.thors.module.order.dto.OrderViews.Page;
+import com.thors.module.order.repository.OrderBoard;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.sales.service.InStoreSaleCompleter;
 import com.thors.module.warehouse.repository.WarehouseStore;
@@ -164,7 +165,30 @@ public class OrderService {
             String source,
             int page,
             int size) {
+        return list(actor, status, q, dateFrom, dateTo, paymentMethod, source, null, null, null, null, page, size);
+    }
+
+    /**
+     * Như trên; tab != null (chỉ cửa hàng) là màn hình kiểu Kênh người bán: lọc theo tab / tab con (xem
+     * OrderBoard), đơn vị vận chuyển (SELF / GHN / NONE) và sắp xếp. Khi có tab thì bỏ qua status.
+     */
+    public Page list(
+            Account actor,
+            String status,
+            String q,
+            LocalDate dateFrom,
+            LocalDate dateTo,
+            String paymentMethod,
+            String source,
+            String tab,
+            String sub,
+            String carrier,
+            String sort,
+            int page,
+            int size) {
         requireOrderAccess(actor);
+        OrderBoard.Filter board = boardFilter(actor, tab, sub, carrier, sort);
+        if (board != null) status = null;
         // status=RETURNS: tab "Trả hàng" của khách (đơn còn trong hạn trả hàng + đơn đã có yêu cầu trả hàng)
         boolean returnsTab = RETURNS_TAB.equalsIgnoreCase(String.valueOf(blankToNull(status)));
         List<String> statuses = returnsTab ? List.of() : parseStatuses(status);
@@ -200,10 +224,40 @@ public class OrderService {
                         safePayment,
                         safeSource,
                         returnsTab ? OrderRepository.RETURN_DAYS : null,
+                        board,
                         safePage,
                         safeSize);
         int totalPages = (int) Math.ceil(slice.total() / (double) safeSize);
         return new Page(slice.items(), safePage, safeSize, slice.total(), totalPages);
+    }
+
+    /** Kiểm tra bộ lọc tab của màn hình cửa hàng; null = không dùng tab (khách luôn null). */
+    private static OrderBoard.Filter boardFilter(Account actor, String tab, String sub, String carrier, String sort) {
+        String safeTab = upper(tab);
+        if (safeTab == null || !isStore(actor)) return null;
+        if (!OrderBoard.isTab(safeTab)) throw new ApiException(400, "TAB", "Tab đơn hàng không hợp lệ.");
+        String safeSub = upper(sub);
+        if (safeSub != null && !OrderBoard.isSub(safeTab, safeSub))
+            throw new ApiException(400, "SUB_TAB", "Tab con không hợp lệ.");
+        String safeCarrier = upper(carrier);
+        if (safeCarrier != null && !OrderBoard.isCarrier(safeCarrier))
+            throw new ApiException(400, "CARRIER", "Đơn vị vận chuyển không hợp lệ.");
+        String safeSort = upper(sort);
+        if (safeSort != null && !OrderBoard.isSort(safeSort))
+            throw new ApiException(400, "SORT", "Cách sắp xếp không hợp lệ.");
+        return new OrderBoard.Filter(safeTab, safeSub, safeCarrier, safeSort);
+    }
+
+    private static String upper(String value) {
+        String v = blankToNull(value);
+        return v == null ? null : v.toUpperCase();
+    }
+
+    /** Số đơn cho từng tab / tab con của màn hình cửa hàng (chỉ Owner, Family Member). */
+    public Map<String, Long> boardCounts(Account actor, String source) {
+        requireOrderAccess(actor);
+        if (!isStore(actor)) throw new ApiException(403, "ROLE", "Chỉ cửa hàng mới xem được số đơn theo tab.");
+        return orders.boardCounts(OrderStatus.TYPE_ONLINE, normalizeSource(actor, source));
     }
 
     private String normalizeSource(Account actor, String source) {
@@ -571,6 +625,103 @@ public class OrderService {
                     refundNeeded,
                     refundAccountKnown);
         }
+        return detail(actor, orderId);
+    }
+
+    // ------------------------------------------------------------------
+    // Giao không thành công (đơn cửa hàng tự giao). Đơn GHN do GHN báo về qua GhnStatusService.
+    // ------------------------------------------------------------------
+
+    /** Đơn đang giao do cửa hàng tự giao, chỉ chủ shop / người nhà thao tác. */
+    private OrderRepository.Found selfShippingOrder(Account actor, int orderId) {
+        requireOrderAccess(actor);
+        if (!isStore(actor))
+            throw new ApiException(403, "ROLE", "Chỉ chủ shop và người nhà được xử lý giao hàng.");
+        var found =
+                orders.find(orderId, true)
+                        .filter(f -> OrderStatus.TYPE_ONLINE.equals(f.orderType()))
+                        .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+        if (!OrderStatus.SHIPPING.equals(found.detail().orderStatus()))
+            throw new ApiException(409, "ORDER_TRANSITION", "Chỉ xử lý được đơn đang giao.");
+        var shipment = found.detail().shipment();
+        if (shipment != null && GhnShippingService.CARRIER.equals(shipment.carrier()))
+            throw new ApiException(
+                    409, "CARRIER_MANAGED", "Đơn đã gửi GHN: trạng thái giao do GHN báo về, cửa hàng không tự cập nhật.");
+        return found;
+    }
+
+    private static String requireReason(String reason) {
+        String safe = blankToNull(reason);
+        if (safe == null) throw new ApiException(400, "REASON", "Vui lòng chọn hoặc nhập lý do.");
+        if (safe.length() > 255) throw new ApiException(400, "REASON", "Lý do quá dài (tối đa 255 ký tự).");
+        return safe;
+    }
+
+    /** Chủ shop báo giao không thành công: đơn vẫn "Đang giao", chuyển sang tab "Giao không thành công". */
+    @Transactional
+    public Detail markDeliveryFailed(Account actor, int orderId, String reason) {
+        String safeReason = requireReason(reason);
+        var found = selfShippingOrder(actor, orderId);
+        String number = found.detail().orderNumber();
+        if (!orders.markDeliveryFailed(orderId, safeReason))
+            throw new ApiException(
+                    409, "ORDER_STATE", "Đơn đã được báo giao không thành công hoặc vừa thay đổi, vui lòng tải lại trang.");
+        notifyCustomer(found.userId(), orderId, "Giao hàng không thành công",
+                "Cửa hàng chưa giao được đơn " + number + " (" + safeReason + "). Cửa hàng sẽ liên hệ với bạn để giao lại.");
+        notifyStoreExcept(actor.id(), orderId, "Giao hàng không thành công",
+                "Đơn " + number + " được " + actorName(actor) + " báo giao không thành công: " + safeReason + ".");
+        return detail(actor, orderId);
+    }
+
+    /** Giao lại đơn đã báo giao không thành công: về lại "Đang giao". */
+    @Transactional
+    public Detail redeliver(Account actor, int orderId) {
+        var found = selfShippingOrder(actor, orderId);
+        String number = found.detail().orderNumber();
+        if (!orders.redeliver(orderId))
+            throw new ApiException(409, "ORDER_STATE", "Chỉ giao lại được đơn đang ở trạng thái giao không thành công.");
+        notifyCustomer(found.userId(), orderId, "Đơn hàng đang được giao lại",
+                "Cửa hàng đang giao lại đơn " + number + " đến bạn.");
+        notifyStoreExcept(actor.id(), orderId, "Đơn hàng được giao lại",
+                "Đơn " + number + " được " + actorName(actor) + " giao lại.");
+        return detail(actor, orderId);
+    }
+
+    /**
+     * Hủy đơn sau khi giao không thành công. Đơn đã thanh toán online chuyển "Chờ hoàn tiền" như khi hủy
+     * bình thường. Hàng đã xuất kho lúc xác nhận đơn: chưa tự nhập lại kho, chỉ nhắc chủ shop.
+     */
+    @Transactional
+    public Detail cancelFailedDelivery(Account actor, int orderId, String reason) {
+        String safeReason = requireReason(reason);
+        var found = selfShippingOrder(actor, orderId);
+        var shipment = found.detail().shipment();
+        if (shipment == null || !"FAILED".equals(shipment.status()))
+            throw new ApiException(409, "ORDER_STATE", "Chỉ hủy được đơn đã báo giao không thành công.");
+        String number = found.detail().orderNumber();
+        String finalReason = ("Giao không thành công: " + safeReason);
+        if (finalReason.length() > 255) finalReason = finalReason.substring(0, 255);
+        if (!orders.cancelFailedDelivery(orderId, finalReason))
+            throw new ApiException(409, "ORDER_STATE", "Trạng thái đơn vừa thay đổi, vui lòng tải lại trang.");
+
+        int customerId = found.userId();
+        String amount = vnd(found.detail().totalAmount());
+        if (orders.markRefundPendingIfPaid(orderId) > 0) {
+            OrderViews.BankAccount account = usablePayerAccount(orderId);
+            if (account != null) orders.saveRefundAccount(orderId, account);
+            notifyOwner(orderId, "Cần hoàn tiền cho khách",
+                    "Đơn " + number + " đã thanh toán " + amount
+                            + " nhưng bị hủy vì giao không thành công. Hãy chuyển khoản trả lại khách rồi bấm \"Đã hoàn tiền\".");
+            notifyCustomer(customerId, orderId, "Đơn hàng đang chờ hoàn tiền",
+                    account != null
+                            ? "Cửa hàng sẽ hoàn " + amount + " cho đơn " + number + " vào tài khoản " + account.accountNumber() + "."
+                            : "Đơn " + number + " sẽ được hoàn " + amount
+                                    + ". Vui lòng vào chi tiết đơn để nhập tài khoản nhận tiền hoàn.");
+        }
+        notifyCustomer(customerId, orderId, "Đơn hàng đã bị hủy", "Đơn " + number + " đã bị hủy. " + finalReason + ".");
+        notifyStore(orderId, "Đơn hủy sau khi giao không thành công",
+                "Đơn " + number + " đã được " + actorName(actor) + " hủy (" + safeReason
+                        + "). Hàng đã xuất kho, hãy báo bộ phận kho nhập lại hàng hoàn.");
         return detail(actor, orderId);
     }
 

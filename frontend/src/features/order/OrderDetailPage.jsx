@@ -10,6 +10,9 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
+  Radio,
+  RadioGroup,
   Step,
   StepLabel,
   Stepper,
@@ -32,8 +35,8 @@ import { OutlineButton } from 'features/account/components/Brand';
 import { StatusPill } from 'features/account/components/Chips';
 import { bodyCellSx, headCellSx, NoticeBox, PageHeader } from 'features/account/components/Blocks';
 import { PAGE_TYPE } from 'themes/pageType';
-import { FINAL_STATUSES, LIVE_INTERVAL, LIVE_SWR, ordersApi, refreshAllOrders } from './api';
-import { CUSTOMER_ACTIONS, OWNER_ACTIONS, carrierLabel, ownerActionsFor } from './orderActions';
+import { FINAL_STATUSES, LIVE_INTERVAL, LIVE_SWR, ordersApi, refreshAllOrders, submitOrderAction } from './api';
+import { CUSTOMER_ACTIONS, OWNER_ACTIONS, carrierLabel, ownerDetailActions } from './orderActions';
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
@@ -49,6 +52,9 @@ import { generateVietQrUrl } from 'utils/vietqr';
 import { post } from 'services/http';
 import AutoDismissAlert from 'components/AutoDismissAlert';
 import ShippingReceiptPanel from 'features/returns/ShippingReceiptPanel';
+
+// Giá trị radio "Lý do khác" trong hộp thoại thao tác có danh sách lý do
+const OTHER_REASON = '__OTHER__';
 
 // "Vietcombank · 0123456789 · NGUYEN VAN A"
 const accountText = (a) => [a?.bankName || a?.bankBin, a?.accountNumber, a?.accountName].filter(Boolean).join(' · ');
@@ -796,6 +802,10 @@ function StaffView({
               <Info label="Hình thức">{shipment.carrier ? carrierLabel(shipment.carrier) : null}</Info>
               {shipment.trackingNumber && <Info label="Mã vận đơn">{shipment.trackingNumber}</Info>}
               <Info label="Trạng thái">{shipment.status ? shipmentStatusLabel(shipment.status) : null}</Info>
+              {/* Lý do chủ shop chọn khi báo giao không thành công (cửa hàng tự giao) */}
+              {shipment.failReason && ['FAILED', 'RETURNING', 'RETURNED'].includes(shipment.status) && (
+                <Info label="Lý do giao không thành công">{shipment.failReason}</Info>
+              )}
               {shipment.pickedUpAt && <Info label="Đã lấy hàng">{dateTime(shipment.pickedUpAt)}</Info>}
               {shipment.deliveredAt && <Info label="Đã giao">{dateTime(shipment.deliveredAt)}</Info>}
             </Section>
@@ -900,6 +910,8 @@ export default function OrderDetailPage() {
   const [actionError, setActionError] = useState('');
   const [dialog, setDialog] = useState(null); // thao tác đang chờ nhập lý do hoặc chọn hình thức giao
   const [reason, setReason] = useState('');
+  // Thao tác có danh sách lý do (giao không thành công, hủy sau khi giao không thành công): lý do đã chọn
+  const [reasonChoice, setReasonChoice] = useState('');
   const [carrier, setCarrier] = useState('SELF');
   const [ghn, setGhn] = useState(null); // { provinceId, wardId, weightG } khi gửi GHN
   const [addressAlert, setAddressAlert] = useState(null); // { order, message } khi backend báo không tìm thấy địa chỉ
@@ -1039,7 +1051,7 @@ export default function OrderDetailPage() {
   const actions = isCustomer
     ? customerActionsFor(order, CUSTOMER_ACTIONS)
     : isStore
-      ? ownerActionsFor(order)
+      ? ownerDetailActions(order)
       : [];
 
   const run = async (action, why, carrierValue) => {
@@ -1054,9 +1066,10 @@ export default function OrderDetailPage() {
     setBusy(true);
     setActionError('');
     try {
-      await ordersApi.changeStatus(id, action.to, why, carrierValue, ghn, refund);
+      await submitOrderAction(id, action, why, carrierValue, ghn, refund);
       setDialog(null);
       setReason('');
+      setReasonChoice('');
       await mutate();
       refreshAllOrders(globalMutate); // để danh sách và số đếm trên tab cũng cập nhật theo
     } catch (e) {
@@ -1071,6 +1084,9 @@ export default function OrderDetailPage() {
       setBusy(false);
     }
   };
+
+  // Lý do gửi đi khi thao tác có danh sách lý do: lý do đã chọn, hoặc nội dung tự nhập nếu chọn "Lý do khác"
+  const chosenReason = reasonChoice === OTHER_REASON ? reason : reasonChoice;
 
   // Đóng hộp thoại thao tác: lỗi hiện trong hộp thoại cũng xoá luôn, không hiện lại trên trang
   const closeDialog = () => {
@@ -1100,6 +1116,7 @@ export default function OrderDetailPage() {
       setProofOpen(true);
     } else if (action.askReason || action.askCarrier) {
       setReason('');
+      setReasonChoice('');
       setCarrier('SELF');
       setGhn(null);
       setDialog(action);
@@ -1193,11 +1210,11 @@ export default function OrderDetailPage() {
             />
           ) : (
             <>
-            {['CANCELLED', 'REJECTED'].includes(dialog?.to) && order.paymentMethod === 'ONLINE' && order.paymentStatus === 'PAID' && (
+            {['CANCELLED', 'REJECTED', 'CANCEL_FAILED'].includes(dialog?.to) && order.paymentMethod === 'ONLINE' && order.paymentStatus === 'PAID' && (
               <Alert severity="info" sx={{ mb: 1, fontSize: 13 }}>
                 {isCustomer
                   ? `Đơn đã thanh toán ${formatVnd(order.totalAmount)}. Sau khi hủy, cửa hàng sẽ hoàn tiền vào tài khoản bạn đã dùng để thanh toán.`
-                  : `Khách đã thanh toán ${formatVnd(order.totalAmount)}. Từ chối xong, đơn sẽ ở trạng thái "Chờ hoàn tiền" để bạn hoàn lại cho khách.`}
+                  : `Khách đã thanh toán ${formatVnd(order.totalAmount)}. ${dialog?.to === 'REJECTED' ? 'Từ chối' : 'Hủy'} xong, đơn sẽ ở trạng thái "Chờ hoàn tiền" để bạn hoàn lại cho khách.`}
               </Alert>
             )}
             {refundForm && (
@@ -1210,17 +1227,33 @@ export default function OrderDetailPage() {
                 />
               </Box>
             )}
-            <TextField
-              autoFocus={!refundForm}
-              fullWidth
-              multiline
-              minRows={2}
-              margin="dense"
-              label="Lý do (không bắt buộc)"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              inputProps={{ maxLength: 255 }}
-            />
+            {/* Thao tác có lý do có sẵn: bắt buộc chọn một lý do hoặc "Lý do khác" rồi nhập */}
+            {dialog?.reasons && (
+              <RadioGroup value={reasonChoice} onChange={(e) => setReasonChoice(e.target.value)}>
+                {[...dialog.reasons, OTHER_REASON].map((item) => (
+                  <FormControlLabel
+                    key={item}
+                    value={item}
+                    control={<Radio size="small" />}
+                    label={<Typography variant="body2">{item === OTHER_REASON ? 'Lý do khác' : item}</Typography>}
+                    sx={{ mr: 0 }}
+                  />
+                ))}
+              </RadioGroup>
+            )}
+            {(!dialog?.reasons || reasonChoice === OTHER_REASON) && (
+              <TextField
+                autoFocus={!refundForm}
+                fullWidth
+                multiline
+                minRows={2}
+                margin="dense"
+                label={dialog?.reasons ? 'Nhập lý do' : 'Lý do (không bắt buộc)'}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                inputProps={{ maxLength: 255 }}
+              />
+            )}
             </>
           )}
           {actionError && (
@@ -1237,8 +1270,8 @@ export default function OrderDetailPage() {
             variant="contained"
             color={dialog?.askCarrier ? 'primary' : 'error'}
             disableElevation
-            disabled={busy || (dialog?.askCarrier && carrier === 'GHN' && !ghnReady(ghn))}
-            onClick={() => run(dialog, reason, carrier)}
+            disabled={busy || (dialog?.askCarrier && carrier === 'GHN' && !ghnReady(ghn)) || (dialog?.reasons && !chosenReason.trim())}
+            onClick={() => run(dialog, dialog?.reasons ? chosenReason.trim() : reason, carrier)}
           >
             {busy ? 'Đang xử lý...' : 'Xác nhận'}
           </Button>
