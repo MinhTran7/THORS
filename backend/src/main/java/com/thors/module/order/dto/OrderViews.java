@@ -22,7 +22,6 @@ public class OrderViews {
             String orderNumber,
             LocalDateTime orderDate,
             String orderStatus,
-            String preparationStatus,
             String paymentMethod,
             String paymentStatus,
             long totalAmount,
@@ -42,21 +41,21 @@ public class OrderViews {
 
         public ListItem withLines(List<Preview> newLines) {
             return new ListItem(
-                    id, orderNumber, orderDate, orderStatus, preparationStatus, paymentMethod, paymentStatus,
+                    id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
                     totalAmount, deliveryName, deliveryPhone, deliveryAddress, itemCount, firstItemName,
                     shippingCarrier, newLines, returnDeadline, returnStatus, store);
         }
 
         public ListItem withReturn(LocalDateTime deadline, String status) {
             return new ListItem(
-                    id, orderNumber, orderDate, orderStatus, preparationStatus, paymentMethod, paymentStatus,
+                    id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
                     totalAmount, deliveryName, deliveryPhone, deliveryAddress, itemCount, firstItemName,
                     shippingCarrier, lines, deadline, status, store);
         }
 
         public ListItem withStore(StoreInfo info) {
             return new ListItem(
-                    id, orderNumber, orderDate, orderStatus, preparationStatus, paymentMethod, paymentStatus,
+                    id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
                     totalAmount, deliveryName, deliveryPhone, deliveryAddress, itemCount, firstItemName,
                     shippingCarrier, lines, returnDeadline, returnStatus, info);
         }
@@ -70,7 +69,7 @@ public class OrderViews {
             LocalDateTime cancelledAt,
             String cancelReason,
             LocalDateTime deliveredAt,
-            // Lý do giao không thành công gần nhất (cửa hàng tự giao); null nếu không có / DB chưa có cột
+            // Lý do giao không thành công gần nhất (cửa hàng tự giao); null nếu không có
             String deliveryFailReason) {}
 
     public record Page(List<ListItem> items, int page, int size, long total, int totalPages) {}
@@ -110,7 +109,10 @@ public class OrderViews {
         }
     }
 
-    /** Tài khoản ngân hàng (bankBin = mã BIN NAPAS, dùng tạo mã VietQR). */
+    /**
+     * Tài khoản ngân hàng (bankBin = mã BIN NAPAS, dùng tạo mã VietQR). DB không lưu tên ngân hàng nên
+     * bankName đọc từ DB luôn null; giao diện tra tên theo bankBin.
+     */
     public record BankAccount(String bankBin, String bankName, String accountNumber, String accountName) {}
 
     /** Thông tin khách đặt đơn; chỉ trả cho Owner, Family Member và Staff. */
@@ -121,15 +123,13 @@ public class OrderViews {
             String orderNumber,
             LocalDateTime orderDate,
             String orderStatus,
-            String preparationStatus,
             String paymentMethod,
             String paymentStatus,
             LocalDateTime paymentExpiresAt,
             long itemsAmount,
             String promotionName,
-            long promotionDiscountAmount,
-            String couponCode,
-            long couponDiscountAmount,
+            // Tổng tiền giảm của đơn (khuyến mãi + giảm tay của nhân viên)
+            long discountAmount,
             long shippingFee,
             long totalAmount,
             String deliveryName,

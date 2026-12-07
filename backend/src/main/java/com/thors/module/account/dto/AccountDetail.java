@@ -9,7 +9,6 @@ public record AccountDetail(
         String fullName,
         String email,
         String phone,
-        String address,
         String avatarUrl,
         String status,
         boolean googleLinked,

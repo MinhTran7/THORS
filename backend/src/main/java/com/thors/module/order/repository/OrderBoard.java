@@ -6,17 +6,17 @@ import java.util.Map;
 
 /**
  * Các tab của màn hình "Đơn hàng online" phía cửa hàng (kiểu Kênh người bán Shopee): mỗi tab và tab con là
- * một điều kiện SQL trên bảng orders (bí danh o). Trả hàng / hoàn tiền không có tab ở đây: đã có trang
+ * một điều kiện SQL trên bảng orders (bí danh o) và chuyến giao đi shipment OUTBOUND (bí danh s). Trả hàng / hoàn tiền không có tab ở đây: đã có trang
  * Trả hàng riêng (module returns).
  *
- * <p>Đơn giao không thành công (shipment_status FAILED / RETURNING / RETURNED do GHN báo về) không đổi
+ * <p>Đơn giao không thành công (shipment.status FAILED / RETURNING / RETURNED) không đổi
  * order_status, nên được tách khỏi "Chờ lấy hàng" / "Đang giao" và gom vào tab riêng.
  */
 public final class OrderBoard {
     private OrderBoard() {}
 
     /** Đơn có sự cố giao hàng. */
-    static final String FAILED_SHIP = "COALESCE(o.shipment_status, '') IN ('FAILED', 'RETURNING', 'RETURNED')";
+    static final String FAILED_SHIP = "COALESCE(s.status, '') IN ('FAILED', 'RETURNING', 'RETURNED')";
 
     /** Một tab: điều kiện chung và các tab con (key -> điều kiện thêm), theo đúng thứ tự hiển thị. */
     record Tab(String where, Map<String, String> subs) {}
@@ -38,7 +38,7 @@ public final class OrderBoard {
                         "o.order_status = 'AWAITING_PICKUP' AND NOT " + FAILED_SHIP,
                         // UNPROCESSED "Chưa giao vận chuyển": chưa chọn hình thức giao; PROCESSED "Chờ GHN lấy hàng":
                         // đã tạo vận đơn GHN, chờ GHN tới lấy (tự giao thì chuyển thẳng sang SHIPPING)
-                        subs("UNPROCESSED", "o.shipping_carrier IS NULL", "PROCESSED", "o.shipping_carrier IS NOT NULL")));
+                        subs("UNPROCESSED", "s.carrier IS NULL", "PROCESSED", "s.carrier IS NOT NULL")));
         TABS.put("SHIPPING", new Tab("o.order_status = 'SHIPPING' AND NOT " + FAILED_SHIP, Map.of()));
         TABS.put(
                 "DELIVERED",
@@ -59,17 +59,17 @@ public final class OrderBoard {
                 new Tab(
                         FAILED_SHIP,
                         subs(
-                                "FAILED", "o.shipment_status = 'FAILED'",
-                                "RETURNING", "o.shipment_status = 'RETURNING'",
-                                "RETURNED", "o.shipment_status = 'RETURNED'")));
+                                "FAILED", "s.status = 'FAILED'",
+                                "RETURNING", "s.status = 'RETURNING'",
+                                "RETURNED", "s.status = 'RETURNED'")));
     }
 
     /** Lọc đơn vị vận chuyển: SELF / GHN / NONE (chưa giao cho ai). */
     static final Map<String, String> CARRIERS =
             Map.of(
-                    "SELF", "o.shipping_carrier = 'SELF'",
-                    "GHN", "o.shipping_carrier = 'GHN'",
-                    "NONE", "o.shipping_carrier IS NULL");
+                    "SELF", "s.carrier = 'SELF'",
+                    "GHN", "s.carrier = 'GHN'",
+                    "NONE", "s.carrier IS NULL");
 
     /** Sắp xếp; giá trị rỗng (NULL) luôn nằm cuối. */
     static final Map<String, String> SORTS =

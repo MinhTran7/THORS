@@ -40,7 +40,7 @@ import { CUSTOMER_ACTIONS, OWNER_ACTIONS, carrierLabel, ownerDetailActions } fro
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
-import { RETURN_STATUS, customerActionsFor, formatVnd, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta, shipmentStatusLabel, withinReturnWindow } from './constants';
+import { RETURN_STATUS, customerActionsFor, formatVnd, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, shipmentStatusLabel, withinReturnWindow } from './constants';
 import PayOSPaymentModal from './components/PayOSPaymentModal';
 import RefundAccountForm, {
   initialRefundAccount,
@@ -539,11 +539,8 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
           {/* Tổng tiền */}
           <StorePanel title="Tóm tắt đơn hàng">
             <StoreRow label="Tổng tiền hàng">{formatVnd(order.itemsAmount)}</StoreRow>
-            {order.promotionDiscountAmount > 0 && (
-              <StoreRow label={order.promotionName ? `Khuyến mãi · ${order.promotionName}` : 'Khuyến mãi'}>− {formatVnd(order.promotionDiscountAmount)}</StoreRow>
-            )}
-            {order.couponDiscountAmount > 0 && (
-              <StoreRow label={order.couponCode ? `Mã giảm giá · ${order.couponCode}` : 'Mã giảm giá'}>− {formatVnd(order.couponDiscountAmount)}</StoreRow>
+            {order.discountAmount > 0 && (
+              <StoreRow label={order.promotionName ? `Khuyến mãi · ${order.promotionName}` : 'Giảm giá'}>− {formatVnd(order.discountAmount)}</StoreRow>
             )}
             <StoreRow label="Phí vận chuyển">{formatVnd(order.shippingFee)}</StoreRow>
             <Box sx={{ borderTop: `1px solid ${C.line}`, mt: 1.5, pt: 1.5 }}>
@@ -624,7 +621,6 @@ function StaffView({
   onSaveRefund
 }) {
   const payment = orderPaymentMeta(order);
-  const prep = order.preparationStatus && order.preparationStatus !== 'NOT_STARTED' ? preparationMeta(order.preparationStatus) : null;
   const staffView = Boolean(order.customer);
   const shipment = order.shipment;
 
@@ -636,7 +632,6 @@ function StaffView({
         action={
           <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <StatusPill tone={status.tone} label={status.label} />
-            {prep && staffView && <StatusPill tone={prep.tone} label={prep.label} />}
             <ActionButtons actions={actions} busy={busy} onAction={onAction} />
           </Stack>
         }
@@ -868,11 +863,8 @@ function StaffView({
 
           <Section title="Tổng kết thanh toán">
             <Amount label="Tiền hàng" value={order.itemsAmount} />
-            {order.promotionDiscountAmount > 0 && (
-              <Amount label={order.promotionName ? `Khuyến mãi · ${order.promotionName}` : 'Khuyến mãi'} value={order.promotionDiscountAmount} negative />
-            )}
-            {order.couponDiscountAmount > 0 && (
-              <Amount label={order.couponCode ? `Mã giảm giá · ${order.couponCode}` : 'Mã giảm giá'} value={order.couponDiscountAmount} negative />
+            {order.discountAmount > 0 && (
+              <Amount label={order.promotionName ? `Khuyến mãi · ${order.promotionName}` : 'Giảm giá'} value={order.discountAmount} negative />
             )}
             <Amount label="Phí vận chuyển" value={order.shippingFee} />
             <Box sx={{ borderTop: `1px solid ${brand.line}`, mt: 1, pt: 1 }}>

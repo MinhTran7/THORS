@@ -54,13 +54,14 @@ public class AuditLogRepository {
             FROM audit_log l
             LEFT JOIN `user` a ON a.user_id = l.user_id
             LEFT JOIN `user` t ON l.entity_affected = 'user' AND t.user_id = l.entity_id
-            LEFT JOIN `role` tr ON tr.role_id = t.role_id
             """;
 
+    /** actor_type suy từ user_id: có người làm = USER, NULL = hệ thống. */
     private static final String COLUMNS =
             """
-            SELECT l.log_id, l.user_id, a.full_name AS actor_name, l.actor_type, l.action_type,
-                   l.entity_affected, l.entity_id, t.full_name AS target_name, tr.role_name AS target_role,
+            SELECT l.log_id, l.user_id, a.full_name AS actor_name,
+                   CASE WHEN l.user_id IS NULL THEN 'SYSTEM' ELSE 'USER' END AS actor_type, l.action_type,
+                   l.entity_affected, l.entity_id, t.full_name AS target_name, t.role AS target_role,
                    l.old_value, l.new_value, l.performed_at
             """;
 

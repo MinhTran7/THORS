@@ -36,12 +36,12 @@ public class ImageSearchRepository {
 
     public List<CatalogImage> findCatalogImages() {
         return jdbcTemplate.query("""
-            SELECT pi.image_id, pi.product_id, pi.image_url
-            FROM product_image pi
-            INNER JOIN product p ON p.product_id = pi.product_id
-            WHERE pi.deleted_at IS NULL AND pi.image_url IS NOT NULL AND
-            """ + VISIBLE + " ORDER BY pi.product_id, pi.is_primary DESC, pi.image_id",
-                (rs, i) -> new CatalogImage(rs.getLong("image_id"), rs.getInt("product_id"), rs.getString("image_url")));
+            SELECT m.media_id, m.owner_id AS product_id, m.url
+            FROM media m
+            INNER JOIN product p ON p.product_id = m.owner_id
+            WHERE m.owner_type = 'PRODUCT' AND m.deleted_at IS NULL AND
+            """ + VISIBLE + " ORDER BY m.owner_id, m.is_primary DESC, m.media_id",
+                (rs, i) -> new CatalogImage(rs.getLong("media_id"), rs.getInt("product_id"), rs.getString("url")));
     }
 
     /** Danh mục gốc (cấp trên cùng, vd "Dép", "Balo") của một sản phẩm. */
@@ -87,9 +87,9 @@ public class ImageSearchRepository {
             SELECT p.product_id AS productId,
                    p.product_name AS productName,
                    (SELECT c.category_name FROM category c WHERE c.category_id = p.category_id) AS categoryName,
-                   (SELECT pi.image_url FROM product_image pi
-                     WHERE pi.product_id = p.product_id AND pi.deleted_at IS NULL
-                     ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl,
+                   (SELECT m.url FROM media m
+                     WHERE m.owner_type = 'PRODUCT' AND m.owner_id = p.product_id AND m.deleted_at IS NULL
+                     ORDER BY m.is_primary DESC, m.media_id ASC LIMIT 1) AS imageUrl,
                    (SELECT MIN(pd.price) FROM product_detail pd
                      WHERE pd.product_id = p.product_id AND pd.status = 'ACTIVE' AND pd.online_sales_enabled = 1) AS minPrice,
                    (SELECT MAX(pd.price) FROM product_detail pd

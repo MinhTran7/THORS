@@ -780,6 +780,7 @@ public class OrderService {
         if (Set.of(OrderStatus.CANCELLED, OrderStatus.REJECTED, OrderStatus.EXPIRED).contains(d.orderStatus()))
             throw new ApiException(409, "ORDER_STATE", "Đơn hàng đã đóng, không thể xác nhận thanh toán.");
         if (!"PAID".equalsIgnoreCase(d.paymentStatus())) {
+            orders.recordManualPayment(orderId);
             onOnlinePaymentPaid(orderId);
         }
         return detail(actor, orderId);
@@ -805,7 +806,7 @@ public class OrderService {
             throw new ApiException(409, "REFUND_STATE", "Đơn này không ở trạng thái chờ hoàn tiền.");
         if (!orders.saveRefundAccount(orderId, requireBankAccount(account)))
             throw new ApiException(409, "REFUND_UNAVAILABLE",
-                    "Hệ thống chưa hỗ trợ lưu tài khoản hoàn tiền. Hãy chạy migration 2026-11-11_refund_bank_account.sql.");
+                    "Đơn chưa có giao dịch thanh toán thành công nên chưa lưu được tài khoản hoàn tiền.");
         if (owner)
             notifyCustomer(found.userId(), orderId, "Đã ghi nhận tài khoản nhận hoàn tiền",
                     "Cửa hàng sẽ hoàn tiền đơn " + found.detail().orderNumber() + " vào tài khoản "

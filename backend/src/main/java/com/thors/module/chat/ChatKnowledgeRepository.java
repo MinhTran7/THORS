@@ -6,12 +6,7 @@ import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/**
- * Bảng chat_knowledge (migration 2026-11-24_chat_rag.sql): các đoạn kiến thức và vector embedding của trợ lý AI.
- *
- * <p>Nhóm dùng chung một database và mỗi người tự chạy migration. Chưa có bảng thì {@link #ready()} = false và
- * trợ lý chạy như cũ (tìm theo tên); chạy migration xong thì tự nhận trong vòng {@link ChatRepository#RECHECK_MS} ms.
- */
+/** Bảng chat_knowledge: các đoạn kiến thức và vector embedding của trợ lý AI (khóa chính source_type + source_key). */
 @Repository
 public class ChatKnowledgeRepository {
 
@@ -26,32 +21,14 @@ public class ChatKnowledgeRepository {
     public record ProductDoc(int id, String name, String category, String description) {}
 
     private final JdbcTemplate db;
-    private volatile boolean ready;
-    private volatile long checkedAt;
 
     public ChatKnowledgeRepository(JdbcTemplate db) {
         this.db = db;
     }
 
-    /** true nếu DB đã có bảng chat_knowledge. Có rồi thì nhớ luôn; chưa thì kiểm tra lại sau mỗi phút. */
+    /** Bảng chat_knowledge luôn có trong schema v4 (giữ hàm để code gọi và test không phải đổi). */
     public boolean ready() {
-        if (ready) return true;
-        long now = System.currentTimeMillis();
-        if (now - checkedAt < ChatRepository.RECHECK_MS) return false;
-        synchronized (this) {
-            if (ready) return true;
-            checkedAt = now;
-            try {
-                Integer n = db.queryForObject(
-                        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"
-                                + " AND LOWER(table_name) = 'chat_knowledge'",
-                        Integer.class);
-                ready = n != null && n == 1;
-            } catch (RuntimeException e) {
-                ready = false;
-            }
-            return ready;
-        }
+        return true;
     }
 
     public List<Stored> loadAll() {

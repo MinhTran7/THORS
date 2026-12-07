@@ -61,7 +61,6 @@ import {
   orderStatusMeta,
   orderPaymentMeta,
   paymentMethodLabel,
-  preparationMeta,
   shipmentStatusLabel
 } from './constants';
 import {
@@ -913,8 +912,6 @@ export default function OrderListPage({ fixedSource }) {
             <TableBody>
               {items.map((order, i) => {
                 const statusMeta = orderStatusMeta(order.orderStatus);
-                const prep =
-                  order.preparationStatus && order.preparationStatus !== 'NOT_STARTED' ? preparationMeta(order.preparationStatus) : null;
                 // Sự cố giao hàng (giao thất bại / đang hoàn / đã hoàn) hiện thêm dưới trạng thái đơn
                 const shipIssue = SHIP_ISSUES.includes(order.store?.shipmentStatus) ? shipmentStatusLabel(order.store.shipmentStatus) : null;
                 return (
@@ -986,21 +983,6 @@ export default function OrderListPage({ fixedSource }) {
                     <TableCell sx={{ '& .MuiChip-root': { width: 128, justifyContent: 'center' } }}>
                       <Stack spacing={0.5} alignItems="flex-start">
                         <StatusPill tone={statusMeta.tone} label={statusMeta.label} />
-                        {prep && (
-                          <Box
-                            sx={{
-                              bgcolor: brand.yellowSoft,
-                              color: brand.yellowInk,
-                              px: 0.8,
-                              py: 0.2,
-                              borderRadius: '6px',
-                              fontSize: 11.5,
-                              fontWeight: 600
-                            }}
-                          >
-                            {prep.label}
-                          </Box>
-                        )}
                         {shipIssue && (
                           <Box sx={{ bgcolor: brand.dangerBg, color: brand.dangerInk, px: 0.8, py: 0.2, borderRadius: '6px', fontSize: 11.5, fontWeight: 600 }}>
                             {shipIssue}
