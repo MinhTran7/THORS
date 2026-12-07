@@ -13,7 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -49,7 +49,7 @@ class WarehouseBarcodesUnitTest {
         .addScript("classpath:/warehouse-flow-schema.sql")
         .build();
     db = new JdbcTemplate(database);
-    tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+    tx = new TransactionTemplate(StandaloneJpa.transactions(database));
     barcodes = new WarehouseBarcodes(new WarehouseStore(db), new WarehousePolicy());
     db.update("INSERT INTO rack(rack_id,rack_code) VALUES(1,'A'),(2,'B')");
     db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1),(2,2,2),(3,1,3)");

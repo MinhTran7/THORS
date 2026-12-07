@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -66,17 +66,11 @@ class WarehouseLayoutUnitTest {
         .addScript("classpath:/warehouse-flow-schema.sql")
         .build();
     db = new JdbcTemplate(database);
-    tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+    tx = new TransactionTemplate(StandaloneJpa.transactions(database));
     db.execute("ALTER TABLE rack ADD (zone VARCHAR(50), coordinate_x DECIMAL(8,2) NOT NULL DEFAULT 40,"
         + " coordinate_y DECIMAL(8,2) NOT NULL DEFAULT 40, is_active TINYINT NOT NULL DEFAULT 1)");
     db.execute("ALTER TABLE shelf_level ADD (status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE',"
-        + " is_active TINYINT NOT NULL DEFAULT 1, level_name VARCHAR(50))");
-    db.execute("""
-        CREATE TABLE product_location_image (product_location_image_id INT AUTO_INCREMENT PRIMARY KEY, product_location_id INT NOT NULL,
-          image_url VARCHAR(500) NOT NULL, cloud_public_id VARCHAR(255), deleted_at TIMESTAMP)""");
-    db.execute("""
-        ALTER TABLE stock_adjustment ADD (request_status VARCHAR(20), request_shelf_id INT, request_note VARCHAR(2000),
-          request_photo_keys VARCHAR(400), decided_by INT, decided_at TIMESTAMP)""");
+        + " is_active TINYINT NOT NULL DEFAULT 1)");
     rackA = newRack("A", 40, 40);
     rackB = newRack("B", 254, 40);
     tierA1 = newTier(rackA, 1);

@@ -6,7 +6,7 @@ import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,13 +41,11 @@ public class WarehouseBarcodes {
                 String base = String.format(Locale.ROOT, "TH%06d", id), code = base;
                 for (int n = 1; s.count("SELECT COUNT(*) FROM product_detail WHERE barcode=?", code) > 0; n++)
                     code = base + "-" + n;
-                int done = s.jdbc().update(
-                        "UPDATE product_detail SET barcode=? WHERE detail_id=? AND (barcode IS NULL OR barcode='')",
-                        code, id);
+                int done = s.jpa().variants().setMissingBarcode(id, code);
                 generated += done;
                 if (done == 1) codes.add(code);
             }
-        } catch (DuplicateKeyException ex) {
+        } catch (DataIntegrityViolationException ex) {
             throw new ApiException(409, "BARCODE_CONFLICT", "Có mã vạch bị trùng. Vui lòng kiểm tra dữ liệu mã vạch hiện có.");
         }
         if (generated > 0) s.audit(actor.id(), "BARCODE_GENERATE", 0, trim("Tạo " + generated + " mã vạch còn thiếu: " + String.join(", ", codes)));

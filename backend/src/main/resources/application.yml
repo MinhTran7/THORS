@@ -24,6 +24,19 @@ spring:
     hikari:
       connection-init-sql: "SET time_zone = '+00:00'"
       transaction-isolation: TRANSACTION_READ_COMMITTED
+  # JPA chỉ đọc/ghi theo lược đồ database/SQL_v4.sql, không bao giờ tự tạo hay sửa bảng
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate:
+        # Đọc/ghi LocalDateTime nguyên giá trị như JdbcTemplate cũ (getObject/setObject), không đổi múi giờ:
+        # DB lưu giờ UTC, máy chủ chạy GMT+7, đổi qua lại sẽ lệch 7 tiếng.
+        type:
+          java_time_use_direct_jdbc: true
+        jdbc:
+          batch_size: 50
   sql:
     init:
       mode: never

@@ -625,7 +625,7 @@ class AuthIntegrationTest {
   void directDatabaseRoleChangeRevokesOldAuthority() throws Exception {
     var a = fixture("OWNER", "owner@example.com", null, null);
     var session = login(a);
-    db.update("UPDATE `user` SET role_id=(SELECT role_id FROM `role` WHERE role_name='CUSTOMER') WHERE user_id=?", a.id());
+    db.update("UPDATE `user` SET role='CUSTOMER' WHERE user_id=?", a.id());
     mvc.perform(get("/api/accounts").session(session)).andExpect(status().isUnauthorized());
   }
 

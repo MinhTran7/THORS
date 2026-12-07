@@ -41,7 +41,7 @@ public class StartupChecks implements ApplicationRunner {
 
     try {
       db.queryForList(
-              "SELECT user_id,role_id,full_name,password_hash,email,phone,account_status,"
+              "SELECT user_id,role,full_name,password_hash,email,phone,account_status,must_change_password,"
                       + "email_verified_at,verification_code_hash,verification_expires_at,verification_attempt_count"
                       + " FROM `user` WHERE 1=0");
 
@@ -49,12 +49,9 @@ public class StartupChecks implements ApplicationRunner {
               "SELECT log_id,user_id,action_type,entity_affected,entity_id,"
                       + "old_value,new_value,actor_type,performed_at"
                       + " FROM audit_log WHERE 1=0");
-
-      db.queryForList(
-              "SELECT role_id,role_name FROM `role` WHERE 1=0");
     } catch (org.springframework.dao.DataAccessException e) {
       throw new IllegalStateException(
-              "Không đọc được schema THORS 29 bảng. "
+              "Không đọc được schema THORS (database/SQL_v4.sql). "
                       + "Kiểm tra kết nối và dùng đúng database hiện tại; "
                       + "backend không tự sửa hoặc tạo bảng.",
               e);
@@ -64,9 +61,6 @@ public class StartupChecks implements ApplicationRunner {
       tx.executeWithoutResult(
               s -> {
                 users.lockIdentityRegistry();
-
-                db.queryForList(
-                        "SELECT role_id FROM `role` WHERE role_name='ADMIN' FOR UPDATE");
 
                 if (users.countAdmin() == 0) {
                   var b = settings.bootstrap();

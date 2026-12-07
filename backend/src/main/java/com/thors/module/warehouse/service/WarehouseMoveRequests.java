@@ -5,6 +5,8 @@ import static com.thors.module.warehouse.repository.WarehouseStore.*;
 
 import com.thors.module.account.entity.Account;
 import com.thors.module.warehouse.dto.WarehouseRequests.Move;
+import com.thors.module.warehouse.entity.StockAdjustmentEntity;
+import com.thors.module.warehouse.entity.WarehouseNotice;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -59,19 +61,15 @@ public class WarehouseMoveRequests {
             return view(num(m, "request_id"));
         }
         check(r);
-        int id =
-                s.insert(
-                        "INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,"
-                                + "source_location_id,idempotency_key,request_status,request_shelf_id,request_note,request_photo_keys)"
-                                + " VALUES(?,0,'Yêu cầu xếp/chuyển kệ',?,'MOVE',?,?,?,'PENDING',?,?,?)",
-                        r.detailId(),
-                        a.id(),
-                        r.quantity(),
-                        r.fromLocationId(),
-                        KEY + r.requestKey(),
-                        r.toShelfId(),
-                        r.description() == null || r.description().isBlank() ? null : r.description().trim(),
-                        r.photoKeys() == null || r.photoKeys().isEmpty() ? null : String.join(",", r.photoKeys()));
+        // Một yêu cầu = một dòng MOVE (quantity_change 0) có request_status PENDING; kho chưa đổi
+        var m = StockAdjustmentEntity.of(r.detailId(), "MOVE", 0, "Yêu cầu xếp/chuyển kệ", a.id(), KEY + r.requestKey());
+        m.movementQuantity = r.quantity();
+        m.sourceLocationId = r.fromLocationId();
+        m.requestStatus = PENDING;
+        m.requestShelfId = r.toShelfId();
+        m.requestNote = r.description() == null || r.description().isBlank() ? null : r.description().trim();
+        m.requestPhotoKeys = r.photoKeys() == null || r.photoKeys().isEmpty() ? null : String.join(",", r.photoKeys());
+        int id = s.jpa().movements().save(m).adjustmentId;
         var row = view(id);
         notify(
                 null,
@@ -110,12 +108,7 @@ public class WarehouseMoveRequests {
                         (String) m.get("description"),
                         keys == null || keys.isBlank() ? List.of() : List.of(keys.split(",")),
                         (String) m.get("request_key")));
-        s.jdbc()
-                .update(
-                        "UPDATE stock_adjustment SET request_status='APPROVED',decided_by=?,decided_at=CURRENT_TIMESTAMP"
-                                + " WHERE adjustment_id=?",
-                        a.id(),
-                        id);
+        s.jpa().movements().approveRequest(id, a.id());
         var row = view(id);
         notify(num(m, "requested_by"), "Yêu cầu xếp kệ đã được xác nhận", "Đã lưu: " + describe(row) + ".",
                 "WAREHOUSE_MOVE_APPROVED", id);
@@ -133,15 +126,9 @@ public class WarehouseMoveRequests {
         else if (num(m, "requested_by") != a.id()) policy.owner(a);
         if (!is(m, "status", PENDING)) throw invalid("Yêu cầu này đã được xử lý.");
         if (reject && (reason == null || reason.isBlank())) throw invalid("Nhập lý do từ chối.");
-        s.jdbc()
-                .update(
-                        // Lý do từ chối ghi vào cột reason có sẵn.
-                        "UPDATE stock_adjustment SET request_status=?,decided_by=?,decided_at=CURRENT_TIMESTAMP,"
-                                + "reason=COALESCE(?,reason) WHERE adjustment_id=?",
-                        reject ? "REJECTED" : "CANCELLED",
-                        a.id(),
-                        reject ? truncate(reason.trim()) : null,
-                        id);
+        // Lý do từ chối ghi vào cột reason có sẵn.
+        s.jpa().movements().endRequest(
+                id, reject ? "REJECTED" : "CANCELLED", a.id(), reject ? truncate(reason.trim()) : null);
         var row = view(id);
         if (reject)
             notify(num(m, "requested_by"), "Yêu cầu xếp kệ bị từ chối",
@@ -210,23 +197,19 @@ public class WarehouseMoveRequests {
 
     /** user = null → every active owner; otherwise that one user (the requester). */
     private void notify(Integer user, String title, String message, String type, int id) {
-        int n =
-                s.insert(
-                        "INSERT INTO notification(title,message,type,related_entity_type,related_entity_id)"
-                                + " VALUES(?,?,?,'location_move_request',?)",
-                        title,
-                        message.length() > 500 ? message.substring(0, 500) : message,
-                        type,
-                        id);
-        if (user != null)
-            s.jdbc().update("INSERT INTO user_notification(user_id,notification_id) VALUES(?,?)", user, n);
-        else
-            s.jdbc()
-                    .update(
-                            "INSERT INTO user_notification(user_id,notification_id) SELECT u.user_id,? FROM `user` u"
-                                    + " JOIN `role` r ON r.role_id=u.role_id WHERE r.role_name='OWNER' AND"
-                                    + " u.account_status='ACTIVE'",
-                            n);
+        String text = message.length() > 500 ? message.substring(0, 500) : message;
+        if (user == null) {
+            s.jpa().notices().toOwners(title, text, type, "location_move_request", id);
+            return;
+        }
+        var notice = new WarehouseNotice();
+        notice.userId = user;
+        notice.title = title;
+        notice.message = text;
+        notice.type = type;
+        notice.relatedEntityType = "location_move_request";
+        notice.relatedEntityId = id;
+        s.jpa().notices().save(notice);
     }
 
     private static String truncate(String v) {

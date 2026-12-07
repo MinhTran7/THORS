@@ -1,0 +1,36 @@
+package com.thors.module.warehouse.repository;
+
+import com.thors.module.warehouse.entity.StockCountEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Ghi phiếu kiểm kê (bảng stock_count). Trả số dòng đổi: 0 = phiếu không còn ở trạng thái chờ. */
+@Transactional
+public interface StockCountRepository extends JpaRepository<StockCountEntity, Integer> {
+    /** Lưu lại phiếu: ghi chú mới và chụp lại số hệ thống (giờ DB). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE stock_count SET note=:note,counted_at=CURRENT_TIMESTAMP WHERE count_id=:id", nativeQuery = true)
+    int resave(@Param("id") int id, @Param("note") String note);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update StockCountEntity c set c.status = 'PENDING_CONFIRMATION' where c.countId = :id and c.status = 'DRAFT'")
+    int submit(@Param("id") int id);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE stock_count SET status='CONFIRMED',confirmed_by=:by,confirmed_at=CURRENT_TIMESTAMP"
+            + " WHERE count_id=:id AND status IN ('DRAFT','PENDING_CONFIRMATION')", nativeQuery = true)
+    int confirm(@Param("id") int id, @Param("by") int by);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE stock_count SET status='REJECTED',rejection_reason=:reason,confirmed_by=:by,"
+            + "confirmed_at=CURRENT_TIMESTAMP WHERE count_id=:id AND status='PENDING_CONFIRMATION'", nativeQuery = true)
+    int reject(@Param("id") int id, @Param("reason") String reason, @Param("by") int by);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update StockCountEntity c set c.status = 'CANCELLED', c.rejectionReason = :reason"
+            + " where c.countId = :id and c.status in ('DRAFT', 'PENDING_CONFIRMATION')")
+    int cancel(@Param("id") int id, @Param("reason") String reason);
+}

@@ -97,6 +97,16 @@ public class WarehouseOrders {
     }
 
     Map<Integer, LineState> lineStates() {
+        return lineStates(null);
+    }
+
+    /** onlyDetail khác null: chỉ đọc dòng phiếu đặt của đúng biến thể đó (quét mã thì nhanh hơn). */
+    Map<Integer, LineState> lineStates(Integer onlyDetail) {
+        String orderLine = onlyDetail == null ? "" : " AND i.detail_id=" + onlyDetail.intValue();
+        String sourceLine = onlyDetail == null
+                ? ""
+                : " AND %s.source_receipt_item_id IN (SELECT receipt_item_id FROM stock_receipt_item WHERE detail_id="
+                        + onlyDetail.intValue() + ")";
         var states = new LinkedHashMap<Integer, LineState>();
         for (var row :
                 s.jdbc()
@@ -105,8 +115,9 @@ public class WarehouseOrders {
                 SELECT i.receipt_item_id,i.receipt_id,i.detail_id,i.quantity,i.unit_price,
                   r.status,r.manufacturer_name,r.receipt_date
                 FROM stock_receipt_item i JOIN stock_receipt r ON r.receipt_id=i.receipt_id
-                WHERE r.receipt_type='PURCHASE_ORDER' ORDER BY i.receipt_item_id
-                """)) {
+                WHERE r.receipt_type='PURCHASE_ORDER'"""
+                                        + orderLine
+                                        + " ORDER BY i.receipt_item_id")) {
             var l = new LineState();
             l.itemId = num(row, "receipt_item_id");
             l.orderId = num(row, "receipt_id");
@@ -126,9 +137,14 @@ public class WarehouseOrders {
                 SELECT y.source_receipt_item_id AS line_id,SUM(y.quantity) AS qty
                 FROM stock_receipt_item y JOIN stock_receipt t ON t.receipt_id=y.receipt_id
                 WHERE t.receipt_type='SUPPLIER_RETURN' AND t.status='CONFIRMED'
-                  AND y.source_receipt_item_id IS NOT NULL
-                GROUP BY y.source_receipt_item_id
-                """))
+                  AND y.source_receipt_item_id IS NOT NULL"""
+                                        + (onlyDetail == null
+                                                ? ""
+                                                // trả NCC trỏ về dòng phiếu nhập; dòng nhập đó trỏ về dòng đặt của biến thể này
+                                                : " AND y.source_receipt_item_id IN (SELECT x.receipt_item_id FROM stock_receipt_item x"
+                                                        + " WHERE x.source_receipt_item_id IN (SELECT receipt_item_id FROM"
+                                                        + " stock_receipt_item WHERE detail_id=" + onlyDetail.intValue() + "))")
+                                        + " GROUP BY y.source_receipt_item_id"))
             returned.put(num(row, "line_id"), ((Number) row.get("qty")).longValue());
         for (var row :
                 s.jdbc()
@@ -136,8 +152,8 @@ public class WarehouseOrders {
                                 """
                 SELECT x.receipt_item_id,x.source_receipt_item_id,x.detail_id,x.quantity,r.status
                 FROM stock_receipt_item x JOIN stock_receipt r ON r.receipt_id=x.receipt_id
-                WHERE r.receipt_type='RECEIPT' AND x.source_receipt_item_id IS NOT NULL
-                """)) {
+                WHERE r.receipt_type='RECEIPT' AND x.source_receipt_item_id IS NOT NULL"""
+                                        + (onlyDetail == null ? "" : String.format(sourceLine, "x")))) {
             var l = states.get(num(row, "source_receipt_item_id"));
             if (l == null) continue;
             int qty = num(row, "quantity");
@@ -221,9 +237,8 @@ public class WarehouseOrders {
                         """
             SELECT r.receipt_id,r.manufacturer_name,r.receipt_date,r.status,r.created_by,r.note,
               r.confirmed_at,r.rejection_reason,r.closed_at,r.close_reason,
-              u.full_name AS creator_name,ur.role_name AS creator_role,c.full_name AS confirmer_name
+              u.full_name AS creator_name,u.role AS creator_role,c.full_name AS confirmer_name
             FROM stock_receipt r JOIN `user` u ON u.user_id=r.created_by
-            LEFT JOIN `role` ur ON ur.role_id=u.role_id
             LEFT JOIN `user` c ON c.user_id=r.confirmed_by
             WHERE r.receipt_type='PURCHASE_ORDER' ORDER BY r.receipt_id DESC
             """);
@@ -415,7 +430,15 @@ public class WarehouseOrders {
         // Open lines of other suppliers per variant, so the picker can show which orders make up "on order elsewhere".
         var otherOrders = new HashMap<Integer, List<Map<String, Object>>>();
         var receivedHere = new HashMap<Integer, Long>();
-        for (var l : lineStates().values()) {
+        // Quét / gõ đúng mã biến thể (TH000123): chỉ đọc đúng biến thể đó thay vì cả bảng
+        Integer scanned = null;
+        if (q != null && q.trim().matches("(?i)TH\\d{6,9}(-\\d+)?")) {
+            var hit = s.jdbc().queryForList(
+                    "SELECT detail_id FROM product_detail WHERE UPPER(barcode)=? AND status<>'DELETED'",
+                    Integer.class, q.trim().toUpperCase(Locale.ROOT));
+            if (hit.size() == 1) scanned = hit.get(0);
+        }
+        for (var l : lineStates(scanned).values()) {
             if (excludeOrderId != null && l.orderId == excludeOrderId) continue;
             boolean same = !key.isEmpty() && key.equals(supplierKey(l.supplier));
             if (same && HISTORY.contains(l.orderStatus)) {
@@ -450,21 +473,21 @@ public class WarehouseOrders {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT d.detail_id,d.product_id,d.color,d.size,d.price AS sale_price,d.stock_quantity,
+                SELECT d.detail_id,d.product_id,d.color,d.size,d.barcode,d.price AS sale_price,d.stock_quantity,
                   d.status AS variant_status,d.online_sales_enabled,p.product_name,p.status AS product_status,
                   p.category_id,c.category_name
                 FROM product_detail d JOIN product p ON p.product_id=d.product_id
                 LEFT JOIN category c ON c.category_id=p.category_id
-                WHERE d.status<>'DELETED'
-                ORDER BY p.product_name,d.color,d.size,d.detail_id
-                """)) {
+                WHERE d.status<>'DELETED'"""
+                                        + (scanned == null ? "" : " AND d.detail_id=" + scanned.intValue())
+                                        + " ORDER BY p.product_name,d.color,d.size,d.detail_id")) {
             int detail = num(v, "detail_id");
             var last = history.get(detail);
             if (historyOnly && last == null) continue;
             if (!WarehouseStore.inCategoryBranch(branch, v)) continue;
             if (!query.isEmpty()
                     && !searchKey(v.get("product_name") + " " + v.get("color") + " " + v.get("size") + " #"
-                                    + detail + " sp" + v.get("product_id"))
+                                    + detail + " sp" + v.get("product_id") + " " + v.get("barcode"))
                             .contains(query)) continue;
             var row = copy(v);
             row.put("ordered_from_supplier", last != null);
@@ -490,7 +513,18 @@ public class WarehouseOrders {
         result.put("total", rows.size());
         result.put("page", pageNo);
         result.put("size", pageSize);
-        result.put("supplier_has_history", !history.isEmpty());
+        boolean hasHistory = !history.isEmpty();
+        if (scanned != null && !hasHistory && !key.isEmpty()) {
+            // Đường quét mã chỉ đọc 1 biến thể: kiểm riêng NCC này đã có phiếu đặt nào chưa
+            hasHistory = s.jdbc()
+                    .queryForList(
+                            "SELECT DISTINCT manufacturer_name,receipt_id FROM stock_receipt WHERE receipt_type='PURCHASE_ORDER'"
+                                    + " AND status IN ('CONFIRMED','CLOSED')")
+                    .stream()
+                    .anyMatch(r -> key.equals(supplierKey(r.get("manufacturer_name")))
+                            && (excludeOrderId == null || num(r, "receipt_id") != excludeOrderId));
+        }
+        result.put("supplier_has_history", hasHistory);
         return result;
     }
 

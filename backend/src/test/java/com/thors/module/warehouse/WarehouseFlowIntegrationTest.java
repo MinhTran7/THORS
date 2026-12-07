@@ -25,7 +25,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -77,18 +77,12 @@ class WarehouseFlowIntegrationTest {
       // Cột / bảng theo database/SQL_v3.sql và database/migrations (2026-11-15 → 2026-11-18)
       jdbc.execute("ALTER TABLE stock_receipt ADD CONSTRAINT ck_receipt_type CHECK (receipt_type IN ('PURCHASE_ORDER','RECEIPT','SUPPLIER_RETURN'))");
       jdbc.execute("ALTER TABLE rack ADD (zone VARCHAR(50), coordinate_x DECIMAL(8,2) NOT NULL DEFAULT 40, coordinate_y DECIMAL(8,2) NOT NULL DEFAULT 40, is_active TINYINT NOT NULL DEFAULT 1)");
-      jdbc.execute("ALTER TABLE shelf_level ADD (status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE', is_active TINYINT NOT NULL DEFAULT 1, level_name VARCHAR(50))");
-      jdbc.execute("""
-              CREATE TABLE product_location_image (product_location_image_id INT AUTO_INCREMENT PRIMARY KEY, product_location_id INT NOT NULL,
-                image_url VARCHAR(500) NOT NULL, cloud_public_id VARCHAR(255), deleted_at TIMESTAMP)""");
-      jdbc.execute("""
-              ALTER TABLE stock_adjustment ADD (request_status VARCHAR(20), request_shelf_id INT, request_note VARCHAR(2000),
-                request_photo_keys VARCHAR(400), decided_by INT, decided_at TIMESTAMP)""");
+      jdbc.execute("ALTER TABLE shelf_level ADD (status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE', is_active TINYINT NOT NULL DEFAULT 1)");
       return db;
     }
 
     @Bean JdbcTemplate jdbc(DataSource ds) { return new JdbcTemplate(ds); }
-    @Bean PlatformTransactionManager transactionManager(DataSource ds) { return new DataSourceTransactionManager(ds); }
+    @Bean PlatformTransactionManager transactionManager(DataSource ds) { return StandaloneJpa.transactions(ds); }
     @Bean WarehouseStore store(JdbcTemplate db) { return new WarehouseStore(db); }
     @Bean WarehousePolicy policy() { return new WarehousePolicy(); }
 
@@ -565,8 +559,8 @@ class WarehouseFlowIntegrationTest {
       assertEquals(2, number("SELECT quantity FROM stock_receipt_item WHERE receipt_id=?", id));
       assertEquals(3, number("SELECT expected_quantity FROM stock_receipt_item WHERE receipt_id=?", id));
       assertEquals(1, number("""
-              SELECT COUNT(*) FROM user_notification u JOIN notification n ON n.notification_id=u.notification_id
-              WHERE u.user_id=1 AND n.type='WAREHOUSE_SHORTAGE' AND n.related_entity_id=?""", po));
+              SELECT COUNT(*) FROM notification n
+              WHERE n.user_id=1 AND n.type='WAREHOUSE_SHORTAGE' AND n.related_entity_id=?""", po));
     }
   }
 
@@ -876,7 +870,7 @@ class WarehouseFlowIntegrationTest {
       ok(post("/api/warehouse/move-requests/" + id + "/approve"), null);
       assertEquals("APPROVED", db.queryForObject("SELECT request_status FROM stock_adjustment WHERE adjustment_id=?", String.class, id));
       assertEquals(3, number("SELECT quantity FROM product_location WHERE detail_id=1 AND shelf_level_id=2"));
-      assertEquals(1, number("SELECT COUNT(*) FROM user_notification WHERE user_id=2"));
+      assertEquals(1, number("SELECT COUNT(*) FROM notification WHERE user_id=2"));
     }
 
     @Test

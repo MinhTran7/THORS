@@ -15,7 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -75,7 +75,7 @@ class FacebookOrderLedgerTest {
                 .addScript("classpath:/warehouse-flow-schema.sql")
                 .build();
         db = new JdbcTemplate(database);
-        var transactions = new DataSourceTransactionManager(database);
+        var transactions = StandaloneJpa.transactions(database);
         tx = new TransactionTemplate(transactions);
         db.execute("ALTER TABLE stock_receipt ADD CONSTRAINT ck_receipt_type CHECK (receipt_type IN ('PURCHASE_ORDER','RECEIPT','SUPPLIER_RETURN'))");
         db.execute("ALTER TABLE orders ADD COLUMN created_by INT");
@@ -187,7 +187,7 @@ class FacebookOrderLedgerTest {
     void ledgerFailureNeverBreaksFacebookOrder() {
         receive(1, 10);
         var beans = new StaticListableBeanFactory();
-        beans.addBean("ledger", new FacebookOrderLedger(store, new DataSourceTransactionManager(database)) {
+        beans.addBean("ledger", new FacebookOrderLedger(store, StandaloneJpa.transactions(database)) {
             @Override
             public int record(int orderId) {
                 throw new IllegalStateException("lỗi giả lập");
@@ -217,7 +217,7 @@ class FacebookOrderLedgerTest {
             }
         });
         var beans = new StaticListableBeanFactory();
-        beans.addBean("ledger", new FacebookOrderLedger(store, new DataSourceTransactionManager(database)) {
+        beans.addBean("ledger", new FacebookOrderLedger(store, StandaloneJpa.transactions(database)) {
             @Override
             public int record(int orderId) {
                 recordedInside[0] = inside[0];

@@ -274,7 +274,22 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
           size="small"
           placeholder="Tìm tên, màu, size, mã biến thể"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            // Mã biến thể đủ dạng (TH + 6 số) thì tìm ngay, không đợi gõ xong
+            if (/^TH\d{6}(-\d+)?$/i.test(e.target.value.trim())) {
+              setSearch(e.target.value.trim());
+              setPage(0);
+            }
+          }}
+          onKeyDown={(e) => {
+            // Máy quét gửi Enter sau mã: tìm ngay
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              setSearch(query.trim());
+              setPage(0);
+            }
+          }}
           sx={{ flex: 1 }}
           slotProps={{ htmlInput: { 'aria-label': 'Tìm hàng để đặt' } }}
         />

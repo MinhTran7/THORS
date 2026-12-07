@@ -82,8 +82,7 @@ public class FacebookOrderLedger {
             }
             // Cả đơn đã trừ và có thẻ kho: đánh dấu để bước xác nhận đơn bỏ qua.
             if (recorded == lines.size() && recorded > 0)
-                s.jdbc().update("UPDATE orders SET stock_deducted_at=CURRENT_TIMESTAMP WHERE order_id=? AND stock_deducted_at IS NULL",
-                        orderId);
+                s.jpa().movements().markOrderDeducted(orderId);
             return recorded;
         });
         return done == null ? 0 : done;

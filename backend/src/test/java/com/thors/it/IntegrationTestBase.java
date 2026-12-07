@@ -128,8 +128,8 @@ abstract class IntegrationTestBase {
         /** H2 không khớp information_schema của MySQL: giả lập "đã chạy migration" 2026-11-18. */
         @Bean
         @Primary
-        PasswordChangeRequirementRepository itPasswordChanges(JdbcTemplate db) {
-            return new PasswordChangeRequirementRepository(db) {
+        PasswordChangeRequirementRepository itPasswordChanges(com.thors.module.account.repository.AccountJpa jpa) {
+            return new PasswordChangeRequirementRepository(jpa) {
                 @Override
                 public boolean ready() {
                     return true;

@@ -4,6 +4,7 @@ import com.thors.module.warehouse.repository.WarehouseStore;
 import static com.thors.module.warehouse.repository.WarehouseStore.*;
 
 import com.thors.module.account.entity.Account;
+import com.thors.module.warehouse.entity.*;
 import com.thors.module.warehouse.dto.WarehouseRequests.Settlement;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
@@ -208,24 +209,20 @@ public class WarehouseSettlements {
         }
         boolean money = "REFUND".equals(type) || "PAYMENT".equals(type);
         if (money && r.method() == null) throw invalid("Chọn hình thức thanh toán.");
-        int id =
-                s.insert(
-                        """
-                INSERT INTO supplier_settlement(settlement_type,supplier_name,return_id,return_item_id,target_receipt_id,
-                  quantity,amount,payment_method,transaction_date,note,created_by,request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                        type,
-                        supplier,
-                        returnId,
-                        itemId,
-                        target,
-                        quantity,
-                        amount,
-                        money ? r.method() : null,
-                        r.date() == null ? LocalDate.now() : r.date(),
-                        r.note() == null || r.note().isBlank() ? null : r.note().trim(),
-                        a.id(),
-                        r.requestKey());
+        var entry = new SupplierSettlementEntity();
+        entry.settlementType = type;
+        entry.supplierName = supplier;
+        entry.returnId = returnId;
+        entry.returnItemId = itemId;
+        entry.targetReceiptId = target;
+        entry.quantity = quantity;
+        entry.amount = amount;
+        entry.paymentMethod = money ? r.method() : null;
+        entry.transactionDate = r.date() == null ? LocalDate.now() : r.date();
+        entry.note = r.note() == null || r.note().isBlank() ? null : r.note().trim();
+        entry.createdBy = a.id();
+        entry.requestKey = r.requestKey();
+        int id = s.jpa().settlements().save(entry).settlementId;
         for (var doc : new LinkedHashSet<>(Arrays.asList(returnId, target)))
             if (doc != null) s.audit(a.id(), "DOCUMENT_" + type, doc, amount.toPlainString());
         return entry(id);
@@ -271,13 +268,7 @@ public class WarehouseSettlements {
                         "Tiền đối trừ này đã được dùng (số dư còn " + vnd(balance)
                                 + "). Hủy các lần dùng tiền đối trừ trước.");
         }
-        s.jdbc()
-                .update(
-                        "UPDATE supplier_settlement SET voided_by=?,voided_at=CURRENT_TIMESTAMP,void_reason=? WHERE"
-                                + " settlement_id=? AND voided_at IS NULL",
-                        a.id(),
-                        reason.trim(),
-                        id);
+        s.jpa().settlements().voidEntry(id, a.id(), reason.trim());
         for (var doc : new LinkedHashSet<>(Arrays.asList(row.get("return_id"), row.get("target_receipt_id"))))
             if (doc != null) s.audit(a.id(), "DOCUMENT_SETTLEMENT_VOID", ((Number) doc).intValue(), type + ": " + reason.trim());
         return entry(id);
@@ -297,7 +288,7 @@ public class WarehouseSettlements {
             throw invalid(
                     "Số đã thanh toán trước vượt giá trị còn lại của phiếu nhập (tối đa " + vnd(max)
                             + " sau các khoản đã ghi).");
-        s.jdbc().update("UPDATE stock_receipt SET paid_before_tracking=? WHERE receipt_id=?", paidBefore, receipt);
+        s.jpa().receipts().setPaidBefore(receipt, paidBefore);
         Object old = p.get("paid_before_tracking");
         s.audit(
                 a.id(),

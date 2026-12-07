@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -55,7 +55,7 @@ class WarehouseDefectsUnitTest {
         .addScript("classpath:/warehouse-flow-schema.sql")
         .build();
     db = new JdbcTemplate(database);
-    tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+    tx = new TransactionTemplate(StandaloneJpa.transactions(database));
     Files.writeString(photosDir.resolve(PHOTO), "jpg");
     defects = new WarehouseDefects(new WarehouseStore(db), new WarehousePolicy(), new WarehousePhotos(photosDir.toString()));
     db.update("INSERT INTO rack(rack_id,rack_code) VALUES(1,'A')");
@@ -336,7 +336,7 @@ class WarehouseDefectsUnitTest {
       assertEquals(0, stock(2));
       assertEquals(1, rows("SELECT COUNT(*) FROM notification WHERE type='STOCK_OUT' AND related_entity_id=2"
           + " AND title='Hết hàng: Áo thun · Đen · L'"));
-      assertEquals(1, rows("SELECT COUNT(*) FROM user_notification WHERE user_id=1"));
+      assertEquals(1, rows("SELECT COUNT(*) FROM notification WHERE user_id=1"));
       assertEquals(1, audits("DEFECT_DISCARD"));
     }
 
@@ -349,7 +349,7 @@ class WarehouseDefectsUnitTest {
       assertEquals(4, stock(1));
       assertEquals(1, rows("SELECT COUNT(*) FROM notification WHERE type='STOCK_LOW' AND related_entity_id=1"
           + " AND title='Sắp hết hàng: Áo thun · Đen · M'"));
-      assertEquals(1, rows("SELECT COUNT(*) FROM user_notification WHERE user_id=1"));
+      assertEquals(1, rows("SELECT COUNT(*) FROM notification WHERE user_id=1"));
       assertEquals(1, audits("DEFECT_DISCARD"));
     }
 

@@ -635,7 +635,7 @@ public class WarehouseInventory {
             throw new ApiException(400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
         var old = s.migrated(() -> s.one("SELECT min_stock_quantity,status FROM product_detail WHERE detail_id=? FOR UPDATE", detail));
         if ("DELETED".equals(old.get("status"))) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
-        s.jdbc().update("UPDATE product_detail SET min_stock_quantity=? WHERE detail_id=?", min, detail);
+        s.jpa().variants().setMinimum(detail, min);
         s.audit(a.id(), "INVENTORY_THRESHOLD", detail, old.get("min_stock_quantity") + " -> " + min);
         return Map.of("detail_id", detail, "min_stock_quantity", min == null ? "" : min);
     }
@@ -664,10 +664,7 @@ public class WarehouseInventory {
                     "Còn " + stock + " sản phẩm trong kho. Chỉ xóa được khi tồn bằng 0 (kiểm kê hoặc trả nhà cung cấp trước).");
         if (((Number) v.get("held")).longValue() > 0)
             throw new ApiException(409, "VARIANT_HELD", "Biến thể đang được giữ cho đơn hàng, chưa xóa được.");
-        s.jdbc()
-                .update(
-                        "UPDATE product_detail SET status='DELETED',online_sales_enabled=0 WHERE detail_id=?",
-                        detail);
+        s.jpa().variants().softDelete(detail);
         s.audit(a.id(), "INVENTORY_VARIANT_DELETE", detail, v.get("status") + " -> DELETED");
         return Map.of("detail_id", detail, "status", "DELETED");
     }

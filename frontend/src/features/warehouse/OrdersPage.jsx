@@ -31,8 +31,6 @@ import OrderDetail from './OrderDetail';
 import { money, number, orderCode, orderState, orderStateColor, orderStateLabel, statusLabel, when } from './model';
 
 /** "Đặt hàng nhập" list: search, filter and paging are done by the backend. */
-// Các cột số / ô nhập số: cùng độ rộng, canh phải, để các cột cách đều nhau
-const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
 export default function OrdersPage() {
   const { owner, documents } = useWarehouse();
@@ -162,19 +160,19 @@ export default function OrdersPage() {
         </Stack>
         {error && <Alert severity="error">{error.message}</Alert>}
         <TableContainer sx={{ opacity: isLoading ? 0.6 : 1 }}>
-          <Table size="small">
+          {/* Cột cố định: STT hẹp, các cột còn lại chia đều bề ngang */}
+          <Table size="small" sx={{ tableLayout: 'fixed' }}>
             <TableHead>
               <TableRow>
-                <TableCell align="center" sx={{ width: 56 }}>
+                <TableCell align="center" sx={{ width: 64 }}>
                   STT
                 </TableCell>
                 <TableCell>Mã phiếu</TableCell>
                 <TableCell>Nhà cung cấp</TableCell>
                 <TableCell>Ngày đặt</TableCell>
-                <TableCell align="right" sx={NUM_COL}>Tổng tiền</TableCell>
-                <TableCell sx={{ pl: 6 }}>Trạng thái</TableCell>
-                <TableCell align="right" sx={NUM_COL}>Đã đặt</TableCell>
-                <TableCell align="right" sx={NUM_COL}>Đã nhập</TableCell>
+                <TableCell align="right">Tổng tiền</TableCell>
+                <TableCell align="right">Đã đặt</TableCell>
+                <TableCell align="center" sx={{ pl: 6 }}>Trạng thái</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -191,8 +189,9 @@ export default function OrdersPage() {
                   <TableCell>{d.manufacturer_name}</TableCell>
                   <TableCell>{when(d.receipt_date)}</TableCell>
                   <TableCell align="right">{money(d.total_amount)}</TableCell>
-                  {/* Cách cột Tổng tiền một khoảng; nhãn trạng thái cùng độ rộng, chữ canh giữa */}
-                  <TableCell sx={{ pl: 6 }}>
+                  <TableCell align="right">{number(d.ordered_quantity)}</TableCell>
+                  {/* Cách cột Đã đặt một khoảng (giống DataTable các trang Kho khác); nhãn cùng độ rộng, canh giữa */}
+                  <TableCell align="center" sx={{ pl: 6 }}>
                     <Chip
                       size="small"
                       sx={{ width: 136, justifyContent: 'center' }}
@@ -205,14 +204,11 @@ export default function OrdersPage() {
                       color={orderStateColor[orderState(d)] || 'default'}
                     />
                   </TableCell>
-                  <TableCell align="right">{number(d.ordered_quantity)}</TableCell>
-                  {/* Đã nhập = số thực nhận (kể cả nhận thừa và phiếu nhập đang kiểm ở trang Nhập hàng) */}
-                  <TableCell align="right">{number(Number(d.received_quantity) + Number(d.checking_quantity || 0))}</TableCell>
                 </TableRow>
               ))}
               {!rows.length && !isLoading && (
                 <TableRow>
-                  <TableCell colSpan={8} sx={{ py: 5, textAlign: 'center', color: 'text.secondary' }}>
+                  <TableCell colSpan={7} sx={{ py: 5, textAlign: 'center', color: 'text.secondary' }}>
                     Chưa có phiếu đặt phù hợp.
                   </TableCell>
                 </TableRow>

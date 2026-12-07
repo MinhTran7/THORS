@@ -17,7 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -52,7 +52,7 @@ class WarehouseOrderFlowTest {
                 .addScript("classpath:/warehouse-flow-schema.sql")
                 .build();
         db = new JdbcTemplate(database);
-        tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+        tx = new TransactionTemplate(StandaloneJpa.transactions(database));
         String receiptTypes = allowSupplierReturn ? "'PURCHASE_ORDER','RECEIPT','SUPPLIER_RETURN'" : "'PURCHASE_ORDER','RECEIPT'";
         String movementTypes = allowSupplierReturn
                 ? "'ADJUSTMENT','RECEIPT','ORDER_OUT','MOVE','RESTOCK','SUPPLIER_RETURN'"

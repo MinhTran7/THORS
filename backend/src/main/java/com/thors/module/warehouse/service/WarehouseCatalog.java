@@ -146,13 +146,7 @@ public class WarehouseCatalog {
         }
         for (var v : variants)
             if (v.salePrice() == null)
-                s.jdbc()
-                        .update(
-                                "UPDATE product_detail SET price=NULL WHERE product_id=? AND LOWER(color)=LOWER(?)"
-                                        + " AND LOWER(size)=LOWER(?)",
-                                productId,
-                                v.color(),
-                                v.size());
+                s.jpa().variants().clearPrice(productId, v.color(), v.size());
         s.audit(a.id(), "CATALOG_QUICK_CREATE", productId, "product with " + variants.size() + " variants");
         return result(productId, variants, Set.of());
     }
@@ -174,13 +168,7 @@ public class WarehouseCatalog {
                             size)
                     > 0) {
                 existing.add(color.toLowerCase(Locale.ROOT) + "\u0000" + size.toLowerCase(Locale.ROOT));
-                s.jdbc()
-                        .update(
-                                "UPDATE product_detail SET status='ACTIVE' WHERE product_id=? AND LOWER(color)=LOWER(?)"
-                                        + " AND LOWER(size)=LOWER(?) AND status='DELETED'",
-                                productId,
-                                color,
-                                size);
+                s.jpa().variants().restore(productId, color, size);
                 continue;
             }
             productRepository.insertNewVariant(productId, size, color, v.salePrice());
@@ -205,12 +193,7 @@ public class WarehouseCatalog {
                 throw new ApiException(400, "PRICE_INVALID", "Một mẫu bị nhập giá hai lần trong cùng một lần lưu.");
         var rows = new ArrayList<Map<String, Object>>();
         for (var p : r.prices()) {
-            int changed =
-                    s.jdbc()
-                            .update(
-                                    "UPDATE product_detail SET price=? WHERE detail_id=? AND status<>'DELETED'",
-                                    p.price(),
-                                    p.detailId());
+            int changed = s.jpa().variants().setPrice(p.detailId(), p.price());
             if (changed == 0)
                 throw new ApiException(404, "NOT_FOUND", "Không tìm thấy mẫu cần nhập giá. Tải lại trang rồi thử lại.");
             rows.add(new LinkedHashMap<>(Map.of("detail_id", p.detailId(), "price", p.price())));

@@ -227,18 +227,19 @@ class AuthServiceUnitTest {
       when(users.lock(10)).thenReturn(member);
       when(passwords.matches("Member@2026", OLD_HASH)).thenReturn(true);
       when(passwords.matches("NewMember@2026", OLD_HASH)).thenReturn(false);
-      // Repository thật trên JdbcTemplate giả: bảng đã có, DELETE ảnh hưởng 0 dòng
-      JdbcTemplate db = mock(JdbcTemplate.class);
-      when(db.queryForObject(contains("information_schema"), eq(Integer.class))).thenReturn(1);
-      when(db.update(contains("DELETE FROM user_password_change_required"), any(Object[].class))).thenReturn(0);
-      var changes = spy(new PasswordChangeRequirementRepository(db));
+      // Repository thật trên JPA giả: tài khoản không bị buộc đổi, UPDATE ảnh hưởng 0 dòng
+      var jpaUsers = mock(com.thors.module.account.repository.UserJpaRepository.class);
+      when(jpaUsers.setMustChangePassword(10, false)).thenReturn(0);
+      var changes = spy(new PasswordChangeRequirementRepository(
+              new com.thors.module.account.repository.AccountJpa(
+                      jpaUsers, mock(com.thors.module.account.repository.AuditLogJpaRepository.class))));
       var auth = new AuthService(users, passwords, codes, mock(OtpService.class), notices, changes);
 
       assertDoesNotThrow(
               () -> auth.change(member, new ChangePassword("Member@2026", "NewMember@2026", "NewMember@2026")));
       verify(users).password(10, "bcrypt:NewMember@2026", false);
       verify(changes).clear(10);
-      verify(db).update(contains("DELETE FROM user_password_change_required"), any(Object[].class));
+      verify(jpaUsers).setMustChangePassword(10, false);
     }
   }
 }

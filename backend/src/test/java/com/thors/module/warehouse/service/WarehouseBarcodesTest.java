@@ -11,7 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -27,16 +27,16 @@ class WarehouseBarcodesTest {
     void setup() {
         database = new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2).build();
         db = new JdbcTemplate(database);
-        transaction = new TransactionTemplate(new DataSourceTransactionManager(database));
-        db.execute("CREATE TABLE `role`(role_id INT PRIMARY KEY,role_name VARCHAR(30))");
-        db.execute("INSERT INTO `role` VALUES(1,'OWNER')");
+        transaction = new TransactionTemplate(StandaloneJpa.transactions(database));
+        db.execute("CREATE TABLE website_setting(setting_key VARCHAR(64) PRIMARY KEY,setting_value TEXT)");
+        db.execute("INSERT INTO website_setting VALUES('lock.warehouse','')");
         db.execute("CREATE TABLE product(product_id INT PRIMARY KEY,product_name VARCHAR(200),status VARCHAR(20) DEFAULT 'ACTIVE')");
         db.execute("CREATE TABLE product_detail(detail_id INT PRIMARY KEY,product_id INT,barcode VARCHAR(32) UNIQUE,color VARCHAR(30),size VARCHAR(10),stock_quantity INT,status VARCHAR(20),price DECIMAL(12,0))");
         db.execute("CREATE TABLE product_image(image_id INT PRIMARY KEY,product_id INT,image_url VARCHAR(500),is_primary INT,deleted_at TIMESTAMP)");
         db.execute("CREATE TABLE rack(rack_id INT PRIMARY KEY,rack_code VARCHAR(20))");
-        db.execute("CREATE TABLE shelf_level(shelf_level_id INT PRIMARY KEY,rack_id INT,level_number INT)");
+        db.execute("CREATE TABLE shelf_level(shelf_level_id INT PRIMARY KEY,rack_id INT,level_number INT,level_name VARCHAR(50))");
         db.execute("CREATE TABLE product_location(product_location_id INT PRIMARY KEY,detail_id INT,shelf_level_id INT,quantity INT,description VARCHAR(255))");
-        db.execute("CREATE TABLE audit_log(user_id INT,action_type VARCHAR(50),entity_affected VARCHAR(100),entity_id INT,new_value VARCHAR(500),actor_type VARCHAR(20))");
+        db.execute("CREATE TABLE audit_log(log_id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT,action_type VARCHAR(50),entity_affected VARCHAR(100),entity_id INT,new_value VARCHAR(500),actor_type VARCHAR(20))");
         db.execute("INSERT INTO product(product_id,product_name) VALUES(10,'Áo kiểm thử')");
         barcodes = new WarehouseBarcodes(new WarehouseStore(db), new WarehousePolicy());
     }
@@ -112,7 +112,7 @@ class WarehouseBarcodesTest {
     void lookupReturnsTheMatchingVariantAndAllOccupiedLocationsWithoutChangingStock() {
         variant(1, "TH000001");
         db.execute("INSERT INTO rack VALUES(1,'A'),(2,'B')");
-        db.execute("INSERT INTO shelf_level VALUES(1,1,1),(2,2,2),(3,1,3)");
+        db.execute("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1),(2,2,2),(3,1,3)");
         db.execute("INSERT INTO product_location VALUES(1,1,1,5,'Vị trí A'),(2,1,2,7,'Vị trí B'),(3,1,3,0,'Đã hết')");
         db.execute("INSERT INTO product_image VALUES(1,10,'https://example.com/image.jpg',1,NULL)");
         var found = barcodes.lookup(account("FAMILY_MEMBER"), " th000001 ");
