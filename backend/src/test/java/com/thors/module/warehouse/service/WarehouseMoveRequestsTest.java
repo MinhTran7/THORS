@@ -15,7 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -49,24 +49,17 @@ class WarehouseMoveRequestsTest {
                 .addScript("classpath:/warehouse-flow-schema.sql")
                 .build();
         db = new JdbcTemplate(database);
-        tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+        tx = new TransactionTemplate(StandaloneJpa.transactions(database));
         db.execute("ALTER TABLE rack ADD COLUMN is_active TINYINT NOT NULL DEFAULT 1");
         db.execute("ALTER TABLE shelf_level ADD COLUMN is_active TINYINT NOT NULL DEFAULT 1");
         db.execute("ALTER TABLE shelf_level ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE'");
-        db.execute("""
-                CREATE TABLE product_location_image (product_location_image_id INT AUTO_INCREMENT PRIMARY KEY, product_location_id INT NOT NULL,
-                  image_url VARCHAR(500) NOT NULL, cloud_public_id VARCHAR(255), deleted_at TIMESTAMP)""");
-        // database/migrations/2026-11-18_move_request_columns.sql: không bảng mới, chỉ thêm cột vào stock_adjustment
-        db.execute("""
-                ALTER TABLE stock_adjustment ADD (request_status VARCHAR(20), request_shelf_id INT, request_note VARCHAR(2000),
-                  request_photo_keys VARCHAR(400), decided_by INT, decided_at TIMESTAMP)""");
-        db.update("INSERT INTO `user` VALUES (4, 2, 'Người nhà 2', 'ACTIVE')");
+        db.update("INSERT INTO `user` VALUES (4, 'FAMILY_MEMBER', 'Người nhà 2', 'ACTIVE')");
         db.update("INSERT INTO rack(rack_id,rack_code) VALUES(1,'A')");
         tierA1 = insert("INSERT INTO shelf_level(rack_id,level_number) VALUES(1,1)");
         tierA2 = insert("INSERT INTO shelf_level(rack_id,level_number) VALUES(1,2)");
         db.update("UPDATE product_detail SET stock_quantity=10 WHERE detail_id=1");
         placeA1 = insert("INSERT INTO product_location(detail_id,shelf_level_id,quantity,description) VALUES(1," + tierA1 + ",4,'Góc trái')");
-        db.update("INSERT INTO product_location_image(product_location_id,image_url) VALUES(?, 'x')", placeA1);
+        db.update("UPDATE product_location SET images='[{\"url\":\"x\"}]' WHERE product_location_id=?", placeA1);
         Files.writeString(photosDir.resolve(PHOTO), "jpg");
         var store = new WarehouseStore(db);
         var policy = new WarehousePolicy();
@@ -124,8 +117,8 @@ class WarehouseMoveRequestsTest {
         assertEquals(0, at(tierA2));
         assertEquals(0, moves());
         assertEquals(1L, db.queryForObject(
-                "SELECT COUNT(*) FROM user_notification un JOIN notification n ON n.notification_id=un.notification_id"
-                        + " WHERE un.user_id=1 AND n.type='WAREHOUSE_MOVE_PENDING'", Long.class), "the owner is told");
+                "SELECT COUNT(*) FROM notification n"
+                        + " WHERE n.user_id=1 AND n.type='WAREHOUSE_MOVE_PENDING'", Long.class), "the owner is told");
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> requests.approve(FAMILY, id(request))).code);
 
         run(() -> requests.approve(OWNER, id(request)));
@@ -138,8 +131,8 @@ class WarehouseMoveRequestsTest {
         assertEquals(1, moves(), "a repeated approval moves goods once");
         var done = run(() -> requests.list(OWNER, "APPROVED")).get(0);
         assertEquals("Chủ cửa hàng", done.get("decider_name"));
-        assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM product_location_image i JOIN product_location l"
-                + " ON l.product_location_id=i.product_location_id WHERE l.shelf_level_id=?", Long.class, tierA2),
+        assertEquals(1, db.queryForObject("SELECT images FROM product_location WHERE shelf_level_id=?", String.class, tierA2)
+                .split("\"url\"", -1).length - 1,
                 "ảnh của thành viên gia đình được gắn vào vị trí khi xác nhận");
         assertNotNull(done.get("decided_at"));
         assertEquals("Tầng 2 bên phải", db.queryForObject(
@@ -147,8 +140,8 @@ class WarehouseMoveRequestsTest {
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE request_status IS NOT NULL"
                 + " AND (quantity_change<>0 OR movement_type<>'MOVE')", Long.class), "dòng yêu cầu không làm đổi tồn");
         assertEquals(1L, db.queryForObject(
-                "SELECT COUNT(*) FROM user_notification un JOIN notification n ON n.notification_id=un.notification_id"
-                        + " WHERE un.user_id=2 AND n.type='WAREHOUSE_MOVE_APPROVED'", Long.class), "the requester is told");
+                "SELECT COUNT(*) FROM notification n"
+                        + " WHERE n.user_id=2 AND n.type='WAREHOUSE_MOVE_APPROVED'", Long.class), "the requester is told");
     }
 
     @Test
@@ -219,8 +212,6 @@ class WarehouseMoveRequestsTest {
 
     @Test
     void tierNameReplacesRackCodeAndNumberWhenSet() {
-        // database/migrations/2026-11-18_shelf_level_name.sql
-        db.execute("ALTER TABLE shelf_level ADD COLUMN level_name VARCHAR(50)");
         var store = new WarehouseStore(db);
         var policy = new WarehousePolicy();
         var photos = new WarehousePhotos(photosDir.toString());

@@ -439,7 +439,8 @@ export async function downloadImportTemplate({
  * Export a full result set (not only the visible page) as one sheet. Columns: [{header, key, width}].
  * Rows come from the backend, so cost columns are present only when the API returned them.
  */
-export async function exportSheet({ fileName, sheetName, columns, rows, notes = [] }) {
+// total (không bắt buộc): một dòng in đậm cuối bảng, nằm ngoài vùng lọc để sắp xếp không kéo nó lên giữa.
+export async function exportSheet({ fileName, sheetName, columns, rows, notes = [], total = null }) {
   const Excel = await excel();
   const book = new Excel.Workbook();
   book.creator = 'THORS';
@@ -450,6 +451,12 @@ export async function exportSheet({ fileName, sheetName, columns, rows, notes = 
   sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1677FF' } };
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
   sheet.autoFilter = { from: 'A1', to: { row: Math.max(1, sheet.rowCount), column: columns.length } };
+  if (total) {
+    sheet.addRow({});
+    const row = sheet.addRow(total);
+    row.font = { bold: true };
+    row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6F4FF' } };
+  }
   if (notes.length) {
     const info = book.addWorksheet('GhiChu');
     info.columns = [{ header: 'Ghi chú', key: 'note', width: 110 }];

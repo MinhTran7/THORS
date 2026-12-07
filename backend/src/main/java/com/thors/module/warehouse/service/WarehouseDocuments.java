@@ -5,6 +5,7 @@ import static com.thors.module.warehouse.repository.WarehouseStore.*;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.warehouse.entity.*;
 import com.thors.module.warehouse.dto.WarehouseRequests.*;
 import java.math.BigDecimal;
 import java.util.*;
@@ -320,32 +321,36 @@ public class WarehouseDocuments {
                         : "RECEIPT".equals(r.type()) && exchangeSource(source(r))
                                 ? s.supplierName(r.sourceId())
                                 : null;
-        int id =
-                s.insert(
-                        "INSERT INTO"
-                                + " stock_receipt(receipt_type,source_receipt_id,manufacturer_name,created_by,note,status)"
-                                + " VALUES(?,?,?,?,?,'DRAFT')",
-                        r.type(),
-                        r.sourceId(),
-                        manufacturer,
-                        a.id(),
-                        r.note());
+        int id = newDocument(r.type(), r.sourceId(), manufacturer, a.id(), r.note(), "DRAFT");
         writeLines(id, r);
         s.audit(a.id(), "DOCUMENT_CREATE", id, r.type());
         return header(id);
     }
 
+    /** Thêm một phiếu kho (stock_receipt) qua JPA, trả mã phiếu. */
+    private int newDocument(String type, Integer source, String manufacturer, int creator, String note, String status) {
+        var doc = new StockReceiptEntity();
+        doc.receiptType = type;
+        doc.sourceReceiptId = source;
+        doc.manufacturerName = manufacturer;
+        doc.createdBy = creator;
+        doc.note = note;
+        doc.status = status;
+        return s.jpa().receipts().save(doc).receiptId;
+    }
+
     private void writeLines(int id, Document r) {
-        for (var l : r.items())
-            s.insert(
-                    "INSERT INTO"
-                            + " stock_receipt_item(receipt_id,detail_id,quantity,unit_price,source_receipt_item_id)"
-                            + " VALUES(?,?,?,?,?)",
-                    id,
-                    l.detailId(),
-                    l.quantity(),
-                    l.unitPrice(),
-                    l.sourceItemId());
+        var lines = new ArrayList<StockReceiptItemEntity>();
+        for (var l : r.items()) {
+            var line = new StockReceiptItemEntity();
+            line.receiptId = id;
+            line.detailId = l.detailId();
+            line.quantity = l.quantity();
+            line.unitPrice = l.unitPrice();
+            line.sourceReceiptItemId = l.sourceItemId();
+            lines.add(line);
+        }
+        s.jpa().receiptItems().saveAll(lines);
     }
 
     public Map<String, Object> edit(Account a, int id, Document r) {
@@ -363,15 +368,13 @@ public class WarehouseDocuments {
                 || !Objects.equals(old.get("source_receipt_id"), r.sourceId()))
             throw invalid("Không được đổi loại hoặc phiếu nguồn khi sửa.");
         validate(r, id);
-        s.jdbc().update("DELETE FROM stock_receipt_item WHERE receipt_id=?", id);
-        s.jdbc()
-                .update(
-                        "UPDATE stock_receipt SET manufacturer_name=?,note=? WHERE receipt_id=?",
-                        "PURCHASE_ORDER".equals(r.type())
-                                ? r.manufacturer().trim()
-                                : old.get("manufacturer_name"),
-                        r.note(),
-                        id);
+        s.jpa().receiptItems().deleteLines(id);
+        s.jpa().receipts().setHeader(
+                id,
+                "PURCHASE_ORDER".equals(r.type())
+                        ? r.manufacturer().trim()
+                        : (String) old.get("manufacturer_name"),
+                r.note());
         writeLines(id, r);
         s.audit(a.id(), "DOCUMENT_EDIT", id, r.type());
         return header(id);
@@ -386,8 +389,7 @@ public class WarehouseDocuments {
         if (!is(doc, "status", "DRAFT")) throw invalid("Chỉ gửi xác nhận phiếu nháp.");
         requireReturnReason(doc);
         validateExisting(doc);
-        s.jdbc()
-                .update("UPDATE stock_receipt SET status='PENDING_CONFIRMATION' WHERE receipt_id=?", id);
+        s.jpa().receipts().setStatus(id, "PENDING_CONFIRMATION");
         notifyOwners(
                 id,
                 "Phiếu kho chờ xác nhận",
@@ -457,31 +459,15 @@ public class WarehouseDocuments {
             checkStale(id, expectedRemaining);
         validateExisting(doc);
         if (is(doc, "receipt_type", "RECEIPT")) {
-            s.migrated(
-                    () -> s.jdbc().update("UPDATE stock_receipt_item SET scanned_quantity=0 WHERE receipt_id=?", id));
-            s.jdbc()
-                    .update(
-                            "UPDATE stock_receipt SET status='APPROVED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP"
-                                    + " WHERE receipt_id=?",
-                            a.id(),
-                            id);
+            s.jpa().receiptItems().resetScans(id);
+            s.jpa().receipts().confirm(id, "APPROVED", a.id());
             // Phiếu nhập theo đơn đặt: thanh toán được ngay từ Chờ kiểm hàng, bắt đầu với "chưa trả gì"
             if (!exchange)
-                s.jdbc()
-                        .update(
-                                "UPDATE stock_receipt SET paid_before_tracking=0 WHERE receipt_id=? AND"
-                                        + " paid_before_tracking IS NULL",
-                                id);
+                s.jpa().receipts().startPaymentTracking(id);
             s.audit(a.id(), "DOCUMENT_CONFIRM", id, "RECEIPT");
             return header(id);
         }
-        s.jdbc()
-                .update(
-                        "UPDATE stock_receipt SET"
-                                + " status='CONFIRMED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP WHERE"
-                                + " receipt_id=?",
-                        a.id(),
-                        id);
+        s.jpa().receipts().confirm(id, "CONFIRMED", a.id());
         s.audit(a.id(), "DOCUMENT_CONFIRM", id, (String) doc.get("receipt_type"));
         return header(id);
     }
@@ -565,11 +551,7 @@ public class WarehouseDocuments {
                     409,
                     "SCAN_OVER",
                     label(line) + ": phiếu chỉ có " + expected + " sản phẩm, đã đếm đủ. Không cộng thêm được.");
-        s.jdbc()
-                .update(
-                        "UPDATE stock_receipt_item SET scanned_quantity=? WHERE receipt_item_id=?",
-                        target,
-                        num(line, "receipt_item_id"));
+        s.jpa().receiptItems().setScanned(num(line, "receipt_item_id"), target);
         var result = new HashMap<>(line);
         result.put("scanned_quantity", target);
         return result;
@@ -669,7 +651,7 @@ public class WarehouseDocuments {
             // Hao hụt: dòng giữ số trên phiếu (vẫn tính tiền), kho chỉ cộng số đã đếm.
             boolean keep = lossMode && scanned < qty;
             if (scanned == 0 && !keep) {
-                s.jdbc().update("DELETE FROM stock_receipt_item WHERE receipt_item_id=?", item);
+                s.jpa().receiptItems().deleteLine(item);
                 continue;
             }
             // Another receipt of the same order may have been closed meanwhile. More than the order is
@@ -684,48 +666,36 @@ public class WarehouseDocuments {
                                 "%s: nguồn chỉ còn chờ nhận %d nhưng đã quét %d. Có đợt nhập khác vừa được chốt;"
                                         + " hãy kiểm lại số quét.",
                                 label(l), left, scanned));
-            s.jdbc()
-                    .update(
-                            "UPDATE stock_receipt_item SET quantity=?,expected_quantity=? WHERE receipt_item_id=?",
-                            keep ? qty : scanned,
-                            qty,
-                            item);
-            if (scanned > 0 && s.jdbc()
-                            .update(
-                                    "UPDATE product_detail SET stock_quantity=stock_quantity+? WHERE detail_id=?"
-                                            + " AND stock_quantity<=2147483647-?",
-                                    scanned,
-                                    detail,
-                                    scanned)
-                    != 1) throw invalid("Tổng tồn vượt giới hạn cho phép.");
+            s.jpa().receiptItems().setReceived(item, keep ? qty : scanned, qty);
+            if (scanned > 0 && s.jpa().variants().add(detail, scanned) != 1)
+                throw invalid("Tổng tồn vượt giới hạn cho phép.");
             if (scanned > 0)
                 movement(a, detail, scanned, "RECEIPT", item, null, "receipt:" + id + ":" + item, "Nhập theo phiếu #" + id);
             if (gift > 0) {
                 // Số quét được chia sang dòng tặng, để tổng số đã quét vẫn đúng.
-                s.jdbc().update("UPDATE stock_receipt_item SET scanned_quantity=? WHERE receipt_item_id=?", qty, item);
+                s.jpa().receiptItems().setScanned(item, qty);
                 // Dòng NCC tặng: đơn giá 0đ, expected_quantity=0 để giao diện ghi "NCC tặng"; công nợ không tăng.
-                int giftItem = s.insert(
-                        "INSERT INTO stock_receipt_item(receipt_id,detail_id,source_receipt_item_id,quantity,unit_price,"
-                                + "scanned_quantity,expected_quantity) VALUES(?,?,?,?,0,?,0)",
-                        id, detail, src, gift, gift);
-                if (s.jdbc().update(
-                                "UPDATE product_detail SET stock_quantity=stock_quantity+? WHERE detail_id=?"
-                                        + " AND stock_quantity<=2147483647-?",
-                                gift, detail, gift)
-                        != 1) throw invalid("Tổng tồn vượt giới hạn cho phép.");
+                var giftLine = new StockReceiptItemEntity();
+                giftLine.receiptId = id;
+                giftLine.detailId = detail;
+                giftLine.sourceReceiptItemId = src;
+                giftLine.quantity = gift;
+                giftLine.unitPrice = BigDecimal.ZERO;
+                giftLine.scannedQuantity = gift;
+                giftLine.expectedQuantity = 0;
+                int giftItem = s.jpa().receiptItems().save(giftLine).receiptItemId;
+                if (s.jpa().variants().add(detail, gift) != 1)
+                    throw invalid("Tổng tồn vượt giới hạn cho phép.");
                 movement(a, detail, gift, "RECEIPT", giftItem, null, "receipt:" + id + ":" + giftItem,
                         "NCC tặng theo phiếu #" + id);
             }
         }
-        s.jdbc()
-                .update(
-                        "UPDATE stock_receipt SET status='CONFIRMED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP,"
-                                + "receive_note=? WHERE receipt_id=?",
-                        a.id(),
-                        lossMode
-                                ? lossNote(losses, note)
-                                : note.isEmpty() ? null : note,
-                        id);
+        s.jpa().receipts().receive(
+                id,
+                a.id(),
+                lossMode
+                        ? lossNote(losses, note)
+                        : note.isEmpty() ? null : note);
         Integer returnId = giveBack.isEmpty() ? null : surplusReturn(a, id, giveBack);
         String summary = (diffs.isEmpty()
                         ? "Khớp phiếu"
@@ -736,11 +706,7 @@ public class WarehouseDocuments {
         s.audit(a.id(), "DOCUMENT_RECEIVE", id, summary.length() > 500 ? summary.substring(0, 500) : summary);
         if (!exchange) {
             // A purchase received from now on starts with nothing paid; payments are recorded separately.
-            s.jdbc()
-                    .update(
-                            "UPDATE stock_receipt SET paid_before_tracking=0 WHERE receipt_id=? AND"
-                                    + " paid_before_tracking IS NULL",
-                            id);
+            s.jpa().receipts().startPaymentTracking(id);
             int po = num(doc, "source_receipt_id");
             long missing = remaining(po);
             // Nhận thiếu: đơn đặt TỰ ĐÓNG luôn, không chờ giao bù. Cần thêm hàng thì lập đơn đặt mới.
@@ -759,12 +725,7 @@ public class WarehouseDocuments {
                 String closeReason = "Nhận thiếu " + missing + " sản phẩm ở phiếu nhập " + receiptCode
                         + (why.isEmpty() ? "" : ": " + why)
                         + ". Cần thêm hàng thì lập đơn đặt mới.";
-                s.jdbc()
-                        .update(
-                                "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,close_reason=?"
-                                        + " WHERE receipt_id=? AND status='CONFIRMED'",
-                                closeReason,
-                                po);
+                s.jpa().receipts().closeConfirmed(po, closeReason);
                 s.audit(a.id(), "DOCUMENT_CLOSE", po, closeReason);
                 notifyOwners(
                         po,
@@ -788,10 +749,8 @@ public class WarehouseDocuments {
         String code = String.format(Locale.ROOT, "PN%05d", receiptId);
         var r = new Document("SUPPLIER_RETURN", receiptId, null, "Trả phần giao thừa khi kiểm hàng phiếu " + code, items);
         validate(r, null);
-        int returnId = s.insert(
-                "INSERT INTO stock_receipt(receipt_type,source_receipt_id,manufacturer_name,created_by,note,status,"
-                        + "confirmed_by,confirmed_at) VALUES('SUPPLIER_RETURN',?,NULL,?,?,'APPROVED',?,CURRENT_TIMESTAMP)",
-                receiptId, a.id(), r.note(), a.id());
+        int returnId = newDocument("SUPPLIER_RETURN", receiptId, null, a.id(), r.note(), "APPROVED");
+        s.jpa().receipts().confirm(returnId, "APPROVED", a.id()); // người duyệt + giờ duyệt theo đồng hồ DB
         writeLines(returnId, r);
         s.audit(a.id(), "DOCUMENT_CREATE", returnId, "SUPPLIER_RETURN · phần thừa của " + code);
         s.audit(a.id(), "DOCUMENT_APPROVE", returnId, "SUPPLIER_RETURN");
@@ -817,12 +776,7 @@ public class WarehouseDocuments {
         // Checked against already dispatched returns; approval reserves nothing (checked again at dispatch).
         validateExisting(doc);
         int id = num(doc, "receipt_id");
-        s.jdbc()
-                .update(
-                        "UPDATE stock_receipt SET status='APPROVED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP"
-                                + " WHERE receipt_id=?",
-                        a.id(),
-                        id);
+        s.jpa().receipts().confirm(id, "APPROVED", a.id());
         s.audit(a.id(), "DOCUMENT_APPROVE", id, "SUPPLIER_RETURN");
     }
 
@@ -845,9 +799,7 @@ public class WarehouseDocuments {
         if (reason.length() > 255) reason = reason.substring(0, 255);
         for (var line : lines)
             takeStock(a, line, List.of(), reason);
-        s.jdbc()
-                .update(
-                        "UPDATE stock_receipt SET status='CONFIRMED' WHERE receipt_id=? AND status='APPROVED'", id);
+        s.jpa().receipts().moveStatus(id, "APPROVED", "CONFIRMED");
         s.audit(a.id(), "DOCUMENT_DISPATCH", id, "SUPPLIER_RETURN");
         return header(id);
     }
@@ -870,14 +822,7 @@ public class WarehouseDocuments {
                     label, stock, held, Math.max(0, stock - held)));
         movement(a, detail, -qty, "SUPPLIER_RETURN", item, null, "return:" + item + ":unassigned", reason);
         int before = s.jdbc().queryForObject("SELECT stock_quantity FROM product_detail WHERE detail_id=?", Integer.class, detail);
-        int changed =
-                s.jdbc()
-                        .update(
-                                "UPDATE product_detail SET stock_quantity=stock_quantity-? WHERE detail_id=? AND"
-                                        + " stock_quantity>=?",
-                                qty,
-                                detail,
-                                qty);
+        int changed = s.jpa().variants().take(detail, qty);
         if (changed != 1) throw invalid(label + ": tồn không đủ để xuất trả.");
         s.stockAlert(detail, before);
         // Hàng lỗi được trả trước: đóng các lỗi đang mở của biến thể (báo sớm nhất trước), tối đa số chiếc trả.
@@ -954,12 +899,7 @@ public class WarehouseDocuments {
                             + " receipt_type='RECEIPT' AND status IN ('DRAFT','PENDING_CONFIRMATION','APPROVED')",
                     id)
                     > 0) throw invalid("Cần xử lý các phiếu nhập nháp/chờ xác nhận/chờ kiểm hàng trước khi đóng đơn đặt.");
-            s.jdbc()
-                    .update(
-                            "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,close_reason=?"
-                                    + " WHERE receipt_id=?",
-                            reason,
-                            id);
+            s.jpa().receipts().close(id, reason);
         } else if ("cancel".equals(action)
                 && is(doc, "receipt_type", "PURCHASE_ORDER")
                 && is(doc, "status", "CONFIRMED")) {
@@ -991,12 +931,7 @@ public class WarehouseDocuments {
                     > 0)
                 throw invalid(
                         "Đơn đặt đã có hàng nhập thực tế nên không hủy được. Cần thêm hàng thì lập đơn đặt mới.");
-            s.jdbc()
-                    .update(
-                            "UPDATE stock_receipt SET status='CANCELLED',rejection_reason=? WHERE receipt_id=?"
-                                    + " AND status='CONFIRMED'",
-                            reason,
-                            id);
+            s.jpa().receipts().cancelConfirmed(id, reason);
         } else {
             // An approved supplier return / a receipt waiting for its goods check has not touched
             // stock yet, so it can still be cancelled.
@@ -1009,12 +944,7 @@ public class WarehouseDocuments {
                     || (!"reject".equals(action) && !cancellable.contains(doc.get("status"))))
                 throw invalid(
                         "Không thể hủy/từ chối phiếu đã xử lý. Phiếu nhập đã xác nhận phải dùng phiếu trả.");
-            s.jdbc()
-                    .update(
-                            "UPDATE stock_receipt SET status=?,rejection_reason=? WHERE receipt_id=?",
-                            target,
-                            reason,
-                            id);
+            s.jpa().receipts().end(id, target, reason);
         }
         s.audit(a.id(), "DOCUMENT_" + action.toUpperCase(Locale.ROOT), id, reason);
         return header(id);
@@ -1040,13 +970,7 @@ public class WarehouseDocuments {
                 new Document(
                         "PURCHASE_ORDER", null, (String) doc.get("manufacturer_name"), null, items);
         validate(copy, null);
-        int newId =
-                s.insert(
-                        "INSERT INTO"
-                                + " stock_receipt(receipt_type,source_receipt_id,manufacturer_name,created_by,note,status)"
-                                + " VALUES('PURCHASE_ORDER',NULL,?,?,NULL,'DRAFT')",
-                        copy.manufacturer().trim(),
-                        a.id());
+        int newId = newDocument("PURCHASE_ORDER", null, copy.manufacturer().trim(), a.id(), null, "DRAFT");
         writeLines(newId, copy);
         s.audit(a.id(), "DOCUMENT_COPY", newId, "PURCHASE_ORDER from " + id);
         return header(newId);

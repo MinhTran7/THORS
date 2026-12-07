@@ -238,7 +238,7 @@ class AccountIntegrationTest extends IntegrationTestBase {
                         "SELECT user_id FROM audit_log WHERE action_type='ACCOUNT_CREATE' AND entity_id=?",
                         Integer.class,
                         id));
-        assertEquals(1, count("SELECT COUNT(*) FROM user_password_change_required WHERE user_id=?", id));
+        assertEquals(1, count("SELECT COUNT(*) FROM `user` WHERE user_id=? AND must_change_password=1", id));
         var mail = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender).send(mail.capture());
         assertArrayEquals(new String[] {"new.member@example.com"}, mail.getValue().getTo());
@@ -438,7 +438,7 @@ class AccountIntegrationTest extends IntegrationTestBase {
                         Map.of("currentPassword", issued, "password", mine, "confirmPassword", mine),
                         session);
         assertEquals(200, step2.getStatus(), step2.getContentAsString());
-        assertEquals(0, count("SELECT COUNT(*) FROM user_password_change_required WHERE user_id=?", id));
+        assertEquals(0, count("SELECT COUNT(*) FROM `user` WHERE user_id=? AND must_change_password=1", id));
         assertEquals(401, get("/api/auth/me", session).getStatus(), "phiên phải bị xóa");
         assertEquals(
                 1,
@@ -458,7 +458,7 @@ class AccountIntegrationTest extends IntegrationTestBase {
     void firstPasswordChangeWithWrongCurrentPassword() throws Exception {
         var owner = account("OWNER", "Chủ Shop", "owner15@example.com", null, null);
         var member = account("FAMILY_MEMBER", "Thành Viên", "member15@example.com", null, owner.id());
-        db.update("INSERT INTO user_password_change_required(user_id) VALUES(?)", member.id());
+        db.update("UPDATE `user` SET must_change_password=1 WHERE user_id=?", member.id());
         var session = new MockHttpSession();
         var logged = loginResponse(member.email(), PASSWORD, session);
         assertTrue(body(logged).get("passwordChangeRequired").asBoolean());
@@ -475,7 +475,7 @@ class AccountIntegrationTest extends IntegrationTestBase {
 
         assertEquals(400, r.getStatus());
         assertEquals(hash, string("SELECT password_hash FROM `user` WHERE user_id=?", member.id()));
-        assertEquals(1, count("SELECT COUNT(*) FROM user_password_change_required WHERE user_id=?", member.id()));
+        assertEquals(1, count("SELECT COUNT(*) FROM `user` WHERE user_id=? AND must_change_password=1", member.id()));
         var me = get("/api/auth/me", session);
         assertEquals(200, me.getStatus(), "phiên phải còn");
         assertTrue(body(me).get("passwordChangeRequired").asBoolean(), "vẫn ở trang Đổi mật khẩu");
@@ -508,8 +508,8 @@ class AccountIntegrationTest extends IntegrationTestBase {
         var adminSession = login(admin.email());
         int activeOwners =
                 count(
-                        "SELECT COUNT(*) FROM `user` u JOIN `role` r ON r.role_id=u.role_id"
-                                + " WHERE r.role_name='OWNER' AND u.account_status='ACTIVE'");
+                        "SELECT COUNT(*) FROM `user` u"
+                                + " WHERE u.role='OWNER' AND u.account_status='ACTIVE'");
         var page = body(get("/api/accounts?role=OWNER&status=ACTIVE&page=0&size=1", adminSession));
         assertEquals(activeOwners, page.get("total").asLong());
         assertEquals(activeOwners, page.get("totalPages").asInt()); // size=1

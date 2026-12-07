@@ -5,9 +5,10 @@ import static com.thors.module.warehouse.repository.WarehouseStore.*;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.warehouse.entity.*;
 import com.thors.module.warehouse.dto.WarehouseRequests.*;
 import java.util.*;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -117,16 +118,15 @@ public class WarehouseCounts {
                     throw invalid("Dòng #" + l.detailId() + ": chỉ tìm lại được tối đa " + open
                             + " cái (số đã báo mất mà chưa tìm lại), đang ghi dư " + (l.counted() - system) + ".");
             }
-            s.insert(
-                    "INSERT INTO stock_count_item(count_id,detail_id,product_location_id,system_quantity,counted_quantity,reason_code,note)"
-                            + " VALUES(?,?,?,?,?,?,?)",
-                    id,
-                    l.detailId(),
-                    null, // không ghi theo vị trí
-                    system,
-                    l.counted(),
-                    differs ? l.reason() : null,
-                    l.note() == null || l.note().isBlank() ? null : l.note().trim());
+            var line = new StockCountItemEntity();
+            line.countId = id;
+            line.detailId = l.detailId();
+            line.productLocationId = null; // không ghi theo vị trí
+            line.systemQuantity = system;
+            line.countedQuantity = l.counted();
+            line.reasonCode = differs ? l.reason() : null;
+            line.note = l.note() == null || l.note().isBlank() ? null : l.note().trim();
+            s.jpa().countItems().save(line);
         }
     }
 
@@ -139,12 +139,15 @@ public class WarehouseCounts {
         }
         int id;
         try {
-            id = s.migrated(() -> s.insert(
-                    "INSERT INTO stock_count(status,note,created_by,counted_at,request_key) VALUES('DRAFT',?,?,CURRENT_TIMESTAMP,?)",
-                    blank(r.note()),
-                    a.id(),
-                    r.requestKey()));
-        } catch (DuplicateKeyException e) {
+            var count = new StockCountEntity();
+            count.status = "DRAFT";
+            count.note = blank(r.note());
+            count.createdBy = a.id();
+            count.countedAt = s.dbNow(); // lúc chụp số hệ thống, theo đồng hồ DB
+            count.requestKey = r.requestKey();
+            id = s.jpa().counts().save(count).countId;
+        } catch (DataIntegrityViolationException e) {
+            // Trùng request_key: cùng một lần bấm gửi hai lần
             throw invalid("Phiếu kiểm kê này đã được gửi, hãy tải lại.");
         }
         writeLines(id, r);
@@ -170,8 +173,8 @@ public class WarehouseCounts {
         s.lock();
         var doc = header(id);
         editable(a, doc);
-        s.jdbc().update("DELETE FROM stock_count_item WHERE count_id=?", id);
-        s.jdbc().update("UPDATE stock_count SET note=?,counted_at=CURRENT_TIMESTAMP WHERE count_id=?", blank(r.note()), id);
+        s.jpa().countItems().deleteLines(id);
+        s.jpa().counts().resave(id, blank(r.note()));
         writeLines(id, r);
         s.audit(a.id(), "COUNT_EDIT", id, code(id));
         return detail(a, id);
@@ -185,7 +188,7 @@ public class WarehouseCounts {
             throw invalid("Chủ cửa hàng xác nhận trực tiếp phiếu kiểm kê, không cần gửi xác nhận.");
         if (num(doc, "created_by") != a.id())
             throw new ApiException(403, "WAREHOUSE_FORBIDDEN", "Chỉ người lập phiếu được gửi xác nhận.");
-        if (s.jdbc().update("UPDATE stock_count SET status='PENDING_CONFIRMATION' WHERE count_id=? AND status='DRAFT'", id) != 1)
+        if (s.jpa().counts().submit(id) != 1)
             throw invalid("Chỉ gửi xác nhận được phiếu nháp.");
         s.audit(a.id(), "COUNT_SUBMIT", id, code(id));
         return detail(a, id);
@@ -252,28 +255,21 @@ public class WarehouseCounts {
             if (diff == 0 || is(l, "reason_code", "MISSING_DOCUMENT")) continue;
             Integer location = null; // chỉ sửa tổng tồn, không đụng tới kệ
             int before = s.jdbc().queryForObject("SELECT stock_quantity FROM product_detail WHERE detail_id=?", Integer.class, detail);
-            if (s.jdbc().update(
-                            "UPDATE product_detail SET stock_quantity=stock_quantity+? WHERE detail_id=? AND stock_quantity+?>=0",
-                            diff,
-                            detail,
-                            diff)
-                    != 1) throw invalid("Tồn của biến thể #" + detail + " không thể âm.");
+            if (s.jpa().variants().adjust(detail, diff) != 1)
+                throw invalid("Tồn của biến thể #" + detail + " không thể âm.");
             if (diff < 0) s.stockAlert(detail, before);
-            s.jdbc().update(
-                    """
-                INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,source_location_id,idempotency_key)
-                VALUES(?,?,?,?,'ADJUSTMENT',?,?,?)
-                """,
+            var m = StockAdjustmentEntity.of(
                     detail,
+                    "ADJUSTMENT",
                     diff,
                     trim(
                             "Kiểm kê " + code(id) + ": " + REASONS.get((String) l.get("reason_code"))
                                     + (is(l, "reason_code", "FOUND") ? " (đã báo mất ở " + String.join(", ", lossCounts(detail)) + ")" : "")
                                     + (l.get("note") == null ? "" : " — " + l.get("note"))),
                     a.id(),
-                    Math.abs(diff),
-                    location,
                     "count:" + id + ":" + num(l, "count_item_id"));
+            m.sourceLocationId = location;
+            s.jpa().movements().save(m);
             // Đếm thiếu mà số chiếc đang báo lỗi lớn hơn tồn còn lại: phần lỗi dư coi như đã mất.
             if (diff < 0) s.units().clampDefects(detail, "DISCARDED", trim("Kiểm kê " + code(id) + ": đếm thiếu"));
             int stock = num(s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=?", detail), "stock_quantity");
@@ -282,12 +278,7 @@ public class WarehouseCounts {
                 warnings.add(l.get("product_name") + " · " + l.get("color") + " · " + l.get("size")
                         + ": tồn còn " + stock + " nhưng đơn bán đang giữ " + held + " — cần xử lý các đơn này.");
         }
-        if (s.jdbc().update(
-                        "UPDATE stock_count SET status='CONFIRMED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP WHERE count_id=?"
-                                + " AND status IN ('DRAFT','PENDING_CONFIRMATION')",
-                        a.id(),
-                        id)
-                != 1) throw invalid("Phiếu kiểm kê vừa thay đổi, hãy tải lại.");
+        if (s.jpa().counts().confirm(id, a.id()) != 1) throw invalid("Phiếu kiểm kê vừa thay đổi, hãy tải lại.");
         s.audit(a.id(), "COUNT_CONFIRM", id, code(id));
         var result = copy(detail(a, id));
         result.put("warnings", warnings);
@@ -307,21 +298,12 @@ public class WarehouseCounts {
         int changed;
         if ("reject".equals(action)) {
             policy.owner(a);
-            changed = s.jdbc().update(
-                    "UPDATE stock_count SET status='REJECTED',rejection_reason=?,confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP"
-                            + " WHERE count_id=? AND status='PENDING_CONFIRMATION'",
-                    trim(reason.trim()),
-                    a.id(),
-                    id);
+            changed = s.jpa().counts().reject(id, trim(reason.trim()), a.id());
             if (changed != 1) throw invalid("Chỉ từ chối được phiếu đang chờ xác nhận.");
         } else {
             if (!ownerUser && num(doc, "created_by") != a.id())
                 throw new ApiException(403, "WAREHOUSE_FORBIDDEN", "Chỉ người lập phiếu hoặc chủ cửa hàng được hủy.");
-            changed = s.jdbc().update(
-                    "UPDATE stock_count SET status='CANCELLED',rejection_reason=? WHERE count_id=? AND status IN"
-                            + " ('DRAFT','PENDING_CONFIRMATION')",
-                    trim(reason.trim()),
-                    id);
+            changed = s.jpa().counts().cancel(id, trim(reason.trim()));
             if (changed != 1) throw invalid("Chỉ hủy được phiếu nháp hoặc chờ xác nhận.");
         }
         s.audit(a.id(), "COUNT_" + action.toUpperCase(Locale.ROOT), id, reason.trim());

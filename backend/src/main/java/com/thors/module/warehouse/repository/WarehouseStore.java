@@ -1,19 +1,38 @@
 package com.thors.module.warehouse.repository;
 
 import com.thors.common.ApiException;
+import com.thors.common.RowLocks;
+import com.thors.common.StandaloneJpa;
+import com.thors.module.account.entity.AuditLogEntity;
+import com.thors.module.warehouse.entity.StockAdjustmentEntity;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
+/**
+ * Chỗ dùng chung của các service Kho.
+ *
+ * <p>Ghi dữ liệu (thêm / sửa / xóa) đi qua JPA: entity ở gói {@code warehouse.entity}, repository Spring Data
+ * lấy bằng {@link #jpa()}. Đọc dữ liệu và báo cáo (nhiều JOIN, tên cột trả thẳng cho giao diện) vẫn dùng
+ * SQL gốc qua {@link #jdbc()}. Hai bên chạy chung một transaction và một kết nối DB.
+ */
 @Repository
 public class WarehouseStore {
     private final JdbcTemplate db;
+    private final WarehouseJpa jpa;
     private final ProductUnits units;
 
-    public WarehouseStore(JdbcTemplate db) {
+    @Autowired
+    public WarehouseStore(JdbcTemplate db, WarehouseJpa jpa) {
         this.db = db;
-        this.units = new ProductUnits(db);
+        this.jpa = jpa;
+        this.units = new ProductUnits(db, jpa == null ? null : jpa.units());
+    }
+
+    /** Tạo tay ngoài Spring (test): tự dựng JPA trên cùng DataSource. */
+    public WarehouseStore(JdbcTemplate db) {
+        this(db, StandaloneJpa.bean(db.getDataSource(), WarehouseJpa.class));
     }
 
     /** Sổ hàng lỗi (bảng product_unit); gọi {@link ProductUnits#clampDefects} khi tồn giảm. */
@@ -21,26 +40,19 @@ public class WarehouseStore {
         return units;
     }
 
+    /** Đọc / báo cáo bằng SQL gốc. */
     public JdbcTemplate jdbc() {
         return db;
     }
 
-    private volatile Boolean tierNames;
-    private volatile long tierNamesCheckedAt;
+    /** Ghi dữ liệu qua JPA. */
+    public WarehouseJpa jpa() {
+        return jpa;
+    }
 
-    /** Cột shelf_level.level_name đã có chưa (migration 2026-11-18_shelf_level_name.sql). */
+    /** SQL_v4 luôn có cột shelf_level.level_name (giữ hàm cho nơi gọi cũ). */
     public boolean tierNamesReady() {
-        if (Boolean.TRUE.equals(tierNames)) return true;
-        long now = System.currentTimeMillis();
-        if (tierNames != null && now - tierNamesCheckedAt < 30_000) return false;
-        try {
-            db.queryForObject("SELECT COUNT(level_name) FROM shelf_level WHERE 1=0", Long.class);
-            tierNames = true;
-        } catch (org.springframework.dao.DataAccessException e) {
-            tierNames = false;
-        }
-        tierNamesCheckedAt = now;
-        return tierNames;
+        return true;
     }
 
     /**
@@ -49,7 +61,7 @@ public class WarehouseStore {
      */
     public String tierLabel(String rack, String tier) {
         String plain = "CONCAT(" + rack + ".rack_code," + tier + ".level_number)";
-        return tierNamesReady() ? "COALESCE(NULLIF(TRIM(" + tier + ".level_name),'')," + plain + ")" : plain;
+        return "COALESCE(NULLIF(TRIM(" + tier + ".level_name),'')," + plain + ")";
     }
 
     /** Thay {@code TIER_LABEL} trong câu SQL bằng nhãn tầng của bí danh r (rack) / t (shelf_level). */
@@ -103,46 +115,18 @@ public class WarehouseStore {
         return db.queryForObject(sql, Long.class, args);
     }
 
-    private static final Map<String, String> IDENTITY =
-            Map.ofEntries(
-                    Map.entry("stock_receipt", "receipt_id"),
-                    Map.entry("stock_receipt_item", "receipt_item_id"),
-                    Map.entry("stock_adjustment", "adjustment_id"),
-                    Map.entry("notification", "notification_id"),
-                    Map.entry("rack", "rack_id"),
-                    Map.entry("shelf_level", "shelf_level_id"),
-                    Map.entry("product_location", "product_location_id"),
-                    Map.entry("product_location_image", "product_location_image_id"),
-                    Map.entry("supplier_settlement", "settlement_id"),
-                    Map.entry("stock_count", "count_id"),
-                    Map.entry("stock_count_item", "count_item_id"),
-                    Map.entry("product_unit", "unit_id"));
-
-    public int insert(String sql, Object... args) {
-        var match =
-                java.util.regex.Pattern.compile("INSERT INTO ([a-z_]+)\\(").matcher(sql.stripLeading());
-        if (!match.find()) throw new IllegalArgumentException("Expected a warehouse INSERT statement");
-        String column =
-                IDENTITY.get(match.group(1));
-        if (column == null) throw new IllegalArgumentException("Unknown warehouse identity column");
-        var key = new GeneratedKeyHolder();
-        db.update(
-                c -> {
-                    var s = c.prepareStatement(sql, new String[] {column});
-                    for (int i = 0; i < args.length; i++) s.setObject(i + 1, args[i]);
-                    return s;
-                },
-                key);
-        return Objects.requireNonNull(key.getKey()).intValue();
-    }
-
     /**
-     * A single warehouse: serialize mutations on an existing OWNER role row. All mutations call this
-     * inside their transaction before reading mutable stock. No lock table, migration, or JVM-local
-     * lock; works across app instances.
+     * A single warehouse: serialize mutations on one existing row (lock.warehouse in website_setting, see
+     * {@link RowLocks}). All mutations call this inside their transaction before reading mutable stock. No
+     * lock table or JVM-local lock; works across app instances.
      */
     public void lock() {
-        one("SELECT role_id FROM `role` WHERE role_name='OWNER' FOR UPDATE");
+        RowLocks.lock(db, RowLocks.WAREHOUSE);
+    }
+
+    /** Giờ hiện tại theo đồng hồ DB (như CURRENT_TIMESTAMP), cho cột bắt buộc phải có giá trị khi thêm dòng. */
+    public java.time.LocalDateTime dbNow() {
+        return time(db.queryForObject("SELECT CURRENT_TIMESTAMP", Object.class));
     }
 
     /** Supplier of a document: its own name, else its source's, else the source's source (order). */
@@ -161,20 +145,10 @@ public class WarehouseStore {
     /** One stock_adjustment row linked to a document line (and optionally a source location). */
     public void movement(
             int actor, int detail, int change, String type, int item, Integer source, String key, String reason) {
-        db.update(
-                """
-            INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,receipt_item_id,source_location_id,idempotency_key)
-            VALUES(?,?,?,?,?,?,?,?,?)
-            """,
-                detail,
-                change,
-                reason,
-                actor,
-                type,
-                Math.abs(change),
-                item,
-                source,
-                key);
+        var m = StockAdjustmentEntity.of(detail, type, change, reason, actor, key);
+        m.receiptItemId = item;
+        m.sourceLocationId = source;
+        jpa.movements().save(m);
     }
 
     /**
@@ -203,12 +177,8 @@ public class WarehouseStore {
                             "Biến thể #%d không đủ hàng có thể bán: tồn %d, đang giữ cho đơn khác %d, cần %d.",
                             detail, stock, Math.max(0, others), qty));
         var taken = take(actor, detail, qty, stock, orderItem, key, reason);
-        if (db.update(
-                        "UPDATE product_detail SET stock_quantity=stock_quantity-? WHERE detail_id=? AND stock_quantity>=?",
-                        qty,
-                        detail,
-                        qty)
-                != 1) throw invalid("Biến thể #" + detail + ": tồn vừa thay đổi, hãy tải lại.");
+        if (jpa.variants().take(detail, qty) != 1)
+            throw invalid("Biến thể #" + detail + ": tồn vừa thay đổi, hãy tải lại.");
         stockAlert(detail, stock);
         units.clampDefects(detail, "SOLD", reason);
         return taken;
@@ -237,19 +207,10 @@ public class WarehouseStore {
     }
 
     private void saleRow(int actor, int detail, int change, int orderItem, Integer source, String key, String reason) {
-        db.update(
-                """
-            INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,order_item_id,source_location_id,idempotency_key)
-            VALUES(?,?,?,?,'ORDER_OUT',?,?,?,?)
-            """,
-                detail,
-                change,
-                reason,
-                actor,
-                Math.abs(change),
-                orderItem,
-                source,
-                key);
+        var m = StockAdjustmentEntity.of(detail, "ORDER_OUT", change, reason, actor, key);
+        m.orderItemId = orderItem;
+        m.sourceLocationId = source;
+        jpa.movements().save(m);
     }
 
     /** Business days and displayed times are Vietnamese time. */
@@ -288,22 +249,9 @@ public class WarehouseStore {
         for (var f : fields) if (row.get(f) != null) row.put(f, time(row.get(f)).minus(offset));
     }
 
-    /** One notification for every active Owner (the bell in the header). */
+    /** One notification for every active Owner (the bell in the header): one row per owner. */
     public void notifyOwners(String entityType, int entity, String title, String message, String type) {
-        int id =
-                insert(
-                        "INSERT INTO notification(title,message,type,related_entity_type,related_entity_id)"
-                                + " VALUES(?,?,?,?,?)",
-                        title.length() > 200 ? title.substring(0, 200) : title,
-                        message,
-                        type,
-                        entityType,
-                        entity);
-        db.update(
-                "INSERT INTO user_notification(user_id,notification_id) SELECT u.user_id,? FROM `user`"
-                        + " u JOIN `role` r ON r.role_id=u.role_id WHERE r.role_name='OWNER' AND"
-                        + " u.account_status='ACTIVE'",
-                id);
+        jpa.notices().toOwners(title.length() > 200 ? title.substring(0, 200) : title, message, type, entityType, entity);
     }
 
     /**
@@ -362,13 +310,14 @@ public class WarehouseStore {
     }
 
     public void audit(int actor, String action, int id, String detail) {
-        db.update(
-                "INSERT INTO audit_log(user_id,action_type,entity_affected,entity_id,new_value,actor_type)"
-                        + " VALUES(?,?,'warehouse',?,?,'USER')",
-                actor,
-                action,
-                id,
-                detail);
+        jpa.logs().save(AuditLogEntity.of(actor, action, "warehouse", id, detail));
+    }
+
+    /** Số đọc từ dòng SQL (hoặc số thực đã tính) thành BigDecimal cho cột decimal. */
+    public static java.math.BigDecimal decimal(Object value) {
+        if (value == null) return null;
+        if (value instanceof java.math.BigDecimal d) return d;
+        return new java.math.BigDecimal(value.toString());
     }
 
     public static int num(Map<String, Object> row, String field) {

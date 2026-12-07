@@ -15,7 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -51,7 +51,7 @@ class WarehouseDefectsTest {
                 .addScript("classpath:/warehouse-flow-schema.sql")
                 .build();
         db = new JdbcTemplate(database);
-        tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+        tx = new TransactionTemplate(StandaloneJpa.transactions(database));
         store = new WarehouseStore(db);
         var policy = new WarehousePolicy();
         Files.writeString(photosDir.resolve(PHOTO), "jpg");

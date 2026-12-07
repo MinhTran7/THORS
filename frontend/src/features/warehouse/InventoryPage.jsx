@@ -53,27 +53,30 @@ const METRIC_CARDS = {
   value: { key: 'value', label: 'Tổng tiền hàng trong kho', Icon: WalletOutlined, tint: '#ECFEFF', color: '#0E7490', bar: null }
 };
 
+// File Excel tồn kho: mỗi dòng một màu/size. Các cột số liên quan với nhau:
+// Có thể bán = Tồn kho − Đang giữ cho đơn; Tình trạng dựa trên Tồn kho, Có thể bán và Báo sắp hết khi còn;
+// Tiền hàng tồn = Tồn kho × Giá nhập trung bình.
+const QTY = { numFmt: '#,##0' };
 function exportColumns(owner) {
   return [
     { header: 'Mã SP', key: 'product_code', width: 10 },
-    { header: 'Mã biến thể', key: 'detail_id', width: 11 },
     { header: 'Sản phẩm', key: 'product_name', width: 32 },
     { header: 'Danh mục', key: 'category_name', width: 16 },
-    { header: 'Màu', key: 'color', width: 14 },
+    { header: 'Màu', key: 'color', width: 12 },
     { header: 'Size', key: 'size', width: 8 },
-    { header: 'Mã vạch', key: 'barcode', width: 14 },
-    { header: 'Tổng tồn', key: 'stock_quantity', width: 10 },
-    { header: 'Đang giữ cho đơn', key: 'held_quantity', width: 12 },
-    { header: 'Đang đặt chưa nhận', key: 'incoming_quantity', width: 13 },
-    { header: 'Ngưỡng tối thiểu', key: 'threshold', width: 13 },
-    { header: 'Trạng thái', key: 'state', width: 12 },
-    { header: 'Vị trí', key: 'places', width: 26 },
+    { header: 'Mã vạch', key: 'barcode', width: 15 },
+    { header: 'Tồn kho', key: 'stock_quantity', width: 10, style: QTY },
+    { header: 'Đang giữ cho đơn', key: 'held_quantity', width: 17, style: QTY },
+    { header: 'Có thể bán', key: 'available_quantity', width: 12, style: QTY },
+    { header: 'Đang đặt, chưa về', key: 'incoming_quantity', width: 17, style: QTY },
+    { header: 'Báo sắp hết khi còn', key: 'threshold', width: 19, style: QTY },
+    { header: 'Tình trạng', key: 'state', width: 12 },
+    { header: 'Kệ', key: 'places', width: 24 },
     ...(owner
       ? [
-          { header: 'Giá vốn BQ liên hoàn', key: 'unit_cost', width: 16 },
-          { header: 'Giá trị tồn', key: 'stock_value', width: 14 },
-          { header: 'SL chưa rõ giá nhập', key: 'unvalued_quantity', width: 16 },
-          { header: 'Lý do', key: 'cost_note', width: 40 }
+          { header: 'Giá nhập trung bình', key: 'unit_cost', width: 19, style: QTY },
+          { header: 'Tiền hàng tồn', key: 'stock_value', width: 15, style: QTY },
+          { header: 'Vì sao chưa có giá nhập', key: 'cost_note', width: 40 }
         ]
       : [])
   ];
@@ -172,25 +175,58 @@ export default function InventoryPage() {
       all.delete('page');
       all.set('all', 'true');
       const result = await api(`/warehouse/inventory?${all}`);
+      const rows = result.items.map((r) => {
+        const stock = Number(r.stock_quantity);
+        const held = Number(r.held_quantity);
+        const priced = r.stock_value != null;
+        return {
+          product_code: r.product_code,
+          product_name: r.product_name,
+          category_name: r.category_name,
+          color: r.color,
+          size: r.size,
+          barcode: r.barcode || '',
+          stock_quantity: stock,
+          held_quantity: held,
+          available_quantity: Math.max(0, stock - held),
+          incoming_quantity: Number(r.incoming_quantity),
+          threshold: r.min_stock_quantity ?? '',
+          state: stockStateLabel[r.stock_state],
+          places: r.locations.map((l) => l.label).join(', ') || 'Chưa xếp kệ',
+          ...(owner
+            ? {
+                // Giá trung bình = Tiền hàng tồn ÷ Tồn kho (không làm tròn trong ô, chỉ hiển thị số nguyên),
+                // nên Tồn kho × Giá nhập trung bình luôn ra đúng Tiền hàng tồn.
+                unit_cost: !priced ? 'Chưa có giá nhập' : stock > 0 ? Number(r.stock_value) / stock : '',
+                stock_value: priced ? Number(r.stock_value) : '',
+                cost_note: priced ? '' : r.cost_note || ''
+              }
+            : {})
+        };
+      });
+      const sum = (key) => rows.reduce((s, r) => s + (typeof r[key] === 'number' ? r[key] : 0), 0);
       await exportSheet({
         fileName: `THORS_Ton_Kho_${new Date().toISOString().slice(0, 10)}.xlsx`,
         sheetName: 'TonKho',
         columns: exportColumns(owner),
-        rows: result.items.map((r) => ({
-          ...r,
-          barcode: r.barcode || '',
-          threshold: r.min_stock_quantity ?? 'Chưa thiết lập',
-          state: stockStateLabel[r.stock_state],
-          places: r.locations.map((l) => l.label).join(', '),
-          unit_cost: owner ? (r.stock_value == null ? 'Chưa rõ giá nhập' : r.unit_cost == null ? '' : Number(r.unit_cost)) : undefined,
-          stock_value: owner ? (r.stock_value == null ? 'Chưa rõ giá nhập' : Number(r.stock_value)) : undefined
-        })),
+        rows,
+        total: {
+          product_name: 'Tổng cộng',
+          stock_quantity: sum('stock_quantity'),
+          held_quantity: sum('held_quantity'),
+          available_quantity: sum('available_quantity'),
+          incoming_quantity: sum('incoming_quantity'),
+          ...(owner ? { stock_value: sum('stock_value') } : {})
+        },
         notes: [
-          `Xuất lúc ${new Date().toLocaleString('vi-VN')}, ${result.total} biến thể theo bộ lọc hiện tại (toàn bộ kết quả, không chỉ trang đang xem).`,
-          'Hàng đang đặt không cộng vào tồn.',
+          `Xuất lúc ${new Date().toLocaleString('vi-VN')}: ${result.total} dòng theo bộ lọc đang chọn (mỗi dòng là một màu/size, đủ mọi trang).`,
+          'Có thể bán = Tồn kho − Đang giữ cho đơn.',
+          'Đang đặt, chưa về: hàng đã đặt nhà cung cấp nhưng chưa nhập kho, chưa cộng vào Tồn kho.',
+          'Tình trạng: Hết hàng khi Tồn kho = 0; Sắp hết khi Có thể bán bằng hoặc thấp hơn "Báo sắp hết khi còn"; còn lại là Còn hàng. Ô "Báo sắp hết khi còn" trống là chưa đặt mức.',
           ...(owner
             ? [
-                'Giá vốn = giá nhập trung bình, tính lại sau mỗi lần nhập hàng. Hàng không rõ giá nhập ghi "Chưa rõ giá nhập" và không tính vào giá trị tồn.'
+                'Tiền hàng tồn = Tồn kho × Giá nhập trung bình. Giá nhập trung bình tự tính lại sau mỗi lần nhập hàng.',
+                'Dòng ghi "Chưa có giá nhập" không được cộng vào Tiền hàng tồn ở dòng Tổng cộng; cột cuối ghi lý do.'
               ]
             : [])
         ]

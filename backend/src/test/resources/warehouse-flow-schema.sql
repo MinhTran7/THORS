@@ -1,9 +1,8 @@
--- In-memory fixture for WarehouseOrderFlowTest. Columns/constraints follow database/SQL_v1.sql
+-- In-memory fixture for WarehouseOrderFlowTest. Columns/constraints follow database/SQL_v4.sql
 -- for the tables touched by the purchase order flow. receipt_type / movement_type CHECKs are added
 -- by the test so it can run both the dump rules and the proposed SUPPLIER_RETURN rules.
-CREATE TABLE `role` (role_id INT PRIMARY KEY, role_name VARCHAR(50) NOT NULL);
 CREATE TABLE `user` (
-  user_id INT PRIMARY KEY, role_id INT NOT NULL, full_name VARCHAR(100) NOT NULL,
+  user_id INT PRIMARY KEY, role VARCHAR(20) NOT NULL, full_name VARCHAR(100) NOT NULL,
   account_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE');
 CREATE TABLE category (
   category_id INT AUTO_INCREMENT PRIMARY KEY, category_name VARCHAR(100) NOT NULL UNIQUE,
@@ -23,7 +22,7 @@ CREATE TABLE product_image (
   is_primary TINYINT NOT NULL DEFAULT 0, cloud_public_id VARCHAR(255), deleted_at TIMESTAMP);
 CREATE TABLE product_location (
   product_location_id INT AUTO_INCREMENT PRIMARY KEY, detail_id INT NOT NULL, shelf_level_id INT NOT NULL,
-  quantity INT NOT NULL DEFAULT 0, description CLOB, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  quantity INT NOT NULL DEFAULT 0, description CLOB, images VARCHAR(4000), updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT ck_product_location_1 CHECK (quantity >= 0));
 CREATE TABLE stock_receipt (
   receipt_id INT AUTO_INCREMENT PRIMARY KEY, receipt_type VARCHAR(20) NOT NULL, source_receipt_id INT,
@@ -47,15 +46,17 @@ CREATE TABLE stock_adjustment (
   movement_type VARCHAR(30) NOT NULL DEFAULT 'ADJUSTMENT', movement_quantity INT, source_location_id INT,
   destination_location_id INT, order_item_id INT, receipt_item_id INT, return_request_item_id INT,
   original_out_adjustment_id INT, idempotency_key VARCHAR(100),
+  request_status VARCHAR(20), request_shelf_id INT, request_note VARCHAR(2000), request_photo_keys VARCHAR(400),
+  decided_by INT, decided_at TIMESTAMP,
   CONSTRAINT uq_stock_adjustment_1 UNIQUE (idempotency_key),
   CONSTRAINT ck_stock_adjustment_4 CHECK (movement_type NOT IN ('RECEIPT','RESTOCK') OR quantity_change > 0));
 CREATE TABLE notification (
   notification_id INT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(200) NOT NULL, message CLOB NOT NULL,
   type VARCHAR(30) NOT NULL, related_entity_type VARCHAR(50), related_entity_id INT,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE user_notification (
-  user_notification_id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, notification_id INT NOT NULL,
-  is_read TINYINT NOT NULL DEFAULT 0);
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, user_id INT NOT NULL,
+  is_read TINYINT NOT NULL DEFAULT 0, read_at TIMESTAMP);
+CREATE TABLE website_setting (setting_key VARCHAR(100) PRIMARY KEY, setting_value CLOB);
+INSERT INTO website_setting VALUES ('lock.warehouse', ''), ('lock.identity', '');
 CREATE TABLE audit_log (
   log_id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, action_type VARCHAR(50), entity_affected VARCHAR(100),
   entity_id INT, new_value VARCHAR(500), actor_type VARCHAR(20),
@@ -78,7 +79,7 @@ CREATE TABLE supplier_settlement (
         AND target_receipt_id IS NULL)));
 CREATE TABLE rack (rack_id INT AUTO_INCREMENT PRIMARY KEY, rack_code VARCHAR(20) NOT NULL);
 CREATE TABLE shelf_level (
-  shelf_level_id INT AUTO_INCREMENT PRIMARY KEY, rack_id INT NOT NULL, level_number INT NOT NULL);
+  shelf_level_id INT AUTO_INCREMENT PRIMARY KEY, rack_id INT NOT NULL, level_number INT NOT NULL, level_name VARCHAR(50));
 
 -- Minimal sales tables so cart/checkout/shop queries can be checked for unset sale prices.
 CREATE TABLE orders (order_id INT AUTO_INCREMENT PRIMARY KEY, stock_hold_status VARCHAR(20) DEFAULT 'NONE',
@@ -122,8 +123,7 @@ ALTER TABLE product_unit ADD COLUMN defect_resolve_note VARCHAR(255);
 ALTER TABLE product_unit ADD CONSTRAINT ck_product_unit_defect_status
   CHECK (defect_status IS NULL OR defect_status IN ('OPEN','FIXED','DISCARDED','RETURNED','SOLD'));
 
-INSERT INTO `role` VALUES (1, 'OWNER'), (2, 'FAMILY_MEMBER'), (3, 'STAFF');
-INSERT INTO `user` VALUES (1, 1, 'Chủ cửa hàng', 'ACTIVE'), (2, 2, 'Người nhà', 'ACTIVE'), (3, 3, 'Nhân viên', 'ACTIVE');
+INSERT INTO `user` VALUES (1, 'OWNER', 'Chủ cửa hàng', 'ACTIVE'), (2, 'FAMILY_MEMBER', 'Người nhà', 'ACTIVE'), (3, 'STAFF', 'Nhân viên', 'ACTIVE');
 INSERT INTO category (category_id, category_name, status) VALUES (1, 'Áo', 'ACTIVE'), (2, 'Quần', 'ACTIVE');
 INSERT INTO product (product_id, category_id, product_name, description, status) VALUES
   (10, 1, 'Áo thun', '', 'ACTIVE'), (11, 1, 'Áo sơ mi', '', 'ACTIVE'), (12, 2, 'Quần jean', '', 'ACTIVE');

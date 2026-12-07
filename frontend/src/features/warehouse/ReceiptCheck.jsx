@@ -9,6 +9,11 @@ import {
   Radio,
   RadioGroup,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   TextField,
   Tooltip,
   Typography
@@ -46,6 +51,52 @@ const SURPLUS_OPTIONS = [
 ];
 
 const scannedOf = (i) => Number(i.scanned_quantity || 0);
+
+/** Danh sách hàng đếm thiếu: nhóm theo sản phẩm, mỗi màu/size một dòng, cuộn riêng khi dài. */
+function ShortList({ lines }) {
+  const groups = [];
+  lines.forEach((i) => {
+    const g = groups.find((x) => x.name === i.product_name);
+    if (g) g.items.push(i);
+    else groups.push({ name: i.product_name, items: [i] });
+  });
+  const head = { position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 1 };
+  return (
+    <Box sx={{ maxHeight: 320, overflow: 'auto', border: '1px solid', borderColor: 'divider', borderRadius: 1, mb: 2 }}>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell sx={head}>Màu · Size</TableCell>
+            <TableCell align="right" sx={head}>Trên phiếu</TableCell>
+            <TableCell align="right" sx={head}>Đã đếm</TableCell>
+            <TableCell align="right" sx={head}>Thiếu</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {groups.map((g) => [
+            <TableRow key={g.name}>
+              <TableCell colSpan={4} sx={{ bgcolor: 'grey.50', fontWeight: 600 }}>
+                {g.name} · thiếu {number(g.items.reduce((n, i) => n + Number(i.quantity) - scannedOf(i), 0))}
+              </TableCell>
+            </TableRow>,
+            ...g.items.map((i) => (
+              <TableRow key={i.receipt_item_id}>
+                <TableCell sx={{ pl: 3 }}>
+                  {i.color} · {i.size}
+                </TableCell>
+                <TableCell align="right">{number(i.quantity)}</TableCell>
+                <TableCell align="right">{number(scannedOf(i))}</TableCell>
+                <TableCell align="right" sx={{ color: 'error.main', fontWeight: 600 }}>
+                  {number(Number(i.quantity) - scannedOf(i))}
+                </TableCell>
+              </TableRow>
+            ))
+          ])}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
 
 /** Số đã đếm gõ tay: Enter hoặc rời ô thì lưu (bằng số đang có thì không gửi). */
 function CountInput({ line, disabled, onSave }) {
@@ -111,7 +162,9 @@ export default function ReceiptCheck({ doc, readOnly }) {
   // Đếm thiếu (không dòng nào thừa): Owner vẫn nhập kho được, kho chỉ cộng số đã đếm, bắt buộc ghi lý do thiếu
   const shortLines = lines.filter((i) => scannedOf(i) < Number(i.quantity));
   const shortOnly = scanned > 0 && shortLines.length > 0 && !surplusLines.length;
-  const canConfirm = scanned > 0 && (differences.length === 0 || (owner && shortOnly));
+  // Màu/size chưa lưu giá bán (lưu ở bước 1 của "In tem"): chưa cho nhập kho
+  const noPrice = lines.filter((i) => !(Number(i.price) > 0));
+  const canConfirm = scanned > 0 && !noPrice.length && (differences.length === 0 || (owner && shortOnly));
   // Bước tiếp theo: sang sơ đồ kho chọn tầng cho từng màu/size, xác nhận ở đó mới nhập kho.
   // Lý do thiếu / cách xử lý thừa (nếu có) giữ tạm để gửi cùng lúc xác nhận trên sơ đồ.
   const goPlace = (pending) => {
@@ -127,9 +180,14 @@ export default function ReceiptCheck({ doc, readOnly }) {
   const [surplus, setSurplus] = useState({});
 
   // Scans are sent one after another so fast scanning never loses a count.
+  // Chỉ tải lại dữ liệu một lần khi hàng đợi gửi xong hết (không tải lại sau từng ô), rồi mới bỏ số tạm
+  // đang hiện trên màn hình — nhờ vậy số không bị nháy về giá trị cũ trong lúc chờ.
+  const inFlight = useRef(0);
   const send = (body) => {
+    inFlight.current += 1;
+    setSending(true);
     queue.current = queue.current.then(async () => {
-      setSending(true);
+      let result;
       try {
         const line = await api(`/warehouse/documents/${doc.receipt_id}/scan`, { method: 'POST', body });
         const extra = scannedOf(line) - Number(line.quantity);
@@ -137,14 +195,23 @@ export default function ReceiptCheck({ doc, readOnly }) {
           extra > 0 ? ` · thừa ${number(extra)}, chọn cách xử lý phần thừa khi bấm "Xác nhận nhập kho"` : ''
         }`;
         setNotice({ severity: scannedOf(line) > Number(line.quantity) ? 'warning' : 'success', text });
-        await reload();
-        return { ok: true, message: text };
+        result = { ok: true, message: text };
       } catch (e) {
         setNotice({ severity: 'error', text: e.message });
-        return { ok: false, message: e.message };
-      } finally {
+        result = { ok: false, message: e.message };
+      }
+      inFlight.current -= 1;
+      if (inFlight.current === 0) {
+        try {
+          await reload();
+        } catch {
+          // tải lại lỗi: vẫn bỏ số tạm để màn hình về số máy chủ lần sau tải được
+        }
+        // Bỏ số tạm của các dòng không còn chờ gửi (dòng đang bấm − dở vẫn giữ)
+        setDraft((d) => Object.fromEntries(Object.entries(d).filter(([id]) => timers.current[id])));
         setSending(false);
       }
+      return result;
     });
     return queue.current;
   };
@@ -155,20 +222,19 @@ export default function ReceiptCheck({ doc, readOnly }) {
   };
   const setCount = (line, quantity) =>
     send({ itemId: line.receipt_item_id, quantity, over: quantity > Number(line.quantity) || undefined });
+  // Gõ số rồi Enter / rời ô: số, Chênh lệch và tổng "Đã đếm" đổi ngay, việc lưu chạy ngầm (không khóa ô nào).
+  const save = (line, quantity) => {
+    setDraft((d) => ({ ...d, [line.receipt_item_id]: quantity }));
+    setCount(line, quantity);
+  };
   // Bấm − liên tục: số giảm ngay, chỉ gửi số cuối cùng sau khi ngừng bấm 0,4 giây.
   const adjust = (line, quantity) => {
     const id = line.receipt_item_id;
     setDraft((d) => ({ ...d, [id]: quantity }));
     window.clearTimeout(timers.current[id]);
-    timers.current[id] = window.setTimeout(async () => {
+    timers.current[id] = window.setTimeout(() => {
       delete timers.current[id];
-      await setCount(line, quantity);
-      setDraft((d) => {
-        if (d[id] !== quantity) return d;
-        const rest = { ...d };
-        delete rest[id];
-        return rest;
-      });
+      setCount(line, quantity);
     }, 400);
   };
   const pending = Object.keys(draft).length > 0;
@@ -259,7 +325,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
                         </IconButton>
                       </span>
                     </Tooltip>
-                    <CountInput line={i} disabled={sending} onSave={(n) => setCount(i, n)} />
+                    <CountInput line={i} onSave={(n) => save(i, n)} />
                     <Tooltip title="In tem cho số còn thiếu của dòng này (tem hỏng, chưa dán)">
                       <span>
                         <IconButton
@@ -313,7 +379,15 @@ export default function ReceiptCheck({ doc, readOnly }) {
           </Button>
         </Box>
       )}
-      {!readOnly && differences.length > 0 && scanned > 0 && (
+      {!readOnly && noPrice.length > 0 && (
+        <Typography variant="caption" color="error" sx={{ textAlign: 'right' }}>
+          {`Còn ${number(noPrice.length)} màu/size chưa có giá bán (${noPrice.map(variantLabel).join('; ')}). `}
+          {owner
+            ? 'Bấm "In tem", nhập giá bán rồi bấm "Lưu giá bán" thì mới xác nhận nhập kho được.'
+            : 'Báo chủ cửa hàng nhập giá bán trước, rồi mới xác nhận nhập kho được.'}
+        </Typography>
+      )}
+      {!readOnly && !noPrice.length && differences.length > 0 && scanned > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>
           {shortOnly
             ? owner
@@ -323,7 +397,16 @@ export default function ReceiptCheck({ doc, readOnly }) {
         </Typography>
       )}
       {camera && <CameraScanDialog title={`Quét tem kiểm hàng ${docCode(doc)}`} onDetected={scan} onClose={() => setCamera(false)} />}
-      {printing && <BarcodePrintDialog variants={printing} onClose={() => setPrinting(null)} />}
+      {printing && (
+        <BarcodePrintDialog
+          variants={printing}
+          onClose={() => {
+            setPrinting(null);
+            // Tải lại phiếu để giá bán vừa lưu trong "In tem" mở khóa nút Xác nhận nhập kho
+            reload();
+          }}
+        />
+      )}
       {closing && (
         <ActionDialog
           title={`Xác nhận nhập kho ${docCode(doc)}`}
@@ -333,9 +416,9 @@ export default function ReceiptCheck({ doc, readOnly }) {
           suggestedReason={shortOnly ? '' : surplusReason(surplusLines, surplus)}
           text={
             shortOnly
-              ? `Nhập kho ${number(scanned)} sản phẩm đã đếm. Thiếu ${number(expected - scanned)} sản phẩm so với phiếu (${shortLines
-                  .map((i) => `${variantLabel(i)}: thiếu ${number(Number(i.quantity) - scannedOf(i))}`)
-                  .join('; ')}). Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên. Nhập lý do vì sao thiếu, rồi chọn kệ trên sơ đồ kho:`
+              ? `Nhập kho ${number(scanned)} / ${number(expected)} sản phẩm đã đếm, thiếu ${number(expected - scanned)} sản phẩm ở ${number(
+                  shortLines.length
+                )} màu/size dưới đây. Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên.`
               : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay và hàng được cất lên kệ/tầng chọn bên dưới.${
                   owner ? '' : ' Vị trí sẽ được cập nhật khi chủ cửa hàng xác nhận.'
                 }`
@@ -348,6 +431,14 @@ export default function ReceiptCheck({ doc, readOnly }) {
             goPlace({ reason: reason || null, surplus: surplusLines.length ? surplus : null, lost: shortOnly });
           }}
         >
+          {shortOnly && (
+            <>
+              <ShortList lines={shortLines} />
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                Nhập lý do vì sao thiếu, rồi bấm Xác nhận để chọn kệ trên sơ đồ kho.
+              </Typography>
+            </>
+          )}
           {surplusLines.map((i) => {
             const extra = scannedOf(i) - Number(i.quantity);
             return (

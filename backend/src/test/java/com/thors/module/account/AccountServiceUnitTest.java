@@ -1059,6 +1059,7 @@ class AccountServiceUnitTest {
     void setUp() {
       db = mock(JdbcTemplate.class);
       repo = spy(new AccountRepository(db));
+      clearInvocations(db); // hàm dựng chỉ hỏi DataSource để dựng JPA, không chạy câu SQL nào
       summaryService = new AccountService(repo, codes, mock(PasswordEncoder.class), notices, passwordChanges);
     }
 
@@ -1080,7 +1081,7 @@ class AccountServiceUnitTest {
       verify(repo).summary(admin);
       assertEquals(1, calls.size());
       String sql = calls.get(0).sql();
-      assertTrue(sql.contains("SELECT r.role_name, u.account_status, COUNT(*)"));
+      assertTrue(sql.contains("SELECT u.role AS role_name, u.account_status, COUNT(*)"));
       assertTrue(sql.contains("GROUP BY"));
       assertFalse(sql.contains("ACCOUNT_CREATE"), "Admin không bị giới hạn phạm vi");
       assertTrue(calls.get(0).args().isEmpty());
@@ -1100,7 +1101,7 @@ class AccountServiceUnitTest {
 
       verify(repo).summary(owner);
       String sql = calls.get(0).sql();
-      assertTrue(sql.contains("r.role_name IN ('STAFF','FAMILY_MEMBER')"));
+      assertTrue(sql.contains("u.role IN ('STAFF','FAMILY_MEMBER')"));
       assertTrue(sql.contains("a.action_type='ACCOUNT_CREATE' AND a.user_id=?"));
       assertEquals(List.of(2), calls.get(0).args());
       assertEquals(3, s.total());

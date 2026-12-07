@@ -16,7 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.thors.common.StandaloneJpa;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -50,7 +50,7 @@ class WarehouseInventoryTest {
                 .addScript("classpath:/warehouse-flow-schema.sql")
                 .build();
         db = new JdbcTemplate(database);
-        tx = new TransactionTemplate(new DataSourceTransactionManager(database));
+        tx = new TransactionTemplate(StandaloneJpa.transactions(database));
         db.execute("ALTER TABLE stock_receipt ADD CONSTRAINT ck_receipt_type CHECK (receipt_type IN ('PURCHASE_ORDER','RECEIPT','SUPPLIER_RETURN'))");
         db.execute("ALTER TABLE stock_receipt DROP CONSTRAINT ck_stock_receipt_1");
         db.execute("ALTER TABLE stock_receipt ADD CONSTRAINT ck_stock_receipt_1 CHECK (status IN"

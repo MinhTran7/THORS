@@ -7,6 +7,7 @@ import static com.thors.module.warehouse.repository.WarehouseStore.*;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.warehouse.entity.StockAdjustmentEntity;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -129,11 +130,7 @@ public class WarehouseDefects {
                     "%s: tồn %d, đang báo lỗi %d — chỉ báo thêm được tối đa %d chiếc.",
                     label, stock, open, Math.max(0, stock - open)));
         var ids = s.units().create(detail, qty, "Báo lỗi");
-        s.jdbc().update(
-                "UPDATE product_unit SET defect_status='OPEN',defect_types=?,defect_note=?,defect_source=?,defect_photos=?,"
-                        + "defect_by=?,defect_at=CURRENT_TIMESTAMP WHERE unit_id IN (" + ProductUnits.marks(ids.size()) + ")",
-                ProductUnits.concat(
-                        new Object[] {text, desc, source, keys.isEmpty() ? null : String.join(",", keys), a.id()}, ids));
+        s.jpa().units().report(ids, text, desc, source, keys.isEmpty() ? null : String.join(",", keys), a.id());
         s.audit(a.id(), "DEFECT_REPORT", ids.get(0), trim(code + " ×" + qty + ": " + text + (desc == null ? "" : " — " + desc)));
         var items = shaped(s.jdbc().queryForList(
                 s.withTierLabel(ROW) + " WHERE u.unit_id IN (" + ProductUnits.marks(ids.size()) + ") ORDER BY u.unit_id",
@@ -218,10 +215,7 @@ public class WarehouseDefects {
         requireColumns();
         s.lock();
         var unit = openDefect(unitId);
-        s.jdbc().update(
-                "UPDATE product_unit SET defect_status='FIXED',defect_resolved_by=?,defect_resolved_at=CURRENT_TIMESTAMP,"
-                        + "defect_resolve_note=? WHERE unit_id=? AND defect_status='OPEN'",
-                a.id(), trim(note), unitId);
+        s.jpa().units().fix(unitId, a.id(), trim(note));
         s.audit(a.id(), "DEFECT_FIX", unitId, unit.get("barcode") + (note == null || note.isBlank() ? "" : ": " + trim(note)));
         return one(unitId);
     }
@@ -250,20 +244,14 @@ public class WarehouseDefects {
                     + ". Xử lý đơn trước rồi mới bỏ chiếc lỗi.");
         // Kho không đếm số lượng theo vị trí: bỏ hàng lỗi chỉ trừ tổng tồn, không đụng tới kệ
         Integer location = null;
-        if (s.jdbc().update("UPDATE product_detail SET stock_quantity=stock_quantity-1 WHERE detail_id=? AND stock_quantity>=1", detail) != 1)
+        if (s.jpa().variants().take(detail, 1) != 1)
             throw invalid("Tồn vừa thay đổi, hãy tải lại.");
         String text = trim("Bỏ hàng lỗi " + code + " (" + unit.get("defect_types") + "): " + reason);
-        s.jdbc().update(
-                """
-                INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,source_location_id,idempotency_key)
-                VALUES(?,-1,?,?,'ADJUSTMENT',1,?,?)
-                """,
-                detail, text, a.id(), location, "defect:" + unitId); // một chiếc chỉ bỏ được một lần
-        s.jdbc().update(
-                "UPDATE product_unit SET status='LOST',product_location_id=NULL,note=?,out_at=CURRENT_TIMESTAMP,"
-                        + "defect_status='DISCARDED',defect_resolved_by=?,defect_resolved_at=CURRENT_TIMESTAMP,"
-                        + "defect_resolve_note=?,updated_at=CURRENT_TIMESTAMP WHERE unit_id=?",
-                text, a.id(), reason, unitId);
+        // một chiếc chỉ bỏ được một lần (idempotency_key "defect:<mã>")
+        var m = StockAdjustmentEntity.of(detail, "ADJUSTMENT", -1, text, a.id(), "defect:" + unitId);
+        m.sourceLocationId = location;
+        s.jpa().movements().save(m);
+        s.jpa().units().discard(unitId, text, a.id(), reason);
         s.stockAlert(detail, stock);
         s.audit(a.id(), "DEFECT_DISCARD", unitId, text);
         return one(unitId);

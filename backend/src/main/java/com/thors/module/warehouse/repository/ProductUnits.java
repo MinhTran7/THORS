@@ -1,5 +1,6 @@
 package com.thors.module.warehouse.repository;
 
+import com.thors.module.warehouse.entity.ProductUnitEntity;
 import java.util.*;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,13 +26,26 @@ public final class ProductUnits {
             LOST = "LOST";
 
     private final JdbcTemplate db;
+    /** Ghi qua JPA; null khi chỉ dùng để đọc (vd POS hỏi số chiếc lỗi). */
+    private final ProductUnitRepository repo;
     private volatile Boolean ready;
     private volatile long checkedAt;
     private volatile Boolean defectsReady;
     private volatile long defectsCheckedAt;
 
-    public ProductUnits(JdbcTemplate db) {
+    public ProductUnits(JdbcTemplate db, ProductUnitRepository repo) {
         this.db = db;
+        this.repo = repo;
+    }
+
+    /** Chỉ đọc (không ghi được hàng lỗi). */
+    public ProductUnits(JdbcTemplate db) {
+        this(db, null);
+    }
+
+    private ProductUnitRepository writer() {
+        if (repo == null) throw new IllegalStateException("ProductUnits tạo không kèm repository nên chỉ đọc được.");
+        return repo;
     }
 
     /** Mã nội bộ của một dòng hàng lỗi: TH + 6 số mã biến thể + "-" + số thứ tự 4 số (không in tem). */
@@ -83,21 +97,21 @@ public final class ProductUnits {
     /** Thêm {@code count} dòng hàng lỗi (đang trong kho) cho biến thể; trả về unit_id theo thứ tự. */
     public List<Integer> create(int detail, int count, String note) {
         if (count <= 0) return List.of();
-        int next = db.queryForObject("SELECT COALESCE(MAX(seq),0) FROM product_unit WHERE detail_id=?", Integer.class, detail) + 1;
-        var args = new ArrayList<Object[]>(count);
-        var codes = new ArrayList<String>(count);
+        var units = writer();
+        int next = units.maxSeq(detail) + 1;
+        var rows = new ArrayList<ProductUnitEntity>(count);
         for (int i = 0; i < count; i++) {
-            String code = internalCode(detail, next + i);
-            codes.add(code);
-            args.add(new Object[] {detail, next + i, code, IN_STOCK, note});
+            var unit = new ProductUnitEntity();
+            unit.detailId = detail;
+            unit.seq = next + i;
+            unit.serialCode = internalCode(detail, next + i);
+            unit.status = IN_STOCK;
+            unit.note = note;
+            rows.add(unit);
         }
-        db.batchUpdate(
-                "INSERT INTO product_unit(detail_id,seq,serial_code,status,note,in_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",
-                args);
-        return db.queryForList(
-                "SELECT unit_id FROM product_unit WHERE serial_code IN (" + marks(codes.size()) + ") ORDER BY unit_id",
-                Integer.class,
-                codes.toArray());
+        var ids = units.saveAll(rows).stream().map(u -> u.unitId).sorted().toList();
+        units.stampIn(ids); // in_at theo đồng hồ DB như trước
+        return ids;
     }
 
     /**
@@ -118,11 +132,7 @@ public final class ProductUnits {
             default -> LOST;
         };
         String text = note == null ? null : note.length() > 255 ? note.substring(0, 255) : note;
-        db.update(
-                "UPDATE product_unit SET status=?,product_location_id=NULL,out_at=CURRENT_TIMESTAMP,defect_status=?,"
-                        + "defect_resolved_at=CURRENT_TIMESTAMP,defect_resolve_note=?,updated_at=CURRENT_TIMESTAMP"
-                        + " WHERE defect_status='OPEN' AND unit_id IN (" + marks(ids.size()) + ")",
-                concat(new Object[] {status, defectStatus, text}, ids));
+        writer().close(ids, status, defectStatus, text);
         return ids.size();
     }
 

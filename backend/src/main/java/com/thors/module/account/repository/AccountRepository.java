@@ -2,29 +2,50 @@ package com.thors.module.account.repository;
 
 import com.thors.common.ApiException;
 import com.thors.common.ContactNormalizer;
+import com.thors.common.RowLocks;
+import com.thors.common.StandaloneJpa;
 import com.thors.module.account.entity.Account;
+import com.thors.module.account.entity.AuditLogEntity;
+import com.thors.module.account.entity.UserEntity;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.*;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Uses the existing user, role and audit_log tables. */
+/**
+ * Bảng user và audit_log (SQL_v4: vai trò ở cột user.role, không còn bảng role).
+ * Ghi qua JPA ({@link UserJpaRepository}, {@link AuditLogJpaRepository}); đọc tài khoản và tìm kiếm vẫn dùng
+ * SQL gốc vì kèm truy vấn con trên audit_log và điều kiện ghép động.
+ */
 @Repository
 public class AccountRepository {
     private final JdbcTemplate db;
+    private final UserJpaRepository users;
+    private final AuditLogJpaRepository logs;
 
-    public AccountRepository(JdbcTemplate db) {
+    @Autowired
+    public AccountRepository(JdbcTemplate db, AccountJpa jpa) {
         this.db = db;
+        this.users = jpa == null ? null : jpa.users();
+        this.logs = jpa == null ? null : jpa.logs();
     }
+
+    /** Tạo tay ngoài Spring (test): tự dựng JPA trên cùng DataSource. */
+    public AccountRepository(JdbcTemplate db) {
+        this(db, StandaloneJpa.bean(db.getDataSource(), AccountJpa.class));
+    }
+
+    /** Giá trị hợp lệ của user.role (khớp ràng buộc ck_user_role của SQL_v4). */
+    private static final Set<String> ROLES = Set.of("ADMIN", "OWNER", "FAMILY_MEMBER", "STAFF", "CUSTOMER");
 
     // Computed aliases, not extra columns.
     private static final String SELECT = """
-      SELECT u.*, r.role_name,
+      SELECT u.*, u.role AS role_name,
         (SELECT a.new_value FROM audit_log a WHERE a.entity_affected='user'
           AND a.entity_id=u.user_id AND a.action_type='GOOGLE_LINK'
           ORDER BY a.log_id DESC LIMIT 1) AS linked_google_key,
@@ -33,7 +54,7 @@ public class AccountRepository {
         (SELECT a.user_id FROM audit_log a WHERE a.entity_affected='user'
           AND a.entity_id=u.user_id AND a.action_type='ACCOUNT_CREATE'
           ORDER BY a.log_id ASC LIMIT 1) AS account_creator
-      FROM `user` u JOIN `role` r ON r.role_id=u.role_id
+      FROM `user` u
       """;
 
     // 14 tham số, khớp record Account.
@@ -78,12 +99,9 @@ public class AccountRepository {
         return byId(id).orElseThrow();
     }
 
-    /** Serialize identity allocation on the existing CUSTOMER role row. */
+    /** Cấp tài khoản / liên kết lần lượt từng yêu cầu (khóa dòng lock.identity, xem {@link RowLocks}). */
     public void lockIdentityRegistry() {
-        var rows = db.queryForList("SELECT role_id FROM `role` WHERE role_name='CUSTOMER' FOR UPDATE");
-        if (rows.size() != 1) {
-            throw new IllegalStateException("Database thiếu role CUSTOMER.");
-        }
+        RowLocks.lock(db, RowLocks.IDENTITY);
     }
 
     // Tìm tài khoản theo email (có "@": SELECT ... WHERE LOWER(TRIM(email)) = ?) hoặc số điện thoại.
@@ -162,9 +180,8 @@ public class AccountRepository {
     }
 
     public String facebookLink(int userId) {
-        return db.queryForList("SELECT new_value FROM audit_log WHERE entity_affected='user'"
-                        + " AND entity_id=? AND action_type='FACEBOOK_LINK' ORDER BY log_id DESC LIMIT 1",
-                String.class, userId).stream().findFirst().orElse(null);
+        return logs.findFirstByEntityAffectedAndEntityIdAndActionTypeOrderByLogIdDesc("user", (long) userId, "FACEBOOK_LINK")
+                .map(AuditLogJpaRepository.Entry::getNewValue).orElse(null);
     }
 
     @Transactional
@@ -182,10 +199,7 @@ public class AccountRepository {
     }
 
     public int countAdmin() {
-        return db.queryForObject(
-                "SELECT COUNT(*) FROM `user` u JOIN `role` r ON r.role_id=u.role_id"
-                        + " WHERE r.role_name='ADMIN'",
-                Integer.class);
+        return (int) users.countByRole("ADMIN");
     }
 
     @Transactional
@@ -207,29 +221,18 @@ public class AccountRepository {
             throw new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng.");
         }
 
-        Integer roleId = db.queryForObject(
-                "SELECT role_id FROM `role` WHERE role_name=?", Integer.class, role);
-
-        var keys = new GeneratedKeyHolder();
-
-        db.update(c -> {
-            var s = c.prepareStatement(
-                    "INSERT INTO `user`"
-                            + "(role_id,full_name,password_hash,email,phone,"
-                            + "account_status,email_verified_at)"
-                            + " VALUES(?,?,?,?,?,?,?)",
-                    new String[]{"user_id"});
-            s.setInt(1, roleId);
-            s.setString(2, name);
-            s.setString(3, hash);
-            s.setString(4, normalizedEmail);
-            s.setString(5, enteredPhone);
-            s.setString(6, status);
-            s.setObject(7, emailVerified ? LocalDateTime.now(java.time.Clock.systemUTC()) : null);
-            return s;
-        }, keys);
-
-        int id = Objects.requireNonNull(keys.getKey()).intValue();
+        if (!ROLES.contains(role)) {
+            throw new IllegalArgumentException("Vai trò không hợp lệ: " + role);
+        }
+        var user = new UserEntity();
+        user.role = role;
+        user.fullName = name;
+        user.passwordHash = hash;
+        user.email = normalizedEmail;
+        user.phone = enteredPhone;
+        user.accountStatus = status;
+        user.emailVerifiedAt = emailVerified ? LocalDateTime.now(java.time.Clock.systemUTC()) : null;
+        int id = users.save(user).userId;
         audit(creator, "ACCOUNT_CREATE", id, role);
         if (subject != null) {
             linkGoogle(id, subject);
@@ -241,21 +244,15 @@ public class AccountRepository {
         if (!"EMAIL".equals(channel)) {
             throw new ApiException(400, "CHANNEL", "THORS chỉ xác minh bằng email.");
         }
-        db.update(
-                "UPDATE `user` SET email_verified_at=CURRENT_TIMESTAMP"
-                        + (activate ? ",account_status='ACTIVE'" : "")
-                        + " WHERE user_id=?",
-                id);
+        if (activate) users.verifyEmailAndActivate(id);
+        else users.verifyEmail(id);
     }
 
     @Transactional
     public void password(int id, String hash, boolean pending) {
         lock(id);
-        db.update(
-                "UPDATE `user` SET password_hash=?"
-                        + (pending ? ",account_status='PENDING_VERIFICATION'" : "")
-                        + " WHERE user_id=?",
-                hash, id);
+        if (pending) users.setPasswordPending(id, hash);
+        else users.setPassword(id, hash);
         audit(null, "PASSWORD_INVALIDATE", id, "Existing sessions and reset grants revoked");
     }
 
@@ -279,29 +276,29 @@ public class AccountRepository {
     public void addPhone(int id, String phone) {
         phone = ContactNormalizer.phoneInput(phone);
         ensurePhoneAvailable(ContactNormalizer.phone(phone), id);
-        db.update("UPDATE `user` SET phone=? WHERE user_id=?", phone, id);
+        users.setPhone(id, phone);
     }
 
     /** Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa) cho mọi trường. */
     public void updateProfile(int id, String name, String phone, String address) {
         // So trùng theo dạng chuẩn +84 để khớp cả số cũ đã lưu dạng +84 lẫn dạng 0xxxxxxxxx
         ensurePhoneAvailable(normalizedPhone(phone), id);
-        db.update("UPDATE `user` SET full_name=?,phone=?,address=? WHERE user_id=?", name, phone, address, id);
+        users.setProfile(id, name, phone, address);
     }
 
     /** Chỉ AccountService.setAvatar gọi, với link do backend nhận từ Cloudinary (hoặc null để gỡ). */
     public void avatar(int id, String avatarUrl) {
-        db.update("UPDATE `user` SET avatar_url=? WHERE user_id=?", avatarUrl, id);
+        users.setAvatar(id, avatarUrl);
     }
 
     public void name(int id, String name) {
-        db.update("UPDATE `user` SET full_name=? WHERE user_id=?", name, id);
+        users.setName(id, name);
     }
 
     @Transactional
     public void status(int id, String status) {
         lock(id);
-        db.update("UPDATE `user` SET account_status=? WHERE user_id=?", status, id);
+        users.setStatus(id, status);
         audit(null, "STATUS_INVALIDATE", id, status);
     }
 
@@ -310,7 +307,7 @@ public class AccountRepository {
                 ? db.query(SELECT + " ORDER BY u.user_id DESC", mapper)
                 : db.query(
                 SELECT
-                        + " WHERE r.role_name IN ('STAFF','FAMILY_MEMBER')"
+                        + " WHERE u.role IN ('STAFF','FAMILY_MEMBER')"
                         + " AND EXISTS (SELECT 1 FROM audit_log a"
                         + " WHERE a.entity_affected='user'"
                         + " AND a.entity_id=u.user_id"
@@ -323,7 +320,7 @@ public class AccountRepository {
     /** Phạm vi nhìn thấy: ADMIN mọi tài khoản; OWNER chỉ STAFF/FAMILY_MEMBER do chính mình tạo. */
     private static void scope(Account actor, StringBuilder where, List<Object> args) {
         if ("ADMIN".equals(actor.role())) return;
-        where.append(" AND r.role_name IN ('STAFF','FAMILY_MEMBER') AND EXISTS"
+        where.append(" AND u.role IN ('STAFF','FAMILY_MEMBER') AND EXISTS"
                 + " (SELECT 1 FROM audit_log a WHERE a.entity_affected='user' AND a.entity_id=u.user_id"
                 + " AND a.action_type='ACCOUNT_CREATE' AND a.user_id=?)");
         args.add(actor.id());
@@ -337,8 +334,8 @@ public class AccountRepository {
         Map<String, Long> byStatus = new LinkedHashMap<>();
         Map<String, Long> byRole = new LinkedHashMap<>();
         long[] total = {0};
-        db.query("SELECT r.role_name, u.account_status, COUNT(*) AS n FROM `user` u"
-                        + " JOIN `role` r ON r.role_id=u.role_id" + where + " GROUP BY r.role_name, u.account_status",
+        db.query("SELECT u.role AS role_name, u.account_status, COUNT(*) AS n FROM `user` u"
+                        + where + " GROUP BY u.role, u.account_status",
                 rs -> {
                     long n = rs.getLong("n");
                     total[0] += n;
@@ -352,15 +349,14 @@ public class AccountRepository {
         var where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
         scope(actor, where, args);
-        if (role != null) { where.append(" AND r.role_name=?"); args.add(role); }
+        if (role != null) { where.append(" AND u.role=?"); args.add(role); }
         if (status != null) { where.append(" AND u.account_status=?"); args.add(status); }
         if (q != null) {
             String like = "%" + q.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             where.append(" AND (LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR u.phone LIKE ?)");
             args.add(like); args.add(like); args.add(like);
         }
-        Long total = db.queryForObject("SELECT COUNT(*) FROM `user` u JOIN `role` r ON r.role_id=u.role_id"
-                + where, Long.class, args.toArray());
+        Long total = db.queryForObject("SELECT COUNT(*) FROM `user` u" + where, Long.class, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(size);
         pageArgs.add((long) page * size);
@@ -374,9 +370,8 @@ public class AccountRepository {
     private static final String OPEN_RESET = """
       FROM audit_log req
       JOIN `user` u ON u.user_id = req.entity_id
-      JOIN `role` r ON r.role_id = u.role_id
       WHERE req.action_type = 'PASSWORD_RESET_REQUEST' AND req.entity_affected = 'user'
-        AND r.role_name = 'OWNER'
+        AND u.role = 'OWNER'
         AND req.log_id = (SELECT MAX(x.log_id) FROM audit_log x
             WHERE x.entity_affected = 'user' AND x.entity_id = req.entity_id
               AND x.action_type = 'PASSWORD_RESET_REQUEST')
@@ -402,10 +397,6 @@ public class AccountRepository {
     // Ghi 1 dòng audit_log về user `target`. actor = người làm (null = hệ thống).
     // Vd SessionAccess.login ghi action "LOGIN" kèm IP sau khi đăng nhập thành công.
     public void audit(Integer actor, String action, int target, String detail) {
-        db.update(
-                "INSERT INTO audit_log"
-                        + "(user_id,action_type,entity_affected,entity_id,new_value,actor_type)"
-                        + " VALUES(?,?,'user',?,?,?)",
-                actor, action, target, detail, actor == null ? "SYSTEM" : "USER");
+        logs.save(AuditLogEntity.of(actor, action, "user", target, detail));
     }
 }

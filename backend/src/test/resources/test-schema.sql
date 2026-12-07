@@ -10,7 +10,9 @@ CREATE TABLE `role` (
 );
 CREATE TABLE `user` (
                         `user_id` INT NOT NULL AUTO_INCREMENT,
-                        `role_id` INT NOT NULL,
+                        `role_id` INT NULL,
+                        `role` VARCHAR(20) NULL,
+                        `must_change_password` TINYINT NOT NULL DEFAULT 0,
                         `full_name` VARCHAR(100) NOT NULL,
                         `password_hash` VARCHAR(255) NOT NULL,
                         `email` VARCHAR(100) NOT NULL,
@@ -46,3 +48,5 @@ CREATE TABLE `audit_log` (
                              CONSTRAINT `fk_audit_log_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`)
 );
 INSERT INTO `role` (role_name) VALUES ('ADMIN'),('OWNER'),('FAMILY_MEMBER'),('STAFF'),('CUSTOMER');
+-- SQL_v4: khóa dùng chung (RowLocks) nằm ở website_setting
+CREATE TABLE IF NOT EXISTS website_setting (setting_key VARCHAR(64) NOT NULL, setting_value TEXT NOT NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (setting_key));

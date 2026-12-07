@@ -1,0 +1,108 @@
+package com.thors.module.account.repository;
+
+import com.thors.module.account.entity.UserEntity;
+import jakarta.persistence.LockModeType;
+import java.time.LocalDateTime;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Ghi bảng {@code user} qua JPA. Mỗi lệnh UPDATE chạy ngay (một lượt gửi tới DB) rồi xóa bộ nhớ đệm của
+ * EntityManager, để lần đọc sau trong cùng transaction thấy giá trị mới. Gắn @Transactional để gọi được cả
+ * khi bên ngoài chưa mở transaction (khi đã có thì chạy chung).
+ */
+@Transactional
+public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
+
+  /** Đọc và khóa dòng user (SELECT ... FOR UPDATE) tới hết transaction. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select u from UserEntity u where u.userId = :id")
+  Optional<UserEntity> lockById(@Param("id") int id);
+
+  // ===== Mã OTP =====
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.verificationCodeHash = :hash, u.verificationExpiresAt = :expires,"
+      + " u.verificationAttemptCount = 0 where u.userId = :id")
+  int setCode(@Param("id") int id, @Param("hash") String hash, @Param("expires") LocalDateTime expires);
+
+  /** Xóa mã đang có (dùng một lần / thu hồi mọi mã cũ). */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.verificationCodeHash = null, u.verificationExpiresAt = null,"
+      + " u.verificationAttemptCount = 0 where u.userId = :id")
+  int clearCode(@Param("id") int id);
+
+  /** Như {@link #clearCode} nhưng chỉ khi mã hiện tại vẫn là lần gửi {@code like} (token + ":%"). */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.verificationCodeHash = null, u.verificationExpiresAt = null,"
+      + " u.verificationAttemptCount = 0 where u.userId = :id and u.verificationCodeHash like :like")
+  int clearCodeIf(@Param("id") int id, @Param("like") String like);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.verificationAttemptCount = :attempts"
+      + " where u.userId = :id and u.verificationCodeHash like :like")
+  int setAttemptsIf(@Param("id") int id, @Param("attempts") int attempts, @Param("like") String like);
+
+  /** Nhập sai lần thứ 5: hủy mã và ghi số lần sai = 5. */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.verificationAttemptCount = 5, u.verificationCodeHash = null,"
+      + " u.verificationExpiresAt = null where u.userId = :id and u.verificationCodeHash like :like")
+  int lockCodeIf(@Param("id") int id, @Param("like") String like);
+
+  // ===== Tài khoản =====
+
+  /** Đã xác minh email; giờ xác minh lấy theo đồng hồ DB như trước. */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(value = "UPDATE `user` SET email_verified_at=CURRENT_TIMESTAMP WHERE user_id=:id", nativeQuery = true)
+  int verifyEmail(@Param("id") int id);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(value = "UPDATE `user` SET email_verified_at=CURRENT_TIMESTAMP,account_status='ACTIVE' WHERE user_id=:id",
+      nativeQuery = true)
+  int verifyEmailAndActivate(@Param("id") int id);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.passwordHash = :hash where u.userId = :id")
+  int setPassword(@Param("id") int id, @Param("hash") String hash);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.passwordHash = :hash, u.accountStatus = 'PENDING_VERIFICATION'"
+      + " where u.userId = :id")
+  int setPasswordPending(@Param("id") int id, @Param("hash") String hash);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.accountStatus = :status where u.userId = :id")
+  int setStatus(@Param("id") int id, @Param("status") String status);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.phone = :phone where u.userId = :id")
+  int setPhone(@Param("id") int id, @Param("phone") String phone);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.fullName = :name, u.phone = :phone, u.address = :address where u.userId = :id")
+  int setProfile(
+      @Param("id") int id, @Param("name") String name, @Param("phone") String phone, @Param("address") String address);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.avatarUrl = :url where u.userId = :id")
+  int setAvatar(@Param("id") int id, @Param("url") String url);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.fullName = :name where u.userId = :id")
+  int setName(@Param("id") int id, @Param("name") String name);
+
+  /** Cờ phải đổi mật khẩu ở lần đăng nhập tới (thay bảng user_password_change_required). */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update UserEntity u set u.mustChangePassword = :required where u.userId = :id")
+  int setMustChangePassword(@Param("id") int id, @Param("required") boolean required);
+
+  @Query("select count(u) from UserEntity u where u.userId = :id and u.mustChangePassword = true")
+  long countMustChangePassword(@Param("id") int id);
+
+  long countByRole(String role);
+}
