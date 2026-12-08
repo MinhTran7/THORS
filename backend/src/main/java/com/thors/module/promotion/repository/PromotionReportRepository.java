@@ -1,5 +1,6 @@
 package com.thors.module.promotion.repository;
 
+import com.thors.module.promotion.dto.ProductCost;
 import com.thors.module.promotion.dto.ProductDiscountReport;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
 import com.thors.module.promotion.dto.VoucherReport;
@@ -105,5 +106,20 @@ public class PromotionReportRepository {
                         InStoreSalesRepository.colorImage(images.getOrDefault(rs.getInt("product_id"), List.of()),
                                 rs.getString("description"), rs.getString("color_snapshot"))),
                 promotionId, orderId);
+    }
+
+    public List<ProductCost> findProductCosts() {
+        return jdbc.query("""
+                SELECT pd.product_id, MIN(c.unit_price) AS min_cost, MAX(c.unit_price) AS max_cost
+                FROM (SELECT i.detail_id, i.unit_price,
+                             ROW_NUMBER() OVER (PARTITION BY i.detail_id
+                                                ORDER BY r.confirmed_at DESC, r.receipt_id DESC, i.receipt_item_id DESC) AS rn
+                      FROM stock_receipt_item i
+                      JOIN stock_receipt r ON r.receipt_id = i.receipt_id
+                      WHERE r.receipt_type = 'RECEIPT' AND r.status = 'CONFIRMED') c
+                JOIN product_detail pd ON pd.detail_id = c.detail_id
+                WHERE c.rn = 1
+                GROUP BY pd.product_id
+                """, (rs, i) -> new ProductCost(rs.getInt("product_id"), rs.getBigDecimal("min_cost"), rs.getBigDecimal("max_cost")));
     }
 }

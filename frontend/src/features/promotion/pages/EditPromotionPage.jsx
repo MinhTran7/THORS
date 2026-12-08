@@ -15,7 +15,7 @@ export default function EditPromotionPage({ kind = 'PRODUCT' }) {
   const { base, title, name } = KIND[kind];
   useCrumbs([title, `Chỉnh sửa ${name}`]);
   const { promotion, error } = usePromotion(promotionId, kind, '/edit');
-  const { products, loading } = useProducts(kind === 'PRODUCT');
+  const { products, loading } = useProducts(kind === 'PRODUCT', true);
   const detailPath = `${base}/${promotionId}`;
   const locked = promotion && !promotion.canEdit && !promotion.canAdjust;
 

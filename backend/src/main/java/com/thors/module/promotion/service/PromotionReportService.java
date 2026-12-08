@@ -1,6 +1,7 @@
 package com.thors.module.promotion.service;
 
 import com.thors.common.ApiException;
+import com.thors.module.promotion.dto.ProductCost;
 import com.thors.module.promotion.dto.ProductDiscountReport;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
 import com.thors.module.promotion.dto.VoucherReport;
@@ -54,6 +55,10 @@ public class PromotionReportService {
         promotions.find(id);
         return repository.findOrderDetail(id, orderId)
                 .orElseThrow(() -> new ApiException(404, "PROMOTION_ORDER_NOT_FOUND", "Không tìm thấy đơn dùng khuyến mãi này."));
+    }
+
+    public List<ProductCost> getProductCosts() {
+        return repository.findProductCosts();
     }
 
     private static BigDecimal sum(List<BigDecimal> values) {

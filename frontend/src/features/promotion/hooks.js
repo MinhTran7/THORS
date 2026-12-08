@@ -4,7 +4,7 @@ import { getCategories, sortCategoriesAsTree } from 'services/categoryService';
 import { getProducts } from 'services/productService';
 import { promotionApi } from './api';
 import { EMPTY_PRODUCT_REPORT, EMPTY_VOUCHER_REPORT, KIND } from './constants';
-import { editBlockedMessage, isActive, kindOf, rowsOf, toggleBlockedMessage } from './utils';
+import { editBlockedMessage, isActive, kindOf, productIdOf, rowsOf, toggleBlockedMessage } from './utils';
 
 function useLoad(load) {
   const [state, setState] = useState({ data: null, error: '' });
@@ -45,8 +45,30 @@ export function usePromotion(promotionId, kind, suffix = '') {
   return { promotion: wrongKind ? null : data, error, reload };
 }
 
-export function useProducts(enabled) {
-  const { data, loading } = useLoad(useCallback(() => (enabled ? getProducts().then(rowsOf, () => []) : Promise.resolve([])), [enabled]));
+const withCosts = (products) =>
+  promotionApi.productCosts().then(
+    (costs) => {
+      const byId = new Map(costs.map((c) => [String(c.productId), c]));
+      return products.map((p) => ({
+        ...p,
+        minCost: byId.get(String(productIdOf(p)))?.minCost,
+        maxCost: byId.get(String(productIdOf(p)))?.maxCost
+      }));
+    },
+    () => products
+  );
+
+export function useProducts(enabled, includeCost = false) {
+  const load = useCallback(
+    () =>
+      enabled
+        ? getProducts()
+            .then(rowsOf, () => [])
+            .then((rows) => (includeCost ? withCosts(rows) : rows))
+        : Promise.resolve([]),
+    [enabled, includeCost]
+  );
+  const { data, loading } = useLoad(load);
   return { products: data || [], loading };
 }
 

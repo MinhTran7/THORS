@@ -10,7 +10,7 @@ export default function AddPromotionPage({ kind = 'PRODUCT' }) {
   const navigate = useNavigate();
   const { base, title, name } = KIND[kind];
   useCrumbs([title, `Thêm ${name}`]);
-  const { products, loading } = useProducts(kind === 'PRODUCT');
+  const { products, loading } = useProducts(kind === 'PRODUCT', true);
 
   return (
     <PromotionForm

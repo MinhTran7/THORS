@@ -14,5 +14,6 @@ export const promotionApi = {
   voucherReport: (id) => api(`${BASE}/${id}/orders`),
   productDiscountReport: (id, channel) => api(`${BASE}/${id}/sales${channel ? `?channel=${encodeURIComponent(channel)}` : ''}`),
   order: (id, orderId) => api(`${BASE}/${id}/orders/${orderId}`),
+  productCosts: () => api(`${BASE}/product-costs`),
   vouchers: () => api('/shop/vouchers')
 };

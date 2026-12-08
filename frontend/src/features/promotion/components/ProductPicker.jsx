@@ -6,7 +6,10 @@ import { useCategories } from '../hooks';
 import { C, fieldSx } from '../theme';
 import { busyLabel, priceRange, productIdOf, productNameOf, salePrice } from '../utils';
 
-const columns = { xs: '28px 44px minmax(0, 1fr) 120px', md: '28px 44px minmax(0, 2fr) minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr)' };
+const columns = {
+  xs: '28px 44px minmax(0, 1fr) 120px',
+  md: '28px 44px minmax(0, 2fr) minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)'
+};
 const headSx = { fontSize: 11.5, fontWeight: 700, color: C.subtle, textTransform: 'uppercase', letterSpacing: 0.4 };
 const desktop = { display: { xs: 'none', md: 'block' } };
 const checkSx = { p: 0.5, '&:hover': { bgcolor: 'transparent' }, '&.Mui-checked': { color: C.yellowCheck } };
@@ -14,13 +17,12 @@ const vi = (text) => String(text || '').toLocaleLowerCase('vi-VN');
 
 function ProductRow({ product, checked, busy, discount, categoryName, onToggle }) {
   const blocked = busy && !checked;
-  const sale =
-    Number(discount.value) > 0 && product.minPrice != null
-      ? priceRange({
-          minPrice: salePrice(product.minPrice, discount.type, discount.value),
-          maxPrice: salePrice(product.maxPrice ?? product.minPrice, discount.type, discount.value)
-        })
-      : '—';
+  const discounted = Number(discount.value) > 0 && product.minPrice != null;
+  const saleMin = discounted ? salePrice(product.minPrice, discount.type, discount.value) : null;
+  const saleMax = discounted ? salePrice(product.maxPrice ?? product.minPrice, discount.type, discount.value) : null;
+  const sale = discounted ? priceRange({ minPrice: saleMin, maxPrice: saleMax }) : '—';
+  const hasCost = product.minCost != null;
+  const belowCost = discounted && hasCost && (saleMin < Number(product.minCost) || saleMax < Number(product.maxCost ?? product.minCost));
   return (
     <Box
       onClick={blocked ? undefined : onToggle}
@@ -57,8 +59,14 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
       <Typography sx={{ ...desktop, fontSize: 13, textAlign: 'center', color: Number(product.totalStock) > 0 ? C.text : C.error }}>
         {Number(product.totalStock || 0).toLocaleString('vi-VN')}
       </Typography>
+      <Typography sx={{ ...desktop, fontSize: 13, color: hasCost ? C.muted : C.subtle, textAlign: 'right' }}>
+        {hasCost ? priceRange({ minPrice: product.minCost, maxPrice: product.maxCost }) : '—'}
+      </Typography>
       <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text, textAlign: 'right' }}>{priceRange(product)}</Typography>
-      <Typography sx={{ ...desktop, fontSize: 13, fontWeight: 700, color: C.yellowText, textAlign: 'right' }}>{sale}</Typography>
+      <Box sx={{ ...desktop, textAlign: 'right' }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 700, color: belowCost ? C.error : C.yellowText }}>{sale}</Typography>
+        {belowCost && <Typography sx={{ fontSize: 11, color: C.error }}>Thấp hơn giá nhập</Typography>}
+      </Box>
     </Box>
   );
 }
@@ -147,6 +155,7 @@ export default function ProductPicker({ products, loading, selected, busy, disco
           <Box />
           <Typography sx={headSx}>Sản phẩm</Typography>
           <Typography sx={{ ...headSx, ...desktop, textAlign: 'center' }}>Tồn kho</Typography>
+          <Typography sx={{ ...headSx, ...desktop, textAlign: 'right' }}>Giá nhập</Typography>
           <Typography sx={{ ...headSx, textAlign: 'right' }}>Giá bán</Typography>
           <Typography sx={{ ...headSx, ...desktop, textAlign: 'right' }}>Giá sau giảm</Typography>
         </Box>

@@ -1,6 +1,7 @@
 package com.thors.module.promotion.controller;
 
 import com.thors.module.promotion.dto.PromotionAdjustRequest;
+import com.thors.module.promotion.dto.ProductCost;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
 import com.thors.module.promotion.dto.VoucherReport;
 import com.thors.module.promotion.dto.PromotionRequest;
@@ -32,6 +33,11 @@ public class PromotionController {
     @GetMapping
     public List<PromotionView> list() {
         return service.list(sessions.current());
+    }
+
+    @GetMapping("/product-costs")
+    public List<ProductCost> productCosts() {
+        return reports.getProductCosts();
     }
 
     @GetMapping("/{promotionId}")
