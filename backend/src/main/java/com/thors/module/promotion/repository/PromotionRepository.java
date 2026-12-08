@@ -31,15 +31,25 @@ public class PromotionRepository {
     // Đơn hủy, bị từ chối, hết hạn không tính là đã dùng mã
     private static final String COUNTED_ORDER = "order_status NOT IN ('CANCELLED', 'REJECTED', 'EXPIRED')";
 
+    // thors_v4 không có cột promotion_type: mã giảm giá đơn hàng lưu apply_scope = 'ORDER' (luôn áp cho cả đơn),
+    // khuyến mãi sản phẩm lưu apply_scope = 'ALL' / 'PRODUCTS'. Đọc ra vẫn trả promotion_type và apply_scope như cũ.
+    static final String VOUCHER_SCOPE = "ORDER";
+    private static final String IS_VOUCHER = "apply_scope = '" + VOUCHER_SCOPE + "'";
+    private static final String IS_PRODUCT = "apply_scope <> '" + VOUCHER_SCOPE + "'";
+
     private static final String COLUMNS = """
-            SELECT promotion_id, promotion_type, name, description, discount_type, discount_value, min_order_value,
-                   max_discount_amount, usage_limit, apply_scope, start_date, end_date, status,
+            SELECT promotion_id,
+                   CASE WHEN apply_scope = 'ORDER' THEN 'ORDER_VOUCHER' ELSE 'PRODUCT_DISCOUNT' END AS promotion_type,
+                   name, description, discount_type, discount_value, min_order_value,
+                   max_discount_amount, usage_limit,
+                   CASE WHEN apply_scope = 'ORDER' THEN 'ALL' ELSE apply_scope END AS apply_scope,
+                   start_date, end_date, status,
                    (SELECT COUNT(*) FROM orders o WHERE o.promotion_id = promotion.promotion_id AND o.%s) AS used_count
             FROM promotion
             """.formatted(COUNTED_ORDER);
 
     private static final String RUNNING_PRODUCT =
-            " WHERE promotion_type = 'PRODUCT_DISCOUNT' AND status = 'ACTIVE' AND start_date <= ? AND end_date > ?";
+            " WHERE " + IS_PRODUCT + " AND status = 'ACTIVE' AND start_date <= ? AND end_date > ?";
 
     private static final RowMapper<Promotion> MAPPER = (rs, i) -> new Promotion(
             rs.getInt("promotion_id"),
@@ -80,7 +90,7 @@ public class PromotionRepository {
 
     // Mã giảm giá online đang bật và chưa kết thúc
     public List<Promotion> findAvailableVouchers(LocalDateTime now) {
-        return jdbc.query(COLUMNS + " WHERE promotion_type = 'ORDER_VOUCHER' AND status = 'ACTIVE' AND end_date > ?"
+        return jdbc.query(COLUMNS + " WHERE " + IS_VOUCHER + " AND status = 'ACTIVE' AND end_date > ?"
                 + " ORDER BY end_date, promotion_id DESC", MAPPER, Timestamp.valueOf(now));
     }
 
@@ -107,7 +117,7 @@ public class PromotionRepository {
                     + placeholders(productIds.size()) + ")))";
             args.addAll(productIds);
         }
-        return first(COLUMNS + " WHERE promotion_type = 'PRODUCT_DISCOUNT' AND status = 'ACTIVE'"
+        return first(COLUMNS + " WHERE " + IS_PRODUCT + " AND status = 'ACTIVE'"
                 + " AND promotion_id <> ? AND start_date < ? AND end_date > ?" + productFilter + " LIMIT 1", args.toArray());
     }
 
@@ -121,22 +131,21 @@ public class PromotionRepository {
         KeyHolder key = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
-                    INSERT INTO promotion (promotion_type, name, description, discount_type, discount_value, min_order_value,
+                    INSERT INTO promotion (name, description, discount_type, discount_value, min_order_value,
                                            max_discount_amount, usage_limit, apply_scope, start_date, end_date, status, created_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
                     """, Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, p.type());
-            ps.setString(2, p.name());
-            ps.setString(3, p.description());
-            ps.setString(4, p.discountType());
-            ps.setBigDecimal(5, p.discountValue());
-            ps.setBigDecimal(6, p.minOrderValue());
-            ps.setBigDecimal(7, p.maxDiscountAmount());
-            ps.setObject(8, p.usageLimit(), Types.INTEGER);
-            ps.setString(9, p.applyScope());
-            ps.setTimestamp(10, Timestamp.valueOf(p.startDate()));
-            ps.setTimestamp(11, Timestamp.valueOf(p.endDate()));
-            ps.setInt(12, createdBy);
+            ps.setString(1, p.name());
+            ps.setString(2, p.description());
+            ps.setString(3, p.discountType());
+            ps.setBigDecimal(4, p.discountValue());
+            ps.setBigDecimal(5, p.minOrderValue());
+            ps.setBigDecimal(6, p.maxDiscountAmount());
+            ps.setObject(7, p.usageLimit(), Types.INTEGER);
+            ps.setString(8, storedScope(p));
+            ps.setTimestamp(9, Timestamp.valueOf(p.startDate()));
+            ps.setTimestamp(10, Timestamp.valueOf(p.endDate()));
+            ps.setInt(11, createdBy);
             return ps;
         }, key);
         return key.getKey().intValue();
@@ -149,7 +158,12 @@ public class PromotionRepository {
                     usage_limit = ?, apply_scope = ?, start_date = ?, end_date = ?
                 WHERE promotion_id = ?
                 """, p.name(), p.description(), p.discountType(), p.discountValue(), p.minOrderValue(), p.maxDiscountAmount(),
-                p.usageLimit(), p.applyScope(), Timestamp.valueOf(p.startDate()), Timestamp.valueOf(p.endDate()), id);
+                p.usageLimit(), storedScope(p), Timestamp.valueOf(p.startDate()), Timestamp.valueOf(p.endDate()), id);
+    }
+
+    /** Giá trị lưu vào apply_scope: mã giảm giá đơn hàng = 'ORDER', khuyến mãi sản phẩm giữ phạm vi đã chọn. */
+    private static String storedScope(Promotion p) {
+        return p.isOrderVoucher() ? VOUCHER_SCOPE : p.applyScope();
     }
 
     public void adjust(int id, LocalDateTime endDate, Integer usageLimit) {
@@ -235,7 +249,7 @@ public class PromotionRepository {
     public List<PromotionOrder> findOrders(int promotionId) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_date, COALESCE(u.full_name, o.delivery_name) AS customer_name,
-                       o.items_amount, o.promotion_discount_amount, o.total_amount, o.order_status
+                       o.items_amount, o.discount_amount AS promotion_discount_amount, o.total_amount, o.order_status
                 FROM orders o
                 LEFT JOIN `user` u ON u.user_id = o.user_id
                 WHERE o.promotion_id = ?
@@ -271,7 +285,8 @@ public class PromotionRepository {
         // Đơn tại quầy: user_id là người bán nên chỉ lấy tên người nhận (khách lẻ thì để trống)
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_type, o.order_date, o.order_status, o.items_amount,
-                       o.promotion_discount_amount, o.coupon_discount_amount + o.manual_discount_amount AS other_discount,
+                       IF(o.promotion_id IS NULL, 0, o.discount_amount) AS promotion_discount_amount,
+                       IF(o.promotion_id IS NULL, o.discount_amount, 0) AS other_discount,
                        o.shipping_fee, o.total_amount,
                        IF(o.order_type = 'Online', COALESCE(u.full_name, o.delivery_name), o.delivery_name) AS customer_name
                 FROM orders o
@@ -290,11 +305,11 @@ public class PromotionRepository {
     private List<PromotionOrderDetail.Line> findOrderLines(int promotionId, int orderId) {
         Map<Integer, List<String>> images = new HashMap<>();
         jdbc.query("""
-                SELECT pi.product_id, pi.image_url FROM product_image pi
-                WHERE pi.deleted_at IS NULL AND pi.product_id IN (
+                SELECT pi.owner_id AS product_id, pi.url AS image_url FROM media pi
+                WHERE pi.owner_type = 'PRODUCT' AND pi.deleted_at IS NULL AND pi.owner_id IN (
                     SELECT pd.product_id FROM order_item oi JOIN product_detail pd ON pd.detail_id = oi.detail_id
                     WHERE oi.order_id = ?)
-                ORDER BY pi.is_primary DESC, pi.image_id ASC
+                ORDER BY pi.is_primary DESC, pi.media_id ASC
                 """, rs -> {
                     images.computeIfAbsent(rs.getInt("product_id"), k -> new ArrayList<>()).add(rs.getString("image_url"));
                 }, orderId);
