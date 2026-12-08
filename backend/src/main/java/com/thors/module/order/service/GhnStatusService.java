@@ -1,4 +1,4 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.service;
 
 import com.thors.module.notification.service.NotificationPublisher;
 import com.thors.module.notification.service.NotificationTypes;

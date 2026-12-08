@@ -1,9 +1,10 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
+import com.thors.module.chat.repository.ChatRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.thors.module.order.delivery.GhnClient;
+import com.thors.module.order.client.GhnClient;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.shop.repository.ShopRepository;
 import dev.langchain4j.agent.tool.P;

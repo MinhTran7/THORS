@@ -1,9 +1,10 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.service;
 
+import com.thors.module.order.client.GhnClient;
 import com.thors.common.ApiException;
-import com.thors.module.order.delivery.GhnClient.CreateRequest;
-import com.thors.module.order.delivery.GhnClient.Created;
-import com.thors.module.order.delivery.GhnClient.Item;
+import com.thors.module.order.client.GhnClient.CreateRequest;
+import com.thors.module.order.client.GhnClient.Created;
+import com.thors.module.order.client.GhnClient.Item;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.order.repository.OrderRepository.ShipInput;
 import java.util.List;

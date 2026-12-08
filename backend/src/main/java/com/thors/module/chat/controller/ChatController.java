@@ -1,7 +1,9 @@
-package com.thors.module.chat;
+package com.thors.module.chat.controller;
 
-import com.thors.module.chat.ChatViews.ReadRequest;
-import com.thors.module.chat.ChatViews.SendRequest;
+import com.thors.module.chat.dto.ChatViews;
+import com.thors.module.chat.service.ChatService;
+import com.thors.module.chat.dto.ChatViews.ReadRequest;
+import com.thors.module.chat.dto.ChatViews.SendRequest;
 import com.thors.security.SessionAccess;
 import java.util.Map;
 import org.springframework.http.MediaType;

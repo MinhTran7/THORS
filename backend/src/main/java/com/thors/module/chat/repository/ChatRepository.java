@@ -1,9 +1,11 @@
-package com.thors.module.chat;
+package com.thors.module.chat.repository;
 
-import com.thors.module.chat.ChatViews.ConversationSummary;
-import com.thors.module.chat.ChatViews.Message;
-import com.thors.module.chat.ChatViews.OrderCard;
-import com.thors.module.chat.ChatViews.ProductCard;
+import com.thors.module.chat.dto.ChatViews;
+import com.thors.module.chat.service.ChatService;
+import com.thors.module.chat.dto.ChatViews.ConversationSummary;
+import com.thors.module.chat.dto.ChatViews.Message;
+import com.thors.module.chat.dto.ChatViews.OrderCard;
+import com.thors.module.chat.dto.ChatViews.ProductCard;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;

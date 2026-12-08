@@ -1,5 +1,6 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.controller;
 
+import com.thors.module.order.client.GhnClient;
 import com.thors.common.ApiException;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.security.SessionAccess;

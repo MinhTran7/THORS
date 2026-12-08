@@ -1,15 +1,17 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
+import com.thors.module.chat.dto.ChatViews;
+import com.thors.module.chat.repository.ChatRepository;
 import com.cloudinary.Cloudinary;
 import com.cloudinary.utils.ObjectUtils;
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
-import com.thors.module.chat.ChatRepository.Conversation;
-import com.thors.module.chat.ChatViews.ConversationSummary;
-import com.thors.module.chat.ChatViews.Message;
-import com.thors.module.chat.ChatViews.SendRequest;
-import com.thors.module.chat.ChatViews.Status;
-import com.thors.module.chat.ChatViews.Thread;
+import com.thors.module.chat.repository.ChatRepository.Conversation;
+import com.thors.module.chat.dto.ChatViews.ConversationSummary;
+import com.thors.module.chat.dto.ChatViews.Message;
+import com.thors.module.chat.dto.ChatViews.SendRequest;
+import com.thors.module.chat.dto.ChatViews.Status;
+import com.thors.module.chat.dto.ChatViews.Thread;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;

@@ -1,4 +1,4 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.JsonNode;

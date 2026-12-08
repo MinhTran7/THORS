@@ -1,6 +1,8 @@
-package com.thors.module.chat;
+package com.thors.module.chat.repository;
 
-import com.thors.module.chat.ChatKnowledgeRepository.Stored;
+import com.thors.module.chat.service.ChatKnowledge;
+import com.thors.module.chat.service.ChatKnowledgeLoader;
+import com.thors.module.chat.repository.ChatKnowledgeRepository.Stored;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;

@@ -1,5 +1,6 @@
-package com.thors.module.chat;
+package com.thors.module.chat.repository;
 
+import com.thors.module.chat.service.ChatKnowledge;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;

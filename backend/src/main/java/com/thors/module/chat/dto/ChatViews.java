@@ -1,4 +1,4 @@
-package com.thors.module.chat;
+package com.thors.module.chat.dto;
 
 import java.time.LocalDateTime;
 import java.util.List;
