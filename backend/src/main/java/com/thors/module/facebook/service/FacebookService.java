@@ -19,6 +19,9 @@ import com.thors.module.promotion.repository.PromotionRepository;
 import com.thors.module.promotion.service.PricingService;
 import com.thors.security.SessionAccess;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.thors.module.facebook.dto.AddressCheckResponse;
+import com.thors.module.facebook.dto.FacebookOrderRequest;
+import com.thors.module.facebook.dto.FacebookOrderResponse;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
@@ -121,28 +124,21 @@ public class FacebookService {
      * Kiểm tra địa chỉ giao trên bản đồ (cùng dịch vụ mà bước Owner xác nhận đơn dùng để chặn địa chỉ không
      * có thật). Địa chỉ nên theo dạng "Số nhà/đường, Phường/Xã, Tỉnh/Thành phố" để tìm theo từng phần.
      */
-    public Map<String, Object> checkAddress(String address) {
-        Map<String, Object> result = new LinkedHashMap<>();
+    public AddressCheckResponse checkAddress(String address) {
         if (address == null || address.isBlank()) {
             throw new ApiException(400, "ADDRESS_REQUIRED", "Vui lòng nhập địa chỉ giao hàng.");
         }
         if (geo == null) {
-            result.put("status", "UNAVAILABLE");
-            return result;
+            return AddressCheckResponse.of("UNAVAILABLE");
         }
         GeoClient.Lookup lookup = geo.lookup(address.trim());
         if (lookup.place().isPresent()) {
             GeoClient.Place place = lookup.place().get();
-            result.put("status", "FOUND");
             // HOUSE: khớp số nhà; STREET: khớp tên đường; AREA: chỉ khớp phường/xã
-            result.put("precision", place.precision().name());
-            result.put("matchedAddress", place.address());
-            result.put("lat", place.lat());
-            result.put("lng", place.lng());
-        } else {
-            result.put("status", lookup.unavailable() ? "UNAVAILABLE" : "NOT_FOUND");
+            return new AddressCheckResponse("FOUND", place.precision().name(), place.address(),
+                    place.lat(), place.lng());
         }
-        return result;
+        return AddressCheckResponse.of(lookup.unavailable() ? "UNAVAILABLE" : "NOT_FOUND");
     }
 
     // Lưu danh sách tin nhắn nhận được gần đây (in-memory)
@@ -269,6 +265,13 @@ public class FacebookService {
                         continue;
                     }
 
+                    // Meta gửi lại sự kiện (khi lần trước phản hồi chậm / lỗi): tin đã có thì bỏ qua,
+                    // không thêm bản trùng và không tăng số tin chưa đọc
+                    if (message.get("mid") != null
+                            && recentMessages.stream().anyMatch(r -> mid.equals(r.get("mid")))) {
+                        continue;
+                    }
+
                     // Lấy profile thật của khách hàng (Tên + Avatar)
                     Map<String, String> profile = fetchCustomerProfile(senderPsid);
                     String customerName = profile.getOrDefault("name", "Khách Facebook");
@@ -302,7 +305,9 @@ public class FacebookService {
                         return conv;
                     });
 
-                    log.info("==> [TIN NHẮN TỪ KHÁCH HÀNG: {}] (PSID={}): {}", customerName, senderPsid, text);
+                    // Nội dung tin của khách (có thể chứa SĐT, địa chỉ) chỉ ghi ở mức DEBUG
+                    log.info("==> Nhận tin nhắn từ khách (PSID={})", senderPsid);
+                    log.debug("Nội dung tin nhắn từ {} (PSID={}): {}", customerName, senderPsid, text);
                 }
             }
         } catch (Exception e) {
@@ -345,7 +350,9 @@ public class FacebookService {
             ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful()) {
-                log.info("==> Gửi tin nhắn thành công tới PSID {}: {}", recipientPsid, text);
+                // Tin chốt đơn có SĐT, địa chỉ khách: nội dung chỉ ghi ở mức DEBUG
+                log.info("==> Gửi tin nhắn thành công tới PSID {}", recipientPsid);
+                log.debug("Nội dung tin đã gửi tới PSID {}: {}", recipientPsid, text);
 
                 String nowIso = java.time.Instant.now().toString();
                 String formattedTime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy"));
@@ -602,9 +609,13 @@ public class FacebookService {
                                 boolean isShop = pageId != null && pageId.equals(fromId);
 
                                 // Bỏ qua nếu tin nhắn của Shop vừa gửi đã được ghi nhận trước đó
-                                boolean duplicateShopMsg = isShop && recentMessages.stream()
+                                // Tin gửi từ POS đã lưu mid thật (message_id) nên đã bị chặn ở existingMids phía trên.
+                                // Chỉ so chữ với tin cũ mang mid tự sinh (UUID, không bắt đầu "m_") và có chữ: trước đây
+                                // so mọi tin nên tin shop lặp chữ ("dạ", ảnh không chữ) bị mất dù mid khác nhau.
+                                boolean duplicateShopMsg = isShop && !text.isBlank() && recentMessages.stream()
                                         .anyMatch(existing -> "SHOP".equals(existing.get("from"))
                                                 && customerPsid.equals(existing.get("senderPsid"))
+                                                && !String.valueOf(existing.get("mid")).startsWith("m_")
                                                 && text.equals(existing.get("text")));
                                 if (duplicateShopMsg) {
                                     existingMids.add(mid);
@@ -737,7 +748,7 @@ public class FacebookService {
      * Tạo đơn hàng từ Facebook POS và lưu trực tiếp vào Quản lý Đơn hàng (orders)
      */
     @Transactional
-    public Map<String, Object> createOrderFromFacebook(Map<String, Object> req) {
+    public FacebookOrderResponse createOrderFromFacebook(FacebookOrderRequest req) {
         if (orders == null) {
             throw new ApiException(500, "DB_ERROR", "Dịch vụ cơ sở dữ liệu chưa sẵn sàng.");
         }
@@ -752,17 +763,16 @@ public class FacebookService {
         }
         int actorId = actor.id();
 
-        String customerName = req.get("customerName") != null ? String.valueOf(req.get("customerName")).trim() : "";
-        String customerPhone = req.get("customerPhone") != null ? String.valueOf(req.get("customerPhone")).trim() : "";
-        String customerAddress = req.get("customerAddress") != null ? String.valueOf(req.get("customerAddress")).trim()
-                : "";
-        String paymentMethod = req.get("paymentMethod") != null
-                ? String.valueOf(req.get("paymentMethod")).trim().toUpperCase()
+        String customerName = req.customerName() != null ? req.customerName().trim() : "";
+        String customerPhone = req.customerPhone() != null ? req.customerPhone().trim() : "";
+        String customerAddress = req.customerAddress() != null ? req.customerAddress().trim() : "";
+        String paymentMethod = req.paymentMethod() != null
+                ? req.paymentMethod().trim().toUpperCase()
                 : "ONLINE";
         if (!"ONLINE".equals(paymentMethod) && !"COD".equals(paymentMethod)) {
             throw new ApiException(400, "PAYMENT_METHOD", "Hình thức thanh toán chỉ hỗ trợ ONLINE hoặc COD.");
         }
-        String psid = req.get("psid") != null ? String.valueOf(req.get("psid")) : "";
+        String psid = req.psid() != null ? req.psid() : "";
 
         if (customerName.isBlank()) {
             customerName = "Khách Facebook"
@@ -803,13 +813,13 @@ public class FacebookService {
             }
         }
 
-        Object rawItems = req.get("items");
-        if (!(rawItems instanceof List<?> rawList) || rawList.isEmpty()) {
+        List<FacebookOrderRequest.Item> rawList = req.items();
+        if (rawList == null || rawList.isEmpty()) {
             throw new ApiException(400, "EMPTY_CART", "Đơn hàng phải có ít nhất 1 sản phẩm.");
         }
 
-        long shippingFee = parseShippingFee(req.get("shippingFee"));
-        Integer requestedPromotionId = parsePositiveInt(req.get("promotionId"), "PROMOTION_ID",
+        long shippingFee = parseShippingFee(req.shippingFee());
+        Integer requestedPromotionId = parsePositiveInt(req.promotionId(), "PROMOTION_ID",
                 "Mã giảm giá không hợp lệ.");
 
         var quoter = pricing != null ? pricing.quoter() : null;
@@ -819,14 +829,13 @@ public class FacebookService {
         List<Map<String, Object>> validItems = new ArrayList<>();
         Map<Integer, Integer> requestedQtyByDetail = new HashMap<>();
 
-        for (Object itemObj : rawList) {
-            if (!(itemObj instanceof Map<?, ?> it)
-                    || !(it.get("detailId") instanceof Number detailNum)
-                    || !(it.get("quantity") instanceof Number qtyNum)) {
+        for (FacebookOrderRequest.Item it : rawList) {
+            // detailId / quantity sai kiểu (vd "abc") đã bị Jackson chặn khi đọc body (400); ở đây chỉ còn thiếu trường
+            if (it == null || it.detailId() == null || it.quantity() == null) {
                 throw new ApiException(400, "INVALID_ITEM", "Thông tin sản phẩm trong đơn không hợp lệ.");
             }
-            int detailId = detailNum.intValue();
-            int quantity = qtyNum.intValue();
+            int detailId = it.detailId();
+            int quantity = it.quantity();
             if (quantity <= 0)
                 continue;
 
@@ -922,7 +931,7 @@ public class FacebookService {
                 itemsAmount, promotionId, promotionName, promotionDiscount, shippingFee, totalAmount,
                 customerName, customerPhone, customerAddress, deliveryLat, deliveryLng, psid));
         // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
-        String shippingPayer = "SHOP".equalsIgnoreCase(String.valueOf(req.get("shippingPayer"))) ? "SHOP" : "CUSTOMER";
+        String shippingPayer = "SHOP".equalsIgnoreCase(req.shippingPayer()) ? "SHOP" : "CUSTOMER";
         orders.setShippingPayer(orderId, shippingPayer);
 
         for (Map<String, Object> line : validItems) {
@@ -942,51 +951,25 @@ public class FacebookService {
 
         if (orderService != null) orderService.notifyFacebookOrderCreated(actor, orderId, orderNumber);
 
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("orderId", orderId);
-        result.put("orderNumber", orderNumber);
-        result.put("itemsAmount", itemsAmount);
-        result.put("promotionDiscountAmount", promotionDiscount);
-        if (promotionName != null) {
-            result.put("promotionName", promotionName);
-        }
-        result.put("shippingFee", shippingFee);
-        result.put("shippingPayer", shippingPayer);
-        result.put("totalAmount", totalAmount);
-        result.put("deliveryName", customerName);
-        result.put("deliveryPhone", customerPhone);
-        result.put("deliveryAddress", customerAddress);
-        result.put("status", initialStatus);
-        result.put("paymentMethod", paymentMethod);
-        return result;
+        // promotionName = null khi không áp mã (không đưa vào JSON)
+        return new FacebookOrderResponse(orderId, orderNumber, itemsAmount, promotionDiscount, promotionName,
+                shippingFee, shippingPayer, totalAmount, customerName, customerPhone, customerAddress,
+                initialStatus, paymentMethod);
     }
 
-    private static long parseShippingFee(Object raw) {
-        if (raw == null) return 0L;
-        String s = String.valueOf(raw).trim();
-        if (s.isEmpty()) return 0L;
-        try {
-            long fee = raw instanceof Number n ? n.longValue() : Long.parseLong(s);
-            if (fee < 0 || fee > 10_000_000L) {
-                throw new ApiException(400, "SHIPPING_FEE", "Phí vận chuyển phải từ 0 đến 10.000.000 ₫.");
-            }
-            return fee;
-        } catch (NumberFormatException e) {
-            throw new ApiException(400, "SHIPPING_FEE", "Phí vận chuyển không hợp lệ.");
+    // Phí ship: thiếu thì 0; giá trị không phải số đã bị Jackson chặn khi đọc body
+    private static long parseShippingFee(Long fee) {
+        if (fee == null) return 0L;
+        if (fee < 0 || fee > 10_000_000L) {
+            throw new ApiException(400, "SHIPPING_FEE", "Phí vận chuyển phải từ 0 đến 10.000.000 ₫.");
         }
+        return fee;
     }
 
-    private static Integer parsePositiveInt(Object raw, String code, String msg) {
-        if (raw == null) return null;
-        String s = String.valueOf(raw).trim();
-        if (s.isEmpty()) return null;
-        try {
-            int val = raw instanceof Number n ? n.intValue() : Integer.parseInt(s);
-            if (val <= 0) throw new ApiException(400, code, msg);
-            return val;
-        } catch (NumberFormatException e) {
-            throw new ApiException(400, code, msg);
-        }
+    private static Integer parsePositiveInt(Integer val, String code, String msg) {
+        if (val == null) return null;
+        if (val <= 0) throw new ApiException(400, code, msg);
+        return val;
     }
 
     /** Tự động nhắn tin Messenger cho khách khi trạng thái đơn Facebook thay đổi (chạy sau commit, best-effort). */

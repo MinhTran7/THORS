@@ -1,55 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
-import useMediaQuery from '@mui/material/useMediaQuery';
-import {
-  Alert,
-  Avatar,
-  Badge,
-  Box,
-  Button,
-  Card,
-  Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  FormControlLabel,
-  IconButton,
-  InputAdornment,
-  Radio,
-  RadioGroup,
-  Select,
-  Stack,
-  TextField,
-  Tooltip,
-  Typography
-} from '@mui/material';
-import {
-  SendOutlined,
-  PictureOutlined,
-  ShoppingOutlined,
-  SearchOutlined,
-  CheckCircleOutlined,
-  PlusOutlined,
-  MinusOutlined,
-  DeleteOutlined,
-  ReloadOutlined,
-  MessageOutlined,
-  LinkOutlined,
-  QrcodeOutlined,
-  UserOutlined,
-  CheckOutlined,
-  CopyOutlined,
-  CloseOutlined,
-  BulbOutlined,
-  SwapOutlined,
-  ScanOutlined,
-  LeftOutlined,
-  RightOutlined
-} from '@ant-design/icons';
+import { Box, Card, Chip, Divider, Stack, Typography } from '@mui/material';
+import { CheckCircleOutlined, ShoppingOutlined } from '@ant-design/icons';
 import { getProducts, getProductById } from '../../services/productService';
 // Mã vạch biến thể (TH…) dùng chung với Bán hàng tại quầy: gõ / quét đúng mã là thêm thẳng vào giỏ
 import { useSaleCodes } from '../sales/hooks';
@@ -61,63 +14,23 @@ import { getVouchers } from '../../services/promotionService';
 import { api } from '../../services/http';
 import { useAuth } from '../auth/AuthProvider';
 import { useCrumbs } from '../../layouts/crumbs';
-import { brand } from '../account/tokens';
-import { ordersApi, refreshAllOrders } from '../order/api';
+import { refreshAllOrders } from '../order/api';
 import { pageTitleSx } from 'themes/pageType';
-import ShippingAddressFields from './ShippingAddressFields';
 import { composeAddress, findPhoneInText, normalizePhone, parseAddressText, stripPhones } from './addressParser';
 
-const EMPTY_ADDRESS = { province: null, ward: null, street: '' };
-
-// Bảng màu chuẩn đồng nhất theo toàn bộ hệ thống THORS
-const C = {
-  text: '#202D42',
-  muted: '#75869F',
-  border: '#E5EBF2',
-  main: '#8DE9F2',
-  selected: '#DDF7FA',
-  bg: '#F8FAFC',
-  disabled: '#F0F3F7',
-  success: '#1B7A43',
-  danger: '#B42318'
-};
-
-// Nhãn đặt phía trên ô nhập (Design System) cho form "Thông tin người nhận"
-const formLabelSx = { fontSize: 13, fontWeight: 600, color: '#1E293B', mb: 0.5 };
-const formInputSx = {
-  '& .MuiOutlinedInput-root': {
-    borderRadius: '8px',
-    fontSize: 13,
-    '& fieldset': { borderColor: '#E2E8F0' },
-    '&:hover fieldset': { borderColor: '#8EECF5' },
-    '&.Mui-focused fieldset': { borderColor: '#8EECF5' }
-  },
-  '& .MuiFormHelperText-root': { mx: 0.25, fontSize: 12 }
-};
-
-const money = (value) => `${Number(value || 0).toLocaleString('vi-VN')} ₫`;
-const getId = (p) => p?.productId ?? p?.id;
-// Có thể bán = tồn − hàng đang giữ cho đơn chờ xác nhận (backend trả sellableQuantity); thiếu thì dùng tồn
-const getStock = (v) => Number(v?.sellableQuantity ?? v?.stockQuantity ?? v?.stock ?? 0);
-const getPrice = (v) => Number(v?.price ?? v?.salePrice ?? 0);
-
-// Nút ‹ › của hàng biến thể trượt ngang: tròn nhỏ, nằm đè mép trái / phải
-const variantArrowSx = (side) => ({
-  position: 'absolute',
-  top: '50%',
-  [side]: -10,
-  transform: 'translateY(-50%)',
-  zIndex: 1,
-  width: 24,
-  height: 24,
-  bgcolor: '#fff',
-  border: '1px solid #E2E8F0',
-  color: '#0F172A',
-  '&:hover': { bgcolor: '#F0FCFE', borderColor: '#8EECF5' }
-});
-
-// Thông báo trên trang: cùng kiểu trang Danh mục
-const pageAlertSx = { mb: 1.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600, flexShrink: 0 };
+// Hằng số / style dùng chung và các phần giao diện đã tách ra (constants.js, components/)
+import { C, EMPTY_ADDRESS, getId, getPrice, getStock, money, pageAlertSx } from './constants';
+import ConversationList from './components/ConversationList';
+import ChatPanel from './components/ChatPanel';
+import ReceiverSection from './components/ReceiverSection';
+import ProductPicker from './components/ProductPicker';
+import CartSection from './components/CartSection';
+import CheckoutFooter from './components/CheckoutFooter';
+import PayosQrDialog from './components/PayosQrDialog';
+import usePayosQrModal from './hooks/usePayosQrModal';
+import useFitHeight from './hooks/useFitHeight';
+import useChatAutoScroll from './hooks/useChatAutoScroll';
+import { parseMsgTime, renderMessageText } from './messageUtils';
 
 export default function FacebookPOSPage() {
   useCrumbs(['Bán hàng Facebook']);
@@ -178,111 +91,13 @@ export default function FacebookPOSPage() {
   const [orderSuccessMsg, setOrderSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Dialog hiển thị Mã QR VietQR PayOS
-  const [qrModal, setQrModal] = useState({
-    open: false,
-    orderId: null,
-    orderNumber: '',
-    totalAmount: 0,
-    qrImageUrl: '',
-    payUrl: '',
-    bankName: '',
-    accountNumber: '',
-    accountName: '',
-    copied: false,
-    paid: false,
-    checking: false,
-    checkNotice: ''
-  });
-
-  // Tự động kiểm tra trạng thái thanh toán PayOS mỗi 4 giây khi modal QR đang mở
-  useEffect(() => {
-    if (!qrModal.open || !qrModal.orderId || qrModal.paid) return undefined;
-    let active = true;
-    const check = async () => {
-      try {
-        const res = await ordersApi.checkPayOSStatus(qrModal.orderId);
-        if (active && res?.paid) {
-          refreshAllOrders(globalMutate);
-          setQrModal((prev) => ({
-            ...prev,
-            paid: true,
-            checkNotice: 'Đã nhận thanh toán thành công! Đơn hàng đã được tính vào doanh thu Dashboard.'
-          }));
-        }
-      } catch {
-        // Bỏ qua lỗi mạng khi polling ngầm
-      }
-    };
-    const timer = setInterval(check, 4000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [qrModal.open, qrModal.orderId, qrModal.paid, globalMutate]);
-
-  const handleManualPayCheck = async () => {
-    if (!qrModal.orderId) return;
-    setQrModal((prev) => ({ ...prev, checking: true, checkNotice: '' }));
-    try {
-      const res = await ordersApi.checkPayOSStatus(qrModal.orderId);
-      if (res?.paid) {
-        refreshAllOrders(globalMutate);
-        setQrModal((prev) => ({
-          ...prev,
-          checking: false,
-          paid: true,
-          checkNotice: 'Đã nhận thanh toán thành công! Đơn hàng đã được tính vào doanh thu Dashboard.'
-        }));
-      } else {
-        setQrModal((prev) => ({
-          ...prev,
-          checking: false,
-          checkNotice: 'PayOS chưa ghi nhận thanh toán cho đơn này.'
-        }));
-      }
-    } catch (e) {
-      setQrModal((prev) => ({
-        ...prev,
-        checking: false,
-        checkNotice: e?.message || 'Không kiểm tra được trạng thái PayOS.'
-      }));
-    }
-  };
+  // Dialog hiển thị Mã QR VietQR PayOS, tự kiểm tra thanh toán mỗi 4 giây (hooks/usePayosQrModal)
+  const { qrModal, setQrModal, handleManualPayCheck } = usePayosQrModal(globalMutate);
 
   const chatBoxRef = useRef(null);
 
-  // ==========================================
-  // VỪA KHÍT MÀN HÌNH (desktop): trang không cuộn, từng cột tự cuộn bên trong.
-  // Chiều cao = phần còn trống từ đầu trang POS tới trên footer (trừ padding dưới của <main>),
-  // tính lại khi đổi kích thước cửa sổ. Màn hình nhỏ (< md) giữ cuộn bình thường vì 3 cột xếp dọc.
-  // ==========================================
-  const rootRef = useRef(null);
-  const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('md'));
-  const [fitHeight, setFitHeight] = useState(null);
-
-  useLayoutEffect(() => {
-    if (!isDesktop) {
-      setFitHeight(null);
-      return undefined;
-    }
-
-    const measure = () => {
-      const el = rootRef.current;
-      if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      const main = el.closest('main');
-      const mainPaddingBottom = main ? parseFloat(window.getComputedStyle(main).paddingBottom) || 0 : 0;
-      const footer = document.querySelector('footer');
-      const footerHeight = footer ? footer.getBoundingClientRect().height : 0;
-      // Tối thiểu 480px để vẫn dùng được trên màn hình thấp (khi đó trang cuộn nhẹ)
-      setFitHeight(Math.max(480, Math.floor(window.innerHeight - top - mainPaddingBottom - footerHeight)));
-    };
-
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [isDesktop]);
+  // Vừa khít màn hình (desktop): trang không cuộn, từng cột tự cuộn bên trong (hooks/useFitHeight)
+  const { rootRef, fitHeight } = useFitHeight();
 
   // 1. Tải danh sách hội thoại & tin nhắn từ Backend Webhook
   const fetchConversationsAndMessages = async () => {
@@ -391,26 +206,6 @@ export default function FacebookPOSPage() {
     }
   }, [selectedVariant]);
 
-  // Chuyển đổi mốc thời gian sang millisecond để sắp xếp chuẩn xác 100%
-  const parseMsgTime = (msg) => {
-    if (msg.rawTime) {
-      const d = new Date(msg.rawTime);
-      if (!isNaN(d.getTime())) return d.getTime();
-    }
-    if (msg.timestamp && msg.timestamp.includes('/')) {
-      try {
-        const [timePart, datePart] = msg.timestamp.split(' ');
-        if (datePart && timePart) {
-          const [day, month, year] = datePart.split('/');
-          const [hour, min, sec] = timePart.split(':');
-          const d = new Date(year, month - 1, day, hour, min, sec);
-          if (!isNaN(d.getTime())) return d.getTime();
-        }
-      } catch (ignored) {}
-    }
-    return 0;
-  };
-
   // Tin nhắn lọc theo khách hàng đang chọn (sắp xếp tăng dần theo thời gian & khử trùng lặp)
   const currentChatMessages = useMemo(() => {
     if (!selectedPsid) return [];
@@ -419,13 +214,15 @@ export default function FacebookPOSPage() {
     const unique = [];
     const seenKeys = new Set();
     for (const msg of list) {
-      const key = msg.mid || `${msg.from}_${msg.text?.trim()}`;
+      const key = msg.mid || `${msg.from}_${msg.text?.trim()}_${msg.imageUrl || ''}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
 
       // Nếu là tin nhắn từ Shop, kiểm tra xem tin ngay trước đó có cùng nội dung không (tránh duplicate bubble)
+      // Chỉ so tin có chữ, không kèm ảnh: tin ảnh có text rỗng, so chữ thì 2 ảnh gửi liền nhau bị coi là trùng
       const prev = unique[unique.length - 1];
-      if (prev && prev.from === msg.from && prev.text?.trim() === msg.text?.trim()) {
+      const text = msg.text?.trim();
+      if (prev && text && !msg.imageUrl && !prev.imageUrl && prev.from === msg.from && prev.text?.trim() === text) {
         const timeDiff = Math.abs(parseMsgTime(msg) - parseMsgTime(prev));
         if (timeDiff < 10000) continue; // trùng lặp nội dung trong vòng 10 giây
       }
@@ -435,86 +232,12 @@ export default function FacebookPOSPage() {
     return unique;
   }, [messages, selectedPsid]);
 
-  // ==========================================
-  // TỰ CUỘN KHUNG CHAT
-  // Trang tải lại tin nhắn mỗi 3,5 giây; KHÔNG kéo về đáy mỗi lần tải (làm mất vị trí khi đang đọc tin cũ).
-  // Chỉ cuộn xuống đáy khi: đổi khách hàng; shop vừa gửi tin; hoặc có tin mới và người dùng đang ở sát đáy.
-  // Đang cuộn lên đọc tin cũ mà khách nhắn mới => hiện nút "↓ N tin nhắn mới" thay vì tự kéo xuống.
-  // ==========================================
-  const stickToBottomRef = useRef(true);
-  const lastChatRef = useRef({ psid: null, count: 0, lastMid: null });
-  const [atBottom, setAtBottom] = useState(true);
-  const [unseenCount, setUnseenCount] = useState(0);
-
-  const scrollChatToBottom = (smooth = false) => {
-    const el = chatBoxRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-    stickToBottomRef.current = true;
-    setAtBottom(true);
-    setUnseenCount(0);
-  };
-
-  const handleChatScroll = () => {
-    const el = chatBoxRef.current;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stickToBottomRef.current = nearBottom;
-    setAtBottom(nearBottom);
-    if (nearBottom) setUnseenCount(0);
-  };
-
-  useEffect(() => {
-    const prev = lastChatRef.current;
-    const last = currentChatMessages[currentChatMessages.length - 1];
-    const lastMid = last?.mid ?? null;
-    const switched = prev.psid !== selectedPsid;
-    const changed = !switched && lastMid !== prev.lastMid && currentChatMessages.length > 0;
-    const added = Math.max(0, currentChatMessages.length - prev.count);
-
-    lastChatRef.current = { psid: selectedPsid, count: currentChatMessages.length, lastMid };
-
-    if (switched) {
-      // Mở hội thoại khác: luôn bắt đầu ở tin mới nhất
-      requestAnimationFrame(() => scrollChatToBottom(false));
-      return;
-    }
-    if (!changed) return; // Lần tải lại không có tin mới => giữ nguyên vị trí cuộn
-
-    if (stickToBottomRef.current || last?.from === 'SHOP') {
-      requestAnimationFrame(() => scrollChatToBottom(true));
-    } else if (added > 0) {
-      setUnseenCount((count) => count + added);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentChatMessages, selectedPsid]);
-
-  // Ảnh (mã QR...) tải xong làm khung cao thêm: nếu đang ở đáy thì giữ ở đáy
-  const handleChatImageLoad = () => {
-    if (stickToBottomRef.current) scrollChatToBottom(false);
-  };
-
-  // Hiển thị link trong tin nhắn thành link bấm được, tự xuống dòng (không tràn ngang khung chat)
-  const renderMessageText = (text) =>
-    String(text)
-      .split(/(https?:\/\/[^\s]+)/g)
-      .map((part, idx) =>
-        /^https?:\/\//.test(part) ? (
-          <Box
-            key={idx}
-            component="a"
-            href={part}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(event) => event.stopPropagation()}
-            sx={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-all' }}
-          >
-            {part}
-          </Box>
-        ) : (
-          part
-        )
-      );
+  // Tự cuộn khung chat (hooks/useChatAutoScroll): chỉ kéo xuống đáy khi đổi khách, shop vừa gửi, hoặc đang ở đáy
+  const { atBottom, unseenCount, scrollChatToBottom, handleChatScroll, handleChatImageLoad } = useChatAutoScroll(
+    chatBoxRef,
+    currentChatMessages,
+    selectedPsid
+  );
 
   // Cuộc trò chuyện của khách đang chọn
   const activeConversation = useMemo(() => {
@@ -716,8 +439,27 @@ export default function FacebookPOSPage() {
     phoneManualRef.current = true;
   };
 
+  // Giỏ đang soạn của từng khách (psid -> giỏ, mã giảm giá, phí ship...): đổi khách thì cất giỏ khách cũ,
+  // lấy lại giỏ của khách mới, tránh chốt nhầm hàng của khách A cho khách B khi chat song song nhiều khách
+  const cartDraftsRef = useRef({});
+  const draftPsidRef = useRef(null);
+
   // Tự động điền thông tin khách hàng khi chọn hoặc chuyển đổi cuộc hội thoại
   useEffect(() => {
+    // State ở lần render này vẫn là của khách vừa rời đi
+    const prevPsid = draftPsidRef.current;
+    if (prevPsid && prevPsid !== selectedPsid) {
+      cartDraftsRef.current[prevPsid] = { cart, selectedPromotionId, shippingFeeInput, shippingPayer, paymentMethod };
+    }
+    draftPsidRef.current = selectedPsid;
+    const draft = (selectedPsid && cartDraftsRef.current[selectedPsid]) || {};
+    setCart(draft.cart ?? []);
+    setSelectedPromotionId(draft.selectedPromotionId ?? '');
+    setShippingFeeInput(draft.shippingFeeInput ?? '0');
+    setShippingPayer(draft.shippingPayer ?? 'CUSTOMER');
+    setPaymentMethod(draft.paymentMethod ?? 'ONLINE');
+    setSubmitAttempted(false);
+
     setAddressCheck(null);
     if (!selectedPsid) {
       setCustomerName('');
@@ -1237,6 +979,8 @@ export default function FacebookPOSPage() {
       let payUrl = trackingUrl;
       let qrImageUrl = '';
       let bankInfo = null;
+      // PayOS lỗi / không trả link: không gửi QR (trang theo dõi đơn không thanh toán được), báo nhân viên gửi STK tay
+      let payosFailed = false;
 
       if (isOnline) {
         try {
@@ -1257,16 +1001,19 @@ export default function FacebookPOSPage() {
             };
           }
         } catch (ignored) {
-          // Fallback tạo mã QR dẫn thẳng vào trang theo dõi đơn hàng công khai
-          qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(payUrl)}`;
+          // Trước đây tạo mã QR dẫn vào trang theo dõi đơn, nhưng trang đó không có chức năng thanh toán
+          payosFailed = true;
         }
+        if (!qrImageUrl && payUrl === trackingUrl) payosFailed = true;
       }
 
       // Bước C: Tạo tin nhắn xác nhận kèm thông tin thanh toán phù hợp và link theo dõi
-      const paymentSection = isOnline
-        ? `\n💳 Bạn vui lòng quét mã VietQR hình bên dưới hoặc truy cập link sau để thanh toán online:\n` +
-          `${payUrl}\n\n`
-        : `\n🚚 Hình thức thanh toán: Thanh toán khi nhận hàng (COD)\n\n`;
+      const paymentSection = !isOnline
+        ? `\n🚚 Hình thức thanh toán: Thanh toán khi nhận hàng (COD)\n\n`
+        : payosFailed
+          ? `\n💳 Hình thức thanh toán: Chuyển khoản. Shop sẽ gửi thông tin chuyển khoản cho bạn ngay sau tin nhắn này ạ.\n\n`
+          : `\n💳 Bạn vui lòng quét mã VietQR hình bên dưới hoặc truy cập link sau để thanh toán online:\n` +
+            `${payUrl}\n\n`;
       const closingLine = isOnline
         ? 'Shop sẽ đóng gói và giao hàng ngay khi nhận được thanh toán ạ! ❤️'
         : 'Shop sẽ xác nhận và giao hàng cho bạn trong thời gian sớm nhất ạ! ❤️';
@@ -1332,7 +1079,7 @@ export default function FacebookPOSPage() {
       }
 
       // Mở modal hiển thị mã QR VietQR nếu là đơn chuyển khoản PayOS
-      if (isOnline) {
+      if (isOnline && !payosFailed) {
         setQrModal({
           open: true,
           orderId,
@@ -1350,11 +1097,20 @@ export default function FacebookPOSPage() {
         });
       }
 
-      const channelNote = isOnline ? 'gửi link + mã QR cho khách' : 'tạo đơn thu hộ COD cho khách';
+      const channelNote = !isOnline
+        ? 'tạo đơn thu hộ COD cho khách'
+        : payosFailed
+          ? 'gửi xác nhận đơn cho khách'
+          : 'gửi link + mã QR cho khách';
       if (sendSuccess) {
         setOrderSuccessMsg(
           `Tạo đơn ${orderNumber} thành công, đã giữ hàng và ${channelNote}. Đơn đang chờ xử lý ở mục "Đơn hàng Facebook" (xác nhận mới trừ kho).`
         );
+        if (payosFailed) {
+          setErrorMsg(
+            `Không tạo được link thanh toán PayOS cho đơn ${orderNumber}. Hãy nhắn số tài khoản cho khách thủ công, hoặc hủy đơn rồi chốt lại bằng COD.`
+          );
+        }
       } else {
         setOrderSuccessMsg(
           `Tạo đơn ${orderNumber} thành công, đã giữ hàng. Đơn đang chờ xử lý ở mục "Đơn hàng Facebook" (xác nhận mới trừ kho).`
@@ -1464,340 +1220,35 @@ export default function FacebookPOSPage() {
         }}
       >
         {/* ==================== CỘT 1: DANH SÁCH KHÁCH HÀNG / HỘI THOẠI ==================== */}
-        <Card
-          sx={{
-            bgcolor: '#fff',
-            borderRadius: '14px',
-            border: `1px solid ${C.border}`,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden'
-          }}
-        >
-          <Box sx={{ px: 1.5, py: 1, flexShrink: 0, borderBottom: `1px solid ${C.border}` }}>
-            <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text, mb: 0.75 }}>
-              Hội thoại Messenger ({conversations.length})
-            </Typography>
-            <TextField
-              fullWidth
-              size="small"
-              placeholder="Tìm khách hàng..."
-              value={searchConv}
-              onChange={(e) => setSearchConv(e.target.value)}
-              // MUI 9 bỏ InputProps (biểu tượng trong ô bị bỏ qua) -> dùng slotProps.input
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchOutlined style={{ color: C.muted }} />
-                    </InputAdornment>
-                  ),
-                  sx: { borderRadius: '8px', fontSize: 13, bgcolor: '#F8FAFC', height: 34 }
-                }
-              }}
-            />
-          </Box>
-
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 1 }}>
-            {conversations.length === 0 ? (
-              <Box sx={{ textAlign: 'center', py: 6, px: 2 }}>
-                <MessageOutlined style={{ fontSize: 32, color: '#CBD5E1', marginBottom: 8 }} />
-                <Typography sx={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Chưa có tin nhắn mới từ Fanpage</Typography>
-                <Typography sx={{ fontSize: 12, color: C.muted, mt: 0.5 }}>Gửi tin nhắn vào Page THORS để bắt đầu hội thoại!</Typography>
-              </Box>
-            ) : (
-              conversations
-                .filter(
-                  (c) =>
-                    !searchConv ||
-                    c.psid.includes(searchConv) ||
-                    (c.name && c.name.toLowerCase().includes(searchConv.toLowerCase())) ||
-                    (c.lastMessage && c.lastMessage.toLowerCase().includes(searchConv.toLowerCase()))
-                )
-                .map((c) => {
-                  const isSelected = selectedPsid === c.psid;
-                  return (
-                    <Box
-                      key={c.psid}
-                      onClick={() => setSelectedPsid(c.psid)}
-                      sx={{
-                        p: 1.5,
-                        mb: 1,
-                        borderRadius: '10px',
-                        cursor: 'pointer',
-                        border: `1px solid ${isSelected ? C.main : 'transparent'}`,
-                        bgcolor: isSelected ? C.selected : '#fff',
-                        transition: 'all 0.15s ease',
-                        '&:hover': { bgcolor: isSelected ? C.selected : '#F1F5F9' }
-                      }}
-                    >
-                      <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-                        <Avatar src={c.avatar} sx={{ bgcolor: isSelected ? '#087F8C' : '#94A3B8', width: 32, height: 32, fontSize: 13 }}>
-                          {c.name ? c.name[0] : <UserOutlined />}
-                        </Avatar>
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                            <Typography sx={{ fontWeight: 700, fontSize: 13, color: C.text }}>
-                              {c.name || `Khách FB #${c.psid.slice(-6)}`}
-                            </Typography>
-                            <Typography sx={{ fontSize: 11.5, color: C.muted }}>{c.lastTimestamp?.split(' ')[0] || ''}</Typography>
-                          </Stack>
-                          <Typography
-                            sx={{
-                              fontSize: 12.5,
-                              color: C.muted,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              mt: 0.25
-                            }}
-                          >
-                            {c.lastMessage || 'Hình ảnh / tệp đính kèm'}
-                          </Typography>
-                        </Box>
-                      </Stack>
-                    </Box>
-                  );
-                })
-            )}
-          </Box>
-        </Card>
+        <ConversationList
+          conversations={conversations}
+          searchConv={searchConv}
+          setSearchConv={setSearchConv}
+          selectedPsid={selectedPsid}
+          setSelectedPsid={setSelectedPsid}
+        />
 
         {/* ==================== CỘT 2: KHUNG CHAT TRỰC TIẾP 2 CHIỀU ==================== */}
-        <Card
-          sx={{
-            bgcolor: '#fff',
-            borderRadius: '14px',
-            border: `1px solid ${C.border}`,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden'
-          }}
-        >
-          {/* Header khung chat */}
-          <Box sx={{ px: 1.5, py: 0.75, flexShrink: 0, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
-            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-                <Avatar src={activeConversation?.avatar} sx={{ bgcolor: '#087F8C', width: 28, height: 28, fontSize: 12 }}>
-                  {activeConversation?.name ? activeConversation.name[0] : <UserOutlined />}
-                </Avatar>
-                {/* Tên + trạng thái trên một dòng cho gọn */}
-                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>
-                    {activeConversation?.name || (selectedPsid ? `Khách hàng Facebook (#${selectedPsid})` : 'Chọn khách hàng để chat')}
-                  </Typography>
-                  <Typography sx={{ fontSize: 11.5, color: C.success, fontWeight: 600 }}>● Messenger</Typography>
-                </Box>
-              </Stack>
-            </Stack>
-          </Box>
-
-          {/* Danh sách tin nhắn */}
-          <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            <Box
-              ref={chatBoxRef}
-              onScroll={handleChatScroll}
-              sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', p: 2, bgcolor: '#F8FAFC' }}
-            >
-              {!selectedPsid ? (
-                <Box sx={{ textAlign: 'center', py: 10 }}>
-                  <Typography sx={{ color: C.muted, fontSize: 13 }}>Vui lòng chọn một cuộc trò chuyện ở cột bên trái</Typography>
-                </Box>
-              ) : currentChatMessages.length === 0 ? (
-                <Box sx={{ textAlign: 'center', py: 10 }}>
-                  <Typography sx={{ color: C.muted, fontSize: 13 }}>Chưa có lịch sử tin nhắn với khách hàng này</Typography>
-                </Box>
-              ) : (
-                currentChatMessages.map((msg, i) => {
-                  const isShop = msg.from === 'SHOP';
-                  return (
-                    <Box
-                      key={msg.mid || i}
-                      sx={{
-                        display: 'flex',
-                        justifyContent: isShop ? 'flex-end' : 'flex-start',
-                        mb: 1.75
-                      }}
-                    >
-                      {/* Bong bóng rộng hơn (90%), đệm và giãn dòng nhỏ lại: tin dài (xác nhận đơn) thấp hơn, thấy được nhiều tin */}
-                      <Box sx={{ maxWidth: '90%', minWidth: 0 }}>
-                        <Box
-                          sx={{
-                            px: 1.5,
-                            py: 1,
-                            borderRadius: isShop ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                            bgcolor: isShop ? '#E6FAFC' : '#fff',
-                            color: C.text,
-                            border: isShop ? '1px solid #BDEFF5' : `1px solid ${C.border}`,
-                            whiteSpace: 'pre-wrap',
-                            // Link / chuỗi dài tự xuống dòng thay vì làm tràn ngang khung chat
-                            overflowWrap: 'anywhere',
-                            wordBreak: 'break-word',
-                            fontSize: 13,
-                            lineHeight: 1.35
-                          }}
-                        >
-                          {msg.imageUrl && (
-                            <Box
-                              component="img"
-                              src={msg.imageUrl}
-                              alt="Hình ảnh"
-                              onLoad={handleChatImageLoad}
-                              sx={{
-                                maxWidth: '100%',
-                                maxHeight: 220,
-                                borderRadius: '8px',
-                                mb: msg.text ? 1 : 0,
-                                display: 'block'
-                              }}
-                            />
-                          )}
-                          {/* Không có chữ: chỉ hiện ảnh / nhãn dán (nếu có); không còn dòng chữ thay thế */}
-                          {msg.text ? renderMessageText(msg.text) : null}
-                        </Box>
-                        <Typography
-                          sx={{
-                            fontSize: 11.5,
-                            color: C.muted,
-                            mt: 0.4,
-                            textAlign: isShop ? 'right' : 'left'
-                          }}
-                        >
-                          {isShop ? 'Shop THORS' : msg.senderName || 'Khách hàng'} • {msg.timestamp || ''}
-                        </Typography>
-                      </Box>
-                    </Box>
-                  );
-                })
-              )}
-            </Box>
-
-            {/* Nút xuống tin mới nhất: hiện khi đang cuộn lên đọc tin cũ */}
-            {selectedPsid && !atBottom && (
-              <Button
-                size="small"
-                onClick={() => scrollChatToBottom(true)}
-                sx={{
-                  position: 'absolute',
-                  bottom: 12,
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  zIndex: 2,
-                  textTransform: 'none',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  px: 1.75,
-                  py: 0.5,
-                  borderRadius: 99,
-                  bgcolor: unseenCount > 0 ? C.main : '#fff',
-                  color: '#0F172A',
-                  border: `1px solid ${unseenCount > 0 ? '#74DCE7' : C.border}`,
-                  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.12)',
-                  '&:hover': { bgcolor: unseenCount > 0 ? '#76E5EF' : '#F8FAFC' }
-                }}
-              >
-                {unseenCount > 0 ? `↓ ${unseenCount} tin nhắn mới` : '↓ Tin mới nhất'}
-              </Button>
-            )}
-          </Box>
-
-          {/* Các nút trả lời nhanh: một hàng, kéo ngang khi không đủ chỗ (không xuống nhiều dòng chiếm chỗ khung tin nhắn) */}
-          <Box
-            sx={{
-              px: 1.25,
-              pt: 0.75,
-              bgcolor: '#fff',
-              borderTop: `1px solid ${C.border}`,
-              display: 'flex',
-              gap: 0.75,
-              flexWrap: 'nowrap',
-              overflowX: 'auto',
-              flexShrink: 0,
-              scrollbarWidth: 'none',
-              '&::-webkit-scrollbar': { display: 'none' },
-              '& .MuiChip-root': { flexShrink: 0 }
-            }}
-          >
-            {quickReplies.map((qr, index) => (
-              <Chip
-                key={index}
-                label={qr}
-                size="small"
-                clickable
-                onClick={() => handleSendMessage(qr)}
-                sx={{
-                  fontSize: 12,
-                  fontWeight: 500,
-                  height: 24,
-                  bgcolor: '#fff',
-                  border: `1px solid ${C.border}`,
-                  borderRadius: '999px',
-                  '&:hover': { bgcolor: C.selected, borderColor: '#BDEFF5' }
-                }}
-              />
-            ))}
-          </Box>
-
-          {/* Ô nhập tin nhắn */}
-          <Box sx={{ px: 1.25, py: 0.75, flexShrink: 0, bgcolor: '#fff' }}>
-            <Stack direction="row" spacing={1}>
-              {/* Gửi ảnh mẫu cho khách: chọn 1 hoặc nhiều ảnh từ máy */}
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                hidden
-                onChange={(e) => {
-                  handleSendImages(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <Tooltip title={sendingImages ? `Đang gửi ${sendingImages} ảnh...` : 'Gửi ảnh cho khách'}>
-                <span>
-                  <IconButton
-                    aria-label="Gửi ảnh cho khách"
-                    disabled={!selectedPsid || sendingImages > 0}
-                    onClick={() => imageInputRef.current?.click()}
-                    sx={{ border: `1px solid ${C.border}`, borderRadius: '10px', width: 40, height: 40, color: '#087F8C' }}
-                  >
-                    {sendingImages > 0 ? <CircularProgress size={16} /> : <PictureOutlined />}
-                  </IconButton>
-                </span>
-              </Tooltip>
-              <TextField
-                fullWidth
-                size="small"
-                placeholder={selectedPsid ? 'Nhập tin nhắn phản hồi cho khách...' : 'Chọn khách để gửi tin...'}
-                disabled={!selectedPsid || sendingMsg}
-                value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSendMessage();
-                  }
-                }}
-                sx={{ '& .MuiOutlinedInput-root': { borderRadius: '10px', fontSize: 13 } }}
-              />
-              <Button
-                variant="contained"
-                disabled={!selectedPsid || !replyText.trim() || sendingMsg}
-                onClick={() => handleSendMessage()}
-                sx={{
-                  bgcolor: '#087F8C',
-                  color: '#fff',
-                  borderRadius: '10px',
-                  minWidth: 48,
-                  px: 2,
-                  '&:hover': { bgcolor: '#066670' }
-                }}
-              >
-                {sendingMsg ? <CircularProgress size={16} sx={{ color: '#fff' }} /> : <SendOutlined />}
-              </Button>
-            </Stack>
-          </Box>
-        </Card>
+        <ChatPanel
+          activeConversation={activeConversation}
+          selectedPsid={selectedPsid}
+          chatBoxRef={chatBoxRef}
+          handleChatScroll={handleChatScroll}
+          currentChatMessages={currentChatMessages}
+          handleChatImageLoad={handleChatImageLoad}
+          renderMessageText={renderMessageText}
+          atBottom={atBottom}
+          scrollChatToBottom={scrollChatToBottom}
+          unseenCount={unseenCount}
+          quickReplies={quickReplies}
+          handleSendMessage={handleSendMessage}
+          imageInputRef={imageInputRef}
+          handleSendImages={handleSendImages}
+          sendingImages={sendingImages}
+          sendingMsg={sendingMsg}
+          replyText={replyText}
+          setReplyText={setReplyText}
+        />
 
         {/* ==================== CỘT 3: WIDGET CHỐT ĐƠN & GỬI LINK PAYOS ==================== */}
         <Card
@@ -1819,899 +1270,97 @@ export default function FacebookPOSPage() {
 
           <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2 }}>
             {/* 1. Người nhận: đủ họ tên + SĐT + địa chỉ thì gọn thành 1 dòng (Sửa để mở lại); thiếu / bấm chốt bị lỗi thì mở form */}
-            {customerSummary ? (
-              <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, p: 1.25, mb: 1.5, borderRadius: '10px', border: `1px solid ${C.border}`, bgcolor: '#F8FAFC' }}>
-                <UserOutlined style={{ fontSize: 15, color: '#087F8C', marginTop: 2 }} />
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }} noWrap>
-                    {customerName.trim()} · {normalizePhone(customerPhone) || customerPhone}
-                  </Typography>
-                  <Typography sx={{ fontSize: 12, color: C.muted, lineHeight: 1.35 }}>
-                    {[addressParts.street, addressParts.ward?.name, addressParts.province?.name].filter(Boolean).join(', ')}
-                  </Typography>
-                </Box>
-                <Button size="small" onClick={() => setEditCustomer(true)} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
-                  Sửa
-                </Button>
-              </Box>
-            ) : (
-              <>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }}>1. Thông tin người nhận</Typography>
-              {customerComplete && (
-                <Button size="small" onClick={() => setEditCustomer(false)} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
-                  Xong
-                </Button>
-              )}
-            </Box>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mb: 2 }}>
-              {/* Họ tên */}
-              <Box>
-                <Typography sx={formLabelSx}>
-                  Họ tên người nhận{' '}
-                  <Box component="span" sx={{ color: C.danger }}>
-                    *
-                  </Box>
-                </Typography>
-                <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="VD: Nguyễn Văn A"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  error={submitAttempted && !nameValid}
-                  helperText={submitAttempted && !nameValid ? 'Nhập họ tên (tối thiểu 2 ký tự)' : ''}
-                  slotProps={{ htmlInput: { maxLength: 100 } }}
-                  sx={formInputSx}
-                />
-              </Box>
-
-              {/* Số điện thoại: nhận mọi kiểu viết, tự chuẩn hóa khi rời ô */}
-              <Box>
-                <Typography sx={formLabelSx}>
-                  Số điện thoại{' '}
-                  <Box component="span" sx={{ color: C.danger }}>
-                    *
-                  </Box>
-                </Typography>
-                <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="VD: 0912 345 678"
-                  value={customerPhone}
-                  onChange={(e) => editPhoneManually(e.target.value)}
-                  onBlur={() => {
-                    const phone = normalizePhone(customerPhone);
-                    if (phone) setCustomerPhone(phone);
-                  }}
-                  error={(submitAttempted || customerPhone.replace(/\D/g, '').length >= 10) && !phoneValid}
-                  helperText={
-                    (submitAttempted || customerPhone.replace(/\D/g, '').length >= 10) && !phoneValid
-                      ? 'SĐT di động 10 số, đầu 03/05/07/08/09 (VD: 0912345678)'
-                      : ''
-                  }
-                  slotProps={{ htmlInput: { inputMode: 'tel', maxLength: 20 } }}
-                  sx={formInputSx}
-                />
-                {detectedPhone && normalizePhone(customerPhone) !== detectedPhone && (
-                  <Chip
-                    size="small"
-                    label={`Dùng SĐT trong chat: ${detectedPhone}`}
-                    onClick={() => {
-                      setCustomerPhone(detectedPhone);
-                      phoneManualRef.current = false;
-                    }}
-                    sx={{ mt: 0.5, fontSize: 12, cursor: 'pointer', bgcolor: '#E0F2FE', color: '#0E7490', fontWeight: 600 }}
-                  />
-                )}
-              </Box>
-
-              {/* Địa chỉ 3 phần + kiểm tra bản đồ */}
-              <Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.75 }}>
-                  <Typography sx={{ ...formLabelSx, mb: 0 }}>Địa chỉ giao hàng</Typography>
-                  {detectedAddress && (addressManual || addressSourceRef.current !== detectedAddress) && (
-                    <Tooltip title={`Tách địa chỉ khách nhắn: "${detectedAddress}"`}>
-                      <Chip
-                        size="small"
-                        label={newAddressInChat ? 'Có địa chỉ mới trong tin nhắn — điền' : 'Điền lại từ tin nhắn'}
-                        onClick={() => applyAddressText(detectedAddress)}
-                        sx={{
-                          fontSize: 12,
-                          cursor: 'pointer',
-                          bgcolor: '#FFF7AE',
-                          color: '#713F12',
-                          fontWeight: newAddressInChat ? 700 : 600,
-                          border: newAddressInChat ? '1px solid #EAB308' : 'none'
-                        }}
-                      />
-                    </Tooltip>
-                  )}
-                </Box>
-                <ShippingAddressFields
-                  value={addressParts}
-                  onChange={editAddressManually}
-                  showErrors={submitAttempted}
-                  check={addressCheck}
-                />
-              </Box>
-            </Box>
-
-              </>
-            )}
+            <ReceiverSection
+              customerSummary={customerSummary}
+              customerName={customerName}
+              customerPhone={customerPhone}
+              addressParts={addressParts}
+              setEditCustomer={setEditCustomer}
+              customerComplete={customerComplete}
+              setCustomerName={setCustomerName}
+              submitAttempted={submitAttempted}
+              nameValid={nameValid}
+              editPhoneManually={editPhoneManually}
+              setCustomerPhone={setCustomerPhone}
+              phoneValid={phoneValid}
+              detectedPhone={detectedPhone}
+              phoneManualRef={phoneManualRef}
+              detectedAddress={detectedAddress}
+              addressManual={addressManual}
+              addressSourceRef={addressSourceRef}
+              newAddressInChat={newAddressInChat}
+              applyAddressText={applyAddressText}
+              editAddressManually={editAddressManually}
+              addressCheck={addressCheck}
+            />
 
             <Divider sx={{ my: 1.5, borderColor: C.border }} />
 
             {/* 2. Chọn sản phẩm từ Kho THORS */}
-            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
-
-            {/* Gợi ý các sản phẩm khách nhắc trong chat (bỏ qua món đang mở / đã có trong giỏ) */}
-            {(() => {
-              const inCartIds = new Set(cart.map((c) => String(c.productId)));
-              const suggestions = detectedProductSuggestions.filter(
-                ({ product }) =>
-                  !inCartIds.has(String(getId(product))) && (!selectedProduct || getId(selectedProduct) !== getId(product))
-              );
-              if (!suggestions.length) return null;
-              return (
-              <Box
-                sx={{
-                  mb: 1.5,
-                  p: 1.2,
-                  borderRadius: '8px',
-                  bgcolor: '#FEF9C3',
-                  border: '1px dashed #EAB308'
-                }}
-              >
-                <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 0.5 }}>
-                  <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
-                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
-                </Stack>
-                {suggestions.map(({ product }) => (
-                <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
-                  <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0, flex: 1 }} noWrap>
-                    {product.productName}
-                  </Typography>
-                  <Button
-                    size="small"
-                    disabled={!selectedPsid || Boolean(sendingSampleId)}
-                    onClick={() => sendProductSample(product)}
-                    sx={{ fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#854D0E', px: 0.75, py: 0.3, minWidth: 'auto', whiteSpace: 'nowrap' }}
-                  >
-                    {sendingSampleId === getId(product) ? <CircularProgress size={12} color="inherit" /> : 'Gửi mẫu'}
-                  </Button>
-                <Button
-                  size="small"
-                  variant="contained"
-                  onClick={() => setSelectedProduct(product)}
-                  sx={{
-                    bgcolor: '#EAB308',
-                    color: '#713F12',
-                    fontSize: 12,
-                    fontWeight: 700,
-                    textTransform: 'none',
-                    px: 1,
-                    py: 0.3,
-                    minWidth: 'auto',
-                    boxShadow: 'none',
-                    whiteSpace: 'nowrap',
-                    '&:hover': { bgcolor: '#CA8A04', color: '#fff' }
-                  }}
-                >
-                  + Chọn
-                </Button>
-                </Box>
-                ))}
-              </Box>
-              );
-            })()}
-
-            {/* Tìm kiếm nhanh & Chọn sản phẩm */}
-            {!selectedProduct ? (
-              <Stack spacing={1} sx={{ mb: 1.5 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="Gõ tên, nhập hoặc quét mã (TH...)"
-                  value={searchProd}
-                  onChange={(e) => setSearchProd(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && codeMatch) {
-                      e.preventDefault();
-                      addByCode(codeMatch);
-                    }
-                  }}
-                  // MUI 9 bỏ InputProps (biểu tượng trong ô bị bỏ qua) -> dùng slotProps.input
-                  slotProps={{
-                    input: {
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <SearchOutlined style={{ color: C.muted, fontSize: 13 }} />
-                        </InputAdornment>
-                      ),
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          {searchProd && (
-                            <IconButton size="small" aria-label="Xóa ô tìm" onClick={() => setSearchProd('')} sx={{ p: 0.25 }}>
-                              <CloseOutlined style={{ fontSize: 11.5 }} />
-                            </IconButton>
-                          )}
-                          <IconButton
-                            size="small"
-                            aria-label="Quét mã bằng camera"
-                            title="Có máy quét: cứ bóp cò là thêm vào giỏ. Không có máy quét: bấm để quét bằng camera."
-                            onClick={() => setCameraOpen(true)}
-                            sx={{ p: 0.25, ml: 0.25 }}
-                          >
-                            <ScanOutlined style={{ fontSize: 15, color: C.muted }} />
-                          </IconButton>
-                        </InputAdornment>
-                      )
-                    }
-                  }}
-                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: 12.5 } }}
-                />
-
-                {/* Đúng mã TH: hiện đúng màu/size (ảnh, mã · màu · size, tồn), Thêm hoặc Enter là vào giỏ */}
-                {codeMatch && (
-                  <Box
-                    onClick={() => addByCode(codeMatch)}
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 1.25,
-                      p: 1,
-                      borderRadius: '8px',
-                      border: '1.5px solid #8EECF5',
-                      bgcolor: '#F0FCFE',
-                      cursor: codeMatch.stock > 0 ? 'pointer' : 'not-allowed',
-                      opacity: codeMatch.stock > 0 ? 1 : 0.6
-                    }}
-                  >
-                    <Avatar src={codeMatch.image || undefined} variant="rounded" sx={{ width: 40, height: 40, bgcolor: '#E0F2FE', color: '#0284C7' }}>
-                      {(codeMatch.productName || 'P').charAt(0).toUpperCase()}
-                    </Avatar>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap>
-                        {codeMatch.productName}
-                      </Typography>
-                      <Typography sx={{ fontSize: 11.5, color: C.muted }} noWrap>
-                        <Box component="span" sx={{ fontFamily: 'monospace', fontWeight: 600, color: C.text }}>
-                          {codeMatch.code}
-                        </Box>
-                        {[codeMatch.color, codeMatch.size].filter(Boolean).map((part) => ` · ${part}`)}
-                        {codeMatch.stock > 0 ? ` · Tồn ${codeMatch.stock}` : ' · Hết hàng'}
-                      </Typography>
-                    </Box>
-                    <Chip
-                      size="small"
-                      label={pendingAddCode === codeMatch.code ? 'Đang thêm…' : 'Thêm ↵'}
-                      sx={{ fontSize: 11.5, height: 22, bgcolor: '#087F8C', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
-                    />
-                  </Box>
-                )}
-
-                {!searchProd.trim() && !showAllProducts ? (
-                  <Button
-                    size="small"
-                    onClick={() => setShowAllProducts(true)}
-                    sx={{ alignSelf: 'flex-start', px: 0.5, fontSize: 12, fontWeight: 600, textTransform: 'none', color: '#087F8C' }}
-                  >
-                    Xem tất cả sản phẩm ▾
-                  </Button>
-                ) : (
-                <Box
-                  sx={{
-                    maxHeight: 210,
-                    overflowY: 'auto',
-                    border: `1px solid ${C.border}`,
-                    borderRadius: '8px',
-                    bgcolor: '#FAFAFA'
-                  }}
-                >
-                  {filteredProducts.length === 0 ? (
-                    <Box sx={{ p: 2, textAlign: 'center' }}>
-                      <Typography sx={{ fontSize: 12.5, color: C.muted }}>Không tìm thấy sản phẩm nào</Typography>
-                    </Box>
-                  ) : (
-                    filteredProducts.map((p) => {
-                      const pId = getId(p);
-                      // API /products trả ảnh chính ở primaryImageUrl (giống trang Sản phẩm); imageUrl / images để dự phòng
-                      const pImg = p.primaryImageUrl || p.imageUrl || p.images?.[0]?.imageUrl;
-                      return (
-                        <Box
-                          key={pId}
-                          onClick={() => setSelectedProduct(p)}
-                          sx={{
-                            p: 1,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 1.2,
-                            cursor: 'pointer',
-                            borderBottom: `1px solid ${C.border}`,
-                            '&:last-child': { borderBottom: 'none' },
-                            '&:hover': { bgcolor: '#F0F9FF' },
-                            transition: 'background-color 0.15s'
-                          }}
-                        >
-                          {pImg ? (
-                            <Avatar src={pImg} variant="rounded" sx={{ width: 32, height: 32 }} />
-                          ) : (
-                            <Avatar
-                              variant="rounded"
-                              sx={{ width: 32, height: 32, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 12.5, fontWeight: 700 }}
-                            >
-                              {(p.productName || 'P').charAt(0).toUpperCase()}
-                            </Avatar>
-                          )}
-                          <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }} noWrap>
-                              {p.productName}
-                            </Typography>
-                            {/* Giá + mã SKU (vd AO-0002) để đối chiếu khi khách gửi mã */}
-                            <Typography sx={{ fontSize: 12, color: '#087F8C', fontWeight: 600 }} noWrap>
-                              {p.priceRange || (p.minPrice != null ? money(p.minPrice) : 'Liên hệ')}
-                              {p.sku && (
-                                <Box component="span" sx={{ color: C.muted, fontWeight: 500, ml: 0.75 }}>
-                                  · {p.sku}
-                                </Box>
-                              )}
-                            </Typography>
-                          </Box>
-                          <Chip
-                            size="small"
-                            label="Chọn"
-                            sx={{ fontSize: 11.5, height: 22, bgcolor: '#E0F2FE', color: '#0284C7', fontWeight: 700, cursor: 'pointer' }}
-                          />
-                        </Box>
-                      );
-                    })
-                  )}
-                </Box>
-                )}
-                {showAllProducts && !searchProd.trim() && (
-                  <Button size="small" onClick={() => setShowAllProducts(false)} sx={{ alignSelf: 'flex-start', px: 0.5, fontSize: 12, textTransform: 'none', color: C.muted }}>
-                    Thu gọn ▴
-                  </Button>
-                )}
-              </Stack>
-            ) : (
-              /* Đã chọn sản phẩm -> Hiển thị thông tin & Các biến thể trực quan */
-              <Box sx={{ mb: 1.5 }}>
-                <Box
-                  sx={{
-                    p: 1.2,
-                    bgcolor: '#F0F9FF',
-                    borderRadius: '8px',
-                    border: '1px solid #BAE6FD',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 1,
-                    mb: 1
-                  }}
-                >
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ fontSize: 11.5, color: '#0369A1', fontWeight: 700, textTransform: 'uppercase' }}>
-                      Sản phẩm đang chọn
-                    </Typography>
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap>
-                      {selectedProduct.productName}
-                    </Typography>
-                  </Box>
-                  {/* Gửi ảnh + giá + màu/size còn hàng của sản phẩm này cho khách */}
-                  <Button
-                    size="small"
-                    variant="contained"
-                    disableElevation
-                    disabled={!selectedPsid || Boolean(sendingSampleId)}
-                    startIcon={
-                      sendingSampleId === getId(selectedProduct) ? <CircularProgress size={12} color="inherit" /> : <PictureOutlined />
-                    }
-                    onClick={() => sendProductSample(selectedProduct)}
-                    sx={{
-                      fontSize: 12,
-                      textTransform: 'none',
-                      bgcolor: '#0284C7',
-                      py: 0.25,
-                      px: 1,
-                      borderRadius: '6px',
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                      '&:hover': { bgcolor: '#0369A1' }
-                    }}
-                  >
-                    Gửi mẫu
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<SwapOutlined />}
-                    onClick={() => {
-                      setSelectedProduct(null);
-                      setSelectedVariant(null);
-                    }}
-                    sx={{
-                      fontSize: 12,
-                      textTransform: 'none',
-                      borderColor: '#0284C7',
-                      color: '#0284C7',
-                      py: 0.25,
-                      px: 1,
-                      borderRadius: '6px',
-                      whiteSpace: 'nowrap',
-                      '&:hover': { bgcolor: '#E0F2FE', borderColor: '#0284C7' }
-                    }}
-                  >
-                    Đổi món
-                  </Button>
-                </Box>
-
-                <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.muted, mb: 0.75 }}>Chọn biến thể (Size / Màu sắc):</Typography>
-
-                {loadingVariants ? (
-                  <Box sx={{ textAlign: 'center', py: 1.5 }}>
-                    <CircularProgress size={16} />
-                  </Box>
-                ) : variants.length === 0 ? (
-                  <Typography sx={{ fontSize: 12, color: C.danger, mb: 1 }}>Sản phẩm này chưa có biến thể trong kho</Typography>
-                ) : (
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-                    {/* Lưới biến thể: số "Còn bán" = tồn − hàng đang giữ cho đơn khác chờ xác nhận */}
-                    {/* Một hàng trượt ngang (2 ô mỗi lần nhìn), nhiều hơn thì bấm ‹ › hoặc vuốt ngang */}
-                    <Box sx={{ position: 'relative' }}>
-                    {variants.length > 2 && (
-                      <>
-                        <IconButton
-                          size="small"
-                          aria-label="Xem biến thể trước"
-                          onClick={() => variantRowRef.current?.scrollBy({ left: -variantRowRef.current.clientWidth, behavior: 'smooth' })}
-                          sx={variantArrowSx('left')}
-                        >
-                          <LeftOutlined style={{ fontSize: 11 }} />
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          aria-label="Xem biến thể tiếp"
-                          onClick={() => variantRowRef.current?.scrollBy({ left: variantRowRef.current.clientWidth, behavior: 'smooth' })}
-                          sx={variantArrowSx('right')}
-                        >
-                          <RightOutlined style={{ fontSize: 11 }} />
-                        </IconButton>
-                      </>
-                    )}
-                    <Box
-                      ref={variantRowRef}
-                      sx={{
-                        display: 'flex',
-                        gap: 0.75,
-                        overflowX: 'auto',
-                        scrollSnapType: 'x mandatory',
-                        scrollbarWidth: 'none',
-                        '&::-webkit-scrollbar': { display: 'none' },
-                        // Mỗi ô rộng nửa khung (thấy 2 ô), không co lại
-                        '& > [data-vid]': { flex: '0 0 calc(50% - 3px)', minWidth: 0, scrollSnapAlign: 'start' }
-                      }}
-                    >
-                      {variants.map((v) => {
-                        const vId = v.detailId ?? v.variantId ?? v.id;
-                        const stock = getStock(v);
-                        const isSelected =
-                          selectedVariant && (selectedVariant.detailId ?? selectedVariant.variantId ?? selectedVariant.id) === vId;
-                        const outOfStock = stock <= 0;
-                        const inCart = cart.find((item) => item.variantId === vId)?.quantity ?? 0;
-
-                        return (
-                          <Box
-                            key={vId}
-                            data-vid={vId}
-                            role="button"
-                            aria-pressed={Boolean(isSelected)}
-                            onClick={() => {
-                              if (!outOfStock) setSelectedVariant(v);
-                            }}
-                            sx={{
-                              position: 'relative',
-                              p: '8px 10px',
-                              borderRadius: '10px',
-                              border: isSelected ? '1.5px solid #0E7490' : `1px ${outOfStock ? 'dashed' : 'solid'} ${C.border}`,
-                              bgcolor: isSelected ? '#F0FCFE' : outOfStock ? '#F8FAFC' : '#fff',
-                              boxShadow: isSelected ? '0 0 0 3px rgba(142, 236, 245, 0.35)' : 'none',
-                              cursor: outOfStock ? 'not-allowed' : 'pointer',
-                              transition: 'all 0.15s ease',
-                              '&:hover': !outOfStock && !isSelected ? { borderColor: '#8EECF5', bgcolor: '#FAFEFF' } : {}
-                            }}
-                          >
-                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
-                              <Typography
-                                sx={{ fontSize: 12.5, fontWeight: 700, color: outOfStock ? '#94A3B8' : isSelected ? '#0E7490' : '#0F172A' }}
-                                noWrap
-                              >
-                                {v.size} / {v.color}
-                              </Typography>
-                              {isSelected && <CheckOutlined style={{ fontSize: 12, color: '#0E7490' }} />}
-                            </Box>
-                            {/* Mã TH (mã vạch) của màu/size này, để đối chiếu khi khách gửi mã */}
-                            {v.code && (
-                              <Typography sx={{ fontSize: 11, color: '#64748B', fontFamily: 'monospace', letterSpacing: 0.2 }} noWrap>
-                                {v.code}
-                              </Typography>
-                            )}
-                            <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mt: 0.25, flexWrap: 'wrap' }}>
-                              <Typography
-                                sx={{
-                                  fontSize: 12.5,
-                                  fontWeight: 700,
-                                  color: outOfStock ? '#94A3B8' : Number(v.originalPrice) > getPrice(v) ? '#B91C1C' : '#0F172A',
-                                  textDecoration: outOfStock ? 'line-through' : 'none'
-                                }}
-                              >
-                                {money(getPrice(v))}
-                              </Typography>
-                              {!outOfStock && Number(v.originalPrice) > getPrice(v) && (
-                                <Typography sx={{ fontSize: 11.5, color: '#94A3B8', textDecoration: 'line-through' }}>
-                                  {money(v.originalPrice)}
-                                </Typography>
-                              )}
-                            </Box>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, flexWrap: 'wrap' }}>
-                              <Box
-                                component="span"
-                                sx={{
-                                  px: 0.75,
-                                  py: '1px',
-                                  borderRadius: '6px',
-                                  fontSize: 11.5,
-                                  fontWeight: 700,
-                                  bgcolor: outOfStock ? '#FEE2E2' : stock <= 3 ? '#FFF7AE' : '#E7F6F1',
-                                  color: outOfStock ? '#B91C1C' : stock <= 3 ? '#713F12' : '#168B70'
-                                }}
-                              >
-                                {outOfStock ? 'Hết hàng' : `Còn bán ${stock}`}
-                              </Box>
-                              {inCart > 0 && (
-                                <Box component="span" sx={{ fontSize: 11.5, fontWeight: 600, color: '#0E7490' }}>
-                                  · Trong giỏ {inCart}
-                                </Box>
-                              )}
-                            </Box>
-                          </Box>
-                        );
-                      })}
-                    </Box>
-                    </Box>
-
-                    <Button
-                      fullWidth
-                      variant="contained"
-                      onClick={() => addToCart()}
-                      disabled={!selectedVariant || getStock(selectedVariant) <= 0}
-                      startIcon={<ShoppingOutlined />}
-                      sx={{
-                        height: 40,
-                        bgcolor: '#8EECF5',
-                        color: '#0F172A',
-                        borderRadius: '10px',
-                        textTransform: 'none',
-                        fontWeight: 700,
-                        fontSize: 13,
-                        boxShadow: 'none',
-                        '&:hover': { bgcolor: '#76E5EF', boxShadow: '0 2px 8px rgba(142, 236, 245, 0.4)' },
-                        '&.Mui-disabled': { bgcolor: '#E2E8F0', color: '#94A3B8' }
-                      }}
-                    >
-                      {selectedVariant ? 'Thêm vào giỏ hàng' : 'Chọn size / màu để thêm vào giỏ'}
-                    </Button>
-                  </Box>
-                )}
-              </Box>
-            )}
+            <ProductPicker
+              cart={cart}
+              detectedProductSuggestions={detectedProductSuggestions}
+              sendProductSample={sendProductSample}
+              setSelectedProduct={setSelectedProduct}
+              selectedProduct={selectedProduct}
+              searchProd={searchProd}
+              setSearchProd={setSearchProd}
+              addByCode={addByCode}
+              setCameraOpen={setCameraOpen}
+              codeMatch={codeMatch}
+              pendingAddCode={pendingAddCode}
+              showAllProducts={showAllProducts}
+              setShowAllProducts={setShowAllProducts}
+              filteredProducts={filteredProducts}
+              selectedPsid={selectedPsid}
+              sendingSampleId={sendingSampleId}
+              setSelectedVariant={setSelectedVariant}
+              loadingVariants={loadingVariants}
+              variants={variants}
+              variantRowRef={variantRowRef}
+              addToCart={addToCart}
+              selectedVariant={selectedVariant}
+            />
 
             <Divider sx={{ my: 1.5, borderColor: C.border }} />
 
             {/* 3. Giỏ hàng chốt đơn */}
-            <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>Giỏ hàng ({cartQty} món)</Typography>
-
-            {submitAttempted && !cartValid && (
-              <Alert severity="error" sx={{ mb: 1, py: 0.5, fontSize: 12 }}>
-                Vui lòng chọn ít nhất 1 sản phẩm vào giỏ hàng!
-              </Alert>
-            )}
-            {cart.length === 0 ? (
-              <Typography sx={{ fontSize: 12.5, color: C.muted, fontStyle: 'italic', py: 1 }}>Chưa có món nào được chọn</Typography>
-            ) : (
-              <Stack spacing={1} sx={{ mb: 2 }}>
-                {cart.map((item) => (
-                  <Box
-                    key={item.variantId}
-                    sx={{
-                      display: 'flex',
-                      gap: 1.25,
-                      p: 1,
-                      borderRadius: '10px',
-                      // Bị mua mất trong lúc soạn đơn: viền đỏ để nhân viên thấy ngay
-                      border: `1px solid ${item.quantity > Number(item.stock ?? 0) ? '#FCA5A5' : C.border}`,
-                      bgcolor: item.quantity > Number(item.stock ?? 0) ? '#FEF2F2' : '#fff'
-                    }}
-                  >
-                    <Avatar src={item.image || undefined} variant="rounded" sx={{ width: 44, height: 44, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 13, fontWeight: 700 }}>
-                      {(item.productName || 'P').charAt(0).toUpperCase()}
-                    </Avatar>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
-                        <Typography sx={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.25, color: C.text }}>{item.productName}</Typography>
-                        <IconButton size="small" aria-label="Bỏ khỏi giỏ" onClick={() => removeFromCart(item.variantId)} sx={{ p: 0.25, color: '#94A3B8', '&:hover': { color: C.danger } }}>
-                          <DeleteOutlined style={{ fontSize: 12 }} />
-                        </IconButton>
-                      </Stack>
-                      <Typography sx={{ fontSize: 11.5, color: C.muted }}>
-                        {item.size} / {item.color} · {money(item.price)}
-                        {Number(item.originalPrice) > item.price && (
-                          <Box component="span" sx={{ ml: 0.5, textDecoration: 'line-through', color: '#94A3B8' }}>
-                            {money(item.originalPrice)}
-                          </Box>
-                        )}
-                      </Typography>
-                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mt: 0.5 }}>
-                        <Stack direction="row" sx={{ alignItems: 'center', border: `1px solid ${C.border}`, borderRadius: '8px' }}>
-                          <IconButton size="small" aria-label="Bớt 1" onClick={() => updateQuantity(item.variantId, -1)} sx={{ p: 0.4 }}>
-                            <MinusOutlined style={{ fontSize: 10.5 }} />
-                          </IconButton>
-                          <Typography sx={{ fontSize: 12.5, fontWeight: 700, minWidth: 22, textAlign: 'center' }}>{item.quantity}</Typography>
-                          <IconButton size="small" aria-label="Thêm 1" onClick={() => updateQuantity(item.variantId, 1)} sx={{ p: 0.4 }}>
-                            <PlusOutlined style={{ fontSize: 10.5 }} />
-                          </IconButton>
-                        </Stack>
-                        <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }}>{money(item.price * item.quantity)}</Typography>
-                      </Stack>
-                      {item.quantity > Number(item.stock ?? 0) && (
-                        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#B91C1C', mt: 0.5 }}>
-                          Không đủ hàng: {shortageText(item)}
-                        </Typography>
-                      )}
-                    </Box>
-                  </Box>
-                ))}
-
-              </Stack>
-            )}
+            <CartSection
+              cartQty={cartQty}
+              submitAttempted={submitAttempted}
+              cartValid={cartValid}
+              cart={cart}
+              removeFromCart={removeFromCart}
+              updateQuantity={updateQuantity}
+              shortageText={shortageText}
+            />
           </Box>
 
           {/* Chọn phương thức thanh toán & Chốt đơn */}
-          <Box sx={{ p: 1.75, flexShrink: 0, borderTop: `1px solid ${C.border}`, bgcolor: '#fff' }}>
-            {/* Tổng tiền luôn thấy (đơn Facebook không áp mã, phí vận chuyển 0 ₫) */}
-            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
-              <Typography sx={{ fontSize: 12.5, color: C.muted }}>
-                Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
-                {shippingFee > 0 ? `ship ${money(shippingFee)}` : shippingPayer === 'SHOP' ? 'shop chịu ship' : 'khách trả ship'}
-              </Typography>
-              <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
-            </Stack>
-            {/* Phí ship: chỉ để ghi vào tin nhắn chốt & lưu lại thỏa thuận, không cộng vào tổng */}
-            <Box sx={{ mb: 0.5 }}>
-              <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
-                Phí ship
-              </Typography>
-              <RadioGroup row value={shippingPayer} onChange={(e) => setShippingPayer(e.target.value)} sx={{ gap: 1 }}>
-                <FormControlLabel
-                  value="CUSTOMER"
-                  control={<Radio size="small" />}
-                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Khách trả ship</Typography>}
-                  sx={{ mr: 1 }}
-                />
-                <FormControlLabel
-                  value="SHOP"
-                  control={<Radio size="small" />}
-                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Shop chịu ship</Typography>}
-                  sx={{ mr: 0 }}
-                />
-              </RadioGroup>
-            </Box>
-            <Box sx={{ mb: 1.25 }}>
-              <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
-                Hình thức thanh toán
-              </Typography>
-              <RadioGroup
-                row
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                sx={{ gap: 1 }}
-              >
-                <FormControlLabel
-                  value="ONLINE"
-                  control={<Radio size="small" />}
-                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Chuyển khoản PayOS</Typography>}
-                  sx={{ mr: 1 }}
-                />
-                <FormControlLabel
-                  value="COD"
-                  control={<Radio size="small" />}
-                  label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Thu hộ (COD)</Typography>}
-                  sx={{ mr: 0 }}
-                />
-              </RadioGroup>
-            </Box>
-            {errorMsg && (
-              <Alert severity="warning" onClose={() => setErrorMsg('')} sx={{ mb: 1.5, fontSize: 11.5, py: 0.5, borderRadius: '8px' }}>
-                {errorMsg}
-              </Alert>
-            )}
-            <Button
-              fullWidth
-              variant="contained"
-              disabled={creatingOrder || !selectedPsid}
-              onClick={handleCreateOrderAndSendPayOS}
-              startIcon={
-                creatingOrder ? (
-                  <CircularProgress size={16} sx={{ color: '#0F172A' }} />
-                ) : paymentMethod === 'ONLINE' ? (
-                  <QrcodeOutlined />
-                ) : (
-                  <CheckCircleOutlined />
-                )
-              }
-              sx={{
-                bgcolor: '#8EECF5',
-                color: '#0F172A',
-                py: 1.2,
-                borderRadius: '12px',
-                fontWeight: 700,
-                fontSize: 14,
-                textTransform: 'none',
-                boxShadow: 'none',
-                '&:hover': { bgcolor: '#76E5EF', boxShadow: 'none' },
-                '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
-              }}
-            >
-              {creatingOrder
-                ? paymentMethod === 'ONLINE'
-                  ? 'Đang tạo đơn & PayOS...'
-                  : 'Đang tạo đơn COD...'
-                : paymentMethod === 'ONLINE'
-                  ? 'Chốt đơn & Gửi Link PayOS'
-                  : 'Chốt đơn COD & Nhắn khách'}
-            </Button>
-          </Box>
+          <CheckoutFooter
+            cartQty={cartQty}
+            voucherDiscount={voucherDiscount}
+            shippingFee={shippingFee}
+            shippingPayer={shippingPayer}
+            finalTotal={finalTotal}
+            setShippingPayer={setShippingPayer}
+            paymentMethod={paymentMethod}
+            setPaymentMethod={setPaymentMethod}
+            errorMsg={errorMsg}
+            setErrorMsg={setErrorMsg}
+            creatingOrder={creatingOrder}
+            selectedPsid={selectedPsid}
+            handleCreateOrderAndSendPayOS={handleCreateOrderAndSendPayOS}
+          />
         </Card>
       </Box>
 
       {/* ==================== MODAL XEM MÃ QR VIETQR PAYOS ==================== */}
-      <Dialog
-        open={qrModal.open}
-        onClose={() => setQrModal((prev) => ({ ...prev, open: false }))}
-        maxWidth="xs"
-        fullWidth
-        PaperProps={{
-          sx: { borderRadius: '16px', overflow: 'hidden' }
-        }}
-      >
-        <DialogTitle
-          sx={{ p: 2, bgcolor: '#087F8C', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-        >
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <QrcodeOutlined style={{ fontSize: 20 }} />
-            <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#fff' }}>Mã VietQR Thanh Toán Đơn Hàng</Typography>
-          </Stack>
-          <IconButton size="small" onClick={() => setQrModal((prev) => ({ ...prev, open: false }))} sx={{ color: '#fff' }}>
-            <CloseOutlined />
-          </IconButton>
-        </DialogTitle>
-
-        <DialogContent sx={{ p: 2.5, textAlign: 'center' }}>
-          <Box sx={{ mb: 1 }}>
-            <Chip label={`Đơn hàng ${qrModal.orderNumber}`} color="success" size="small" sx={{ fontWeight: 700, fontSize: 12.5, mb: 1 }} />
-            <Typography sx={{ fontSize: 20, fontWeight: 900, color: '#087F8C' }}>{money(qrModal.totalAmount)}</Typography>
-          </Box>
-
-          {/* Ảnh QR VietQR */}
-          <Box
-            sx={{
-              p: 1.5,
-              bgcolor: '#fff',
-              border: '2px solid #E5EBF2',
-              borderRadius: '12px',
-              display: 'inline-block',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
-              my: 1
-            }}
-          >
-            {qrModal.qrImageUrl ? (
-              <Box
-                component="img"
-                src={qrModal.qrImageUrl}
-                alt="VietQR PayOS"
-                sx={{ width: 220, height: 220, objectFit: 'contain', display: 'block', mx: 'auto' }}
-              />
-            ) : (
-              <Box sx={{ width: 220, height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <CircularProgress size={30} />
-              </Box>
-            )}
-          </Box>
-
-          <Alert severity={qrModal.paid ? 'success' : 'info'} icon={qrModal.paid ? <CheckCircleOutlined /> : undefined} sx={{ mt: 1.5, textAlign: 'left', fontSize: 12.5 }}>
-            {qrModal.paid
-              ? 'Khách đã thanh toán thành công! Đơn hàng đã được cập nhật Đã thanh toán và tính vào doanh thu Dashboard.'
-              : 'Ảnh mã QR này đã được gửi trực tiếp vào Messenger cho khách. Hệ thống đang tự động kiểm tra thanh toán PayOS...'}
-          </Alert>
-          {qrModal.checkNotice && !qrModal.paid && (
-            <Alert severity="warning" sx={{ mt: 1, textAlign: 'left', fontSize: 11.5 }}>
-              {qrModal.checkNotice}
-            </Alert>
-          )}
-
-          {/* Thông tin chuyển khoản */}
-          {qrModal.accountNumber && (
-            <Box sx={{ mt: 2, p: 1.5, bgcolor: '#F8FAFC', borderRadius: '10px', border: `1px solid ${C.border}`, textAlign: 'left' }}>
-              <Typography sx={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>TÀI KHOẢN THỤ HƯỞNG</Typography>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mt: 0.25 }}>
-                {qrModal.bankName} - {qrModal.accountName}
-              </Typography>
-              <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mt: 0.5 }}>
-                <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#087F8C', letterSpacing: 0.5 }}>
-                  STK: {qrModal.accountNumber}
-                </Typography>
-                <Button
-                  size="small"
-                  startIcon={<CopyOutlined />}
-                  onClick={() => {
-                    navigator.clipboard.writeText(qrModal.accountNumber);
-                    setQrModal((prev) => ({ ...prev, copied: true }));
-                    setTimeout(() => setQrModal((prev) => ({ ...prev, copied: false })), 2000);
-                  }}
-                  sx={{ fontSize: 12, textTransform: 'none', py: 0.2, px: 1 }}
-                >
-                  {qrModal.copied ? 'Đã chép!' : 'Sao chép STK'}
-                </Button>
-              </Stack>
-            </Box>
-          )}
-        </DialogContent>
-
-        <DialogActions sx={{ p: 2, pt: 0, justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-          <Stack direction="row" spacing={1}>
-            {qrModal.payUrl && (
-              <Button
-                variant="outlined"
-                size="small"
-                startIcon={<LinkOutlined />}
-                onClick={() => window.open(qrModal.payUrl, '_blank')}
-                sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12.5 }}
-              >
-                Mở link thanh toán
-              </Button>
-            )}
-            {qrModal.orderId && !qrModal.paid && (
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={qrModal.checking}
-                startIcon={qrModal.checking ? <CircularProgress size={13} /> : <ReloadOutlined />}
-                onClick={handleManualPayCheck}
-                sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12.5 }}
-              >
-                {qrModal.checking ? 'Đang kiểm tra...' : 'Kiểm tra thanh toán'}
-              </Button>
-            )}
-          </Stack>
-          <Button
-            variant="contained"
-            size="small"
-            onClick={() => setQrModal((prev) => ({ ...prev, open: false }))}
-            sx={{
-              bgcolor: '#087F8C',
-              color: '#fff',
-              textTransform: 'none',
-              borderRadius: '8px',
-              fontWeight: 700,
-              fontSize: 12.5,
-              '&:hover': { bgcolor: '#066670' }
-            }}
-          >
-            Đóng
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <PayosQrDialog
+        qrModal={qrModal}
+        setQrModal={setQrModal}
+        handleManualPayCheck={handleManualPayCheck}
+      />
 
       {/* Quét mã bằng camera (không có máy quét): mỗi mã quét được thêm vào giỏ, camera vẫn bật cho món tiếp theo */}
       {cameraOpen && <CameraScanDialog title="Quét mã thêm vào giỏ" onDetected={addScannedCode} onClose={() => setCameraOpen(false)} />}
