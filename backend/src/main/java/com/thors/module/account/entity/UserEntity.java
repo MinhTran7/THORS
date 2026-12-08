@@ -30,9 +30,6 @@ public class UserEntity {
   @Column(name = "phone")
   public String phone;
 
-  @Column(name = "address")
-  public String address;
-
   @Column(name = "avatar_url")
   public String avatarUrl;
 

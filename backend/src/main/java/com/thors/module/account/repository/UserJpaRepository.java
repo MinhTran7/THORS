@@ -84,11 +84,6 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   int setPhone(@Param("id") int id, @Param("phone") String phone);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
-  @Query("update UserEntity u set u.fullName = :name, u.phone = :phone, u.address = :address where u.userId = :id")
-  int setProfile(
-      @Param("id") int id, @Param("name") String name, @Param("phone") String phone, @Param("address") String address);
-
-  @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.avatarUrl = :url where u.userId = :id")
   int setAvatar(@Param("id") int id, @Param("url") String url);
 

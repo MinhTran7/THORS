@@ -2,50 +2,29 @@ package com.thors.module.account.repository;
 
 import com.thors.common.ApiException;
 import com.thors.common.ContactNormalizer;
-import com.thors.common.RowLocks;
-import com.thors.common.StandaloneJpa;
 import com.thors.module.account.entity.Account;
-import com.thors.module.account.entity.AuditLogEntity;
-import com.thors.module.account.entity.UserEntity;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.*;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.*;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Bảng user và audit_log (SQL_v4: vai trò ở cột user.role, không còn bảng role).
- * Ghi qua JPA ({@link UserJpaRepository}, {@link AuditLogJpaRepository}); đọc tài khoản và tìm kiếm vẫn dùng
- * SQL gốc vì kèm truy vấn con trên audit_log và điều kiện ghép động.
- */
+/** Uses the user and audit_log tables (vai trò lưu thẳng ở cột user.role). */
 @Repository
 public class AccountRepository {
     private final JdbcTemplate db;
-    private final UserJpaRepository users;
-    private final AuditLogJpaRepository logs;
 
-    @Autowired
-    public AccountRepository(JdbcTemplate db, AccountJpa jpa) {
-        this.db = db;
-        this.users = jpa == null ? null : jpa.users();
-        this.logs = jpa == null ? null : jpa.logs();
-    }
-
-    /** Tạo tay ngoài Spring (test): tự dựng JPA trên cùng DataSource. */
     public AccountRepository(JdbcTemplate db) {
-        this(db, StandaloneJpa.bean(db.getDataSource(), AccountJpa.class));
+        this.db = db;
     }
-
-    /** Giá trị hợp lệ của user.role (khớp ràng buộc ck_user_role của SQL_v4). */
-    private static final Set<String> ROLES = Set.of("ADMIN", "OWNER", "FAMILY_MEMBER", "STAFF", "CUSTOMER");
 
     // Computed aliases, not extra columns.
     private static final String SELECT = """
-      SELECT u.*, u.role AS role_name,
+      SELECT u.*,
         (SELECT a.new_value FROM audit_log a WHERE a.entity_affected='user'
           AND a.entity_id=u.user_id AND a.action_type='GOOGLE_LINK'
           ORDER BY a.log_id DESC LIMIT 1) AS linked_google_key,
@@ -57,15 +36,14 @@ public class AccountRepository {
       FROM `user` u
       """;
 
-    // 14 tham số, khớp record Account.
+    // 13 tham số, khớp record Account.
     private final RowMapper<Account> mapper = (rs, i) -> new Account(
             rs.getInt("user_id"),
-            rs.getString("role_name"),
+            rs.getString("role"),
             rs.getString("full_name"),
             rs.getString("password_hash"),
             rs.getString("email"),
             rs.getString("phone"),
-            rs.getString("address"),
             rs.getString("avatar_url"),
             rs.getString("account_status"),
             time(rs, "created_at"),
@@ -99,9 +77,17 @@ public class AccountRepository {
         return byId(id).orElseThrow();
     }
 
-    /** Cấp tài khoản / liên kết lần lượt từng yêu cầu (khóa dòng lock.identity, xem {@link RowLocks}). */
+    /** Khóa dùng chung cho việc cấp email / số điện thoại / liên kết Google, Facebook (một dòng cố định). */
+    static final String IDENTITY_LOCK_KEY = "lock.identity";
+
+    /**
+     * Xếp hàng các thao tác cấp danh tính (tạo tài khoản, đổi SĐT, liên kết Google / Facebook) bằng khóa
+     * dòng {@value #IDENTITY_LOCK_KEY} trong website_setting (WebsiteSettingController chỉ trả các khóa đã
+     * biết nên dòng này không lộ ra giao diện). Dòng chưa có thì tạo trước khi khóa.
+     */
     public void lockIdentityRegistry() {
-        RowLocks.lock(db, RowLocks.IDENTITY);
+        db.update("INSERT IGNORE INTO website_setting (setting_key, setting_value) VALUES (?, '')", IDENTITY_LOCK_KEY);
+        db.queryForList("SELECT setting_key FROM website_setting WHERE setting_key=? FOR UPDATE", IDENTITY_LOCK_KEY);
     }
 
     // Tìm tài khoản theo email (có "@": SELECT ... WHERE LOWER(TRIM(email)) = ?) hoặc số điện thoại.
@@ -180,8 +166,9 @@ public class AccountRepository {
     }
 
     public String facebookLink(int userId) {
-        return logs.findFirstByEntityAffectedAndEntityIdAndActionTypeOrderByLogIdDesc("user", (long) userId, "FACEBOOK_LINK")
-                .map(AuditLogJpaRepository.Entry::getNewValue).orElse(null);
+        return db.queryForList("SELECT new_value FROM audit_log WHERE entity_affected='user'"
+                        + " AND entity_id=? AND action_type='FACEBOOK_LINK' ORDER BY log_id DESC LIMIT 1",
+                String.class, userId).stream().findFirst().orElse(null);
     }
 
     @Transactional
@@ -199,7 +186,9 @@ public class AccountRepository {
     }
 
     public int countAdmin() {
-        return (int) users.countByRole("ADMIN");
+        return db.queryForObject(
+                "SELECT COUNT(*) FROM `user` WHERE role='ADMIN'",
+                Integer.class);
     }
 
     @Transactional
@@ -221,18 +210,26 @@ public class AccountRepository {
             throw new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng.");
         }
 
-        if (!ROLES.contains(role)) {
-            throw new IllegalArgumentException("Vai trò không hợp lệ: " + role);
-        }
-        var user = new UserEntity();
-        user.role = role;
-        user.fullName = name;
-        user.passwordHash = hash;
-        user.email = normalizedEmail;
-        user.phone = enteredPhone;
-        user.accountStatus = status;
-        user.emailVerifiedAt = emailVerified ? LocalDateTime.now(java.time.Clock.systemUTC()) : null;
-        int id = users.save(user).userId;
+        var keys = new GeneratedKeyHolder();
+
+        db.update(c -> {
+            var s = c.prepareStatement(
+                    "INSERT INTO `user`"
+                            + "(role,full_name,password_hash,email,phone,"
+                            + "account_status,email_verified_at)"
+                            + " VALUES(?,?,?,?,?,?,?)",
+                    new String[]{"user_id"});
+            s.setString(1, role);
+            s.setString(2, name);
+            s.setString(3, hash);
+            s.setString(4, normalizedEmail);
+            s.setString(5, enteredPhone);
+            s.setString(6, status);
+            s.setObject(7, emailVerified ? LocalDateTime.now(java.time.Clock.systemUTC()) : null);
+            return s;
+        }, keys);
+
+        int id = Objects.requireNonNull(keys.getKey()).intValue();
         audit(creator, "ACCOUNT_CREATE", id, role);
         if (subject != null) {
             linkGoogle(id, subject);
@@ -244,15 +241,21 @@ public class AccountRepository {
         if (!"EMAIL".equals(channel)) {
             throw new ApiException(400, "CHANNEL", "THORS chỉ xác minh bằng email.");
         }
-        if (activate) users.verifyEmailAndActivate(id);
-        else users.verifyEmail(id);
+        db.update(
+                "UPDATE `user` SET email_verified_at=CURRENT_TIMESTAMP"
+                        + (activate ? ",account_status='ACTIVE'" : "")
+                        + " WHERE user_id=?",
+                id);
     }
 
     @Transactional
     public void password(int id, String hash, boolean pending) {
         lock(id);
-        if (pending) users.setPasswordPending(id, hash);
-        else users.setPassword(id, hash);
+        db.update(
+                "UPDATE `user` SET password_hash=?"
+                        + (pending ? ",account_status='PENDING_VERIFICATION'" : "")
+                        + " WHERE user_id=?",
+                hash, id);
         audit(null, "PASSWORD_INVALIDATE", id, "Existing sessions and reset grants revoked");
     }
 
@@ -276,29 +279,29 @@ public class AccountRepository {
     public void addPhone(int id, String phone) {
         phone = ContactNormalizer.phoneInput(phone);
         ensurePhoneAvailable(ContactNormalizer.phone(phone), id);
-        users.setPhone(id, phone);
+        db.update("UPDATE `user` SET phone=? WHERE user_id=?", phone, id);
     }
 
     /** Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa) cho mọi trường. */
-    public void updateProfile(int id, String name, String phone, String address) {
+    public void updateProfile(int id, String name, String phone) {
         // So trùng theo dạng chuẩn +84 để khớp cả số cũ đã lưu dạng +84 lẫn dạng 0xxxxxxxxx
         ensurePhoneAvailable(normalizedPhone(phone), id);
-        users.setProfile(id, name, phone, address);
+        db.update("UPDATE `user` SET full_name=?,phone=? WHERE user_id=?", name, phone, id);
     }
 
     /** Chỉ AccountService.setAvatar gọi, với link do backend nhận từ Cloudinary (hoặc null để gỡ). */
     public void avatar(int id, String avatarUrl) {
-        users.setAvatar(id, avatarUrl);
+        db.update("UPDATE `user` SET avatar_url=? WHERE user_id=?", avatarUrl, id);
     }
 
     public void name(int id, String name) {
-        users.setName(id, name);
+        db.update("UPDATE `user` SET full_name=? WHERE user_id=?", name, id);
     }
 
     @Transactional
     public void status(int id, String status) {
         lock(id);
-        users.setStatus(id, status);
+        db.update("UPDATE `user` SET account_status=? WHERE user_id=?", status, id);
         audit(null, "STATUS_INVALIDATE", id, status);
     }
 
@@ -334,13 +337,13 @@ public class AccountRepository {
         Map<String, Long> byStatus = new LinkedHashMap<>();
         Map<String, Long> byRole = new LinkedHashMap<>();
         long[] total = {0};
-        db.query("SELECT u.role AS role_name, u.account_status, COUNT(*) AS n FROM `user` u"
+        db.query("SELECT u.role, u.account_status, COUNT(*) AS n FROM `user` u"
                         + where + " GROUP BY u.role, u.account_status",
                 rs -> {
                     long n = rs.getLong("n");
                     total[0] += n;
                     byStatus.merge(rs.getString("account_status"), n, Long::sum);
-                    byRole.merge(rs.getString("role_name"), n, Long::sum);
+                    byRole.merge(rs.getString("role"), n, Long::sum);
                 }, args.toArray());
         return new com.thors.module.account.dto.AccountSummary(total[0], byStatus, byRole);
     }
@@ -397,6 +400,10 @@ public class AccountRepository {
     // Ghi 1 dòng audit_log về user `target`. actor = người làm (null = hệ thống).
     // Vd SessionAccess.login ghi action "LOGIN" kèm IP sau khi đăng nhập thành công.
     public void audit(Integer actor, String action, int target, String detail) {
-        logs.save(AuditLogEntity.of(actor, action, "user", target, detail));
+        db.update(
+                "INSERT INTO audit_log"
+                        + "(user_id,action_type,entity_affected,entity_id,new_value)"
+                        + " VALUES(?,?,'user',?,?)",
+                actor, action, target, detail);
     }
 }

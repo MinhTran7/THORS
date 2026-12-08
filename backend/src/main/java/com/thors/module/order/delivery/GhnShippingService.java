@@ -96,17 +96,7 @@ public class GhnShippingService {
         boolean saved;
         try {
             saved =
-                    orders.shipWithCarrier(
-                            orderId,
-                            from,
-                            CARRIER,
-                            created.orderCode(),
-                            String.valueOf(ghn.serviceTypeId()),
-                            created.totalFee(),
-                            cod,
-                            weight,
-                            province,
-                            ward);
+                    orders.shipWithCarrier(orderId, from, CARRIER, created.orderCode(), created.totalFee(), weight);
         } catch (RuntimeException e) {
             cancelQuietly(created.orderCode());
             throw e;

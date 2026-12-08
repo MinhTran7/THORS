@@ -47,11 +47,11 @@ public class StartupChecks implements ApplicationRunner {
 
       db.queryForList(
               "SELECT log_id,user_id,action_type,entity_affected,entity_id,"
-                      + "old_value,new_value,actor_type,performed_at"
+                      + "old_value,new_value,performed_at"
                       + " FROM audit_log WHERE 1=0");
     } catch (org.springframework.dao.DataAccessException e) {
       throw new IllegalStateException(
-              "Không đọc được schema THORS (database/SQL_v4.sql). "
+              "Không đọc được schema THORS v4 (30 bảng). "
                       + "Kiểm tra kết nối và dùng đúng database hiện tại; "
                       + "backend không tự sửa hoặc tạo bảng.",
               e);
@@ -60,6 +60,7 @@ public class StartupChecks implements ApplicationRunner {
     if (settings.bootstrap().enabled()) {
       tx.executeWithoutResult(
               s -> {
+                // Khóa danh tính đã xếp hàng việc tạo tài khoản, nên hai server khởi động cùng lúc không tạo hai Admin
                 users.lockIdentityRegistry();
 
                 if (users.countAdmin() == 0) {

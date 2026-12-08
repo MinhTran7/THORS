@@ -252,7 +252,7 @@ public class ChatTools {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
-    /** Trạng thái giao hàng (orders.shipment_status) -> chữ cho khách. */
+    /** Trạng thái giao hàng (shipment.status của chuyến giao đi) -> chữ cho khách. */
     private static final Map<String, String> SHIPMENT =
             Map.of(
                     "CREATED", "Đã tạo vận đơn", "AWAITING_PICKUP", "Chờ đơn vị vận chuyển lấy hàng",

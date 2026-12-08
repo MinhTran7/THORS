@@ -5,31 +5,56 @@
 -- Bỏ hẳn (code không dùng hoặc tính năng đã bỏ):
 --   work_shift, shift_change_request, discount_code, image_search,
 --   tryon_job, tryon_job_item, tryon_model, product_style
--- Gộp:
+-- Gộp bảng:
 --   role                          -> user.role (enum)
 --   user_password_change_required -> user.must_change_password
 --   notification_mute             -> user.muted_notification_types
---   body_profile                  -> user (các cột số đo, NULL = chưa khai)
+--   body_profile                  -> user.body_profile (JSON, chỉ số đo cho gợi ý size; bỏ birth_year,
+--                                    occupation, preferred_styles, avoid_colors vì chỉ try-on/outfit dùng)
 --   cart + cart_item              -> cart_item(user_id, detail_id, quantity)
 --   notification + user_notification -> notification (mỗi người nhận một dòng)
 --   chat_conversation             -> chat_message.customer_id + chat_message.read_at
---   invoice                       -> orders.invoice_number
---   order_delivery_proof + cột giao vận của orders -> order_shipment (1-1 với orders)
---   product_location_image        -> product_location.images (JSON)
+--   invoice                       -> orders.order_number (đơn tại quầy dùng mã đơn làm số hóa đơn)
 --   product_size_chart            -> product.size_chart (JSON)
--- Cột thừa đã xóa (0 chỗ dùng trong backend/src/main):
+-- Gộp trường cùng mục đích nằm rải ở nhiều bảng:
+--   ẢNH: product_image, product_location_image, ảnh xác nhận giao, return_request.evidence_urls,
+--        return_request.shipping_receipt_url, ảnh lỗi product_unit  -> một bảng media(owner_type, owner_id)
+--   VẬN CHUYỂN: order_delivery_proof, cột giao vận của orders, orders.shipping_payer,
+--        return_request.return_tracking_code / return_shipping_fee / return_shipping_payer /
+--        customer_shipping_fee  -> một bảng shipment (direction OUTBOUND / RETURN)
+--   TÀI KHOẢN HOÀN TIỀN: orders.refund_* + return_request.bank_*  -> payment.refund_*
+--   THÔNG TIN KHÁCH: return_request.user_id / customer_name / customer_phone -> lấy từ orders
+--   NGƯỜI TẠO ĐƠN: orders.created_by gộp vào orders.user_id (code luôn ghi hai cột bằng nhau)
+--   PHƯƠNG THỨC THANH TOÁN: payment.payment_method bỏ, dùng orders.payment_method
+--   GIẢM GIÁ: orders.promotion_discount_amount + manual_discount_amount -> discount_amount
+--   LÝ DO: stock_receipt.rejection_reason + close_reason -> status_reason; stock_count.rejection_reason -> status_reason
+--   NHÀ CUNG CẤP: supplier_settlement.supplier_name bỏ, lấy từ stock_receipt.manufacturer_name qua return_id / target_receipt_id
+--   KHÓA CHỐNG TRÙNG: stock_adjustment.idempotency_key đổi tên thành request_key
+--   KIỂU CỜ 0/1: mọi cột tinyint(1) đổi thành int (vẫn CHECK in (0,1))
+--   TRẠNG THÁI: shelf_level.is_active gộp vào shelf_level.status (INACTIVE)
+--   THỜI ĐIỂM NHẬP: product_unit.in_at gộp vào created_at
+--   ĐÃ ĐỌC: notification.is_read gộp vào read_at (NULL = chưa đọc)
+--   TÁC NHÂN: audit_log.actor_type gộp vào user_id (NULL = SYSTEM)
+--   KHÓA CHỐNG TRÙNG: orders.stock_hold_key đổi tên thành request_key như stock_count, supplier_settlement
+--   NGÀY TẠO SẢN PHẨM: product_image.uploaded_at (trước dùng thay ngày tạo) -> product.created_at
+-- Cột bỏ vì không dùng hoặc chỉ ghi mà không đọc:
 --   orders: discount_code_id, delivery_distance_m, delivery_distance_approx, related_order_id,
---           stock_hold_payment_id, stock_hold_expires_at, stock_hold_paid_at,
---           delivery_district_id, delivery_ward_code
---   payment.refund_history; shipping_address.latitude, longitude;
+--           stock_hold_payment_id, stock_hold_expires_at, stock_hold_paid_at, stock_hold_closed_at,
+--           stock_hold_close_reason, delivery_district_id, delivery_ward_code, delivery_lat, delivery_lng,
+--           coupon_discount_amount, coupon_code_snapshot (không còn mã giảm giá),
+--           preparation_status (không chỗ nào đổi giá trị, luôn NOT_STARTED),
+--           stock_hold_status (không chỗ nào đặt TEMPORARY/PAID nên luôn NONE),
+--           stock_hold_created_at (không chỗ nào ghi, luôn NULL)
+--   shipment: provider_shipment_id (= tracking_number), shipping_service_code, carrier_shipping_fee,
+--             cod_amount (chỉ ghi, không đọc)
+--   chat_knowledge.knowledge_id (khóa chính theo source_type + source_key)
+--   product_unit.out_at (chỉ ghi, không đọc)
+--   payment: refund_history, payer_bank_name, refund_bank_name (tra tên ngân hàng từ BIN)
+--   user.address (trùng shipping_address); shipping_address.latitude, longitude
 --   product_unit: in_receipt_item_id, out_order_item_id, out_receipt_item_id, scanned_at, printed_at;
+--                 9 cột defect_* -> defect_info (JSON), giữ defect_status
 --   stock_adjustment.original_out_adjustment_id
--- Chuyển chỗ: orders.refund_* (4 cột) -> payment.refund_*
 -- Thêm mới: product.created_at
--- Giữ lại cho Kho (07/12/2026, trước nằm trong 2 migration 2026-11-18 chưa gộp vào v3):
---   shelf_level.level_name (tên tầng);
---   stock_adjustment.request_status, request_shelf_id, request_note, request_photo_keys, decided_by, decided_at
---   (yêu cầu xếp/chuyển kệ của thành viên gia đình chờ chủ duyệt)
 -- =====================================================================================
 
 SET NAMES utf8mb4;
@@ -45,30 +70,16 @@ CREATE TABLE `user` (
   `full_name` varchar(100) NOT NULL,
   `email` varchar(100) NOT NULL COMMENT 'Đăng nhập',
   `phone` varchar(15) DEFAULT NULL,
-  `address` varchar(255) DEFAULT NULL,
   `avatar_url` varchar(500) DEFAULT NULL,
   `password_hash` varchar(255) NOT NULL COMMENT 'Lưu hash, không lưu mật khẩu thô',
-  `must_change_password` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = phải đổi mật khẩu ở lần đăng nhập tới (thay bảng user_password_change_required)',
+  `must_change_password` int NOT NULL DEFAULT '0' COMMENT '1 = phải đổi mật khẩu ở lần đăng nhập tới (thay bảng user_password_change_required)',
   `account_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'ACTIVE' COMMENT 'PENDING_VERIFICATION / ACTIVE / LOCKED / DISABLED',
   `email_verified_at` datetime DEFAULT NULL,
   `verification_code_hash` varchar(255) DEFAULT NULL COMMENT 'HMAC-SHA256 của OTP',
   `verification_expires_at` datetime DEFAULT NULL,
   `verification_attempt_count` int NOT NULL DEFAULT '0',
   `muted_notification_types` varchar(200) DEFAULT NULL COMMENT 'Các notification.type đã tắt, cách nhau dấu phẩy (thay bảng notification_mute)',
-  -- Số đo cơ thể (thay bảng body_profile); NULL = khách chưa khai
-  `gender` varchar(10) DEFAULT NULL COMMENT 'MALE / FEMALE',
-  `height_cm` decimal(4,1) DEFAULT NULL,
-  `weight_kg` decimal(4,1) DEFAULT NULL,
-  `chest_cm` decimal(4,1) DEFAULT NULL,
-  `waist_cm` decimal(4,1) DEFAULT NULL,
-  `hip_cm` decimal(4,1) DEFAULT NULL,
-  `foot_length_cm` decimal(4,1) DEFAULT NULL,
-  `birth_year` smallint DEFAULT NULL,
-  `occupation` varchar(60) DEFAULT NULL,
-  `preferred_styles` varchar(200) DEFAULT NULL,
-  `avoid_colors` varchar(200) DEFAULT NULL,
-  `fit_preference` varchar(10) DEFAULT NULL COMMENT 'SLIM / REGULAR / LOOSE',
-  `body_updated_at` datetime DEFAULT NULL,
+  `body_profile` json DEFAULT NULL COMMENT 'Số đo cơ thể (thay bảng body_profile); NULL = chưa khai. {"gender":"MALE|FEMALE","height_cm","weight_kg","chest_cm","waist_cm","hip_cm","foot_length_cm","fit_preference":"SLIM|REGULAR|LOOSE","updated_at"} - chỉ phục vụ gợi ý size',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`),
@@ -77,16 +88,14 @@ CREATE TABLE `user` (
   CONSTRAINT `ck_user_role` CHECK (`role` in ('ADMIN','OWNER','FAMILY_MEMBER','STAFF','CUSTOMER')),
   CONSTRAINT `ck_user_status` CHECK (`account_status` in ('PENDING_VERIFICATION','ACTIVE','LOCKED','DISABLED')),
   CONSTRAINT `ck_user_must_change` CHECK (`must_change_password` in (0,1)),
-  CONSTRAINT `ck_user_gender` CHECK (`gender` is null or `gender` in ('MALE','FEMALE')),
-  CONSTRAINT `ck_user_fit` CHECK (`fit_preference` is null or `fit_preference` in ('SLIM','REGULAR','LOOSE')),
-  CONSTRAINT `ck_user_body` CHECK (`gender` is null or (`height_cm` is not null and `weight_kg` is not null))
+  CONSTRAINT `ck_user_body` CHECK (`body_profile` is null or (json_type(`body_profile`) = 'OBJECT'
+      and json_contains_path(`body_profile`, 'all', '$.gender', '$.height_cm', '$.weight_kg')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 2. audit_log
 CREATE TABLE `audit_log` (
   `log_id` bigint NOT NULL AUTO_INCREMENT,
-  `user_id` int DEFAULT NULL COMMENT 'NULL khi tác nhân là job hoặc callback hệ thống',
-  `actor_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'USER / SYSTEM',
+  `user_id` int DEFAULT NULL COMMENT 'Người thao tác; NULL = hệ thống (gộp actor_type, code luôn ghi SYSTEM khi user_id NULL)',
   `action_type` varchar(50) NOT NULL,
   `entity_affected` varchar(100) NOT NULL,
   `entity_id` bigint DEFAULT NULL,
@@ -96,8 +105,7 @@ CREATE TABLE `audit_log` (
   PRIMARY KEY (`log_id`),
   KEY `ix_audit_log_1` (`entity_affected`,`entity_id`,`performed_at`),
   KEY `ix_audit_log_2` (`user_id`,`performed_at`),
-  CONSTRAINT `fk_audit_log_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`),
-  CONSTRAINT `ck_audit_log_1` CHECK (`actor_type` in ('USER','SYSTEM'))
+  CONSTRAINT `fk_audit_log_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 3. shipping_address
@@ -111,8 +119,8 @@ CREATE TABLE `shipping_address` (
   `ward_code` varchar(20) NOT NULL,
   `ward_name` varchar(100) NOT NULL,
   `address_detail` varchar(255) NOT NULL,
-  `is_default` tinyint(1) NOT NULL DEFAULT '0',
-  `is_deleted` tinyint(1) NOT NULL DEFAULT '0',
+  `is_default` int NOT NULL DEFAULT '0',
+  `is_deleted` int NOT NULL DEFAULT '0',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `default_user_id` int GENERATED ALWAYS AS (if(((`is_default` = 1) and (`is_deleted` = 0)),`user_id`,NULL)) VIRTUAL COMMENT 'Chỉ để ép mỗi user tối đa 1 địa chỉ mặc định',
@@ -137,14 +145,12 @@ CREATE TABLE `notification` (
   `type` varchar(30) NOT NULL,
   `related_entity_type` varchar(50) DEFAULT NULL,
   `related_entity_id` int DEFAULT NULL,
-  `is_read` tinyint(1) NOT NULL DEFAULT '0',
-  `read_at` datetime DEFAULT NULL,
+  `read_at` datetime DEFAULT NULL COMMENT 'NULL = chưa đọc (gộp is_read)',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`notification_id`),
-  KEY `ix_notification_user_read` (`user_id`,`is_read`),
+  KEY `ix_notification_user_read` (`user_id`,`read_at`),
   KEY `ix_notification_user_created` (`user_id`,`created_at`),
-  CONSTRAINT `fk_notification_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`),
-  CONSTRAINT `ck_notification_read` CHECK (`is_read` in (0,1))
+  CONSTRAINT `fk_notification_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 5. chat_message
@@ -170,7 +176,6 @@ CREATE TABLE `chat_message` (
 
 -- ------------------------------------------------------------------ 6. chat_knowledge
 CREATE TABLE `chat_knowledge` (
-  `knowledge_id` int NOT NULL AUTO_INCREMENT,
   `source_type` varchar(10) NOT NULL,
   `source_key` varchar(50) NOT NULL,
   `content` text NOT NULL,
@@ -178,8 +183,7 @@ CREATE TABLE `chat_knowledge` (
   `embedding` blob NOT NULL,
   `model` varchar(60) NOT NULL,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`knowledge_id`),
-  UNIQUE KEY `uq_chat_knowledge_source` (`source_type`,`source_key`)
+  PRIMARY KEY (`source_type`,`source_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 7. website_setting
@@ -234,7 +238,7 @@ CREATE TABLE `product_detail` (
   `price` decimal(12,0) DEFAULT NULL,
   `stock_quantity` int NOT NULL DEFAULT '0' COMMENT 'Tồn vật lý; giữ hàng không trừ cột này',
   `min_stock_quantity` int DEFAULT NULL COMMENT 'Ngưỡng tồn tối thiểu; NULL = chưa thiết lập',
-  `online_sales_enabled` tinyint(1) NOT NULL DEFAULT '0',
+  `online_sales_enabled` int NOT NULL DEFAULT '0',
   `status` varchar(20) NOT NULL,
   PRIMARY KEY (`detail_id`),
   UNIQUE KEY `uq_product_detail_1` (`product_id`,`size`,`color`),
@@ -247,19 +251,24 @@ CREATE TABLE `product_detail` (
   CONSTRAINT `ck_product_detail_min_stock` CHECK (`min_stock_quantity` is null or `min_stock_quantity` >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- ------------------------------------------------------------------ 11. product_image
-CREATE TABLE `product_image` (
-  `image_id` int NOT NULL AUTO_INCREMENT,
-  `product_id` int NOT NULL,
-  `image_url` varchar(500) NOT NULL,
-  `cloud_public_id` varchar(255) DEFAULT NULL,
-  `is_primary` tinyint(1) NOT NULL DEFAULT '0',
-  `uploaded_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+-- ------------------------------------------------------------------ 11. media (mọi danh sách ảnh trong hệ thống)
+-- Thay product_image, product_location.images, ảnh xác nhận giao hàng, ảnh bằng chứng trả hàng,
+-- biên lai gửi hoàn và ảnh lỗi sản phẩm. Ảnh đơn lẻ (avatar, ảnh trong tin nhắn chat) vẫn là cột.
+CREATE TABLE `media` (
+  `media_id` int NOT NULL AUTO_INCREMENT,
+  `owner_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'PRODUCT / LOCATION / DELIVERY_PROOF / RETURN_EVIDENCE / RETURN_RECEIPT / UNIT_DEFECT',
+  `owner_id` int NOT NULL COMMENT 'product_id / product_location_id / shipment_id / return_request_id / unit_id theo owner_type',
+  `url` varchar(500) NOT NULL,
+  `cloud_public_id` varchar(255) DEFAULT NULL COMMENT 'Để thay/xóa ảnh trên Cloudinary',
+  `is_primary` int NOT NULL DEFAULT '0' COMMENT 'Ảnh đại diện (dùng cho PRODUCT)',
+  `uploaded_by` int DEFAULT NULL,
   `deleted_at` datetime DEFAULT NULL COMMENT 'Xóa mềm',
-  PRIMARY KEY (`image_id`),
-  KEY `ix_product_image_1` (`product_id`,`deleted_at`),
-  CONSTRAINT `fk_product_image_product_id` FOREIGN KEY (`product_id`) REFERENCES `product` (`product_id`),
-  CONSTRAINT `ck_product_image_1` CHECK (`is_primary` in (0,1))
+  PRIMARY KEY (`media_id`),
+  KEY `ix_media_owner` (`owner_type`,`owner_id`,`deleted_at`),
+  KEY `fk_media_uploaded_by` (`uploaded_by`),
+  CONSTRAINT `fk_media_uploaded_by` FOREIGN KEY (`uploaded_by`) REFERENCES `user` (`user_id`),
+  CONSTRAINT `ck_media_owner_type` CHECK (`owner_type` in ('PRODUCT','LOCATION','DELIVERY_PROOF','RETURN_EVIDENCE','RETURN_RECEIPT','UNIT_DEFECT')),
+  CONSTRAINT `ck_media_primary` CHECK (`is_primary` in (0,1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 12. cart_item
@@ -314,27 +323,22 @@ CREATE TABLE `promotion_product` (
   CONSTRAINT `fk_pp_promotion` FOREIGN KEY (`promotion_id`) REFERENCES `promotion` (`promotion_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- ------------------------------------------------------------------ 15. orders (62 cột -> 38 cột)
+-- ------------------------------------------------------------------ 15. orders (62 cột -> 25 cột)
 CREATE TABLE `orders` (
   `order_id` int NOT NULL AUTO_INCREMENT,
-  `order_number` varchar(30) NOT NULL,
-  `invoice_number` varchar(30) DEFAULT NULL COMMENT 'Số hóa đơn đơn tại quầy (thay bảng invoice); người lập = created_by, lúc lập = confirmed_at',
+  `order_number` varchar(30) NOT NULL COMMENT 'Mã đơn; đơn tại quầy dùng luôn làm số hóa đơn (thay bảng invoice)',
   `order_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Online / In-Store',
-  `user_id` int NOT NULL COMMENT 'Online: khách đặt. In-Store: người bán tạo đơn',
-  `created_by` int NOT NULL,
+  `user_id` int NOT NULL COMMENT 'Người tạo đơn - Online: khách đặt; In-Store: người bán (gộp created_by, code luôn ghi hai cột bằng nhau)',
   `confirmed_by` int DEFAULT NULL COMMENT 'Chỉ OWNER',
   `promotion_id` int DEFAULT NULL COMMENT 'Khuyến mãi cấp đơn (chỉ đơn online)',
-  -- Người nhận
+  -- Thông tin khách / người nhận (đơn tại quầy: khách vãng lai, dùng khi đổi trả)
   `delivery_name` varchar(100) DEFAULT NULL,
   `delivery_phone` varchar(15) DEFAULT NULL,
   `delivery_address` varchar(255) DEFAULT NULL,
-  `delivery_lat` double DEFAULT NULL,
-  `delivery_lng` double DEFAULT NULL,
   `facebook_psid` varchar(64) DEFAULT NULL COMMENT 'Đơn tạo từ Facebook Messenger',
   -- Trạng thái
   `order_date` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `order_status` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `preparation_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'NOT_STARTED',
   `confirmed_at` datetime DEFAULT NULL,
   `cancelled_at` datetime DEFAULT NULL,
   `cancel_reason` varchar(255) DEFAULT NULL,
@@ -344,42 +348,26 @@ CREATE TABLE `orders` (
   `payment_method` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'CASH / COD / ONLINE',
   `payment_status` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `items_amount` decimal(12,0) NOT NULL COMMENT 'Tổng quantity × unit_price',
-  `promotion_discount_amount` decimal(12,0) NOT NULL DEFAULT '0',
-  `coupon_discount_amount` decimal(12,0) NOT NULL DEFAULT '0',
-  `manual_discount_amount` decimal(12,0) NOT NULL DEFAULT '0' COMMENT 'Giảm trực tiếp tại quầy',
-  `shipping_fee` decimal(12,0) NOT NULL DEFAULT '0' COMMENT 'Phí ship khách trả',
-  `shipping_payer` varchar(10) DEFAULT NULL COMMENT 'Bên chịu phí ship',
+  `discount_amount` decimal(12,0) NOT NULL DEFAULT '0' COMMENT 'Có promotion_id: giảm theo khuyến mãi; không có: giảm tay tại quầy (gộp promotion_discount_amount + manual_discount_amount)',
+  `shipping_fee` decimal(12,0) NOT NULL DEFAULT '0' COMMENT 'Phí ship khách trả; bên chịu phí ở shipment.fee_payer',
   `total_amount` decimal(12,0) NOT NULL,
-  `coupon_code_snapshot` varchar(30) DEFAULT NULL,
   `promotion_name_snapshot` varchar(100) DEFAULT NULL,
-  -- Giữ hàng khi chờ thanh toán
-  `stock_hold_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'NONE',
-  `stock_hold_key` varchar(100) DEFAULT NULL COMMENT 'Khóa idempotency của lần giữ hiện hành',
-  `stock_hold_created_at` datetime DEFAULT NULL,
-  `stock_hold_closed_at` datetime DEFAULT NULL,
-  `stock_hold_close_reason` varchar(255) DEFAULT NULL,
+  `request_key` varchar(100) DEFAULT NULL COMMENT 'Chống tạo đơn trùng khi bấm lặp / hóa đơn chờ tại quầy (đổi tên từ stock_hold_key, cùng mục đích với request_key ở stock_count, supplier_settlement)',
   PRIMARY KEY (`order_id`),
   UNIQUE KEY `uq_orders_number` (`order_number`),
-  UNIQUE KEY `uq_orders_invoice` (`invoice_number`),
-  UNIQUE KEY `uq_orders_hold_key` (`stock_hold_key`),
+  UNIQUE KEY `uq_orders_request_key` (`request_key`),
   KEY `ix_orders_1` (`order_status`,`payment_expires_at`),
   KEY `ix_orders_2` (`user_id`,`order_type`,`order_date`),
-  KEY `ix_orders_3` (`created_by`,`order_type`,`order_date`),
-  KEY `ix_orders_4` (`stock_hold_status`),
   KEY `fk_orders_promotion_id` (`promotion_id`),
   KEY `fk_orders_confirmed_by` (`confirmed_by`),
   CONSTRAINT `fk_orders_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`),
-  CONSTRAINT `fk_orders_created_by` FOREIGN KEY (`created_by`) REFERENCES `user` (`user_id`),
   CONSTRAINT `fk_orders_confirmed_by` FOREIGN KEY (`confirmed_by`) REFERENCES `user` (`user_id`),
   CONSTRAINT `fk_orders_promotion_id` FOREIGN KEY (`promotion_id`) REFERENCES `promotion` (`promotion_id`),
   CONSTRAINT `ck_orders_type` CHECK (`order_type` in ('Online','In-Store')),
   CONSTRAINT `ck_orders_status` CHECK (`order_status` in ('AWAITING_PAYMENT','PENDING_CONFIRMATION','AWAITING_PICKUP','SHIPPING','DELIVERED','COMPLETED','CANCELLED','REJECTED','EXPIRED')),
-  CONSTRAINT `ck_orders_prep` CHECK (`preparation_status` in ('NOT_STARTED','PREPARING','PREPARED')),
   CONSTRAINT `ck_orders_pay_method` CHECK (`payment_method` in ('CASH','COD','ONLINE')),
   CONSTRAINT `ck_orders_pay_status` CHECK (`payment_status` in ('UNPAID','PAID','REFUND_PENDING','PARTIALLY_REFUNDED','REFUNDED','NOT_REQUIRED')),
-  CONSTRAINT `ck_orders_hold` CHECK (`stock_hold_status` in ('NONE','TEMPORARY','PAID','CONSUMED','RELEASED','EXPIRED')),
-  CONSTRAINT `ck_orders_amounts` CHECK (`total_amount` >= 0 and `items_amount` >= 0 and `promotion_discount_amount` >= 0
-      and `coupon_discount_amount` >= 0 and `manual_discount_amount` >= 0 and `shipping_fee` >= 0)
+  CONSTRAINT `ck_orders_amounts` CHECK (`total_amount` >= 0 and `items_amount` >= 0 and `discount_amount` >= 0 and `shipping_fee` >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 16. order_item
@@ -408,62 +396,67 @@ CREATE TABLE `order_item` (
   CONSTRAINT `ck_order_item_original_price` CHECK (`original_price` is null or `original_price` >= `unit_price`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- ------------------------------------------------------------------ 17. order_shipment (1-1 với orders)
-CREATE TABLE `order_shipment` (
+-- ------------------------------------------------------------------ 17. shipment (giao đi và gửi hoàn dùng chung)
+-- OUTBOUND: giao đơn cho khách (thay order_delivery_proof + cột giao vận cũ của orders, orders.shipping_payer).
+-- RETURN: khách gửi hàng hoàn về (thay return_request.return_tracking_code / return_shipping_fee /
+--         return_shipping_payer / customer_shipping_fee). Ảnh xác nhận giao, biên lai gửi hoàn nằm ở media.
+CREATE TABLE `shipment` (
+  `shipment_id` int NOT NULL AUTO_INCREMENT,
   `order_id` int NOT NULL,
-  `shipping_carrier` varchar(50) DEFAULT NULL COMMENT 'Đơn vị vận chuyển; NULL = cửa hàng tự giao',
-  `shipping_service_code` varchar(50) DEFAULT NULL,
-  `provider_shipment_id` varchar(100) DEFAULT NULL,
-  `tracking_number` varchar(100) DEFAULT NULL,
-  `shipment_status` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `carrier_shipping_fee` decimal(12,0) DEFAULT NULL COMMENT 'Phí thực trả cho hãng; orders.shipping_fee là phí khách trả',
-  `cod_amount` decimal(12,0) DEFAULT NULL,
+  `return_request_id` int DEFAULT NULL COMMENT 'Chỉ có khi direction = RETURN',
+  `direction` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'OUTBOUND' COMMENT 'OUTBOUND / RETURN',
+  `carrier` varchar(50) DEFAULT NULL COMMENT 'Đơn vị vận chuyển (GHN...); SELF = cửa hàng tự giao',
+  `tracking_number` varchar(100) DEFAULT NULL COMMENT 'Mã vận đơn',
+  `status` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `fee` decimal(12,0) DEFAULT NULL COMMENT 'Phí vận chuyển thực tế của chuyến này',
+  `fee_payer` varchar(10) DEFAULT NULL COMMENT 'SHOP / CUSTOMER',
   `package_weight_g` int DEFAULT NULL,
-  `created_at` datetime DEFAULT NULL COMMENT 'Tạo vận đơn',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `picked_up_at` datetime DEFAULT NULL,
   `delivered_at` datetime DEFAULT NULL,
   `updated_at` datetime DEFAULT NULL,
   `last_event_id` varchar(100) DEFAULT NULL COMMENT 'Chống xử lý lặp webhook',
-  `delivery_fail_reason` varchar(255) DEFAULT NULL COMMENT 'Lý do giao không thành công gần nhất',
-  `proof_image_urls` text COMMENT 'Ảnh xác nhận đã giao, mỗi dòng một URL (thay bảng order_delivery_proof)',
-  `proof_note` varchar(255) DEFAULT NULL,
-  `delivered_by` int DEFAULT NULL COMMENT 'Người bấm xác nhận đã giao',
-  PRIMARY KEY (`order_id`),
-  UNIQUE KEY `uq_order_shipment_tracking` (`shipping_carrier`,`tracking_number`),
-  KEY `ix_order_shipment_status` (`shipment_status`),
-  KEY `fk_order_shipment_delivered_by` (`delivered_by`),
-  CONSTRAINT `fk_order_shipment_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`),
-  CONSTRAINT `fk_order_shipment_delivered_by` FOREIGN KEY (`delivered_by`) REFERENCES `user` (`user_id`),
-  CONSTRAINT `ck_order_shipment_status` CHECK (`shipment_status` in ('CREATED','AWAITING_PICKUP','IN_TRANSIT','DELIVERED','FAILED','RETURNING','RETURNED','CANCELLED')),
-  CONSTRAINT `ck_order_shipment_fee` CHECK (`carrier_shipping_fee` >= 0 and `cod_amount` >= 0)
+  `fail_reason` varchar(255) DEFAULT NULL COMMENT 'Lý do giao không thành công gần nhất',
+  `note` varchar(255) DEFAULT NULL COMMENT 'Ghi chú của người giao',
+  `delivered_by` int DEFAULT NULL COMMENT 'Người bấm xác nhận đã giao (cửa hàng tự giao)',
+  PRIMARY KEY (`shipment_id`),
+  KEY `ix_shipment_order` (`order_id`,`direction`),
+  UNIQUE KEY `uq_shipment_tracking` (`carrier`,`tracking_number`),
+  KEY `ix_shipment_status` (`status`),
+  KEY `fk_shipment_return_request` (`return_request_id`),
+  KEY `fk_shipment_delivered_by` (`delivered_by`),
+  CONSTRAINT `fk_shipment_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`),
+  CONSTRAINT `fk_shipment_return_request` FOREIGN KEY (`return_request_id`) REFERENCES `return_request` (`return_request_id`),
+  CONSTRAINT `fk_shipment_delivered_by` FOREIGN KEY (`delivered_by`) REFERENCES `user` (`user_id`),
+  CONSTRAINT `ck_shipment_direction` CHECK ((`direction` = 'OUTBOUND' and `return_request_id` is null)
+      or (`direction` = 'RETURN' and `return_request_id` is not null)),
+  CONSTRAINT `ck_shipment_status` CHECK (`status` in ('CREATED','AWAITING_PICKUP','IN_TRANSIT','DELIVERED','FAILED','RETURNING','RETURNED','CANCELLED')),
+  CONSTRAINT `ck_shipment_fee_payer` CHECK (`fee_payer` is null or `fee_payer` in ('SHOP','CUSTOMER')),
+  CONSTRAINT `ck_shipment_fee` CHECK (`fee` >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 18. payment
 CREATE TABLE `payment` (
   `payment_id` int NOT NULL AUTO_INCREMENT,
   `order_id` int NOT NULL COMMENT 'Một đơn có thể thử thanh toán nhiều lần',
-  `provider` varchar(50) DEFAULT NULL,
+  `provider` varchar(50) DEFAULT NULL COMMENT 'Cổng thanh toán (PayOS...); NULL = tiền mặt. Phương thức lấy theo orders.payment_method',
   `transaction_ref` varchar(100) DEFAULT NULL,
-  `payment_method` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `payment_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'PENDING / SUCCESS / FAILED / EXPIRED',
   `amount` decimal(12,0) NOT NULL,
   `attempted_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `paid_at` datetime DEFAULT NULL,
   `failure_reason` varchar(255) DEFAULT NULL,
-  `payer_bank_bin` varchar(20) DEFAULT NULL,
-  `payer_bank_name` varchar(100) DEFAULT NULL,
+  `payer_bank_bin` varchar(20) DEFAULT NULL COMMENT 'Tên ngân hàng tra từ BIN, không lưu',
   `payer_account_number` varchar(50) DEFAULT NULL,
   `payer_account_name` varchar(100) DEFAULT NULL,
   `refunded_amount` decimal(12,0) NOT NULL DEFAULT '0',
-  `refund_bank_bin` varchar(20) DEFAULT NULL COMMENT 'Tài khoản nhận tiền hoàn (chuyển từ orders)',
-  `refund_bank_name` varchar(100) DEFAULT NULL,
+  `refund_bank_bin` varchar(20) DEFAULT NULL COMMENT 'Tài khoản nhận tiền hoàn, dùng chung cho hủy đơn và trả hàng (thay orders.refund_* và return_request.bank_*)',
   `refund_account_number` varchar(50) DEFAULT NULL,
   `refund_account_name` varchar(100) DEFAULT NULL,
   PRIMARY KEY (`payment_id`),
   UNIQUE KEY `uq_payment_1` (`transaction_ref`),
   KEY `ix_payment_1` (`order_id`,`payment_status`,`attempted_at`),
   CONSTRAINT `fk_payment_order_id` FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`),
-  CONSTRAINT `ck_payment_1` CHECK (`payment_method` in ('CASH','COD','ONLINE')),
   CONSTRAINT `ck_payment_2` CHECK (`payment_status` in ('PENDING','SUCCESS','FAILED','EXPIRED')),
   CONSTRAINT `ck_payment_3` CHECK (`amount` > 0),
   CONSTRAINT `ck_payment_4` CHECK (`refunded_amount` between 0 and `amount`)
@@ -472,34 +465,20 @@ CREATE TABLE `payment` (
 -- ------------------------------------------------------------------ 19. return_request
 CREATE TABLE `return_request` (
   `return_request_id` int NOT NULL AUTO_INCREMENT,
-  `order_id` int NOT NULL,
-  `user_id` int DEFAULT NULL COMMENT 'NULL khi khách tại quầy không có tài khoản',
+  `order_id` int NOT NULL COMMENT 'Khách hàng, tên, SĐT lấy theo đơn (orders.user_id / delivery_name / delivery_phone)',
   `request_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'RETURN / EXCHANGE',
-  `reason` text NOT NULL,
-  `evidence_urls` text COMMENT 'Ảnh chứng minh lỗi',
+  `reason` text NOT NULL COMMENT 'Ảnh bằng chứng ở media (RETURN_EVIDENCE); vận chuyển hoàn ở shipment (RETURN)',
   `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'PENDING / APPROVED / REJECTED / RECEIVED / COMPLETED',
-  `customer_name` varchar(100) DEFAULT NULL,
-  `customer_phone` varchar(15) DEFAULT NULL,
-  `bank_code` varchar(20) DEFAULT NULL,
-  `bank_account_number` varchar(50) DEFAULT NULL,
-  `bank_account_name` varchar(100) DEFAULT NULL,
-  `return_shipping_fee` decimal(12,0) DEFAULT '0',
-  `return_shipping_payer` varchar(20) DEFAULT 'CUSTOMER' COMMENT 'CUSTOMER / SHOP',
-  `return_tracking_code` varchar(100) DEFAULT NULL,
-  `customer_shipping_fee` decimal(12,0) DEFAULT NULL,
-  `shipping_receipt_url` varchar(500) DEFAULT NULL,
-  `created_by` int NOT NULL,
+  `created_by` int NOT NULL COMMENT 'Khách (online) hoặc người bán ghi nhận (tại quầy)',
   `requested_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `processed_by` int DEFAULT NULL,
   `processed_at` datetime DEFAULT NULL,
   PRIMARY KEY (`return_request_id`),
   KEY `ix_return_request_1` (`order_id`,`requested_at`),
   KEY `ix_return_request_2` (`status`,`requested_at`),
-  KEY `fk_return_request_user_id` (`user_id`),
   KEY `fk_return_request_created_by` (`created_by`),
   KEY `fk_return_request_processed_by` (`processed_by`),
   CONSTRAINT `fk_return_request_order_id` FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`),
-  CONSTRAINT `fk_return_request_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`),
   CONSTRAINT `fk_return_request_created_by` FOREIGN KEY (`created_by`) REFERENCES `user` (`user_id`),
   CONSTRAINT `fk_return_request_processed_by` FOREIGN KEY (`processed_by`) REFERENCES `user` (`user_id`),
   CONSTRAINT `ck_return_request_1` CHECK (`status` in ('PENDING','APPROVED','REJECTED','RECEIVED','COMPLETED')),
@@ -534,7 +513,7 @@ CREATE TABLE `rack` (
   `zone` varchar(50) DEFAULT NULL,
   `coordinate_x` decimal(8,2) NOT NULL COMMENT 'Tọa độ trên bản đồ 2D',
   `coordinate_y` decimal(8,2) NOT NULL,
-  `is_active` tinyint(1) NOT NULL DEFAULT '1',
+  `is_active` int NOT NULL DEFAULT '1',
   PRIMARY KEY (`rack_id`),
   UNIQUE KEY `uq_rack_1` (`rack_code`),
   CONSTRAINT `ck_rack_1` CHECK (`is_active` in (0,1))
@@ -545,15 +524,12 @@ CREATE TABLE `shelf_level` (
   `shelf_level_id` int NOT NULL AUTO_INCREMENT,
   `rack_id` int NOT NULL,
   `level_number` int NOT NULL,
-  `level_name` varchar(50) DEFAULT NULL COMMENT 'Tên tầng hiển thị; NULL = mã kệ + số tầng (vd A2)',
-  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'AVAILABLE' COMMENT 'AVAILABLE / FULL / MAINTENANCE',
-  `is_active` tinyint(1) NOT NULL DEFAULT '1',
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'AVAILABLE' COMMENT 'AVAILABLE / FULL / MAINTENANCE / INACTIVE (gộp is_active: INACTIVE = ngừng dùng)',
   PRIMARY KEY (`shelf_level_id`),
   UNIQUE KEY `uq_shelf_level_1` (`rack_id`,`level_number`),
   CONSTRAINT `fk_shelf_level_rack_id` FOREIGN KEY (`rack_id`) REFERENCES `rack` (`rack_id`),
   CONSTRAINT `ck_shelf_level_1` CHECK (`level_number` > 0),
-  CONSTRAINT `ck_shelf_level_2` CHECK (`status` in ('AVAILABLE','FULL','MAINTENANCE')),
-  CONSTRAINT `ck_shelf_level_3` CHECK (`is_active` in (0,1))
+  CONSTRAINT `ck_shelf_level_2` CHECK (`status` in ('AVAILABLE','FULL','MAINTENANCE','INACTIVE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 23. product_location
@@ -562,17 +538,14 @@ CREATE TABLE `product_location` (
   `detail_id` int NOT NULL,
   `shelf_level_id` int NOT NULL,
   `quantity` int NOT NULL DEFAULT '0',
-  `description` text COMMENT 'Mô tả thực tế tại vị trí',
-  `images` json DEFAULT NULL COMMENT 'Ảnh vị trí (thay bảng product_location_image): [{"url","public_id"}]',
+  `description` text COMMENT 'Mô tả thực tế tại vị trí; ảnh ở media (owner_type = LOCATION)',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`product_location_id`),
   UNIQUE KEY `uq_product_location_1` (`detail_id`,`shelf_level_id`),
   KEY `fk_product_location_shelf_level_id` (`shelf_level_id`),
   CONSTRAINT `fk_product_location_detail_id` FOREIGN KEY (`detail_id`) REFERENCES `product_detail` (`detail_id`),
   CONSTRAINT `fk_product_location_shelf_level_id` FOREIGN KEY (`shelf_level_id`) REFERENCES `shelf_level` (`shelf_level_id`),
-  CONSTRAINT `ck_product_location_1` CHECK (`quantity` >= 0),
-  CONSTRAINT `ck_product_location_images` CHECK (`images` is null or json_type(`images`) = 'ARRAY')
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+  CONSTRAINT `ck_product_location_1` CHECK (`quantity` >= 0)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 24. product_unit
 CREATE TABLE `product_unit` (
@@ -583,19 +556,9 @@ CREATE TABLE `product_unit` (
   `status` varchar(20) NOT NULL,
   `product_location_id` int DEFAULT NULL COMMENT 'NULL = chưa xếp vị trí',
   `note` varchar(255) DEFAULT NULL,
-  `in_at` timestamp NULL DEFAULT NULL,
-  `out_at` timestamp NULL DEFAULT NULL,
   `defect_status` varchar(20) DEFAULT NULL COMMENT 'NULL / OPEN / FIXED / DISCARDED / RETURNED / SOLD',
-  `defect_types` varchar(500) DEFAULT NULL,
-  `defect_note` varchar(500) DEFAULT NULL,
-  `defect_source` varchar(20) DEFAULT NULL COMMENT 'SUPPLIER / WAREHOUSE / CUSTOMER',
-  `defect_photos` varchar(1000) DEFAULT NULL,
-  `defect_by` int DEFAULT NULL,
-  `defect_at` timestamp NULL DEFAULT NULL,
-  `defect_resolved_by` int DEFAULT NULL,
-  `defect_resolved_at` timestamp NULL DEFAULT NULL,
-  `defect_resolve_note` varchar(255) DEFAULT NULL,
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `defect_info` json DEFAULT NULL COMMENT 'Chi tiết lỗi: {"types","note","source":"SUPPLIER|WAREHOUSE|CUSTOMER","by","at","resolved_by","resolved_at","resolve_note"}; ảnh lỗi ở media (owner_type = UNIT_DEFECT)',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Lúc tạo = lúc nhập (thay in_at)',
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`unit_id`),
   UNIQUE KEY `uq_product_unit_serial` (`serial_code`),
@@ -605,7 +568,7 @@ CREATE TABLE `product_unit` (
   CONSTRAINT `fk_product_unit_detail` FOREIGN KEY (`detail_id`) REFERENCES `product_detail` (`detail_id`),
   CONSTRAINT `ck_product_unit_status` CHECK (`status` in ('PENDING','IN_STOCK','SOLD','RETURNED_SUPPLIER','LOST','VOID')),
   CONSTRAINT `ck_product_unit_defect_status` CHECK (`defect_status` is null or `defect_status` in ('OPEN','FIXED','DISCARDED','RETURNED','SOLD')),
-  CONSTRAINT `ck_product_unit_defect_source` CHECK (`defect_source` is null or `defect_source` in ('SUPPLIER','WAREHOUSE','CUSTOMER'))
+  CONSTRAINT `ck_product_unit_defect_info` CHECK (`defect_info` is null or json_type(`defect_info`) = 'OBJECT')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ------------------------------------------------------------------ 25. stock_receipt
@@ -621,9 +584,8 @@ CREATE TABLE `stock_receipt` (
   `created_by` int NOT NULL,
   `confirmed_by` int DEFAULT NULL,
   `confirmed_at` datetime DEFAULT NULL,
-  `rejection_reason` varchar(255) DEFAULT NULL,
   `closed_at` datetime DEFAULT NULL,
-  `close_reason` varchar(255) DEFAULT NULL,
+  `status_reason` varchar(255) DEFAULT NULL COMMENT 'Lý do từ chối (REJECTED) hoặc lý do đóng phiếu (CLOSED)',
   `paid_before_tracking` decimal(12,0) DEFAULT NULL,
   PRIMARY KEY (`receipt_id`),
   KEY `ix_stock_receipt_1` (`status`,`receipt_date`),
@@ -672,18 +634,11 @@ CREATE TABLE `stock_adjustment` (
   `receipt_item_id` int DEFAULT NULL,
   `return_request_item_id` int DEFAULT NULL,
   `reason` varchar(255) NOT NULL,
-  `idempotency_key` varchar(100) DEFAULT NULL,
+  `request_key` varchar(100) DEFAULT NULL COMMENT 'Chống ghi trùng (đổi tên từ idempotency_key cho thống nhất)',
   `adjusted_by` int NOT NULL,
   `adjusted_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  -- Yêu cầu xếp/chuyển kệ: một dòng MOVE (quantity_change = 0) có request_status; NULL = biến động kho thật
-  `request_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'NULL / PENDING / APPROVED / REJECTED / CANCELLED',
-  `request_shelf_id` int DEFAULT NULL COMMENT 'Yêu cầu: tầng đích; NULL = đưa về phần chưa xếp',
-  `request_note` varchar(2000) DEFAULT NULL COMMENT 'Yêu cầu: mô tả vị trí',
-  `request_photo_keys` varchar(400) DEFAULT NULL COMMENT 'Yêu cầu: mã ảnh tại vị trí, cách nhau dấu phẩy',
-  `decided_by` int DEFAULT NULL COMMENT 'Yêu cầu: người xác nhận / từ chối / tự hủy',
-  `decided_at` datetime DEFAULT NULL,
   PRIMARY KEY (`adjustment_id`),
-  UNIQUE KEY `uq_stock_adjustment_1` (`idempotency_key`),
+  UNIQUE KEY `uq_stock_adjustment_request` (`request_key`),
   KEY `ix_stock_adjustment_1` (`detail_id`,`adjusted_at`),
   KEY `ix_stock_adjustment_2` (`order_item_id`,`adjusted_at`),
   KEY `fk_stock_adjustment_adjusted_by` (`adjusted_by`),
@@ -691,13 +646,6 @@ CREATE TABLE `stock_adjustment` (
   KEY `fk_stock_adjustment_destination_location_id` (`destination_location_id`),
   KEY `fk_stock_adjustment_receipt_item_id` (`receipt_item_id`),
   KEY `fk_stock_adjustment_return_request_item_id` (`return_request_item_id`),
-  KEY `ix_stock_adjustment_request` (`request_status`),
-  KEY `fk_stock_adjustment_request_shelf` (`request_shelf_id`),
-  KEY `fk_stock_adjustment_decided_by` (`decided_by`),
-  CONSTRAINT `fk_stock_adjustment_request_shelf` FOREIGN KEY (`request_shelf_id`) REFERENCES `shelf_level` (`shelf_level_id`),
-  CONSTRAINT `fk_stock_adjustment_decided_by` FOREIGN KEY (`decided_by`) REFERENCES `user` (`user_id`),
-  CONSTRAINT `ck_stock_adjustment_request` CHECK (`request_status` is null
-      or (`request_status` in ('PENDING','APPROVED','REJECTED','CANCELLED') and `movement_type` = 'MOVE')),
   CONSTRAINT `fk_stock_adjustment_detail_id` FOREIGN KEY (`detail_id`) REFERENCES `product_detail` (`detail_id`),
   CONSTRAINT `fk_stock_adjustment_adjusted_by` FOREIGN KEY (`adjusted_by`) REFERENCES `user` (`user_id`),
   CONSTRAINT `fk_stock_adjustment_source_location_id` FOREIGN KEY (`source_location_id`) REFERENCES `product_location` (`product_location_id`),
@@ -725,7 +673,7 @@ CREATE TABLE `stock_count` (
   `counted_at` datetime NOT NULL COMMENT 'Thời điểm chụp số hệ thống',
   `confirmed_by` int DEFAULT NULL,
   `confirmed_at` datetime DEFAULT NULL,
-  `rejection_reason` varchar(255) DEFAULT NULL,
+  `status_reason` varchar(255) DEFAULT NULL COMMENT 'Lý do từ chối hoặc hủy (đổi tên từ rejection_reason, giống stock_receipt)',
   PRIMARY KEY (`count_id`),
   UNIQUE KEY `uq_stock_count_request` (`request_key`),
   KEY `ix_stock_count_status` (`status`,`created_at`),
@@ -761,8 +709,7 @@ CREATE TABLE `stock_count_item` (
 CREATE TABLE `supplier_settlement` (
   `settlement_id` int NOT NULL AUTO_INCREMENT,
   `settlement_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'PAYMENT / REFUND / DEBT_OFFSET / CREDIT_HOLD / CREDIT_USE / EXCHANGE',
-  `supplier_name` varchar(200) NOT NULL,
-  `return_id` int DEFAULT NULL,
+  `return_id` int DEFAULT NULL COMMENT 'Nhà cung cấp lấy theo phiếu (return_id hoặc target_receipt_id) -> stock_receipt.manufacturer_name; bỏ supplier_name',
   `return_item_id` int DEFAULT NULL,
   `target_receipt_id` int DEFAULT NULL,
   `quantity` int DEFAULT NULL,
@@ -810,9 +757,6 @@ INSERT INTO `website_setting` (`setting_key`, `setting_value`) VALUES
   ('closingNote', 'THORS luôn đồng hành cùng bạn!'),
   ('email', ''),
   ('hotline', '0123.498.765'),
-  ('tagline', 'Thời trang tối giản, chất liệu bền đẹp — giao tận nhà.'),
-  -- Dòng khóa (thay khóa trên bảng role cũ): thao tác kho và cấp tài khoản lần lượt từng cái; trang cài đặt không hiện
-  ('lock.identity', ''),
-  ('lock.warehouse', '');
+  ('tagline', 'Thời trang tối giản, chất liệu bền đẹp — giao tận nhà.');
 
 SET FOREIGN_KEY_CHECKS = @OLD_FOREIGN_KEY_CHECKS;
