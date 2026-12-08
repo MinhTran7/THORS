@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Box, Button, Dialog, InputAdornment, TextField, Typography } from '@mui/material';
 import { C, choiceSx, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
+import { DISCOUNT_TYPES } from '../constants';
 import { discountAmount, formatNumberInput, money } from '../utils';
 
-const TYPES = [
-  { value: 'amount', label: 'VNĐ' },
-  { value: 'percent', label: '%' }
-];
-
-// Giảm giá tay theo VNĐ hoặc %; maxPercent: giới hạn theo vai trò (null là không giới hạn)
 export default function DiscountDialog({ open, type, value, subtotal, maxPercent, onApply, onClose }) {
   const [draftType, setDraftType] = useState(type);
   const [draftValue, setDraftValue] = useState(value);
@@ -43,7 +38,7 @@ export default function DiscountDialog({ open, type, value, subtotal, maxPercent
         <Typography sx={{ fontSize: 16.5, fontWeight: 800, color: C.text, mb: 2 }}>Giảm giá</Typography>
 
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 2 }}>
-          {TYPES.map((opt) => {
+          {DISCOUNT_TYPES.map((opt) => {
             const selected = draftType === opt.value;
             return (
               <Box

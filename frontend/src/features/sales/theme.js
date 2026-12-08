@@ -1,5 +1,3 @@
-// Màu và kiểu dùng chung cho các trang bán tại quầy
-
 export const C = {
   text: '#0F172A',
   label: '#334155',
@@ -28,7 +26,6 @@ export const C = {
   errorText: '#991B1B'
 };
 
-// Thông báo nổi: thành công nền xanh lá nhạt, lỗi nền đỏ nhạt; vuông góc, không viền
 export const noticeSx = (error) => ({
   width: '100%',
   minWidth: { sm: 380 },
@@ -44,7 +41,6 @@ export const noticeSx = (error) => ({
   boxShadow: '0 4px 12px rgba(15,23,42,0.08)'
 });
 
-// Lớp CSS tắt hiệu ứng bấm của MUI trên màn bán hàng
 export const NO_EFFECTS = 'pos-no-effects';
 
 export const noEffectStyles = {
@@ -75,7 +71,6 @@ export const outlineButtonSx = {
   textTransform: 'none'
 };
 
-// Nút chọn một trong nhiều (phương thức thanh toán, kiểu giảm giá)
 export const choiceSx = (selected) => ({
   display: 'inline-flex',
   alignItems: 'center',

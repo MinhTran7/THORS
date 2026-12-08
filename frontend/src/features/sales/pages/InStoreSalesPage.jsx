@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, GlobalStyles, Snackbar, useMediaQuery } from '@mui/material';
 import { useAuth } from 'features/auth/AuthProvider';
-import { ordersApi } from 'features/order/api';
 import CameraScanDialog from 'features/warehouse/CameraScanDialog';
 import useBarcodeScanner from 'features/warehouse/useBarcodeScanner';
 import { useCrumbs } from 'layouts/crumbs';
-import { cancelTransfer, createSale } from 'services/salesService';
 import CartLines from '../components/CartLines';
 import CheckoutPanel from '../components/CheckoutPanel';
 import DiscountDialog from '../components/DiscountDialog';
@@ -15,7 +13,8 @@ import ReceiptDialog from '../components/ReceiptDialog';
 import TransferDialog from '../components/TransferDialog';
 import { usePosOrders, useSaleCodes, useTransferWatcher } from '../hooks';
 import { C, NO_EFFECTS, noEffectStyles, noticeSx } from '../theme';
-import { FAMILY_DISCOUNT_PERCENT, isPaid, saleTotals } from '../utils';
+import { FAMILY_DISCOUNT_PERCENT } from '../constants';
+import { isPaid, saleTotals } from '../utils';
 
 const LOCKED = 'Hóa đơn đang chờ chuyển khoản. Mở mã QR để hủy thanh toán chuyển khoản nếu cần sửa hóa đơn.';
 
@@ -28,7 +27,7 @@ export default function InStoreSalesPage() {
   const { codes, reload } = useSaleCodes();
   const pos = usePosOrders(account?.id, codes, (error) => setNotice({ error, success: '' }));
   const { activeOrder, cart } = pos;
-  const receipt = activeOrder.paid; // tab đang mở đã thanh toán: hiện hóa đơn để in
+  const receipt = activeOrder.paid;
   const locked = Boolean(activeOrder.transfer || receipt);
   const { subtotal, discount, total, paid, change } = saleTotals(activeOrder);
 
@@ -43,7 +42,6 @@ export default function InStoreSalesPage() {
   const showError = (error) => setNotice({ error, success: '' });
   const showSuccess = (success) => setNotice({ error: '', success });
 
-  // Màn hình lớn: khóa cuộn trang, chỉ cuộn trong danh sách hàng
   useEffect(() => {
     if (!isDesktop) return undefined;
     const html = document.documentElement;
@@ -74,7 +72,6 @@ export default function InStoreSalesPage() {
     showError(LOCKED);
   }
 
-  // Thao tác giỏ hàng (giữ / nhả hàng trên server): lỗi thì báo, giỏ giữ nguyên
   const guard = (promise) => promise.catch((err) => showError(err.message || 'Không thể cập nhật hóa đơn. Vui lòng thử lại.'));
 
   function closeTab(id, e) {
@@ -96,7 +93,6 @@ export default function InStoreSalesPage() {
       return { ok: false, message: LOCKED };
     }
     try {
-      // Thêm được hàng thì không hiện thông báo; hộp quét camera chỉ ghi lại mã vừa quét
       await pos.addScanned(code);
       showError('');
       return { ok: true, message: code };
@@ -106,10 +102,8 @@ export default function InStoreSalesPage() {
     }
   }
 
-  // Máy quét cắm vào là dùng: bóp cò ở bất kỳ đâu trên trang (trừ khi đang mở hộp thoại khác)
   useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen);
 
-  // Hóa đơn đã thanh toán: tab đang mở thì hiện hóa đơn ngay; tab khác giữ lại, người bán mở tab đó ra để in
   function finishOrder(tabId, sale, received) {
     if (tabId === activeOrder.id) setTransferOpen(false);
     pos.markPaid(tabId, sale, received);
@@ -125,7 +119,7 @@ export default function InStoreSalesPage() {
 
   async function createQr(tabId, transfer) {
     try {
-      const { bin, accountNumber, accountName } = await ordersApi.createPayOSLink(transfer.orderId);
+      const { bin, accountNumber, accountName } = await pos.transferAccount(transfer.orderId);
       pos.setTransfer(tabId, { ...transfer, link: { bin, accountNumber, accountName }, error: '' });
     } catch (err) {
       pos.setTransfer(tabId, { ...transfer, link: null, error: err.message || 'Không tạo được mã QR.' });
@@ -146,8 +140,7 @@ export default function InStoreSalesPage() {
 
   const cancelQr = () =>
     runTransfer(async (tabId, transfer) => {
-      // Hủy chuyển khoản nhưng tab vẫn mở: hàng chuyển sang giữ cho hóa đơn chờ của tab ngay trên server
-      const sale = await cancelTransfer(transfer.orderId, pos.orders.find((o) => o.id === tabId)?.draftKey);
+      const sale = await pos.cancelTransfer(tabId, transfer.orderId);
       if (isPaid(sale)) {
         showSuccess('Khách đã chuyển khoản thành công nên không hủy được.');
         finishOrder(tabId, sale);
@@ -166,19 +159,11 @@ export default function InStoreSalesPage() {
     submittingRef.current = true;
     setSubmitting(true);
     showError('');
-    // Chờ các lần giữ hàng đang gửi (vừa quét mã / sửa số lượng) xong để gửi đúng giỏ đang giữ
     const order = await pos.latestOrder(activeOrder.id);
     const totals = saleTotals(order);
     try {
       if (!order.cart.length) throw new Error('Vui lòng thêm sản phẩm vào hóa đơn.');
-      const sale = await createSale({
-        requestId: order.requestId,
-        draftKey: order.draftKey,
-        items: order.cart.map((line) => ({ detailId: line.variantId, quantity: line.quantity })),
-        discountAmount: totals.discount,
-        paymentMethod,
-        expectedSubtotal: totals.subtotal
-      });
+      const sale = await pos.checkout(order, paymentMethod);
       if (isPaid(sale)) {
         finishOrder(order.id, sale, cash && totals.paid > 0 ? totals.paid : undefined);
         return;
@@ -190,9 +175,7 @@ export default function InStoreSalesPage() {
       });
       setTransferOpen(true);
     } catch (err) {
-      // Giá hoặc số còn bán được đã đổi: lấy lại cho giỏ để nút +/quét mã báo đúng ngay
       if (err.code === 'PRICE_CHANGED' || err.code === 'INVALID_SALE') await pos.refreshPrices(order.id);
-      // Lần bấm trước đã tạo hóa đơn nhưng giỏ đã đổi: cấp mã yêu cầu mới để bán tiếp sau khi kiểm tra lịch sử
       if (err.code === 'SALE_ALREADY_CREATED') pos.reopenOrder(order.id);
       showError(err.message || 'Không thể tạo đơn hàng. Vui lòng thử lại.');
     } finally {
@@ -281,7 +264,6 @@ export default function InStoreSalesPage() {
 
       {cameraOpen && <CameraScanDialog title="Quét mã thêm vào hóa đơn" onDetected={addScanned} onClose={() => setCameraOpen(false)} />}
 
-      {/* key theo nội dung: thông báo mới luôn hiện đủ 3 giây */}
       <Snackbar
         key={message}
         open={Boolean(message)}
@@ -303,7 +285,7 @@ export default function InStoreSalesPage() {
         changeAmount={receipt && Math.max(0, receipt.received - Number(receipt.sale.totalAmount))}
       />
 
-      <ProductInfoDialog line={infoLine} onClose={() => setInfoLine(null)} />
+      <ProductInfoDialog line={infoLine} draftNumber={activeOrder.draftNumber} onClose={() => setInfoLine(null)} />
 
       {transferOpen && activeOrder.transfer && (
         <TransferDialog

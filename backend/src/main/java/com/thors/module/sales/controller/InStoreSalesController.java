@@ -1,8 +1,8 @@
 package com.thors.module.sales.controller;
 
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
-import com.thors.module.sales.dto.DraftHoldResponse;
 import com.thors.module.sales.dto.HoldDraftRequest;
+import com.thors.module.sales.dto.HoldDraftResponse;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
@@ -36,15 +36,13 @@ public class InStoreSalesController {
         return service.createSale(sessions.current(), request);
     }
 
-    // body { draftKey }: tab vẫn mở sau khi hủy nên hàng chuyển sang giữ cho hóa đơn chờ đó
     @PostMapping("/{orderId}/cancel")
     public InStoreSaleDetailResponse cancel(@PathVariable int orderId, @RequestBody(required = false) Map<String, String> body) {
         return service.cancel(sessions.current(), orderId, body == null ? null : body.get("draftKey"));
     }
 
-    // Giỏ hàng hiện tại của hóa đơn chờ: giữ đúng số hàng này đến khi thanh toán xong hoặc đóng tab
     @PutMapping("/drafts/{draftKey}")
-    public DraftHoldResponse holdDraft(@PathVariable String draftKey, @RequestBody HoldDraftRequest request) {
+    public HoldDraftResponse holdDraft(@PathVariable String draftKey, @RequestBody HoldDraftRequest request) {
         return service.holdDraft(sessions.current(), draftKey, request);
     }
 
@@ -70,7 +68,6 @@ public class InStoreSalesController {
         return service.getSaleDetail(orderId);
     }
 
-    // Tiền mặt / chuyển khoản trong khoảng ngày của bảng điều khiển (yyyy-MM-dd, gồm cả hai đầu)
     @GetMapping("/payment-summary")
     public PaymentSummary paymentSummary(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                          @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {

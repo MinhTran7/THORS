@@ -2,39 +2,32 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, ClickAwayListener, IconButton, InputAdornment, TextField, Typography } from '@mui/material';
 import { ScanOutlined, SearchOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { C } from '../theme';
-import { BARCODE_PATTERN, normalizeCode, searchText } from '../utils';
-
-const MAX_RESULTS = 50; // hiện khoảng 8 dòng, còn lại cuộn
-const MIN_CHARS = 2;
-const TYPING_CODE = /^TH\d*$/; // "TH", "TH000…": đang gõ mã, chưa đủ mã thì không gợi ý theo tên
+import { BARCODE_PATTERN, SEARCH_MAX_RESULTS, SEARCH_MIN_CHARS, TYPING_CODE_PATTERN } from '../constants';
+import { normalizeCode, searchText } from '../utils';
 
 const wordsOf = (value) =>
   searchText(value)
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 
-// Mỗi từ khóa phải là đầu của một từ trong tên/màu/size ("dep" khớp "Dép")
 function matches(entry, keywords) {
   const words = wordsOf(`${entry.productName} ${entry.color} ${entry.size}`);
   return keywords.every((key) => words.some((word) => word.startsWith(key)));
 }
 
-// Biến thể khớp theo tên/màu/size, còn hàng xếp trước.
-// Mã vạch phải gõ đúng cả mã mới ra biến thể đó (không tìm theo một phần mã)
 function findCodes(codes, search) {
   const code = normalizeCode(search);
   const exact = codes.find((entry) => entry.code === code);
   if (exact) return [exact];
-  if (TYPING_CODE.test(code)) return [];
+  if (TYPING_CODE_PATTERN.test(code)) return [];
   const keywords = wordsOf(search);
-  if (keywords.join('').length < MIN_CHARS) return [];
+  if (keywords.join('').length < SEARCH_MIN_CHARS) return [];
   return codes
     .filter((entry) => matches(entry, keywords))
     .sort((a, b) => (b.stock > 0) - (a.stock > 0))
-    .slice(0, MAX_RESULTS);
+    .slice(0, SEARCH_MAX_RESULTS);
 }
 
-// Ô tìm sản phẩm theo tên hoặc mã vạch biến thể (TH…): bấm chọn hoặc ↑ ↓ + Enter là thêm thẳng vào hóa đơn
 export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
@@ -44,12 +37,10 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
   const results = useMemo(() => findCodes(codes, search), [codes, search]);
   const current = results[active];
 
-  // ↑ ↓ tới dòng ngoài vùng nhìn thấy thì cuộn danh sách theo
   useEffect(() => {
     listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
 
-  // Biến thể đang chọn: tải sẵn giá và tồn, để bấm chọn hoặc Enter là vào hóa đơn ngay
   useEffect(() => {
     if (current) onPrefetch(current.code, current.productId);
   }, [current, onPrefetch]);
@@ -70,7 +61,6 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
     } else if (e.key === 'Escape') {
       setOpen(false);
     } else if (e.key === 'Enter') {
-      // Biến thể đang chọn, hoặc mã đầy đủ dạng TH… chưa có trong danh sách (mã vừa tạo chưa tải về)
       const keyword = normalizeCode(search);
       const code = current?.code ?? (BARCODE_PATTERN.test(keyword) ? keyword : null);
       if (!code) return;
@@ -162,7 +152,6 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
   );
 }
 
-// Một biến thể trong gợi ý: ảnh, tên, mã · màu · size, số có thể bán; hết hàng thì mờ
 function CodeOption({ entry, selected, onHover, onClick }) {
   const isOut = entry.stock <= 0;
 

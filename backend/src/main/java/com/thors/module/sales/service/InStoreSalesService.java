@@ -6,202 +6,189 @@ import com.thors.module.payment.service.PayOSService;
 import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.promotion.service.PricingService;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
-import com.thors.module.sales.dto.DraftHoldResponse;
+import com.thors.module.sales.dto.CreateInStoreSaleRequest.ItemRequest;
 import com.thors.module.sales.dto.HoldDraftRequest;
+import com.thors.module.sales.dto.HoldDraftResponse;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
 import com.thors.module.sales.dto.VariantSale;
-import com.thors.module.sales.entity.SaleVariant;
+import com.thors.module.sales.entity.InStoreOrder;
+import com.thors.module.sales.entity.InStoreOrderItem;
+import com.thors.module.sales.mapper.InStoreSalesMapper;
 import com.thors.module.sales.repository.InStoreSalesRepository;
+import com.thors.module.sales.repository.InStoreSalesRepository.Variant;
 import com.thors.module.warehouse.repository.WarehouseStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class InStoreSalesService {
 
+    private static final int MAX_LINES = 100;
+    private static final int MAX_PAGE_SIZE = 50;
+    private static final BigDecimal FAMILY_DISCOUNT_PERCENT = BigDecimal.TEN;
+    private static final Pattern KEY = Pattern.compile("^[A-Za-z0-9-]{8,64}$");
+    private static final ZoneId SHOP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final String CANCEL_REASON = "Người bán hủy hóa đơn";
+
     private final InStoreSalesRepository repository;
-    private final InStoreSaleValidator validator;
-    private final PricingService pricing;
     private final InStoreSaleCompleter completer;
+    private final PricingService pricing;
     private final PayOSService payOS;
     private final WarehouseStore warehouse;
 
-    public InStoreSalesService(InStoreSalesRepository repository, InStoreSaleValidator validator, PricingService pricing,
-                               InStoreSaleCompleter completer, PayOSService payOS, WarehouseStore warehouse) {
+    public InStoreSalesService(InStoreSalesRepository repository, InStoreSaleCompleter completer, PricingService pricing,
+                               PayOSService payOS, WarehouseStore warehouse) {
         this.repository = repository;
-        this.validator = validator;
-        this.pricing = pricing;
         this.completer = completer;
+        this.pricing = pricing;
         this.payOS = payOS;
         this.warehouse = warehouse;
     }
 
-    // ---- Giữ hàng cho hóa đơn chờ ----
-
-    // Đặt giỏ hàng của hóa đơn chờ draftKey = items và giữ đúng số đó (reserved_quantity), để kênh khác không bán
-    // phần này. Chỉ kiểm tra tồn khi tăng số lượng; không đủ hàng thì báo lỗi và giữ nguyên như trước.
-    // READ_COMMITTED: số hàng đang giữ cho đơn khác luôn đọc bản mới nhất sau khi khóa biến thể
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public DraftHoldResponse holdDraft(Account seller, String draftKey, HoldDraftRequest request) {
-        String key = validator.draftKey(draftKey);
+    public HoldDraftResponse holdDraft(Account seller, String draftKey, HoldDraftRequest request) {
+        String key = draftKey(draftKey);
         if (key == null) {
-            throw new ApiException(400, "INVALID_SALE", "Mã hóa đơn chờ không hợp lệ. Vui lòng tải lại trang.");
+            throw invalid("Mã hóa đơn chờ không hợp lệ. Vui lòng tải lại trang.");
         }
-        Map<Integer, Integer> quantities = validator.heldQuantities(request == null ? null : request.items());
+        Map<Integer, Integer> quantities = quantities(request == null ? null : request.items(), true);
 
         warehouse.lock();
-        Optional<InStoreSalesRepository.Draft> draft = ownDraft(seller, key);
-        Map<Integer, Integer> own = draft.map(d -> repository.findHeldLines(d.orderId())).orElse(Map.of());
+        Optional<InStoreOrder> draft = ownDraft(seller, key);
         if (quantities.isEmpty()) {
-            draft.ifPresent(d -> repository.deleteDraft(d.orderId()));
-            return new DraftHoldResponse(List.of());
+            draft.ifPresent(repository::delete);
+            return new HoldDraftResponse(null, List.of());
         }
-
-        Map<Integer, SaleVariant> variants = lockVariants(quantities.keySet(), own);
-        BiFunction<Integer, BigDecimal, SalePrice> quoter = draftQuoter();
-        List<SaleLine> lines = new ArrayList<>();
-        List<DraftHoldResponse.Line> held = new ArrayList<>();
-        for (var entry : quantities.entrySet()) {
-            SaleVariant variant = variants.get(entry.getKey());
-            validator.holdable(variant, entry.getValue(), own.getOrDefault(entry.getKey(), 0));
-            lines.add(new SaleLine(variant, entry.getValue(), quoter.apply(variant.productId(), variant.price())));
-            held.add(new DraftHoldResponse.Line(entry.getKey(), entry.getValue(), Math.max(entry.getValue(), variant.available())));
-        }
+        Map<Integer, Integer> own = draft.map(InStoreOrder::heldQuantities).orElse(Map.of());
+        Map<Integer, Variant> variants = lockVariants(quantities.keySet(), own);
+        BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
+        List<InStoreOrderItem> items = new ArrayList<>();
+        List<HoldDraftResponse.Line> held = new ArrayList<>();
+        quantities.forEach((detailId, quantity) -> {
+            Variant variant = variants.get(detailId);
+            if (quantity > own.getOrDefault(detailId, 0)) {
+                checkSellable(variant, quantity);
+            }
+            SalePrice price = InStoreSalesMapper.toDraftPrice(quoter.apply(variant.productId(), variant.price()));
+            items.add(InStoreSalesMapper.toItem(variant, quantity, price));
+            held.add(new HoldDraftResponse.Line(detailId, quantity, Math.max(quantity, variant.available())));
+        });
 
         LocalDateTime now = LocalDateTime.now();
-        int orderId = draft.map(InStoreSalesRepository.Draft::orderId).orElseGet(() ->
-                SaleNumbers.insertWithUniqueNumber("POS", number -> repository.insertDraft(number, seller.id(), key, now)));
-        repository.deleteItems(orderId);
-        for (SaleLine line : lines) {
-            repository.insertItem(orderId, line.variant(), line.quantity(), line.price());
-        }
-        repository.touchDraft(orderId, lines.stream().map(SaleLine::total).reduce(BigDecimal.ZERO, BigDecimal::add), now);
-        return new DraftHoldResponse(held);
+        InStoreOrder order = draft.orElseGet(() -> InStoreSalesMapper.toDraft(newOrderNumber(), seller.id(), key, now));
+        order.fill(items, BigDecimal.ZERO);
+        order.touch(now);
+        repository.save(order);
+        return new HoldDraftResponse(order.orderNumber(), held);
     }
 
-    // Đóng tab / hủy hóa đơn chờ: nhả hết hàng đang giữ
     @Transactional
     public void releaseDraft(Account seller, String draftKey) {
-        String key = validator.draftKey(draftKey);
+        String key = draftKey(draftKey);
         if (key == null) {
             return;
         }
         warehouse.lock();
-        ownDraft(seller, key).ifPresent(d -> repository.deleteDraft(d.orderId()));
+        ownDraft(seller, key).ifPresent(repository::delete);
     }
 
-    // Lưới an toàn: hóa đơn chờ không ai sửa trong staleBefore (trình duyệt bị xóa dữ liệu, máy hỏng...) thì nhả hàng
-    @Transactional
-    public int releaseStaleDrafts(LocalDateTime staleBefore) {
-        warehouse.lock();
-        List<Integer> stale = repository.lockStaleDrafts(staleBefore);
-        stale.forEach(repository::deleteDraft);
-        return stale.size();
-    }
-
-    // ---- Tạo hóa đơn ----
-
-    // READ_COMMITTED: số hàng đang giữ cho đơn online luôn đọc bản mới nhất sau khi khóa biến thể
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public InStoreSaleDetailResponse createSale(Account seller, CreateInStoreSaleRequest request) {
-        String requestId = validator.requestId(request.requestId());
-        String draftKey = validator.draftKey(request.draftKey());
-        Map<Integer, Integer> quantities = validator.quantities(request.items());
+        CreateInStoreSaleRequest sale = validate(request);
+        Map<Integer, Integer> quantities = toMap(sale.items());
 
         warehouse.lock();
-        String paymentMethod = validator.paymentMethod(request.paymentMethod());
-        var existing = repository.findOrderIdByRequest(requestId);
+        Optional<InStoreOrder> existing = repository.findByRequestId(sale.requestId());
         if (existing.isPresent()) {
-            return previousSale(existing.get(), quantities, paymentMethod);
+            return previousSale(existing.get(), quantities, sale.paymentMethod());
         }
-        // Hàng hóa đơn chờ này đang giữ được tính là của chính nó; giữ chỗ chuyển sang hóa đơn thật trong cùng transaction
-        Optional<InStoreSalesRepository.Draft> draft = draftKey == null ? Optional.empty() : ownDraft(seller, draftKey);
-        Map<Integer, Integer> own = draft.map(d -> repository.findHeldLines(d.orderId())).orElse(Map.of());
-        Map<Integer, SaleVariant> variants = lockVariants(quantities.keySet(), own);
+        Optional<InStoreOrder> draft = sale.draftKey() == null ? Optional.empty() : ownDraft(seller, sale.draftKey());
+        Map<Integer, Integer> own = draft.map(InStoreOrder::heldQuantities).orElse(Map.of());
+        Map<Integer, Variant> variants = lockVariants(quantities.keySet(), own);
 
         BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
-        List<SaleLine> lines = new ArrayList<>();
-        for (var entry : quantities.entrySet()) {
-            SaleVariant variant = variants.get(entry.getKey());
-            validator.sellable(variant, entry.getValue());
-            lines.add(new SaleLine(variant, entry.getValue(), quoter.apply(variant.productId(), variant.price())));
+        List<InStoreOrderItem> items = new ArrayList<>();
+        quantities.forEach((detailId, quantity) -> {
+            Variant variant = variants.get(detailId);
+            checkSellable(variant, quantity);
+            items.add(InStoreSalesMapper.toItem(variant, quantity, quoter.apply(variant.productId(), variant.price())));
+        });
+        BigDecimal subtotal = items.stream().map(InStoreOrderItem::total).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (sale.expectedSubtotal().compareTo(subtotal) != 0) {
+            throw new ApiException(409, "PRICE_CHANGED",
+                    "Giá sản phẩm vừa thay đổi do khuyến mãi. Đã cập nhật lại giá, vui lòng kiểm tra và thanh toán lại.");
         }
-        BigDecimal subtotal = lines.stream().map(SaleLine::total).reduce(BigDecimal.ZERO, BigDecimal::add);
-        validator.samePrice(request.expectedSubtotal(), subtotal);
-
-        BigDecimal discount = validator.discount(request.discountAmount(), subtotal, seller);
-        BigDecimal total = subtotal.subtract(discount);
-        validator.transferAmount(paymentMethod, total);
-
-        draft.ifPresent(d -> repository.deleteDraft(d.orderId()));
-        int orderId = SaleNumbers.insertWithUniqueNumber("POS", number ->
-                repository.insertOrder(number, seller.id(), paymentMethod, subtotal, discount, total, requestId, LocalDateTime.now()));
-        for (SaleLine line : lines) {
-            repository.insertItem(orderId, line.variant(), line.quantity(), line.price());
+        checkDiscount(sale.discountAmount(), subtotal, seller);
+        if (InStoreOrder.TRANSFER.equals(sale.paymentMethod()) && subtotal.compareTo(sale.discountAmount()) == 0) {
+            throw invalid("Hóa đơn 0 đ không cần chuyển khoản, vui lòng chọn tiền mặt.");
         }
-        if ("CASH".equals(paymentMethod)) {
-            completer.complete(orderId, paymentMethod);
-        }
-        return findSale(orderId);
-    }
 
-    // Hủy hóa đơn chờ chuyển khoản. Kiểm tra là hóa đơn tại quầy trước khi gọi PayOS;
-    // hóa đơn đã thanh toán hoặc đã hủy (bấm hủy lại) thì trả về nguyên trạng.
-    // draftKey: tab vẫn mở để sửa / thanh toán lại, nên hàng chuyển sang giữ cho hóa đơn chờ đó ngay
-    // (cùng transaction, kênh khác không chen vào mua được)
-    @Transactional
-    public InStoreSaleDetailResponse cancel(Account seller, int orderId) {
-        return cancel(seller, orderId, null);
+        draft.ifPresent(repository::delete);
+        repository.flush();
+        InStoreOrder order = InStoreSalesMapper.toSale(newOrderNumber(), seller.id(), sale.paymentMethod(), sale.requestId(),
+                LocalDateTime.now());
+        order.fill(items, sale.discountAmount());
+        repository.save(order);
+        if (InStoreOrder.CASH.equals(sale.paymentMethod())) {
+            completer.complete(order.orderId(), InStoreOrder.CASH);
+        }
+        return findSale(order.orderId());
     }
 
     @Transactional
     public InStoreSaleDetailResponse cancel(Account seller, int orderId, String draftKey) {
-        String key = validator.draftKey(draftKey);
+        String key = draftKey(draftKey);
         InStoreSaleDetailResponse sale = findSale(orderId);
-        if (!"AWAITING_PAYMENT".equals(sale.orderStatus()) || repository.isDraft(orderId)) {
+        if (!InStoreOrder.AWAITING_PAYMENT.equals(sale.orderStatus()) || repository.isDraft(orderId)) {
             return sale;
         }
-        if (!payOS.cancelPaymentLink(seller, orderId) && completer.lockIfAwaiting(orderId)) {
-            repository.failPendingPayments(orderId, "Người bán hủy hóa đơn");
-            List<InStoreSalesRepository.OrderLine> lines = repository.findOrderLines(orderId);
-            repository.releaseItems(orderId);
-            repository.markCancelled(orderId, "Người bán hủy hóa đơn", LocalDateTime.now());
-            if (key != null) {
-                rehold(seller, key, lines);
-            }
+        if (!payOS.cancelPaymentLink(seller, orderId)) {
+            completer.lockAwaiting(orderId).ifPresent(order -> {
+                repository.failPendingPayments(orderId, CANCEL_REASON);
+                Map<Integer, Integer> quantities = new TreeMap<>(order.quantities());
+                order.cancel(CANCEL_REASON, LocalDateTime.now());
+                if (key != null) {
+                    rehold(seller, key, quantities);
+                }
+            });
         }
         return findSale(orderId);
     }
 
-    // ---- Lịch sử, chi tiết, giá ----
-
     @Transactional(readOnly = true)
     public InStoreSalePageResponse listSales(String q, LocalDate fromDate, LocalDate toDate, Integer sellerId,
                                              String paymentMethod, int page, int size) {
-        validator.dateRange(fromDate, toDate);
+        checkDateRange(fromDate, toDate);
         int safePage = Math.max(page, 0);
-        int safeSize = Math.min(Math.max(size, 1), 50);
+        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         var filter = new InStoreSalesRepository.Filter(
                 q == null || q.isBlank() ? null : q.trim(),
                 fromDate, toDate,
                 sellerId != null && sellerId > 0 ? sellerId : null,
-                paymentMethod == null || paymentMethod.isBlank() ? null : validator.paymentMethod(paymentMethod));
+                paymentMethod == null || paymentMethod.isBlank() ? null : paymentMethod(paymentMethod));
         long total = repository.countSales(filter);
         return new InStoreSalePageResponse(repository.findSales(filter, safeSize, (long) safePage * safeSize),
                 total, (int) Math.ceil((double) total / safeSize));
@@ -212,22 +199,21 @@ public class InStoreSalesService {
         return findSale(orderId);
     }
 
-    // Biểu đồ tiền mặt / chuyển khoản ở bảng điều khiển: cùng khoảng ngày với bảng điều khiển (mặc định hôm nay).
-    // Owner xem cả cửa hàng, Family Member chỉ xem đơn do mình bán (như bảng điều khiển)
     @Transactional(readOnly = true)
     public PaymentSummary paymentSummary(Account viewer, LocalDate fromDate, LocalDate toDate) {
         LocalDate to = toDate != null ? toDate : LocalDate.now();
         LocalDate from = fromDate != null ? fromDate : to;
-        validator.dateRange(from, to);
+        checkDateRange(from, to);
         Integer sellerId = "OWNER".equals(viewer.role()) ? null : viewer.id();
         return repository.paymentSummary(from.atStartOfDay(), to.plusDays(1).atStartOfDay(), sellerId);
     }
 
+    @Transactional(readOnly = true)
     public List<SellerOption> listSellers() {
         return repository.findSellers();
     }
 
-    // Giá sau khuyến mãi và số còn bán được (đã trừ hàng giữ cho đơn khác) của từng biến thể
+    @Transactional(readOnly = true)
     public Map<Integer, VariantSale> variantSales(int productId) {
         BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
         Map<Integer, VariantSale> result = new LinkedHashMap<>();
@@ -237,22 +223,120 @@ public class InStoreSalesService {
         return result;
     }
 
-    // ---- Tiện ích ----
+    private CreateInStoreSaleRequest validate(CreateInStoreSaleRequest request) {
+        if (request == null) {
+            throw invalid("Thiếu thông tin hóa đơn.");
+        }
+        if (request.requestId() == null || !KEY.matcher(request.requestId()).matches()) {
+            throw invalid("Mã yêu cầu thanh toán không hợp lệ. Vui lòng tải lại trang.");
+        }
+        List<ItemRequest> items = quantities(request.items(), false).entrySet().stream()
+                .map(e -> new ItemRequest(e.getKey(), e.getValue()))
+                .toList();
+        BigDecimal discount = request.discountAmount() == null ? BigDecimal.ZERO : request.discountAmount();
+        if (discount.signum() < 0 || discount.stripTrailingZeros().scale() > 0) {
+            throw invalid("Giảm giá phải là số VNĐ nguyên và không âm.");
+        }
+        if (request.expectedSubtotal() == null) {
+            throw invalid("Thiếu tổng tiền hàng để đối chiếu giá.");
+        }
+        return new CreateInStoreSaleRequest(request.requestId(), items, discount.setScale(0, RoundingMode.UNNECESSARY),
+                paymentMethod(request.paymentMethod()), request.expectedSubtotal(), draftKey(request.draftKey()));
+    }
 
-    // Hóa đơn chờ của chính người bán này (mỗi người bán có các tab riêng trên trình duyệt)
-    private Optional<InStoreSalesRepository.Draft> ownDraft(Account seller, String draftKey) {
-        Optional<InStoreSalesRepository.Draft> draft = repository.lockDraft(draftKey);
+    private static String draftKey(String draftKey) {
+        if (draftKey == null || draftKey.isBlank()) {
+            return null;
+        }
+        if (!KEY.matcher(draftKey).matches()) {
+            throw invalid("Mã hóa đơn chờ không hợp lệ. Vui lòng tải lại trang.");
+        }
+        return draftKey;
+    }
+
+    private static Map<Integer, Integer> quantities(List<ItemRequest> items, boolean allowEmpty) {
+        if (items == null || items.isEmpty()) {
+            if (allowEmpty) {
+                return new TreeMap<>();
+            }
+            throw invalid("Hóa đơn phải có ít nhất một sản phẩm.");
+        }
+        if (items.size() > MAX_LINES) {
+            throw invalid("Một hóa đơn không được vượt quá " + MAX_LINES + " dòng sản phẩm.");
+        }
+        Map<Integer, Integer> quantities = new TreeMap<>();
+        for (ItemRequest item : items) {
+            if (item == null || item.detailId() == null || item.detailId() <= 0 || item.quantity() == null || item.quantity() <= 0) {
+                throw invalid("Hóa đơn có sản phẩm hoặc số lượng không hợp lệ.");
+            }
+            try {
+                quantities.merge(item.detailId(), item.quantity(), Math::addExact);
+            } catch (ArithmeticException ex) {
+                throw invalid("Số lượng sản phẩm vượt giới hạn cho phép.");
+            }
+        }
+        return quantities;
+    }
+
+    private static Map<Integer, Integer> toMap(List<ItemRequest> items) {
+        return items.stream().collect(Collectors.toMap(ItemRequest::detailId, ItemRequest::quantity, Integer::sum, TreeMap::new));
+    }
+
+    private static String paymentMethod(String method) {
+        if (method == null) {
+            throw invalid("Vui lòng chọn phương thức thanh toán.");
+        }
+        return switch (method.trim().toUpperCase(Locale.ROOT)) {
+            case "CASH" -> InStoreOrder.CASH;
+            case "TRANSFER" -> InStoreOrder.TRANSFER;
+            default -> throw invalid("Phương thức thanh toán chỉ được là tiền mặt hoặc chuyển khoản.");
+        };
+    }
+
+    private static void checkSellable(Variant v, int quantity) {
+        if (!v.active()) {
+            throw invalid("Sản phẩm hoặc biến thể đã ngừng hoạt động: " + v.productName());
+        }
+        if (v.price() == null || v.price().signum() < 0) {
+            throw invalid("Giá bán của sản phẩm không hợp lệ: " + v.productName());
+        }
+        if (quantity > v.available()) {
+            String label = Stream.of(v.productName(), v.color(), v.size())
+                    .filter(s -> s != null && !s.isBlank())
+                    .collect(Collectors.joining(" · "));
+            throw invalid(label + (v.available() > 0 ? ": chỉ còn " + v.available() + " sản phẩm." : ": đã hết hàng."));
+        }
+    }
+
+    private static void checkDiscount(BigDecimal discount, BigDecimal subtotal, Account seller) {
+        if (discount.compareTo(subtotal) > 0) {
+            throw invalid("Giảm giá không được vượt tổng tiền hàng.");
+        }
+        if ("FAMILY_MEMBER".equals(seller.role())
+                && discount.multiply(BigDecimal.valueOf(100)).compareTo(subtotal.multiply(FAMILY_DISCOUNT_PERCENT)) > 0) {
+            throw invalid("Thành viên gia đình chỉ được giảm tối đa " + FAMILY_DISCOUNT_PERCENT + "% tổng tiền hàng.");
+        }
+    }
+
+    private static void checkDateRange(LocalDate fromDate, LocalDate toDate) {
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw invalid("Từ ngày không được sau đến ngày.");
+        }
+    }
+
+    private Optional<InStoreOrder> ownDraft(Account seller, String draftKey) {
+        Optional<InStoreOrder> draft = repository.lockDraft(draftKey);
         if (draft.isPresent() && draft.get().sellerId() != seller.id()) {
             throw new ApiException(403, "FORBIDDEN", "Hóa đơn chờ này thuộc người bán khác.");
         }
         return draft;
     }
 
-    // Khóa biến thể theo thứ tự ID (không deadlock), trừ hàng lỗi; own: phần chính hóa đơn này đang giữ
-    private Map<Integer, SaleVariant> lockVariants(Iterable<Integer> detailIds, Map<Integer, Integer> own) {
-        Map<Integer, SaleVariant> variants = new LinkedHashMap<>();
+    private Map<Integer, Variant> lockVariants(Iterable<Integer> detailIds, Map<Integer, Integer> own) {
+        repository.flush();
+        Map<Integer, Variant> variants = new LinkedHashMap<>();
         for (int detailId : detailIds) {
-            SaleVariant variant = repository.lockVariant(detailId).orElseThrow(() -> new ApiException(400, "INVALID_SALE",
+            Variant variant = repository.lockVariant(detailId).orElseThrow(() -> invalid(
                     "Có sản phẩm trong hóa đơn không còn tồn tại. Vui lòng xóa sản phẩm đó và thêm lại."));
             variants.put(detailId, variant.withDefective(warehouse.units().openDefects(detailId))
                     .releasing(own.getOrDefault(detailId, 0)));
@@ -260,58 +344,48 @@ public class InStoreSalesService {
         return variants;
     }
 
-    // Giá tạm cho dòng hóa đơn chờ: không gắn promotion_id (chưa bán, báo cáo / khóa sửa khuyến mãi không tính);
-    // giá thật được tính lại lúc thanh toán
-    private BiFunction<Integer, BigDecimal, SalePrice> draftQuoter() {
+    private void rehold(Account seller, String draftKey, Map<Integer, Integer> quantities) {
+        Map<Integer, Variant> variants = lockVariants(quantities.keySet(), Map.of());
         BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
-        return (productId, price) -> {
-            SalePrice quote = quoter.apply(productId, price);
-            return new SalePrice(quote.originalPrice(), quote.price(), null);
-        };
-    }
-
-    // Giữ lại đúng các dòng vừa nhả của hóa đơn chuyển khoản bị hủy cho hóa đơn chờ draftKey.
-    // Không kiểm tra tồn: chính số hàng này vừa được nhả trong cùng transaction
-    private void rehold(Account seller, String draftKey, List<InStoreSalesRepository.OrderLine> lines) {
-        Map<Integer, Integer> quantities = new TreeMap<>();
-        lines.forEach(line -> quantities.merge(line.detailId(), line.quantity(), Integer::sum));
-        ownDraft(seller, draftKey).ifPresent(d -> repository.deleteDraft(d.orderId()));
-        Map<Integer, SaleVariant> variants = lockVariants(quantities.keySet(), Map.of());
-        BiFunction<Integer, BigDecimal, SalePrice> quoter = draftQuoter();
+        List<InStoreOrderItem> items = new ArrayList<>();
+        quantities.forEach((detailId, quantity) -> {
+            Variant variant = variants.get(detailId);
+            SalePrice price = InStoreSalesMapper.toDraftPrice(quoter.apply(variant.productId(), variant.price()));
+            items.add(InStoreSalesMapper.toItem(variant, quantity, price));
+        });
         LocalDateTime now = LocalDateTime.now();
-        int orderId = SaleNumbers.insertWithUniqueNumber("POS", number -> repository.insertDraft(number, seller.id(), draftKey, now));
-        BigDecimal subtotal = BigDecimal.ZERO;
-        for (var entry : quantities.entrySet()) {
-            SaleVariant variant = variants.get(entry.getKey());
-            SaleLine line = new SaleLine(variant, entry.getValue(), quoter.apply(variant.productId(), variant.price()));
-            repository.insertItem(orderId, variant, line.quantity(), line.price());
-            subtotal = subtotal.add(line.total());
-        }
-        repository.touchDraft(orderId, subtotal, now);
+        InStoreOrder draft = ownDraft(seller, draftKey)
+                .orElseGet(() -> InStoreSalesMapper.toDraft(newOrderNumber(), seller.id(), draftKey, now));
+        draft.fill(items, BigDecimal.ZERO);
+        draft.touch(now);
+        repository.save(draft);
     }
 
-    // Gửi lại cùng requestId (bấm lại sau khi mất kết nối): đúng hóa đơn cũ thì trả về hóa đơn đó,
-    // giỏ hàng hoặc cách thanh toán đã khác thì báo để người bán kiểm tra lịch sử, tránh mất món vừa thêm
-    private InStoreSaleDetailResponse previousSale(int orderId, Map<Integer, Integer> quantities, String paymentMethod) {
-        InStoreSaleDetailResponse sale = findSale(orderId);
-        Map<Integer, Integer> saved = new HashMap<>();
-        repository.findOrderLines(orderId).forEach(line -> saved.put(line.detailId(), line.quantity()));
-        if (!saved.equals(quantities) || !paymentMethod.equals(sale.paymentMethod())) {
-            throw new ApiException(409, "SALE_ALREADY_CREATED", "Hóa đơn " + sale.orderNumber()
+    private InStoreSaleDetailResponse previousSale(InStoreOrder order, Map<Integer, Integer> quantities, String paymentMethod) {
+        if (!order.quantities().equals(quantities) || !paymentMethod.equals(order.paymentMethod())) {
+            throw new ApiException(409, "SALE_ALREADY_CREATED", "Hóa đơn " + order.orderNumber()
                     + " đã được tạo từ lần bấm trước. Vui lòng kiểm tra lịch sử bán hàng.");
         }
-        return sale;
+        return findSale(order.orderId());
+    }
+
+    private String newOrderNumber() {
+        String date = LocalDate.now(SHOP_ZONE).format(DateTimeFormatter.BASIC_ISO_DATE);
+        while (true) {
+            String number = "POS-" + date + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+            if (!repository.existsByOrderNumber(number)) {
+                return number;
+            }
+        }
     }
 
     private InStoreSaleDetailResponse findSale(int orderId) {
+        repository.flush();
         return repository.findSale(orderId)
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy hóa đơn bán hàng tại quầy."));
     }
 
-    // Một dòng hóa đơn: price gồm giá gốc, giá sau khuyến mãi và khuyến mãi đã áp dụng
-    private record SaleLine(SaleVariant variant, int quantity, SalePrice price) {
-        BigDecimal total() {
-            return price.price().multiply(BigDecimal.valueOf(quantity));
-        }
+    private static ApiException invalid(String message) {
+        return new ApiException(400, "INVALID_SALE", message);
     }
 }

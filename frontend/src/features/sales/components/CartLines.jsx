@@ -4,7 +4,6 @@ import { CloseOutlined, MinusOutlined, PlusOutlined, ShoppingCartOutlined } from
 import { C } from '../theme';
 import { money } from '../utils';
 
-// Các dòng hàng của hóa đơn đang mở
 export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemove }) {
   const [qtyDraft, setQtyDraft] = useState({});
 
@@ -37,7 +36,6 @@ export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemov
         '&::-webkit-scrollbar': { display: 'none' }
       }}
     >
-      {/* Danh sách món hàng trong giỏ */}
       <Box
         sx={{
           flex: '1 0 auto',
@@ -123,7 +121,6 @@ export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemov
                     </Typography>
                   )}
                   <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: C.body }}>{money(line.price)}</Typography>
-                  {/* Số còn bán được giảm sau khi thêm vào giỏ (đơn khác vừa giữ hàng): báo để người bán giảm số lượng */}
                   {line.quantity > line.stock && (
                     <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.error }}>• Chỉ còn {Math.max(0, line.stock)}</Typography>
                   )}
