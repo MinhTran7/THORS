@@ -4,16 +4,37 @@ import { EnvironmentOutlined, RightOutlined, StarFilled, StarOutlined } from '@a
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { C as STORE, SANS } from 'features/shop/storeTheme';
 import { useDebounced } from 'features/account/hooks';
-import { useProvinces } from '../hooks';
-import { C, cardSx, inputSx, outlineButtonSx, primaryButtonSx } from '../theme';
-import { EMPTY_ADDRESS, fullAddress, toRequest, validateAddress } from '../utils';
+import { EMPTY_ADDRESS } from '../constants';
+import { useProvinces } from '../hooks/useProvinces';
+import { C, YELLOW, cardSx, inputSx, outlineButtonSx, primaryButtonSx } from '../theme';
+import { fullAddress, toRequest, validateAddress } from '../utils';
+import { AddressMap } from './AddressDisplay';
 
 const helperTextSlot = { formHelperText: { sx: { mx: 0.5, fontSize: 12 } } };
 
 const paperSlot = { paper: { sx: { borderRadius: '14px', mt: 0.5, boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.1)' } } };
 
+function FormHeader({ title }) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 3 }}>
+      <Box
+        component={RouterLink}
+        to="/addresses"
+        sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, color: C.link, textDecoration: 'none', fontSize: 15, fontWeight: 600 }}
+      >
+        <EnvironmentOutlined style={{ fontSize: 16, color: C.icon }} />
+        <span>Địa chỉ giao hàng</span>
+      </Box>
+      <RightOutlined style={{ fontSize: 11, color: C.iconMuted, margin: '0 2px' }} />
+      <Typography component="span" sx={{ color: STORE.accent, fontWeight: 700, fontSize: 15 }}>
+        {title}
+      </Typography>
+    </Box>
+  );
+}
+
 function Label({ children }) {
-  return <Typography sx={{ fontSize: 14, fontWeight: 700, color: '#374151', mb: 0.75 }}>{children}</Typography>;
+  return <Typography sx={{ fontSize: 14, fontWeight: 700, color: C.label, mb: 0.75 }}>{children}</Typography>;
 }
 
 function Field({ label, error, htmlInput, ...props }) {
@@ -33,7 +54,6 @@ function Field({ label, error, htmlInput, ...props }) {
   );
 }
 
-// Ô chọn có gõ tìm (Tỉnh/Thành phố, Phường/Xã); value/onChange theo mã code
 function SelectField({ label, options, code, onChange, placeholder, error, ...props }) {
   return (
     <Box>
@@ -64,20 +84,34 @@ function SelectField({ label, options, code, onChange, placeholder, error, ...pr
   );
 }
 
-function AddressMap({ query }) {
+function DefaultToggle({ checked, locked, onToggle }) {
   return (
     <Box
-      component="iframe"
-      title="Bản đồ địa chỉ"
-      src={`https://maps.google.com/maps?q=${encodeURIComponent(query)}&z=16&output=embed`}
-      loading="lazy"
-      referrerPolicy="no-referrer-when-downgrade"
-      sx={{ display: 'block', width: '100%', height: 260, border: `1px solid ${C.border}`, borderRadius: 2.5 }}
-    />
+      sx={{
+        my: 4,
+        p: 2,
+        borderRadius: '14px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.5,
+        border: checked ? `1.5px solid ${YELLOW.borderStrong}` : `1.5px solid ${C.border}`,
+        bgcolor: checked ? YELLOW.bg : C.input
+      }}
+    >
+      <IconButton size="small" disableRipple disabled={locked} onClick={onToggle} sx={{ '&:hover': { bgcolor: 'transparent' } }}>
+        {checked ? (
+          <StarFilled style={{ fontSize: 24, color: YELLOW.starStrong }} />
+        ) : (
+          <StarOutlined style={{ fontSize: 24, color: C.iconOff }} />
+        )}
+      </IconButton>
+      <Typography sx={{ fontWeight: 700, fontSize: 13.5, color: checked ? YELLOW.textStrong : 'inherit' }}>
+        Đặt làm địa chỉ mặc định
+      </Typography>
+    </Box>
   );
 }
 
-// lockDefault: địa chỉ đang là mặc định thì không cho bỏ mặc định (phải chọn địa chỉ khác làm mặc định)
 export default function AddressForm({ title, submitLabel, initial, lockDefault = false, onSubmit }) {
   const navigate = useNavigate();
   const [form, setForm] = useState({ ...EMPTY_ADDRESS, ...initial });
@@ -88,11 +122,10 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
 
   const province = provinces.find((p) => p.code === form.provinceCode);
   const ward = wards.find((w) => w.code === form.wardCode);
-  // Chỉ cập nhật bản đồ khi người dùng ngừng gõ 0,7 giây, tránh tải lại iframe liên tục
   const mapQuery = useDebounced(province && ward ? fullAddress(form.addressDetail.trim(), ward.name, province.name) : '', 700);
   const error = submitError || loadError;
+  const listsLoading = !provinces.length || (Boolean(form.provinceCode) && !wards.length);
 
-  // Sửa ô nào thì xóa lỗi của ô đó
   const change = (patch) => {
     setForm((f) => ({ ...f, ...patch }));
     setErrors((e) => {
@@ -120,28 +153,7 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
 
   return (
     <Box sx={{ fontFamily: SANS, color: C.text }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 3 }}>
-        <Box
-          component={RouterLink}
-          to="/addresses"
-          sx={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 1,
-            color: '#1E293B',
-            textDecoration: 'none',
-            fontSize: 15,
-            fontWeight: 600
-          }}
-        >
-          <EnvironmentOutlined style={{ fontSize: 16, color: '#475569' }} />
-          <span>Địa chỉ giao hàng</span>
-        </Box>
-        <RightOutlined style={{ fontSize: 11, color: '#64748B', margin: '0 2px' }} />
-        <Typography component="span" sx={{ color: STORE.accent, fontWeight: 700, fontSize: 15 }}>
-          {title}
-        </Typography>
-      </Box>
+      <FormHeader title={title} />
       <Box
         component="form"
         noValidate
@@ -213,35 +225,7 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
           </Box>
         )}
 
-        <Box
-          sx={{
-            my: 4,
-            p: 2,
-            borderRadius: '14px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1.5,
-            border: form.isDefault ? '1.5px solid #FDE047' : `1.5px solid ${C.border}`,
-            bgcolor: form.isDefault ? '#FEF9C3' : '#FAFDFD'
-          }}
-        >
-          <IconButton
-            size="small"
-            disableRipple
-            disabled={lockDefault}
-            onClick={() => change({ isDefault: !form.isDefault })}
-            sx={{ '&:hover': { bgcolor: 'transparent' } }}
-          >
-            {form.isDefault ? (
-              <StarFilled style={{ fontSize: 24, color: '#EAB308' }} />
-            ) : (
-              <StarOutlined style={{ fontSize: 24, color: '#94A3B8' }} />
-            )}
-          </IconButton>
-          <Typography sx={{ fontWeight: 700, fontSize: 13.5, color: form.isDefault ? '#854D0E' : 'inherit' }}>
-            Đặt làm địa chỉ mặc định
-          </Typography>
-        </Box>
+        <DefaultToggle checked={form.isDefault} locked={lockDefault} onToggle={() => change({ isDefault: !form.isDefault })} />
 
         <Box
           sx={{
@@ -261,7 +245,7 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
             <Button color="inherit" onClick={() => navigate('/addresses')} disabled={saving} sx={outlineButtonSx}>
               Hủy
             </Button>
-            <Button color="inherit" type="submit" disabled={saving} sx={primaryButtonSx}>
+            <Button color="inherit" type="submit" disabled={saving || listsLoading} sx={primaryButtonSx}>
               {saving ? 'Đang lưu...' : submitLabel}
             </Button>
           </Box>

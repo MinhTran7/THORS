@@ -1,4 +1,3 @@
-// Màu và kiểu nút / thẻ của trang địa chỉ giao hàng, đồng bộ với trang Đăng nhập và các trang tài khoản của khách
 import { C as STORE, focusRing } from 'features/shop/storeTheme';
 
 export const C = {
@@ -9,7 +8,16 @@ export const C = {
   border: '#E7EBEE',
   borderLight: '#F1F3F5',
   surface: '#FFFFFF',
-  error: '#D14343'
+  error: '#D14343',
+  heading: '#0F172A',
+  label: '#374151',
+  strong: '#111111',
+  link: '#1E293B',
+  icon: '#475569',
+  iconMuted: '#64748B',
+  iconOff: '#94A3B8',
+  input: '#FAFDFD',
+  hover: '#F8FAFC'
 };
 
 export const primaryButtonSx = {
@@ -40,7 +48,6 @@ export const outlineButtonSx = {
   '&:hover': { bgcolor: C.surface, borderColor: STORE.ink, color: '#374151' }
 };
 
-// Thẻ trắng bo góc, bóng nhẹ như khung form Đăng nhập
 export const cardSx = {
   bgcolor: C.surface,
   borderRadius: '24px',
@@ -48,7 +55,17 @@ export const cardSx = {
   boxShadow: '0 24px 50px -30px rgba(31, 41, 55, 0.25), 0 0 0 1px #F2EBD3'
 };
 
-export const YELLOW = { bg: '#FEF9C3', border: '#FDE68A', text: '#A16207', star: '#FACC15' };
+export const YELLOW = {
+  bg: '#FEF9C3',
+  border: '#FDE68A',
+  borderStrong: '#FDE047',
+  text: '#A16207',
+  textStrong: '#854D0E',
+  star: '#FACC15',
+  starStrong: '#EAB308'
+};
+
+export const RED = { bg: '#FEF2F2', border: '#FECACA', borderStrong: '#F2A3A3', text: '#B91C1C', strong: '#DC2626' };
 
 export const addButtonSx = {
   display: 'inline-flex',
@@ -73,7 +90,7 @@ export const inputSx = (hasError) => ({
   '& .MuiOutlinedInput-root': {
     borderRadius: '14px',
     minHeight: 46,
-    bgcolor: '#FAFDFD',
+    bgcolor: C.input,
     '&.Mui-focused': { boxShadow: 'none' },
     '& fieldset, &:hover fieldset, &.Mui-focused fieldset': { borderWidth: '1.5px', borderColor: hasError ? C.error : C.border }
   }
