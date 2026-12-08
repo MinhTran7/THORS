@@ -20,86 +20,56 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
- * Bảng chat_conversation / chat_message (migration 2026-11-20_chat.sql).
- *
- * <p>Nhóm dùng chung một database và mỗi người tự chạy migration. Chưa có bảng thì {@link #ready()} trả false
- * và web ẩn chat; chạy migration xong, chat tự bật trong vòng {@link #RECHECK_MS} ms, không cần khởi động lại.
+ * Bảng chat_message. Mỗi khách có đúng một cuộc trò chuyện với cửa hàng, nên mã cuộc trò chuyện chính là
+ * customer_id. Đã đọc ghi theo từng tin (read_at = lúc phía bên kia đọc); mốc "đã đọc tới tin nào" của mỗi
+ * phía là tin lớn nhất của phía bên kia đã có read_at.
  */
 @Repository
 public class ChatRepository {
-    static final long RECHECK_MS = 60_000;
 
-    /** Một cuộc trò chuyện: mốc đọc của hai phía. */
+    /** Một cuộc trò chuyện (id = customerId): mốc đọc của hai phía. */
     public record Conversation(int id, int customerId, long customerLastReadId, long storeLastReadId) {}
 
     private final JdbcTemplate db;
-    private volatile boolean ready;
-    private volatile long checkedAt;
 
     public ChatRepository(JdbcTemplate db) {
         this.db = db;
     }
 
-    /** true nếu DB đã có đủ 2 bảng chat. Có rồi thì nhớ luôn; chưa thì kiểm tra lại sau mỗi phút. */
+    /** Bảng chat_message luôn có trong schema v4 (giữ hàm để ChatService / ChatBot và test không phải đổi). */
     public boolean ready() {
-        if (ready) return true;
-        long now = System.currentTimeMillis();
-        if (now - checkedAt < RECHECK_MS) return false;
-        synchronized (this) {
-            if (ready) return true;
-            checkedAt = now;
-            try {
-                Integer n =
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"
-                                        + " AND LOWER(table_name) IN ('chat_conversation', 'chat_message')",
-                                Integer.class);
-                ready = n != null && n == 2;
-            } catch (RuntimeException e) {
-                ready = false;
-            }
-            return ready;
-        }
+        return true;
     }
 
     // ------------------------------------------------------------------ Cuộc trò chuyện
 
-    private static Conversation conversation(ResultSet rs) throws SQLException {
-        return new Conversation(
-                rs.getInt("conversation_id"),
-                rs.getInt("customer_id"),
-                rs.getLong("customer_last_read_id"),
-                rs.getLong("store_last_read_id"));
-    }
-
+    /** Cuộc trò chuyện của khách; empty nếu khách chưa có tin nào. */
     public Optional<Conversation> findByCustomer(int customerId) {
         return db.query(
-                        "SELECT * FROM chat_conversation WHERE customer_id = ?",
-                        (rs, i) -> conversation(rs),
+                        """
+                        SELECT COUNT(*) AS n,
+                               COALESCE(MAX(CASE WHEN sender_side <> 'CUSTOMER' AND read_at IS NOT NULL THEN message_id END), 0) AS customer_read,
+                               COALESCE(MAX(CASE WHEN sender_side = 'CUSTOMER' AND read_at IS NOT NULL THEN message_id END), 0) AS store_read
+                        FROM chat_message WHERE customer_id = ?
+                        """,
+                        (rs, i) ->
+                                rs.getLong("n") == 0
+                                        ? null
+                                        : new Conversation(customerId, customerId, rs.getLong("customer_read"), rs.getLong("store_read")),
                         customerId)
                 .stream()
+                .filter(java.util.Objects::nonNull)
                 .findFirst();
     }
 
+    /** conversationId chính là customer_id. */
     public Optional<Conversation> find(int conversationId) {
-        return db.query(
-                        "SELECT * FROM chat_conversation WHERE conversation_id = ?",
-                        (rs, i) -> conversation(rs),
-                        conversationId)
-                .stream()
-                .findFirst();
+        return findByCustomer(conversationId);
     }
 
-    /** Lấy cuộc trò chuyện của khách, chưa có thì tạo (an toàn khi hai yêu cầu cùng lúc nhờ khóa duy nhất). */
+    /** Cuộc trò chuyện của khách; khách chưa nhắn lần nào thì là cuộc trò chuyện rỗng (chưa có dòng nào trong DB). */
     public Conversation findOrCreate(int customerId) {
-        return findByCustomer(customerId)
-                .orElseGet(
-                        () -> {
-                            db.update(
-                                    "INSERT IGNORE INTO chat_conversation (customer_id, created_at) VALUES (?, UTC_TIMESTAMP())",
-                                    customerId);
-                            return findByCustomer(customerId).orElseThrow();
-                        });
+        return findByCustomer(customerId).orElse(new Conversation(customerId, customerId, 0, 0));
     }
 
     /** Tên khách của một cuộc trò chuyện. */
@@ -117,7 +87,7 @@ public class ChatRepository {
                 con -> {
                     var ps =
                             con.prepareStatement(
-                                    "INSERT INTO chat_message (conversation_id, sender_id, sender_side, body, image_url,"
+                                    "INSERT INTO chat_message (customer_id, sender_id, sender_side, body, image_url,"
                                             + " order_id, product_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())",
                                     Statement.RETURN_GENERATED_KEYS);
                     ps.setInt(1, conversationId);
@@ -131,17 +101,8 @@ public class ChatRepository {
                 },
                 key);
         long id = key.getKey().longValue();
-        // Người gửi coi như đã đọc tới tin của chính mình; tin tự động / trợ lý AI thì không đổi mốc đọc của ai
-        if (!ChatService.CUSTOMER.equals(side) && !ChatService.STORE.equals(side)) {
-            db.update("UPDATE chat_conversation SET last_message_at = UTC_TIMESTAMP() WHERE conversation_id = ?", conversationId);
-            return id;
-        }
-        String readColumn = ChatService.CUSTOMER.equals(side) ? "customer_last_read_id" : "store_last_read_id";
-        db.update(
-                "UPDATE chat_conversation SET last_message_at = UTC_TIMESTAMP(), " + readColumn + " = GREATEST(" + readColumn
-                        + ", ?) WHERE conversation_id = ?",
-                id,
-                conversationId);
+        // Người gửi coi như đã đọc mọi tin trước đó của phía bên kia; tin tự động / trợ lý AI thì không đánh dấu gì
+        if (ChatService.CUSTOMER.equals(side) || ChatService.STORE.equals(side)) markRead(conversationId, side, id);
         return id;
     }
 
@@ -170,7 +131,7 @@ public class ChatRepository {
                 db.query(
                         "SELECT m.message_id, m.sender_side, m.sender_id, u.full_name, m.body, m.image_url, m.order_id,"
                                 + " m.product_id, m.created_at FROM chat_message m JOIN `user` u ON u.user_id = m.sender_id"
-                                + " WHERE m.conversation_id = ?"
+                                + " WHERE m.customer_id = ?"
                                 + where,
                         (rs, i) ->
                                 new Row(
@@ -202,22 +163,25 @@ public class ChatRepository {
     public boolean hasOlder(int conversationId, long messageId) {
         Integer n =
                 db.queryForObject(
-                        "SELECT COUNT(*) FROM chat_message WHERE conversation_id = ? AND message_id < ?",
+                        "SELECT COUNT(*) FROM chat_message WHERE customer_id = ? AND message_id < ?",
                         Integer.class,
                         conversationId,
                         messageId);
         return n != null && n > 0;
     }
 
-    /** Đánh dấu một phía đã đọc tới tin upTo (không lùi lại, không vượt quá tin mới nhất). */
+    /**
+     * Phía side đã đọc tới tin upTo: các tin của phía bên kia có message_id &lt;= upTo mà chưa đọc được ghi read_at.
+     * Khách đọc thì đánh dấu mọi tin không phải của khách (nhân viên, tin tự động, trợ lý AI); cửa hàng đọc thì
+     * đánh dấu tin của khách.
+     */
     public void markRead(int conversationId, String side, long upTo) {
-        String column = ChatService.CUSTOMER.equals(side) ? "customer_last_read_id" : "store_last_read_id";
+        String others = ChatService.CUSTOMER.equals(side) ? "sender_side <> 'CUSTOMER'" : "sender_side = 'CUSTOMER'";
         db.update(
-                "UPDATE chat_conversation SET " + column + " = GREATEST(" + column + ", LEAST(?, (SELECT COALESCE(MAX(message_id), 0)"
-                        + " FROM chat_message WHERE conversation_id = ?))) WHERE conversation_id = ?",
-                upTo,
+                "UPDATE chat_message SET read_at = UTC_TIMESTAMP()"
+                        + " WHERE customer_id = ? AND " + others + " AND message_id <= ? AND read_at IS NULL",
                 conversationId,
-                conversationId);
+                upTo);
     }
 
     // ------------------------------------------------------------------ Danh sách và số tin chưa đọc
@@ -228,29 +192,27 @@ public class ChatRepository {
         String filter = "";
         if (q != null && !q.isBlank()) {
             String like = "%" + q.trim().toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            filter = " AND (LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ?)";
+            filter = " WHERE LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ?";
             args.add(like);
             args.add(like);
         }
         args.add(limit);
         return db.query(
                 """
-                SELECT c.conversation_id, c.customer_id, c.last_message_at, u.full_name, u.email, u.avatar_url,
-                       (SELECT COUNT(*) FROM chat_message m WHERE m.conversation_id = c.conversation_id
-                          AND m.sender_side = 'CUSTOMER' AND m.message_id > c.store_last_read_id) AS unread,
-                       lm.body AS last_body, lm.image_url AS last_image, lm.order_id AS last_order,
-                       lm.product_id AS last_product, lm.sender_side AS last_side
-                FROM chat_conversation c
+                SELECT c.customer_id, c.last_id, c.unread, u.full_name, u.email, u.avatar_url,
+                       lm.created_at AS last_message_at, lm.body AS last_body, lm.image_url AS last_image,
+                       lm.order_id AS last_order, lm.product_id AS last_product, lm.sender_side AS last_side
+                FROM (SELECT customer_id, MAX(message_id) AS last_id,
+                             SUM(CASE WHEN sender_side = 'CUSTOMER' AND read_at IS NULL THEN 1 ELSE 0 END) AS unread
+                      FROM chat_message GROUP BY customer_id) c
                 JOIN `user` u ON u.user_id = c.customer_id
-                LEFT JOIN chat_message lm ON lm.message_id =
-                     (SELECT MAX(m2.message_id) FROM chat_message m2 WHERE m2.conversation_id = c.conversation_id)
-                WHERE c.last_message_at IS NOT NULL
+                JOIN chat_message lm ON lm.message_id = c.last_id
                 """
                         + filter
-                        + " ORDER BY c.last_message_at DESC, c.conversation_id DESC LIMIT ?",
+                        + " ORDER BY c.last_id DESC LIMIT ?",
                 (rs, i) ->
                         new ConversationSummary(
-                                rs.getInt("conversation_id"),
+                                rs.getInt("customer_id"),
                                 rs.getInt("customer_id"),
                                 rs.getString("full_name"),
                                 rs.getString("email"),
@@ -272,12 +234,11 @@ public class ChatRepository {
         return "";
     }
 
-    /** Số tin cửa hàng gửi mà khách chưa đọc. */
+    /** Số tin phía cửa hàng gửi mà khách chưa đọc. */
     public int unreadForCustomer(int customerId) {
         Integer n =
                 db.queryForObject(
-                        "SELECT COUNT(*) FROM chat_message m JOIN chat_conversation c ON c.conversation_id = m.conversation_id"
-                                + " WHERE c.customer_id = ? AND m.sender_side <> 'CUSTOMER' AND m.message_id > c.customer_last_read_id",
+                        "SELECT COUNT(*) FROM chat_message WHERE customer_id = ? AND sender_side <> 'CUSTOMER' AND read_at IS NULL",
                         Integer.class,
                         customerId);
         return n == null ? 0 : n;
@@ -287,9 +248,7 @@ public class ChatRepository {
     public int unreadConversationsForStore() {
         Integer n =
                 db.queryForObject(
-                        "SELECT COUNT(*) FROM chat_conversation c WHERE EXISTS (SELECT 1 FROM chat_message m"
-                                + " WHERE m.conversation_id = c.conversation_id AND m.sender_side = 'CUSTOMER'"
-                                + " AND m.message_id > c.store_last_read_id)",
+                        "SELECT COUNT(DISTINCT customer_id) FROM chat_message WHERE sender_side = 'CUSTOMER' AND read_at IS NULL",
                         Integer.class);
         return n == null ? 0 : n;
     }
@@ -300,7 +259,7 @@ public class ChatRepository {
     public LocalDateTime previousMessageAt(int conversationId, long messageId) {
         List<LocalDateTime> rows =
                 db.query(
-                        "SELECT created_at FROM chat_message WHERE conversation_id = ? AND message_id < ?"
+                        "SELECT created_at FROM chat_message WHERE customer_id = ? AND message_id < ?"
                                 + " ORDER BY message_id DESC LIMIT 1",
                         (rs, i) -> time(rs, "created_at"),
                         conversationId,
@@ -310,21 +269,14 @@ public class ChatRepository {
 
     /** Thời điểm (UTC) tin tự động gần nhất của cuộc trò chuyện; null nếu chưa có. */
     public LocalDateTime lastAutoAt(int conversationId) {
-        List<LocalDateTime> rows =
-                db.query(
-                        "SELECT created_at FROM chat_message WHERE conversation_id = ? AND sender_side = ?"
-                                + " ORDER BY message_id DESC LIMIT 1",
-                        (rs, i) -> time(rs, "created_at"),
-                        conversationId,
-                        ChatService.AUTO);
-        return rows.isEmpty() ? null : rows.get(0);
+        return lastSideAt(conversationId, ChatService.AUTO);
     }
 
     /** Thời điểm (UTC) tin gần nhất do phía side gửi trong cuộc trò chuyện; null nếu chưa có. */
     public LocalDateTime lastSideAt(int conversationId, String side) {
         List<LocalDateTime> rows =
                 db.query(
-                        "SELECT created_at FROM chat_message WHERE conversation_id = ? AND sender_side = ?"
+                        "SELECT created_at FROM chat_message WHERE customer_id = ? AND sender_side = ?"
                                 + " ORDER BY message_id DESC LIMIT 1",
                         (rs, i) -> time(rs, "created_at"),
                         conversationId,
@@ -340,7 +292,7 @@ public class ChatRepository {
                                 "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND created_at >= ?",
                                 Integer.class, side, sinceUtc)
                         : db.queryForObject(
-                                "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND created_at >= ? AND conversation_id = ?",
+                                "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND created_at >= ? AND customer_id = ?",
                                 Integer.class, side, sinceUtc, conversationId);
         return n == null ? 0 : n;
     }
@@ -355,15 +307,15 @@ public class ChatRepository {
     public List<Waiting> unanswered(LocalDateTime fromUtc, LocalDateTime toUtc) {
         return db.query(
                 """
-                SELECT m.conversation_id, MIN(m.message_id) AS first_id
+                SELECT m.customer_id, MIN(m.message_id) AS first_id
                 FROM chat_message m
                 WHERE m.sender_side = 'CUSTOMER' AND m.created_at >= ?
                   AND m.message_id > COALESCE((SELECT MAX(r.message_id) FROM chat_message r
-                       WHERE r.conversation_id = m.conversation_id AND r.sender_side IN ('STORE', 'BOT', 'HANDOFF')), 0)
-                GROUP BY m.conversation_id
+                       WHERE r.customer_id = m.customer_id AND r.sender_side IN ('STORE', 'BOT', 'HANDOFF')), 0)
+                GROUP BY m.customer_id
                 HAVING MIN(m.created_at) <= ?
                 """,
-                (rs, i) -> new Waiting(rs.getInt("conversation_id"), rs.getLong("first_id")),
+                (rs, i) -> new Waiting(rs.getInt("customer_id"), rs.getLong("first_id")),
                 fromUtc,
                 toUtc);
     }
@@ -371,8 +323,8 @@ public class ChatRepository {
     /** Tài khoản đứng tên tin tự động (chat_message.sender_id bắt buộc): chủ cửa hàng đầu tiên còn hoạt động. */
     public Optional<Integer> storeSenderId() {
         return db.queryForList(
-                        "SELECT u.user_id FROM `user` u JOIN `role` r ON r.role_id = u.role_id"
-                                + " WHERE r.role_name = 'OWNER' ORDER BY (u.account_status = 'ACTIVE') DESC, u.user_id LIMIT 1",
+                        "SELECT user_id FROM `user` WHERE role = 'OWNER'"
+                                + " ORDER BY (account_status = 'ACTIVE') DESC, user_id LIMIT 1",
                         Integer.class)
                 .stream()
                 .findFirst();
@@ -387,13 +339,16 @@ public class ChatRepository {
             String trackingNumber, LocalDateTime deliveredAt, String cancelReason, String items,
             String shipmentStatus, LocalDateTime shipmentUpdatedAt) {}
 
+    /** Chuyến giao đi của đơn (bí danh s). */
+    private static final String SHIP_JOIN = " LEFT JOIN shipment s ON s.order_id = o.order_id AND s.direction = 'OUTBOUND'";
+
     private static final String RECENT_ORDER_SELECT =
-            "SELECT o.order_id, o.order_number, o.order_status, o.order_date, o.total_amount, o.shipping_carrier,"
-                    + " o.tracking_number, o.shipment_delivered_at, o.cancel_reason, o.shipment_status, o.shipment_updated_at,"
+            "SELECT o.order_id, o.order_number, o.order_status, o.order_date, o.total_amount, s.carrier,"
+                    + " s.tracking_number, s.delivered_at, o.cancel_reason, s.status AS shipment_status, s.updated_at,"
                     + " (SELECT GROUP_CONCAT(CONCAT(oi.product_name_snapshot, ' (', COALESCE(oi.size_snapshot, ''), ' ',"
                     + "   COALESCE(oi.color_snapshot, ''), ') x', oi.quantity) ORDER BY oi.order_item_id SEPARATOR '; ')"
                     + "   FROM order_item oi WHERE oi.order_id = o.order_id) AS items"
-                    + " FROM orders o WHERE o.user_id = ? AND o.order_type = 'Online'";
+                    + " FROM orders o" + SHIP_JOIN + " WHERE o.user_id = ? AND o.order_type = 'Online'";
 
     private static RecentOrder recentOrder(ResultSet rs) throws SQLException {
         return new RecentOrder(
@@ -402,13 +357,13 @@ public class ChatRepository {
                 rs.getString("order_status"),
                 time(rs, "order_date"),
                 rs.getLong("total_amount"),
-                rs.getString("shipping_carrier"),
+                rs.getString("carrier"),
                 rs.getString("tracking_number"),
-                time(rs, "shipment_delivered_at"),
+                time(rs, "delivered_at"),
                 rs.getString("cancel_reason"),
                 rs.getString("items"),
                 rs.getString("shipment_status"),
-                time(rs, "shipment_updated_at"));
+                time(rs, "updated_at"));
     }
 
     public List<RecentOrder> recentOrders(int customerId, int limit) {
@@ -438,16 +393,16 @@ public class ChatRepository {
 
     public List<ActiveOrder> activeOrders(int customerId, int limit) {
         return db.query(
-                "SELECT order_number, order_status, order_date, shipping_carrier, tracking_number FROM orders"
-                        + " WHERE user_id = ? AND order_type = 'Online'"
-                        + " AND order_status IN ('AWAITING_PAYMENT', 'PENDING_CONFIRMATION', 'AWAITING_PICKUP', 'SHIPPING', 'DELIVERED')"
-                        + " ORDER BY order_date DESC LIMIT ?",
+                "SELECT o.order_number, o.order_status, o.order_date, s.carrier, s.tracking_number FROM orders o" + SHIP_JOIN
+                        + " WHERE o.user_id = ? AND o.order_type = 'Online'"
+                        + " AND o.order_status IN ('AWAITING_PAYMENT', 'PENDING_CONFIRMATION', 'AWAITING_PICKUP', 'SHIPPING', 'DELIVERED')"
+                        + " ORDER BY o.order_date DESC LIMIT ?",
                 (rs, i) ->
                         new ActiveOrder(
                                 rs.getString("order_number"),
                                 rs.getString("order_status"),
                                 time(rs, "order_date"),
-                                rs.getString("shipping_carrier"),
+                                rs.getString("carrier"),
                                 rs.getString("tracking_number")),
                 customerId,
                 limit);
@@ -468,6 +423,12 @@ public class ChatRepository {
         return n != null && n > 0;
     }
 
+    /** Ảnh đại diện của sản phẩm có mã ở biểu thức productId (ảnh chính trước, rồi ảnh thêm sớm nhất). */
+    private static String productImage(String productId) {
+        return "(SELECT m.url FROM media m WHERE m.owner_type = 'PRODUCT' AND m.owner_id = " + productId
+                + " AND m.deleted_at IS NULL ORDER BY m.is_primary DESC, m.media_id LIMIT 1)";
+    }
+
     private Map<Integer, OrderCard> orderCards(Collection<Integer> ids) {
         Map<Integer, OrderCard> out = new HashMap<>();
         if (ids.isEmpty()) return out;
@@ -476,9 +437,9 @@ public class ChatRepository {
         db.query(
                 "SELECT o.order_id, o.order_number, o.order_status, o.total_amount,"
                         + " (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_item oi WHERE oi.order_id = o.order_id) AS item_count,"
-                        + " (SELECT pi.image_url FROM order_item oi2 JOIN product_detail pd ON pd.detail_id = oi2.detail_id"
-                        + "   JOIN product_image pi ON pi.product_id = pd.product_id AND pi.deleted_at IS NULL"
-                        + "   WHERE oi2.order_id = o.order_id ORDER BY oi2.order_item_id, pi.is_primary DESC, pi.image_id LIMIT 1) AS image_url"
+                        + " (SELECT m.url FROM order_item oi2 JOIN product_detail pd ON pd.detail_id = oi2.detail_id"
+                        + "   JOIN media m ON m.owner_type = 'PRODUCT' AND m.owner_id = pd.product_id AND m.deleted_at IS NULL"
+                        + "   WHERE oi2.order_id = o.order_id ORDER BY oi2.order_item_id, m.is_primary DESC, m.media_id LIMIT 1) AS image_url"
                         + " FROM orders o WHERE o.order_id IN (" + in + ")",
                 rs -> {
                     out.put(
@@ -502,9 +463,8 @@ public class ChatRepository {
         String in = String.join(",", Collections.nCopies(distinct.size(), "?"));
         db.query(
                 "SELECT p.product_id, p.product_name,"
-                        + " (SELECT MIN(pd.price) FROM product_detail pd WHERE pd.product_id = p.product_id) AS min_price,"
-                        + " (SELECT pi.image_url FROM product_image pi WHERE pi.product_id = p.product_id AND pi.deleted_at IS NULL"
-                        + "   ORDER BY pi.is_primary DESC, pi.image_id LIMIT 1) AS image_url"
+                        + " (SELECT MIN(pd.price) FROM product_detail pd WHERE pd.product_id = p.product_id) AS min_price, "
+                        + productImage("p.product_id") + " AS image_url"
                         + " FROM product p WHERE p.product_id IN (" + in + ")",
                 rs -> {
                     Object price = rs.getObject("min_price");

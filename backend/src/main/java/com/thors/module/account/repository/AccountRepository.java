@@ -13,7 +13,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Uses the existing user, role and audit_log tables. */
+/** Uses the user and audit_log tables (vai trò lưu thẳng ở cột user.role). */
 @Repository
 public class AccountRepository {
     private final JdbcTemplate db;
@@ -24,7 +24,7 @@ public class AccountRepository {
 
     // Computed aliases, not extra columns.
     private static final String SELECT = """
-      SELECT u.*, r.role_name,
+      SELECT u.*,
         (SELECT a.new_value FROM audit_log a WHERE a.entity_affected='user'
           AND a.entity_id=u.user_id AND a.action_type='GOOGLE_LINK'
           ORDER BY a.log_id DESC LIMIT 1) AS linked_google_key,
@@ -33,18 +33,17 @@ public class AccountRepository {
         (SELECT a.user_id FROM audit_log a WHERE a.entity_affected='user'
           AND a.entity_id=u.user_id AND a.action_type='ACCOUNT_CREATE'
           ORDER BY a.log_id ASC LIMIT 1) AS account_creator
-      FROM `user` u JOIN `role` r ON r.role_id=u.role_id
+      FROM `user` u
       """;
 
-    // 14 tham số, khớp record Account.
+    // 13 tham số, khớp record Account.
     private final RowMapper<Account> mapper = (rs, i) -> new Account(
             rs.getInt("user_id"),
-            rs.getString("role_name"),
+            rs.getString("role"),
             rs.getString("full_name"),
             rs.getString("password_hash"),
             rs.getString("email"),
             rs.getString("phone"),
-            rs.getString("address"),
             rs.getString("avatar_url"),
             rs.getString("account_status"),
             time(rs, "created_at"),
@@ -78,12 +77,17 @@ public class AccountRepository {
         return byId(id).orElseThrow();
     }
 
-    /** Serialize identity allocation on the existing CUSTOMER role row. */
+    /** Khóa dùng chung cho việc cấp email / số điện thoại / liên kết Google, Facebook (một dòng cố định). */
+    static final String IDENTITY_LOCK_KEY = "lock.identity";
+
+    /**
+     * Xếp hàng các thao tác cấp danh tính (tạo tài khoản, đổi SĐT, liên kết Google / Facebook) bằng khóa
+     * dòng {@value #IDENTITY_LOCK_KEY} trong website_setting (WebsiteSettingController chỉ trả các khóa đã
+     * biết nên dòng này không lộ ra giao diện). Dòng chưa có thì tạo trước khi khóa.
+     */
     public void lockIdentityRegistry() {
-        var rows = db.queryForList("SELECT role_id FROM `role` WHERE role_name='CUSTOMER' FOR UPDATE");
-        if (rows.size() != 1) {
-            throw new IllegalStateException("Database thiếu role CUSTOMER.");
-        }
+        db.update("INSERT IGNORE INTO website_setting (setting_key, setting_value) VALUES (?, '')", IDENTITY_LOCK_KEY);
+        db.queryForList("SELECT setting_key FROM website_setting WHERE setting_key=? FOR UPDATE", IDENTITY_LOCK_KEY);
     }
 
     // Tìm tài khoản theo email (có "@": SELECT ... WHERE LOWER(TRIM(email)) = ?) hoặc số điện thoại.
@@ -183,8 +187,7 @@ public class AccountRepository {
 
     public int countAdmin() {
         return db.queryForObject(
-                "SELECT COUNT(*) FROM `user` u JOIN `role` r ON r.role_id=u.role_id"
-                        + " WHERE r.role_name='ADMIN'",
+                "SELECT COUNT(*) FROM `user` WHERE role='ADMIN'",
                 Integer.class);
     }
 
@@ -207,19 +210,16 @@ public class AccountRepository {
             throw new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng.");
         }
 
-        Integer roleId = db.queryForObject(
-                "SELECT role_id FROM `role` WHERE role_name=?", Integer.class, role);
-
         var keys = new GeneratedKeyHolder();
 
         db.update(c -> {
             var s = c.prepareStatement(
                     "INSERT INTO `user`"
-                            + "(role_id,full_name,password_hash,email,phone,"
+                            + "(role,full_name,password_hash,email,phone,"
                             + "account_status,email_verified_at)"
                             + " VALUES(?,?,?,?,?,?,?)",
                     new String[]{"user_id"});
-            s.setInt(1, roleId);
+            s.setString(1, role);
             s.setString(2, name);
             s.setString(3, hash);
             s.setString(4, normalizedEmail);
@@ -283,10 +283,10 @@ public class AccountRepository {
     }
 
     /** Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa) cho mọi trường. */
-    public void updateProfile(int id, String name, String phone, String address) {
+    public void updateProfile(int id, String name, String phone) {
         // So trùng theo dạng chuẩn +84 để khớp cả số cũ đã lưu dạng +84 lẫn dạng 0xxxxxxxxx
         ensurePhoneAvailable(normalizedPhone(phone), id);
-        db.update("UPDATE `user` SET full_name=?,phone=?,address=? WHERE user_id=?", name, phone, address, id);
+        db.update("UPDATE `user` SET full_name=?,phone=? WHERE user_id=?", name, phone, id);
     }
 
     /** Chỉ AccountService.setAvatar gọi, với link do backend nhận từ Cloudinary (hoặc null để gỡ). */
@@ -310,7 +310,7 @@ public class AccountRepository {
                 ? db.query(SELECT + " ORDER BY u.user_id DESC", mapper)
                 : db.query(
                 SELECT
-                        + " WHERE r.role_name IN ('STAFF','FAMILY_MEMBER')"
+                        + " WHERE u.role IN ('STAFF','FAMILY_MEMBER')"
                         + " AND EXISTS (SELECT 1 FROM audit_log a"
                         + " WHERE a.entity_affected='user'"
                         + " AND a.entity_id=u.user_id"
@@ -323,7 +323,7 @@ public class AccountRepository {
     /** Phạm vi nhìn thấy: ADMIN mọi tài khoản; OWNER chỉ STAFF/FAMILY_MEMBER do chính mình tạo. */
     private static void scope(Account actor, StringBuilder where, List<Object> args) {
         if ("ADMIN".equals(actor.role())) return;
-        where.append(" AND r.role_name IN ('STAFF','FAMILY_MEMBER') AND EXISTS"
+        where.append(" AND u.role IN ('STAFF','FAMILY_MEMBER') AND EXISTS"
                 + " (SELECT 1 FROM audit_log a WHERE a.entity_affected='user' AND a.entity_id=u.user_id"
                 + " AND a.action_type='ACCOUNT_CREATE' AND a.user_id=?)");
         args.add(actor.id());
@@ -337,13 +337,13 @@ public class AccountRepository {
         Map<String, Long> byStatus = new LinkedHashMap<>();
         Map<String, Long> byRole = new LinkedHashMap<>();
         long[] total = {0};
-        db.query("SELECT r.role_name, u.account_status, COUNT(*) AS n FROM `user` u"
-                        + " JOIN `role` r ON r.role_id=u.role_id" + where + " GROUP BY r.role_name, u.account_status",
+        db.query("SELECT u.role, u.account_status, COUNT(*) AS n FROM `user` u"
+                        + where + " GROUP BY u.role, u.account_status",
                 rs -> {
                     long n = rs.getLong("n");
                     total[0] += n;
                     byStatus.merge(rs.getString("account_status"), n, Long::sum);
-                    byRole.merge(rs.getString("role_name"), n, Long::sum);
+                    byRole.merge(rs.getString("role"), n, Long::sum);
                 }, args.toArray());
         return new com.thors.module.account.dto.AccountSummary(total[0], byStatus, byRole);
     }
@@ -352,15 +352,14 @@ public class AccountRepository {
         var where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
         scope(actor, where, args);
-        if (role != null) { where.append(" AND r.role_name=?"); args.add(role); }
+        if (role != null) { where.append(" AND u.role=?"); args.add(role); }
         if (status != null) { where.append(" AND u.account_status=?"); args.add(status); }
         if (q != null) {
             String like = "%" + q.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             where.append(" AND (LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR u.phone LIKE ?)");
             args.add(like); args.add(like); args.add(like);
         }
-        Long total = db.queryForObject("SELECT COUNT(*) FROM `user` u JOIN `role` r ON r.role_id=u.role_id"
-                + where, Long.class, args.toArray());
+        Long total = db.queryForObject("SELECT COUNT(*) FROM `user` u" + where, Long.class, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(size);
         pageArgs.add((long) page * size);
@@ -374,9 +373,8 @@ public class AccountRepository {
     private static final String OPEN_RESET = """
       FROM audit_log req
       JOIN `user` u ON u.user_id = req.entity_id
-      JOIN `role` r ON r.role_id = u.role_id
       WHERE req.action_type = 'PASSWORD_RESET_REQUEST' AND req.entity_affected = 'user'
-        AND r.role_name = 'OWNER'
+        AND u.role = 'OWNER'
         AND req.log_id = (SELECT MAX(x.log_id) FROM audit_log x
             WHERE x.entity_affected = 'user' AND x.entity_id = req.entity_id
               AND x.action_type = 'PASSWORD_RESET_REQUEST')
@@ -404,8 +402,8 @@ public class AccountRepository {
     public void audit(Integer actor, String action, int target, String detail) {
         db.update(
                 "INSERT INTO audit_log"
-                        + "(user_id,action_type,entity_affected,entity_id,new_value,actor_type)"
-                        + " VALUES(?,?,'user',?,?,?)",
-                actor, action, target, detail, actor == null ? "SYSTEM" : "USER");
+                        + "(user_id,action_type,entity_affected,entity_id,new_value)"
+                        + " VALUES(?,?,'user',?,?)",
+                actor, action, target, detail);
     }
 }

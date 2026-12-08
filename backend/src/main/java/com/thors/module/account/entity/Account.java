@@ -2,7 +2,7 @@ package com.thors.module.account.entity;
 
 import java.time.LocalDateTime;
 
-/** Một dòng của bảng user (kèm role_name và vài giá trị tính từ audit_log). */
+/** Một dòng của bảng user (kèm vài giá trị tính từ audit_log). */
 public record Account(
         int id,
         String role,
@@ -10,7 +10,6 @@ public record Account(
         String passwordHash,
         String email,
         String phone,
-        String address,
         String avatarUrl,
         String status,
         LocalDateTime createdAt,
@@ -18,6 +17,30 @@ public record Account(
         String googleSubject,
         long authVersion,
         Integer createdBy) {
+
+  /**
+   * Chữ ký cũ còn tham số address (bảng user đã bỏ cột address; địa chỉ nằm ở shipping_address). Giữ để
+   * code / test của module khác chưa sửa vẫn biên dịch được; giá trị address bị bỏ qua.
+   */
+  public Account(
+          int id,
+          String role,
+          String fullName,
+          String passwordHash,
+          String email,
+          String phone,
+          String address,
+          String avatarUrl,
+          String status,
+          LocalDateTime createdAt,
+          LocalDateTime emailVerifiedAt,
+          String googleSubject,
+          long authVersion,
+          Integer createdBy) {
+    this(id, role, fullName, passwordHash, email, phone, avatarUrl, status, createdAt, emailVerifiedAt,
+            googleSubject, authVersion, createdBy);
+  }
+
   public boolean active() {
     return "ACTIVE".equals(status);
   }
@@ -26,10 +49,7 @@ public record Account(
     return "PENDING_VERIFICATION".equals(status);
   }
 
-  /**
-   * Bảng user không còn lưu mốc xác minh email/SĐT. Tài khoản đã qua bước xác minh ban đầu (không
-   * còn PENDING_VERIFICATION) được coi là đã xác minh; kênh SMS còn cần có số điện thoại.
-   */
+  /** Đã xác minh qua kênh channel (THORS chỉ xác minh bằng email). */
   public boolean verified(String channel) {
     return "EMAIL".equals(channel) && emailVerifiedAt != null;
   }

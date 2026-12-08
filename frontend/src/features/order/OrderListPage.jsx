@@ -32,7 +32,7 @@ import { useAuth } from 'features/auth/AuthProvider';
 import { PAGE_SIZE } from 'features/account/constants';
 import { useDebounced } from 'features/account/hooks';
 import { formatTime, parseUtc } from 'features/account/format';
-import { brand, cardSx } from 'features/account/tokens';
+import { brand } from 'features/account/tokens';
 import { BrandButton, OutlineButton } from 'features/account/components/Brand';
 import { StatusPill } from 'features/account/components/Chips';
 import {
@@ -46,13 +46,23 @@ import {
   Toolbar
 } from 'features/account/components/Blocks';
 import { PAGE_TYPE } from 'themes/pageType';
-import { LIVE_SWR, ordersApi, refreshAllOrders } from './api';
-import { CUSTOMER_ACTIONS, OWNER_ACTIONS, ownerActionSlots } from './orderActions';
+import { LIVE_SWR, ordersApi, refreshAllOrders, submitOrderAction } from './api';
+import { CUSTOMER_ACTIONS, OWNER_ACTIONS, ownerTableSlots } from './orderActions';
+import { BoardTabs, CARRIER_FILTERS, LabeledSelect, SubTabs, sortOptionsFor } from './SellerBoard';
 import { DeliveryProofDialog, useDeliveryProofRequired } from './components/DeliveryProof';
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
-import { RETURN_STATUS, customerActionsFor, formatVnd, hasReturn, orderStatusMeta, orderPaymentMeta, paymentMethodLabel, preparationMeta } from './constants';
+import {
+  RETURN_STATUS,
+  customerActionsFor,
+  formatVnd,
+  hasReturn,
+  orderStatusMeta,
+  orderPaymentMeta,
+  paymentMethodLabel,
+  shipmentStatusLabel
+} from './constants';
 import {
   C,
   SANS,
@@ -90,13 +100,11 @@ const CUSTOMER_TABS = STATUS_TABS.filter((tab) => tab.value !== 'AWAITING_PAYMEN
   tab.value === 'COMPLETED' ? [tab, { value: RETURNS_TAB, label: 'Trả hàng' }] : [tab]
 );
 
-// Chủ shop không có việc gì với đơn đang chờ khách thanh toán nên bỏ tab đó (đơn vẫn nằm trong "Tất cả")
-const OWNER_TABS = STATUS_TABS.filter((tab) => tab.value !== 'AWAITING_PAYMENT');
+// Chiều rộng cố định của 2 nút thao tác trên mỗi dòng (vừa chữ dài nhất "Xác nhận đã giao" / "Giao không thành công")
+const ACTION_WIDTH = { primary: 140, secondary: 160 };
 
-// Chiều rộng cố định của 2 nút thao tác trên mỗi dòng (vừa chữ dài nhất "Xác nhận đã giao" / "Từ chối đơn")
-const ACTION_WIDTH = { primary: 140, secondary: 112 };
-
-
+// Trạng thái giao có sự cố, hiện thêm nhãn dưới trạng thái đơn
+const SHIP_ISSUES = ['FAILED', 'RETURNING', 'RETURNED'];
 
 // Lý do có sẵn để chọn; chỉ khi chọn "Lý do khác" mới phải tự nhập
 const OTHER_REASON = '__OTHER__';
@@ -124,10 +132,6 @@ const CUSTOMER_CANCEL_REASONS = [
   'Không có nhu cầu mua nữa'
 ];
 
-// Tổng số đơn của một tab (tab "Đã hủy" gồm nhiều trạng thái)
-const statusCount = (counts, value) =>
-  value === 'all' ? Object.values(counts).reduce((sum, n) => sum + n, 0) : value.split(',').reduce((sum, st) => sum + (counts[st] ?? 0), 0);
-
 const pad = (n) => String(n).padStart(2, '0');
 
 // Hiển thị ngày dạng dd/mm/yyyy
@@ -138,35 +142,6 @@ const formatDate = (value) => {
   if (!d) return '—';
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 };
-
-function TabLabel({ label, count, alert }) {
-  return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-      <span>{label}</span>
-      {count > 0 && (
-        <Box
-          component="span"
-          sx={{
-            minWidth: 20,
-            height: 20,
-            px: 0.75,
-            borderRadius: '10px',
-            fontSize: 12,
-            fontWeight: 700,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: alert ? '#fff' : brand.ink,
-            bgcolor: alert ? '#EF4444' : brand.neutralBg,
-            boxShadow: alert ? '0 2px 6px rgba(239, 68, 68, 0.35)' : 'none'
-          }}
-        >
-          {count}
-        </Box>
-      )}
-    </Box>
-  );
-}
 
 // Tình trạng giao hiện ở đầu thẻ đơn của khách
 const DELIVERY_NOTE = {
@@ -387,11 +362,28 @@ export default function OrderListPage({ fixedSource }) {
   const [dateFrom, setDateFrom] = useState(''); // yyyy-MM-dd, rỗng = không giới hạn
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(0);
+  // Màn hình cửa hàng (kiểu Kênh người bán): tab, tab con, đơn vị vận chuyển, sắp xếp
+  const [boardTab, setBoardTab] = useState('ALL');
+  const [boardSub, setBoardSub] = useState('');
+  const [carrierFilter, setCarrierFilter] = useState('');
+  const [sort, setSort] = useState('ORDER_DESC');
 
   useEffect(() => {
     setPage(0);
     setStatus('all');
+    setBoardTab('ALL');
+    setBoardSub('');
+    setCarrierFilter('');
+    setSort('ORDER_DESC');
   }, [fixedSource]);
+
+  // Đổi tab (và tab con): cách sắp xếp quay về mặc định của tab mới, về trang đầu
+  const pickBoard = (tab, sub = '') => {
+    setBoardTab(tab);
+    setBoardSub(sub);
+    setSort(sortOptionsFor(tab)[0].value);
+    setPage(0);
+  };
   const [busyId, setBusyId] = useState(null);
   const [rebuyId, setRebuyId] = useState(null); // đơn đang được "Mua lại"
   // Nút "Liên hệ người bán" chỉ hiện khi chat đã bật (database đã chạy migration chat)
@@ -444,7 +436,10 @@ export default function OrderListPage({ fixedSource }) {
   };
 
   const params = {
-    status: status === 'all' ? undefined : status,
+    // Cửa hàng lọc theo tab kiểu Kênh người bán; khách vẫn lọc theo trạng thái
+    ...(isOwner
+      ? { tab: boardTab, sub: boardSub || undefined, carrier: carrierFilter || undefined, sort }
+      : { status: status === 'all' ? undefined : status }),
     q: search || undefined,
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
@@ -454,10 +449,10 @@ export default function OrderListPage({ fixedSource }) {
   };
   // Danh sách tự tải lại định kỳ để thấy ngay đơn mới và trạng thái mới, không cần reload trang
   const list = useSWR(['orders', params], () => ordersApi.list(params), { keepPreviousData: true, ...LIVE_SWR });
-  // Số đơn theo trạng thái cho các tab của chủ shop (lọc đúng theo trang Website hoặc Facebook)
+  // Số đơn cho từng tab / tab con của chủ shop (lọc đúng theo trang Website hoặc Facebook)
   const counts = useSWR(
-    isOwner ? ['order-counts', effectiveSource] : null,
-    () => ordersApi.counts({ source: effectiveSource }),
+    isOwner ? ['order-counts', 'board', effectiveSource] : null,
+    () => ordersApi.boardCounts({ source: effectiveSource }),
     LIVE_SWR
   );
   const countData = counts.data ?? {};
@@ -465,12 +460,13 @@ export default function OrderListPage({ fixedSource }) {
   const refresh = () => refreshAllOrders(globalMutate);
 
   // Các ô trong thanh lọc (không tính tab trạng thái)
-  const barFiltered = Boolean(q) || Boolean(dateFrom) || Boolean(dateTo);
-  const hasFilter = Boolean(search) || status !== 'all' || barFiltered;
+  const barFiltered = Boolean(q) || Boolean(dateFrom) || Boolean(dateTo) || Boolean(carrierFilter);
+  const hasFilter = Boolean(search) || (isOwner ? boardTab !== 'ALL' || Boolean(boardSub) : status !== 'all') || barFiltered;
   const resetFilters = () => {
     setQ('');
     setDateFrom('');
     setDateTo('');
+    setCarrierFilter('');
     setPage(0);
   };
 
@@ -479,7 +475,7 @@ export default function OrderListPage({ fixedSource }) {
     setBusyId(order.id);
     setRowError('');
     try {
-      await ordersApi.changeStatus(order.id, action.to, why, carrierValue, ghn);
+      await submitOrderAction(order.id, action, why, carrierValue, ghn);
       setDialog(null);
       await refresh();
     } catch (e) {
@@ -534,6 +530,7 @@ export default function OrderListPage({ fixedSource }) {
   // Danh sách lý do có sẵn tùy theo người thao tác và loại thao tác (từ chối / hủy)
   const getReasons = (action) => {
     if (isCustomer) return CUSTOMER_CANCEL_REASONS;
+    if (action?.reasons) return action.reasons;
     return action?.to === 'REJECTED' ? OWNER_REJECT_REASONS : OWNER_CANCEL_REASONS;
   };
 
@@ -695,6 +692,13 @@ export default function OrderListPage({ fixedSource }) {
           setPage(0);
         }}
       />
+      {/* Đơn vị vận chuyển và sắp xếp, như 2 ô chọn trên Kênh người bán */}
+      <FilterField label="Đơn vị vận chuyển" width={200}>
+        <LabeledSelect value={carrierFilter} onChange={filter(setCarrierFilter)} options={CARRIER_FILTERS} width={200} />
+      </FilterField>
+      <FilterField label="Sắp xếp theo" width={240}>
+        <LabeledSelect value={sort} onChange={filter(setSort)} options={sortOptionsFor(boardTab)} width={240} />
+      </FilterField>
 
       <FilterResetButton onClick={resetFilters} disabled={!barFiltered} />
     </Box>
@@ -835,6 +839,13 @@ export default function OrderListPage({ fixedSource }) {
   }
 
   // ---------------------------------------------------------------- Chủ shop / người xử lý đơn (bảng)
+  const openOrder = (order) =>
+    navigate(`/orders/${order.id}`, {
+      state: {
+        backTo: isFacebookPage ? '/facebook-orders' : '/orders',
+        backLabel: isFacebookPage ? 'Quay lại đơn hàng Facebook' : 'Quay lại đơn hàng online'
+      }
+    });
   return (
     <Box>
       <Box sx={{ mb: 1 }}>
@@ -854,49 +865,18 @@ export default function OrderListPage({ fixedSource }) {
         </Alert>
       )}
 
-      <Box sx={{ ...cardSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
-        <Tabs
-          value={status}
-          onChange={(_, value) => filter(setStatus)(value)}
-          variant="scrollable"
-          scrollButtons="auto"
-          allowScrollButtonsMobile
-          sx={{
-            minHeight: 44,
-            '& .MuiTabs-indicator': {
-              bgcolor: brand.cyan,
-              height: 3,
-              borderRadius: '3px 3px 0 0'
-            },
-            '& .MuiTab-root': {
-              minHeight: 44,
-              py: 1.25,
-              px: { xs: 1.5, sm: 2.25 },
-              textTransform: 'none',
-              fontWeight: 600,
-              fontSize: 14,
-              color: brand.muted,
-              transition: 'color 0.2s ease',
-              '&.Mui-selected': {
-                color: brand.ink,
-                fontWeight: 700
-              },
-              '&:hover': {
-                color: brand.ink
-              }
-            }
+      {/* Thanh trạng thái kiểu Kênh người bán: tab + tab con */}
+      <BoardTabs tab={boardTab} onTab={(tab) => pickBoard(tab)} counts={countData} />
+      <Box sx={{ bgcolor: brand.surface, border: '1px solid #E2E8F0', borderTop: '1px solid #EEF1F4', borderRadius: '0 0 12px 12px', mb: 2, overflow: 'hidden' }}>
+        <SubTabs
+          tab={boardTab}
+          sub={boardSub}
+          onSub={(sub) => {
+            setBoardSub(sub);
+            setPage(0);
           }}
-        >
-          {OWNER_TABS.map((tab) => (
-            <Tab
-              key={tab.value}
-              value={tab.value}
-              label={<TabLabel label={tab.label} count={statusCount(countData, tab.value)} alert={tab.value === 'PENDING_CONFIRMATION'} />}
-              // flex: 1 cho các tab giãn đều hết thanh; màn hẹp vẫn cuộn ngang nhờ minWidth
-              sx={{ flex: 1, minWidth: { xs: 100, sm: 120 } }}
-            />
-          ))}
-        </Tabs>
+          counts={countData}
+        />
       </Box>
 
       <Toolbar>
@@ -911,7 +891,7 @@ export default function OrderListPage({ fixedSource }) {
         )}
         <Box sx={{ overflowX: 'auto' }}>
           {/* Cùng kiểu bảng "Danh sách hóa đơn" bán tại quầy */}
-          <Table size="medium" sx={{ minWidth: 960 }}>
+          <Table size="medium" sx={{ minWidth: 1000 }}>
             <TableHead>
               <TableRow
                 sx={{ '& th': { borderBottom: '1px solid #E2E8F0', py: 1.75, bgcolor: '#F8FAFC', color: '#475569', fontSize: PAGE_TYPE.th, fontWeight: 600 } }}
@@ -932,8 +912,8 @@ export default function OrderListPage({ fixedSource }) {
             <TableBody>
               {items.map((order, i) => {
                 const statusMeta = orderStatusMeta(order.orderStatus);
-                const prep =
-                  order.preparationStatus && order.preparationStatus !== 'NOT_STARTED' ? preparationMeta(order.preparationStatus) : null;
+                // Sự cố giao hàng (giao thất bại / đang hoàn / đã hoàn) hiện thêm dưới trạng thái đơn
+                const shipIssue = SHIP_ISSUES.includes(order.store?.shipmentStatus) ? shipmentStatusLabel(order.store.shipmentStatus) : null;
                 return (
                   // Bấm vào dòng (hoặc Enter) là mở chi tiết đơn, không cần nút xem riêng
                   <TableRow
@@ -942,23 +922,9 @@ export default function OrderListPage({ fixedSource }) {
                     tabIndex={0}
                     role="link"
                     aria-label={`Xem chi tiết đơn ${order.orderNumber}`}
-                    onClick={() =>
-                      navigate(`/orders/${order.id}`, {
-                        state: {
-                          backTo: isFacebookPage ? '/facebook-orders' : '/orders',
-                          backLabel: isFacebookPage ? 'Quay lại đơn hàng Facebook' : 'Quay lại đơn hàng online'
-                        }
-                      })
-                    }
+                    onClick={() => openOrder(order)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && e.target === e.currentTarget) {
-                        navigate(`/orders/${order.id}`, {
-                          state: {
-                            backTo: isFacebookPage ? '/facebook-orders' : '/orders',
-                            backLabel: isFacebookPage ? 'Quay lại đơn hàng Facebook' : 'Quay lại đơn hàng online'
-                          }
-                        });
-                      }
+                      if (e.key === 'Enter' && e.target === e.currentTarget) openOrder(order);
                     }}
                     sx={{
                       cursor: 'pointer',
@@ -1017,19 +983,9 @@ export default function OrderListPage({ fixedSource }) {
                     <TableCell sx={{ '& .MuiChip-root': { width: 128, justifyContent: 'center' } }}>
                       <Stack spacing={0.5} alignItems="flex-start">
                         <StatusPill tone={statusMeta.tone} label={statusMeta.label} />
-                        {prep && (
-                          <Box
-                            sx={{
-                              bgcolor: brand.yellowSoft,
-                              color: brand.yellowInk,
-                              px: 0.8,
-                              py: 0.2,
-                              borderRadius: '6px',
-                              fontSize: 11.5,
-                              fontWeight: 600
-                            }}
-                          >
-                            {prep.label}
+                        {shipIssue && (
+                          <Box sx={{ bgcolor: brand.dangerBg, color: brand.dangerInk, px: 0.8, py: 0.2, borderRadius: '6px', fontSize: 11.5, fontWeight: 600 }}>
+                            {shipIssue}
                           </Box>
                         )}
                       </Stack>
@@ -1047,9 +1003,8 @@ export default function OrderListPage({ fixedSource }) {
                           justifyContent: 'center'
                         }}
                       >
-
                         {/* Luôn hiện đủ nút; nút không áp dụng cho trạng thái hiện tại chỉ bị làm mờ */}
-                        {(isOwner ? ownerActionSlots(order) : []).map((action) =>
+                        {(isOwner ? ownerTableSlots(order) : []).map((action) =>
                           action.primary ? (
                             <BrandButton
                               key={action.to}

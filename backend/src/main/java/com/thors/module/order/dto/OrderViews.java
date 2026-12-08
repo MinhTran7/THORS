@@ -22,7 +22,6 @@ public class OrderViews {
             String orderNumber,
             LocalDateTime orderDate,
             String orderStatus,
-            String preparationStatus,
             String paymentMethod,
             String paymentStatus,
             long totalAmount,
@@ -36,22 +35,42 @@ public class OrderViews {
             // Chỉ có khi khách xem đơn của mình: hạn cuối được yêu cầu trả hàng (giao thành công + 3 ngày,
             // null = đơn chưa giao / không còn trả được) và trạng thái yêu cầu trả hàng mới nhất (null = chưa có)
             LocalDateTime returnDeadline,
-            String returnStatus) {
+            String returnStatus,
+            // Chỉ có ở màn hình cửa hàng (lọc theo tab): giao vận, mốc xác nhận / hủy, yêu cầu trả hàng
+            StoreInfo store) {
 
         public ListItem withLines(List<Preview> newLines) {
             return new ListItem(
-                    id, orderNumber, orderDate, orderStatus, preparationStatus, paymentMethod, paymentStatus,
+                    id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
                     totalAmount, deliveryName, deliveryPhone, deliveryAddress, itemCount, firstItemName,
-                    shippingCarrier, newLines, returnDeadline, returnStatus);
+                    shippingCarrier, newLines, returnDeadline, returnStatus, store);
         }
 
         public ListItem withReturn(LocalDateTime deadline, String status) {
             return new ListItem(
-                    id, orderNumber, orderDate, orderStatus, preparationStatus, paymentMethod, paymentStatus,
+                    id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
                     totalAmount, deliveryName, deliveryPhone, deliveryAddress, itemCount, firstItemName,
-                    shippingCarrier, lines, deadline, status);
+                    shippingCarrier, lines, deadline, status, store);
+        }
+
+        public ListItem withStore(StoreInfo info) {
+            return new ListItem(
+                    id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
+                    totalAmount, deliveryName, deliveryPhone, deliveryAddress, itemCount, firstItemName,
+                    shippingCarrier, lines, returnDeadline, returnStatus, info);
         }
     }
+
+    /** Thông tin thêm cho một dòng đơn ở màn hình cửa hàng. */
+    public record StoreInfo(
+            String shipmentStatus,
+            String trackingNumber,
+            LocalDateTime confirmedAt,
+            LocalDateTime cancelledAt,
+            String cancelReason,
+            LocalDateTime deliveredAt,
+            // Lý do giao không thành công gần nhất (cửa hàng tự giao); null nếu không có
+            String deliveryFailReason) {}
 
     public record Page(List<ListItem> items, int page, int size, long total, int totalPages) {}
 
@@ -74,9 +93,26 @@ public class OrderViews {
             String status,
             LocalDateTime createdAt,
             LocalDateTime pickedUpAt,
-            LocalDateTime deliveredAt) {}
+            LocalDateTime deliveredAt,
+            // Lý do giao không thành công gần nhất (cửa hàng tự giao); null nếu không có / DB chưa có cột
+            String failReason) {
 
-    /** Tài khoản ngân hàng (bankBin = mã BIN NAPAS, dùng tạo mã VietQR). */
+        /** Không có lý do giao không thành công (giữ chữ ký cũ cho các chỗ tạo Shipment sẵn có). */
+        public Shipment(
+                String carrier,
+                String trackingNumber,
+                String status,
+                LocalDateTime createdAt,
+                LocalDateTime pickedUpAt,
+                LocalDateTime deliveredAt) {
+            this(carrier, trackingNumber, status, createdAt, pickedUpAt, deliveredAt, null);
+        }
+    }
+
+    /**
+     * Tài khoản ngân hàng (bankBin = mã BIN NAPAS, dùng tạo mã VietQR). DB không lưu tên ngân hàng nên
+     * bankName đọc từ DB luôn null; giao diện tra tên theo bankBin.
+     */
     public record BankAccount(String bankBin, String bankName, String accountNumber, String accountName) {}
 
     /** Thông tin khách đặt đơn; chỉ trả cho Owner, Family Member và Staff. */
@@ -87,15 +123,13 @@ public class OrderViews {
             String orderNumber,
             LocalDateTime orderDate,
             String orderStatus,
-            String preparationStatus,
             String paymentMethod,
             String paymentStatus,
             LocalDateTime paymentExpiresAt,
             long itemsAmount,
             String promotionName,
-            long promotionDiscountAmount,
-            String couponCode,
-            long couponDiscountAmount,
+            // Tổng tiền giảm của đơn (khuyến mãi + giảm tay của nhân viên)
+            long discountAmount,
             long shippingFee,
             long totalAmount,
             String deliveryName,
