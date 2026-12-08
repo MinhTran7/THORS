@@ -17,7 +17,6 @@ const ROUTE_CRUMBS = [
   ['/facebook-orders', ['Bán hàng', 'Đơn hàng Facebook']],
   ['/addresses', ['Tài khoản', 'Địa chỉ của tôi']],
   ['/body-profile', ['Tài khoản', 'Số đo của tôi']],
-  ['/try-on-history', ['Tài khoản', 'Ảnh mặc thử của tôi']],
   ['/accounts', ['Tài khoản']],
   ['/system-log', ['Nhật ký hệ thống']],
   ['/in-store-sales', ['Bán hàng tại quầy', 'Bán hàng']],

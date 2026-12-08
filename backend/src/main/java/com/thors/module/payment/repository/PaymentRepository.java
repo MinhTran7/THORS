@@ -103,18 +103,19 @@ public class PaymentRepository {
 
     public void insertPaymentAttempt(int orderId, String transactionRef, long amount, String provider) {
         String sql = """
-            INSERT INTO payment (order_id, transaction_ref, payment_method, payment_status, amount, provider, attempted_at)
-            VALUES (?, ?, 'ONLINE', 'PENDING', ?, ?, NOW())
+            INSERT INTO payment (order_id, transaction_ref, payment_status, amount, provider, attempted_at)
+            VALUES (?, ?, 'PENDING', ?, ?, NOW())
         """;
         db.update(sql, orderId, transactionRef, amount, provider);
     }
 
     public Optional<PaymentRecord> findByTransactionRef(String transactionRef) {
         String sql = """
-            SELECT payment_id, order_id, transaction_ref, payment_method, payment_status,
-                   amount, attempted_at, provider, paid_at, failure_reason
-            FROM payment
-            WHERE transaction_ref = ?
+            SELECT p.payment_id, p.order_id, p.transaction_ref, o.payment_method, p.payment_status,
+                   p.amount, p.attempted_at, p.provider, p.paid_at, p.failure_reason
+            FROM payment p
+            JOIN orders o ON o.order_id = p.order_id
+            WHERE p.transaction_ref = ?
         """;
         try {
             PaymentRecord rec = db.queryForObject(sql, (rs, i) -> new PaymentRecord(
@@ -137,11 +138,12 @@ public class PaymentRepository {
 
     public Optional<PaymentRecord> findLatestByOrderId(int orderId) {
         String sql = """
-            SELECT payment_id, order_id, transaction_ref, payment_method, payment_status,
-                   amount, attempted_at, provider, paid_at, failure_reason
-            FROM payment
-            WHERE order_id = ?
-            ORDER BY payment_id DESC
+            SELECT p.payment_id, p.order_id, p.transaction_ref, o.payment_method, p.payment_status,
+                   p.amount, p.attempted_at, p.provider, p.paid_at, p.failure_reason
+            FROM payment p
+            JOIN orders o ON o.order_id = p.order_id
+            WHERE p.order_id = ?
+            ORDER BY p.payment_id DESC
             LIMIT 1
         """;
         try {
@@ -182,10 +184,10 @@ public class PaymentRepository {
         if (number == null) return;
         try {
             db.update(
-                    "UPDATE payment SET payer_bank_bin = ?, payer_bank_name = ?, payer_account_number = ?,"
+                    // Schema v4 bỏ payer_bank_name: tên ngân hàng tra lại từ BIN khi hiển thị
+                    "UPDATE payment SET payer_bank_bin = ?, payer_account_number = ?,"
                             + " payer_account_name = ? WHERE transaction_ref = ?",
                     text(source.get("counterAccountBankId")),
-                    text(source.get("counterAccountBankName")),
                     number,
                     text(source.get("counterAccountName")),
                     transactionRef);

@@ -797,21 +797,8 @@ public class FacebookService {
             throw new ApiException(400, "CUSTOMER_ADDRESS", "Địa chỉ giao hàng tối đa 255 ký tự.");
         }
 
-        // Lưu tọa độ nếu tìm thấy trên bản đồ: bước Owner xác nhận đơn sẽ không phải tìm lại.
-        // Không tìm thấy / dịch vụ bản đồ lỗi thì vẫn tạo đơn (màn hình POS đã cảnh báo trước khi chốt).
-        Double deliveryLat = null;
-        Double deliveryLng = null;
-        if (geo != null) {
-            try {
-                Optional<GeoClient.Place> place = geo.geocode(customerAddress);
-                if (place.isPresent()) {
-                    deliveryLat = place.get().lat();
-                    deliveryLng = place.get().lng();
-                }
-            } catch (Exception e) {
-                log.warn("Không tìm được tọa độ cho địa chỉ đơn Facebook: {}", e.getMessage());
-            }
-        }
+        // Trước đây tìm tọa độ trên bản đồ để lưu vào orders.delivery_lat / delivery_lng. Schema v4 bỏ hai cột này
+        // nên không gọi bản đồ lúc chốt đơn nữa (đỡ chậm); kiểm tra địa chỉ vẫn làm ở màn hình POS (checkAddress).
 
         List<FacebookOrderRequest.Item> rawList = req.items();
         if (rawList == null || rawList.isEmpty()) {
@@ -929,7 +916,7 @@ public class FacebookService {
         int orderId = orders.insertOrder(new FacebookOrderRepository.NewOrder(
                 actorId, orderNumber, initialStatus, paymentMethod,
                 itemsAmount, promotionId, promotionName, promotionDiscount, shippingFee, totalAmount,
-                customerName, customerPhone, customerAddress, deliveryLat, deliveryLng, psid));
+                customerName, customerPhone, customerAddress, psid));
         // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
         String shippingPayer = "SHOP".equalsIgnoreCase(req.shippingPayer()) ? "SHOP" : "CUSTOMER";
         orders.setShippingPayer(orderId, shippingPayer);
