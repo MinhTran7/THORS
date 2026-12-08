@@ -1,9 +1,10 @@
 import { useNavigate } from 'react-router-dom';
 import { useCrumbs } from 'layouts/crumbs';
-import { createPromotion } from 'services/promotionService';
+import { promotionApi } from '../api';
 import PromotionForm from '../components/PromotionForm';
 import { useProducts } from '../hooks';
-import { EMPTY_PROMOTION, isActive, KIND } from '../utils';
+import { EMPTY_PROMOTION, KIND } from '../constants';
+import { isActive } from '../utils';
 
 export default function AddPromotionPage({ kind = 'PRODUCT' }) {
   const navigate = useNavigate();
@@ -21,7 +22,7 @@ export default function AddPromotionPage({ kind = 'PRODUCT' }) {
       submitLabel={`Tạo ${name}`}
       onCancel={() => navigate(base)}
       onSubmit={async (body) => {
-        await createPromotion(body);
+        await promotionApi.create(body);
         navigate(base);
       }}
     />

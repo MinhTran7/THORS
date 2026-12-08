@@ -2,9 +2,9 @@ package com.thors.module.promotion.controller;
 
 import com.thors.module.promotion.dto.PromotionAdjustRequest;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
-import com.thors.module.promotion.dto.PromotionOrdersReport;
+import com.thors.module.promotion.dto.VoucherReport;
 import com.thors.module.promotion.dto.PromotionRequest;
-import com.thors.module.promotion.dto.PromotionSalesReport;
+import com.thors.module.promotion.dto.ProductDiscountReport;
 import com.thors.module.promotion.dto.PromotionStatusRequest;
 import com.thors.module.promotion.dto.PromotionView;
 import com.thors.module.promotion.service.PromotionReportService;
@@ -40,7 +40,7 @@ public class PromotionController {
     }
 
     @GetMapping("/{promotionId}/orders")
-    public PromotionOrdersReport orders(@PathVariable int promotionId) {
+    public VoucherReport orders(@PathVariable int promotionId) {
         return reports.getOrders(promotionId);
     }
 
@@ -50,7 +50,7 @@ public class PromotionController {
     }
 
     @GetMapping("/{promotionId}/sales")
-    public PromotionSalesReport sales(@PathVariable int promotionId, @RequestParam(required = false) String channel) {
+    public ProductDiscountReport sales(@PathVariable int promotionId, @RequestParam(required = false) String channel) {
         return reports.getSales(promotionId, channel);
     }
 

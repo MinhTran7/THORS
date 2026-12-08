@@ -2,13 +2,13 @@ import { useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Box, CircularProgress } from '@mui/material';
 import { useCrumbs } from 'layouts/crumbs';
-import { adjustPromotion, updatePromotion } from 'services/promotionService';
+import { promotionApi } from '../api';
 import PromotionForm from '../components/PromotionForm';
 import { useProducts, usePromotion } from '../hooks';
 import { C } from '../theme';
-import { isActive, KIND, productIdOf, productNameOf, toForm } from '../utils';
+import { KIND } from '../constants';
+import { isActive, productIdOf, productNameOf, toForm } from '../utils';
 
-// Chưa bắt đầu: sửa toàn bộ. Đang diễn ra: chỉ gia hạn (và đổi lượt dùng của mã giảm giá). Còn lại: về trang chi tiết
 export default function EditPromotionPage({ kind = 'PRODUCT' }) {
   const navigate = useNavigate();
   const { promotionId } = useParams();
@@ -31,7 +31,6 @@ export default function EditPromotionPage({ kind = 'PRODUCT' }) {
       </Box>
     );
 
-  // Sửa toàn bộ thì bỏ sản phẩm đã ngừng bán khỏi danh sách đang chọn
   const adjustOnly = !promotion.canEdit;
   const active = products.filter(isActive);
   const activeIds = new Set(active.map(productIdOf));
@@ -62,7 +61,7 @@ export default function EditPromotionPage({ kind = 'PRODUCT' }) {
         submitLabel="Lưu thay đổi"
         onCancel={() => navigate(detailPath)}
         onSubmit={async (body) => {
-          await (adjustOnly ? adjustPromotion(promotionId, body) : updatePromotion(promotionId, body));
+          await (adjustOnly ? promotionApi.adjust(promotionId, body) : promotionApi.update(promotionId, body));
           navigate(detailPath);
         }}
       />

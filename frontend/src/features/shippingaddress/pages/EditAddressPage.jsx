@@ -3,7 +3,7 @@ import { useCrumbs } from 'layouts/crumbs';
 import { shippingAddressApi } from '../api';
 import AddressForm from '../components/AddressForm';
 import { PageStatus } from '../components/AddressDisplay';
-import { useAddress } from '../hooks/useAddress';
+import { useAddress } from '../hooks';
 import { toForm } from '../utils';
 
 export default function EditAddressPage() {

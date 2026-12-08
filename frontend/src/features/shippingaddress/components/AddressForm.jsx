@@ -5,7 +5,7 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { C as STORE, SANS } from 'features/shop/storeTheme';
 import { useDebounced } from 'features/account/hooks';
 import { EMPTY_ADDRESS } from '../constants';
-import { useProvinces } from '../hooks/useProvinces';
+import { useProvinces } from '../hooks';
 import { C, YELLOW, cardSx, inputSx, outlineButtonSx, primaryButtonSx } from '../theme';
 import { fullAddress, toRequest, validateAddress } from '../utils';
 import { AddressMap } from './AddressDisplay';

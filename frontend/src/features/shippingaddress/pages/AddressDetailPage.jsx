@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useCrumbs } from 'layouts/crumbs';
 import { StoreAccountShell } from 'features/account/components/StoreAccount';
 import { AddressDetailCard, PageStatus } from '../components/AddressDisplay';
-import { useAddress } from '../hooks/useAddress';
+import { useAddress } from '../hooks';
 import { addButtonSx } from '../theme';
 
 export default function AddressDetailPage() {

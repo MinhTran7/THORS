@@ -63,14 +63,12 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
   );
 }
 
-// Bảng chọn sản phẩm cho khuyến mãi sản phẩm. busy: sản phẩm đã thuộc khuyến mãi khác trùng thời gian (không chọn được)
-export default function ProductPicker({ products, loading, all, selected, busy, discount, onChange }) {
+export default function ProductPicker({ products, loading, selected, busy, discount, onChange }) {
   const categories = useCategories();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
 
   const categoryById = useMemo(() => new Map(categories.map((c) => [String(c.categoryId), c])), [categories]);
-  // Sản phẩm thuộc danh mục đang lọc hoặc bất kỳ danh mục con, cháu nào của nó
   const visible = useMemo(() => {
     const inBranch = (id) => {
       for (let cur = id, depth = 0; cur && depth < 50; cur = String(categoryById.get(cur)?.parentId ?? ''), depth++)
@@ -83,13 +81,12 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
     });
   }, [products, search, category, categoryById]);
 
-  const current = all ? products.map(productIdOf) : selected;
   const visibleIds = visible.map(productIdOf).filter((id) => !busy[id]);
-  const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => current.includes(id));
-  const pick = (productIds) => onChange({ allProducts: false, productIds });
-  const toggle = (id) => pick(current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
+  const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
+  const pick = (productIds) => onChange({ productIds });
+  const toggle = (id) => pick(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const toggleVisible = () =>
-    pick(allVisibleChecked ? current.filter((id) => !visibleIds.includes(id)) : [...new Set([...current, ...visibleIds])]);
+    pick(allVisibleChecked ? selected.filter((id) => !visibleIds.includes(id)) : [...new Set([...selected, ...visibleIds])]);
 
   return (
     <Box>
@@ -110,7 +107,6 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
           }}
           sx={fieldSx}
         />
-        {/* Cây danh mục giống ô danh mục ở trang khách: bấm tên để lọc, bấm mũi tên để xem danh mục con */}
         <CategoryTreeSelect
           categories={categories}
           value={category === 'ALL' ? '' : category}
@@ -124,10 +120,10 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
           <Checkbox readOnly disableRipple size="small" checked={allVisibleChecked} sx={checkSx} />
           <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.muted }}>Chọn tất cả</Typography>
         </Box>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: current.length ? C.yellowText : C.subtle }}>
-          {products.length > 0 && current.length === products.length
+        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: selected.length ? C.yellowText : C.subtle }}>
+          {products.length > 0 && selected.length === products.length
             ? `Tất cả ${products.length} sản phẩm`
-            : `Đã chọn ${current.length} sản phẩm`}
+            : `Đã chọn ${selected.length} sản phẩm`}
         </Typography>
       </Box>
 
@@ -167,7 +163,7 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
               <ProductRow
                 key={id}
                 product={product}
-                checked={current.includes(id)}
+                checked={selected.includes(id)}
                 busy={busy[id]}
                 discount={discount}
                 categoryName={categoryById.get(String(product.categoryId))?.categoryName ?? product.categoryName}

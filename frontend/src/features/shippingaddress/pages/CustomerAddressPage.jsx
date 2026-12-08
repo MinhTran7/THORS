@@ -8,7 +8,7 @@ import { AddressCard, EmptyAddresses, ErrorBanner } from '../components/AddressL
 import { ConfirmDialog, NoticeDialog } from '../components/AddressDialogs';
 import { PageStatus } from '../components/AddressDisplay';
 import { CONFIRMS, DEFAULT_NOTICE, LIMIT_NOTICE, MAX_ADDRESSES } from '../constants';
-import { useAddresses } from '../hooks/useAddresses';
+import { useAddresses } from '../hooks';
 import { C, addButtonSx } from '../theme';
 
 export default function CustomerAddressPage() {
