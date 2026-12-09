@@ -151,7 +151,6 @@ export async function downloadImportTemplate({
   type,
   variants,
   sourceItems = [],
-  manufacturer = '',
   // Danh mục con đang hoạt động [{categoryName}] — làm ô chọn sổ xuống cho cột Danh mục (phiếu đặt hàng)
   categories = []
 }) {
@@ -204,11 +203,6 @@ export async function downloadImportTemplate({
             header: 'Giá bán (không bắt buộc)',
             key: 'salePrice',
             width: 26
-          },
-          {
-            header: 'Nhà cung cấp',
-            key: 'supplier',
-            width: 28
           }
         ]
       : [])
@@ -382,8 +376,7 @@ export async function downloadImportTemplate({
     [
       'Nhà cung cấp',
       type === 'PURCHASE_ORDER'
-        ? manufacturer ||
-          'Điền một nhà cung cấp cho phiếu, trong form hoặc cột Nhà cung cấp.'
+        ? 'Chọn trên phiếu đặt hàng, không điền trong file.'
         : 'Lấy theo phiếu đặt nguồn.'
     ],
     [

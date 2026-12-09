@@ -100,7 +100,7 @@ class AuthFlowIntegrationTest {
   @Autowired GoogleLoginHandler googleHandler;
   @Autowired FacebookLoginHandler facebookHandler;
 
-  static final String EMAIL = "minh@thors.vn";
+  static final String EMAIL = "minh@gmail.com";
   static final String PASSWORD = "thors123";
   static final String FRONTEND = "http://localhost:3000";
 
@@ -150,6 +150,16 @@ class AuthFlowIntegrationTest {
     var s = new MockHttpSession();
     assertEquals(200, post("/api/auth/register", registration(PASSWORD, PASSWORD), s).getStatus());
     return s;
+  }
+
+  /** Thông tin đăng ký đang chờ OTP trong phiên (chưa có tài khoản trong DB). */
+  com.thors.module.auth.entity.PendingRegistration pending(MockHttpSession s) {
+    return (com.thors.module.auth.entity.PendingRegistration) s.getAttribute("PENDING_REGISTRATION");
+  }
+
+  /** Tài khoản cũ còn chờ xác minh email (tạo từ trước khi đổi luồng đăng ký). */
+  Account unverified(String email) {
+    return users.create("CUSTOMER", "Người dùng", passwords.encode(PASSWORD), email, null, "PENDING_VERIFICATION", null, null, false);
   }
 
   Account active(String role, String email) {
@@ -259,7 +269,7 @@ class AuthFlowIntegrationTest {
       active("CUSTOMER", EMAIL);
       var s = new MockHttpSession();
       var wrongPassword = post("/api/auth/login", Map.of("identifier", EMAIL, "password", "sai-mat-khau"), s);
-      var unknown = post("/api/auth/login", Map.of("identifier", "khong-co@thors.vn", "password", "sai-mat-khau"), new MockHttpSession());
+      var unknown = post("/api/auth/login", Map.of("identifier", "khong-co@gmail.com", "password", "sai-mat-khau"), new MockHttpSession());
 
       assertEquals(401, wrongPassword.getStatus());
       assertEquals("CREDENTIALS", body(wrongPassword).get("code").asText());
@@ -302,7 +312,7 @@ class AuthFlowIntegrationTest {
     @Test
     @DisplayName("IT-AUTH-05 - tài khoản chưa xác minh email: trả verificationRequired, không tạo phiên")
     void it05() throws Exception {
-      registered();
+      unverified(EMAIL);
       var s = new MockHttpSession();
       var r = post("/api/auth/login", Map.of("identifier", EMAIL, "password", PASSWORD), s);
       assertEquals(200, r.getStatus());
@@ -408,20 +418,22 @@ class AuthFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-AUTH-11 - email Google trùng tài khoản chưa liên kết: về /login?error=google_link_required, không tự liên kết")
+    @DisplayName("IT-AUTH-11 - email Google trùng tài khoản chưa liên kết: tự liên kết rồi đăng nhập, Admin cũng vậy")
     void it11() throws Exception {
       var a = active("OWNER", EMAIL);
 
       var back = googleReturn(new MockHttpSession(), "google-sub-2", EMAIL, "Owner", true);
 
-      assertEquals(FRONTEND + "/login?error=google_link_required", back.redirect());
-      assertTrue(back.session().isInvalid(), "xóa phiên");
-      assertTrue(users.byGoogle("google-sub-2").isEmpty());
-      var saved = users.byId(a.id()).orElseThrow();
-      assertNull(saved.googleSubject());
-      assertEquals("OWNER", saved.role());
-      assertEquals(0, audits("GOOGLE_LINK"));
-      assertEquals(0, audits("LOGIN"));
+      assertEquals(FRONTEND + "/auth/google/callback", back.redirect());
+      assertEquals(a.id(), users.byGoogle("google-sub-2").orElseThrow().id(), "Google gắn vào đúng tài khoản cũ");
+      assertEquals("OWNER", users.byId(a.id()).orElseThrow().role(), "giữ nguyên vai trò");
+      assertEquals(1, count("SELECT COUNT(*) FROM `user`"), "không tạo tài khoản mới");
+
+      var admin = active("ADMIN", "admin@gmail.com");
+      var adminBack = googleReturn(new MockHttpSession(), "google-sub-3", "admin@gmail.com", "Admin", true);
+      assertEquals(FRONTEND + "/auth/google/callback", adminBack.redirect(), "Admin cũng đăng nhập Google được luôn");
+      assertEquals(admin.id(), users.byGoogle("google-sub-3").orElseThrow().id());
+      assertEquals("ADMIN", users.byId(admin.id()).orElseThrow().role(), "giữ nguyên vai trò Admin");
     }
 
     @Test
@@ -458,7 +470,7 @@ class AuthFlowIntegrationTest {
     @Test
     @DisplayName("IT-AUTH-14 - lần đầu dùng Facebook: nhập email, xác minh OTP rồi mới tạo tài khoản, liên kết và tạo phiên")
     void it14() throws Exception {
-      var back = facebookReturn(new MockHttpSession(), "1001", "Khách Facebook", "fb@thors.vn");
+      var back = facebookReturn(new MockHttpSession(), "1001", "Khách Facebook", "fb@gmail.com");
       assertEquals(FRONTEND + "/auth/facebook/complete", back.redirect());
       var s = back.session();
       assertNotNull(s.getAttribute("FACEBOOK_PENDING"));
@@ -467,19 +479,19 @@ class AuthFlowIntegrationTest {
 
       var ctx = get("/api/auth/facebook/context", s);
       assertEquals(200, ctx.getStatus());
-      assertEquals("fb@thors.vn", body(ctx).get("email").asText());
+      assertEquals("fb@gmail.com", body(ctx).get("email").asText());
       assertFalse(body(ctx).get("linking").asBoolean());
       assertFalse(body(ctx).get("sent").asBoolean());
 
-      var sent = post("/api/auth/facebook/email", Map.of("email", "fb@thors.vn"), s);
+      var sent = post("/api/auth/facebook/email", Map.of("email", "fb@gmail.com"), s);
       assertEquals(200, sent.getStatus());
-      assertEquals("f***@thors.vn", body(sent).get("destination").asText());
-      var pending = users.byIdentifier("fb@thors.vn").orElseThrow();
+      assertEquals("f***@gmail.com", body(sent).get("destination").asText());
+      var pending = users.byIdentifier("fb@gmail.com").orElseThrow();
       assertEquals("CUSTOMER", pending.role());
       assertEquals("PENDING_VERIFICATION", pending.status());
       assertTrue(users.byFacebook("1001").isEmpty(), "chưa liên kết trước khi nhập đúng OTP");
       assertEquals(1, audits("OTP_SENT"));
-      String code = mail.inbox.get("fb@thors.vn");
+      String code = mail.inbox.get("fb@gmail.com");
       assertTrue(code.matches("[0-9]{6}"));
 
       var r = post("/api/auth/facebook/verify", Map.of("code", code), s);
@@ -562,10 +574,10 @@ class AuthFlowIntegrationTest {
       assertEquals(200, ctx.getStatus());
       assertTrue(body(ctx).get("linking").asBoolean());
 
-      var sent = post("/api/auth/facebook/email", Map.of("email", "bat-ky@thors.vn"), fs);
+      var sent = post("/api/auth/facebook/email", Map.of("email", "bat-ky@gmail.com"), fs);
       assertEquals(200, sent.getStatus());
-      assertEquals("m***@thors.vn", body(sent).get("destination").asText(), "mã gửi tới email của tài khoản THORS");
-      assertNull(mail.inbox.get("bat-ky@thors.vn"));
+      assertEquals("m***@gmail.com", body(sent).get("destination").asText(), "mã gửi tới email của tài khoản THORS");
+      assertNull(mail.inbox.get("bat-ky@gmail.com"));
 
       var r = post("/api/auth/facebook/verify", Map.of("code", mail.inbox.get(EMAIL)), fs);
       assertEquals(200, r.getStatus());
@@ -588,26 +600,24 @@ class AuthFlowIntegrationTest {
   @DisplayName("Đăng ký - giai đoạn 1: gửi thông tin (Đăng ký 1.1-1.23)")
   class RegisterSubmit {
     @Test
-    @DisplayName("IT-AUTH-19 - đăng ký hợp lệ: tạo user chờ xác minh, lưu OTP đã băm, gửi email")
+    @DisplayName("IT-AUTH-19 - đăng ký hợp lệ: chưa tạo user, giữ thông tin + OTP đã băm trong phiên, gửi email")
     void it19() throws Exception {
       var s = new MockHttpSession();
       var r = post("/api/auth/register", registration(PASSWORD, PASSWORD), s);
 
       assertEquals(200, r.getStatus());
       assertEquals("REGISTER", body(r).get("context").asText());
-      assertEquals("m***@thors.vn", body(r).get("destination").asText());
+      assertEquals("m***@gmail.com", body(r).get("destination").asText());
       assertEquals(300, body(r).get("otpSeconds").asInt());
-      var a = users.byIdentifier(EMAIL).orElseThrow();
-      assertEquals("CUSTOMER", a.role());
-      assertEquals("PENDING_VERIFICATION", a.status());
-      assertTrue(a.passwordHash().startsWith("$2"), "mật khẩu lưu dạng BCrypt");
+      assertEquals(0, count("SELECT COUNT(*) FROM `user`"), "nhập đúng OTP mới tạo tài khoản");
+      assertEquals(0, count("SELECT COUNT(*) FROM audit_log"));
+      var p = pending(s);
+      assertEquals(EMAIL, p.email);
+      assertTrue(p.passwordHash.startsWith("$2"), "mật khẩu giữ dạng BCrypt");
       String code = mail.inbox.get(EMAIL);
       assertTrue(code.matches("[0-9]{6}"));
-      String stored = db.queryForObject("SELECT verification_code_hash FROM `user`", String.class);
-      assertNotNull(stored);
-      assertNotEquals(code, stored);
-      assertEquals(1, audits("ACCOUNT_CREATE"));
-      assertEquals(1, audits("OTP_SENT"));
+      assertNotNull(p.codeHash);
+      assertNotEquals(code, p.codeHash);
       assertNotNull(s.getAttribute("OTP_CHALLENGE"));
     }
 
@@ -663,7 +673,9 @@ class AuthFlowIntegrationTest {
     void it23() throws Exception {
       var body = new HashMap<String, Object>(registration(PASSWORD, PASSWORD));
       body.put("role", "ADMIN");
-      assertEquals(200, post("/api/auth/register", body, new MockHttpSession()).getStatus());
+      var s = new MockHttpSession();
+      assertEquals(200, post("/api/auth/register", body, s).getStatus());
+      assertEquals(200, post("/api/auth/otp/verify", Map.of("code", mail.inbox.get(EMAIL)), s).getStatus());
       assertEquals("CUSTOMER", users.byIdentifier(EMAIL).orElseThrow().role());
     }
 
@@ -687,7 +699,7 @@ class AuthFlowIntegrationTest {
   @DisplayName("Đăng ký - giai đoạn 2: xác minh OTP (Đăng ký 2.1-2.18)")
   class RegisterVerify {
     @Test
-    @DisplayName("IT-AUTH-25 - mã đúng: kích hoạt tài khoản, xóa mã, đăng nhập được")
+    @DisplayName("IT-AUTH-25 - mã đúng: lúc này mới tạo tài khoản ACTIVE đã xác minh email, đăng nhập được")
     void it25() throws Exception {
       var s = registered();
       var r = post("/api/auth/otp/verify", Map.of("code", mail.inbox.get(EMAIL)), s);
@@ -697,26 +709,26 @@ class AuthFlowIntegrationTest {
       var a = users.byIdentifier(EMAIL).orElseThrow();
       assertEquals("ACTIVE", a.status());
       assertNotNull(a.emailVerifiedAt());
-      assertNull(db.queryForObject("SELECT verification_code_hash FROM `user`", String.class));
       assertEquals(1, audits("ACCOUNT_VERIFIED"));
       assertNull(s.getAttribute("OTP_CHALLENGE"));
+      assertNull(s.getAttribute("PENDING_REGISTRATION"));
       login(EMAIL, PASSWORD);
     }
 
     @Test
-    @DisplayName("IT-AUTH-26 - mã sai: 400 OTP_INVALID, tăng số lần sai, tài khoản vẫn chờ xác minh")
+    @DisplayName("IT-AUTH-26 - mã sai: 400 OTP_INVALID, tăng số lần sai, chưa tạo tài khoản")
     void it26() throws Exception {
       var s = registered();
       var r = post("/api/auth/otp/verify", Map.of("code", wrong(mail.inbox.get(EMAIL))), s);
       assertEquals(400, r.getStatus());
       assertEquals("OTP_INVALID", body(r).get("code").asText());
-      assertEquals(1, count("SELECT verification_attempt_count FROM `user`"));
-      assertEquals("PENDING_VERIFICATION", users.byIdentifier(EMAIL).orElseThrow().status());
+      assertEquals(1, pending(s).attempts);
+      assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, audits("ACCOUNT_VERIFIED"));
     }
 
     @Test
-    @DisplayName("IT-AUTH-27 - sai 5 lần: xóa mã, ghi OTP_LOCK, mã đúng nhập sau bị từ chối OTP_LOCKED")
+    @DisplayName("IT-AUTH-27 - sai 5 lần: hủy mã, khóa 15 phút, mã đúng nhập sau bị từ chối OTP_LOCKED")
     void it27() throws Exception {
       var s = registered();
       String correct = mail.inbox.get(EMAIL);
@@ -724,24 +736,23 @@ class AuthFlowIntegrationTest {
       for (int i = 0; i < 5; i++) last = post("/api/auth/otp/verify", Map.of("code", wrong(correct)), s);
       assertEquals(400, last.getStatus());
       assertEquals("OTP_LOCKED", body(last).get("code").asText());
-      assertEquals(5, count("SELECT verification_attempt_count FROM `user`"));
-      assertNull(db.queryForObject("SELECT verification_code_hash FROM `user`", String.class));
-      assertEquals(1, audits("OTP_LOCK"));
+      assertEquals(5, pending(s).attempts);
+      assertNull(pending(s).codeHash);
       var after = post("/api/auth/otp/verify", Map.of("code", correct), s);
       assertEquals(400, after.getStatus());
       assertEquals("OTP_LOCKED", body(after).get("code").asText());
-      assertEquals("PENDING_VERIFICATION", users.byIdentifier(EMAIL).orElseThrow().status());
+      assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
     }
 
     @Test
-    @DisplayName("IT-AUTH-28 - mã hết hạn (quá 5 phút): 400 OTP_EXPIRED, không kích hoạt")
+    @DisplayName("IT-AUTH-28 - mã hết hạn (quá 5 phút): 400 OTP_EXPIRED, không tạo tài khoản")
     void it28() throws Exception {
       var s = registered();
-      db.update("UPDATE `user` SET verification_expires_at=?", LocalDateTime.now(Clock.systemUTC()).minusMinutes(1));
+      pending(s).expiresAt = System.currentTimeMillis() - 60_000;
       var r = post("/api/auth/otp/verify", Map.of("code", mail.inbox.get(EMAIL)), s);
       assertEquals(400, r.getStatus());
       assertEquals("OTP_EXPIRED", body(r).get("code").asText());
-      assertEquals("PENDING_VERIFICATION", users.byIdentifier(EMAIL).orElseThrow().status());
+      assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, audits("ACCOUNT_VERIFIED"));
     }
 
@@ -766,11 +777,12 @@ class AuthFlowIntegrationTest {
       assertEquals(429, early.getStatus());
       assertEquals("OTP_COOLDOWN", body(early).get("code").asText());
 
-      db.update("UPDATE audit_log SET performed_at=? WHERE action_type='OTP_SENT'",
-              LocalDateTime.now(Clock.systemUTC()).minusSeconds(61));
+      // lần gửi trước lùi về 61 giây trước (thời điểm gửi giữ trong phiên)
+      var sent = pending(s).sentAt;
+      sent.set(sent.size() - 1, System.currentTimeMillis() - 61_000);
       assertEquals(200, post("/api/auth/otp/resend", Map.of(), s).getStatus());
       String fresh = mail.inbox.get(EMAIL);
-      assertEquals(2, audits("OTP_SENT"));
+      assertEquals(2, pending(s).sentAt.size());
       if (!fresh.equals(old)) assertEquals(400, post("/api/auth/otp/verify", Map.of("code", old), s).getStatus());
       assertEquals(200, post("/api/auth/otp/verify", Map.of("code", fresh), s).getStatus());
     }
@@ -821,7 +833,7 @@ class AuthFlowIntegrationTest {
       active("CUSTOMER", EMAIL);
       var known = post("/api/auth/forgot-password", Map.of("identifier", EMAIL), new MockHttpSession());
       mail.inbox.clear();
-      var missing = post("/api/auth/forgot-password", Map.of("identifier", "khong-co@thors.vn"), new MockHttpSession());
+      var missing = post("/api/auth/forgot-password", Map.of("identifier", "khong-co@gmail.com"), new MockHttpSession());
       assertEquals(known.getStatus(), missing.getStatus());
       assertEquals(known.getContentAsString(), missing.getContentAsString());
       assertTrue(mail.inbox.isEmpty());

@@ -26,7 +26,8 @@ public class WarehouseDocuments {
     }
 
     private Map<String, Object> header(int id) {
-        return s.one("SELECT * FROM stock_receipt WHERE receipt_id=?", id);
+        return s.jpa().receipts().findById(id).map(StockReceiptEntity::row)
+                .orElseThrow(() -> new com.thors.common.ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
     }
 
     private List<Map<String, Object>> lines(int id) {
@@ -76,7 +77,9 @@ public class WarehouseDocuments {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT r.*,COALESCE(r.manufacturer_name,parent.manufacturer_name,root.manufacturer_name) AS manufacturer_name,u.full_name AS creator_name,c.full_name AS confirmer_name,
+                SELECT r.*,COALESCE(r.manufacturer_name,parent.manufacturer_name,root.manufacturer_name) AS manufacturer_name,
+                  CASE WHEN r.status<>'CLOSED' THEN r.status_reason END AS rejection_reason,
+                  CASE WHEN r.status='CLOSED' THEN r.status_reason END AS close_reason,u.full_name AS creator_name,c.full_name AS confirmer_name,
                   mv.moved_at AS dispatched_at,parent.receipt_type AS source_type
                 FROM stock_receipt r JOIN `user` u ON u.user_id=r.created_by
                 LEFT JOIN `user` c ON c.user_id=r.confirmed_by
@@ -183,6 +186,16 @@ public class WarehouseDocuments {
                                         ? "UNSETTLED"
                                         : done.compareTo(total) >= 0 ? "SETTLED" : "PARTIAL");
             }
+        }
+        // Phiếu nhập chờ kiểm hàng mà người nhà đã kiểm, xếp kệ và gửi: kèm yêu cầu để chủ cửa hàng xác nhận
+        var waiting = docs.stream()
+                .filter(d -> is(d, "receipt_type", "RECEIPT") && is(d, "status", "APPROVED"))
+                .map(d -> num(d, "receipt_id"))
+                .toList();
+        var requests = receiveRequests(waiting);
+        for (var d : docs) {
+            var request = requests.get(num(d, "receipt_id"));
+            if (request != null && is(d, "status", "APPROVED")) d.put("receive_request", request);
         }
         return docs;
     }
@@ -336,7 +349,8 @@ public class WarehouseDocuments {
         doc.createdBy = creator;
         doc.note = note;
         doc.status = status;
-        return s.jpa().receipts().save(doc).receiptId;
+        // đọc lại để có ngày lập phiếu do DB điền
+        return s.added(s.jpa().receipts().save(doc)).receiptId;
     }
 
     private void writeLines(int id, Document r) {
@@ -474,6 +488,64 @@ public class WarehouseDocuments {
 
     private static String label(Map<String, Object> v) {
         return v.get("product_name") + " · " + v.get("color") + " · " + v.get("size");
+    }
+
+    /** action_type trong audit_log của yêu cầu nhập kho người nhà gửi (xem {@link WarehouseReceiving}). */
+    static final String RECEIVE_REQUEST = "RECEIVE_REQUEST";
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper REQUEST_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * Người nhà gửi nhập kho: kiểm như lúc chốt nhập kho (phiếu đang chờ kiểm hàng, đã quét đủ số trên phiếu) nhưng
+     * không ghi gì. Lỗi thì báo ngay, để chủ cửa hàng không nhận một yêu cầu không xác nhận được.
+     */
+    public void checkReceivable(Account a, int id, boolean lost) {
+        policy.create(a, "RECEIPT");
+        waitingCheck(id);
+        var diffs = new ArrayList<String>();
+        long total = 0;
+        for (var l : lines(id)) {
+            int qty = num(l, "quantity"), scanned = num(l, "scanned_quantity");
+            total += scanned;
+            if (scanned != qty) diffs.add(label(l) + ": phiếu " + qty + ", quét " + scanned);
+        }
+        if (total == 0) throw invalid("Chưa quét sản phẩm nào. Nếu hàng chưa về, hãy hủy phiếu nhập.");
+        if (!diffs.isEmpty()) {
+            if (lost) policy.owner(a); // nhập kho khi mất hàng: chỉ chủ cửa hàng
+            throw invalid("Chưa quét đủ tem (" + String.join("; ", diffs) + "). Quét đủ số trên phiếu rồi mới nhập kho.");
+        }
+    }
+
+    /**
+     * Yêu cầu nhập kho mới nhất người nhà đã gửi cho từng phiếu (mã phiếu → places, reason, surplus,
+     * requester_name, requested_at theo giờ cửa hàng). Phiếu không có yêu cầu thì không có trong kết quả.
+     */
+    public Map<Integer, Map<String, Object>> receiveRequests(Collection<Integer> receipts) {
+        var result = new HashMap<Integer, Map<String, Object>>();
+        if (receipts.isEmpty()) return result;
+        var offset = s.clockOffset();
+        var args = new ArrayList<Object>();
+        args.add(RECEIVE_REQUEST);
+        args.addAll(receipts);
+        for (var row : s.jdbc().queryForList(
+                "SELECT entity_id,new_value,performed_at FROM audit_log WHERE entity_affected='warehouse'"
+                        + " AND action_type=? AND entity_id IN (" + String.join(",", Collections.nCopies(receipts.size(), "?"))
+                        + ") ORDER BY log_id",
+                args.toArray())) {
+            Map<String, Object> request;
+            try {
+                request = new LinkedHashMap<>(REQUEST_JSON.readValue(
+                        (String) row.get("new_value"),
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("Yêu cầu nhập kho trong audit_log không phải JSON hợp lệ.", e);
+            }
+            request.put("requester_name", request.remove("by_name"));
+            request.put("requested_at", time(row.get("performed_at")).minus(offset));
+            result.put(((Number) row.get("entity_id")).intValue(), request); // dòng sau (mới hơn) thay dòng trước
+        }
+        return result;
     }
 
     private Map<String, Object> waitingCheck(int id) {
@@ -805,14 +877,12 @@ public class WarehouseDocuments {
     }
 
     private void takeStock(Account a, Map<String, Object> line, List<Pick> picks, String reason) {
-        // Kho không đếm số lượng theo vị trí: xuất trả chỉ trừ tổng tồn, không chọn lấy ở kệ nào.
+        // Máy tự lấy ở kệ nhiều hàng nhất trước (như bán hàng), không cần chọn vị trí; mỗi nguồn một dòng thẻ kho.
         int detail = num(line, "detail_id"),
                 qty = num(line, "quantity"),
                 item = num(line, "receipt_item_id");
         String label = line.get("product_name") + " · " + line.get("color") + " · " + line.get("size");
-        var variant =
-                s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail);
-        long stock = num(variant, "stock_quantity");
+        long stock = s.lockedStock(detail);
         if (stock < qty)
             throw invalid(String.format("%s: tồn hiện tại %d, không đủ trả %d.", label, stock, qty));
         int held = s.held(detail);
@@ -820,8 +890,10 @@ public class WarehouseDocuments {
             throw invalid(String.format(
                     "%s: tồn %d, đang giữ cho đơn bán %d — chỉ xuất trả được tối đa %d.",
                     label, stock, held, Math.max(0, stock - held)));
-        movement(a, detail, -qty, "SUPPLIER_RETURN", item, null, "return:" + item + ":unassigned", reason);
-        int before = s.jdbc().queryForObject("SELECT stock_quantity FROM product_detail WHERE detail_id=?", Integer.class, detail);
+        for (var t : s.takeShelves(detail, qty, (int) stock))
+            movement(a, detail, -t.quantity(), "SUPPLIER_RETURN", item, t.locationId(),
+                    "return:" + item + ":" + (t.locationId() == null ? "unassigned" : t.locationId()), reason);
+        int before = (int) stock;
         int changed = s.jpa().variants().take(detail, qty);
         if (changed != 1) throw invalid(label + ": tồn không đủ để xuất trả.");
         s.stockAlert(detail, before);

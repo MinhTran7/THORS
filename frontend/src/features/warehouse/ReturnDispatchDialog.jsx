@@ -23,8 +23,8 @@ import { docCode, number, variantLabel } from './model';
 const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
 /**
- * Xuất trả hàng cho nhà cung cấp. Kho không đếm số lượng theo vị trí nên không chọn lấy ở kệ nào:
- * xác nhận là trừ thẳng vào tổng tồn của từng màu/size.
+ * Xuất trả hàng cho nhà cung cấp. Không cần chọn lấy ở kệ nào: xác nhận thì hệ thống trừ tổng tồn và tự lấy
+ * từ kệ nhiều hàng nhất trước, rồi kệ kế tiếp, cuối cùng là hàng chưa lên kệ.
  */
 export default function ReturnDispatchDialog({ doc, onClose, onDone }) {
   const { data, run } = useWarehouse();

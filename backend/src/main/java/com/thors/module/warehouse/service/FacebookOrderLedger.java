@@ -45,7 +45,7 @@ public class FacebookOrderLedger {
             s.lock();
             var orders = s.jdbc()
                     .queryForList(
-                            "SELECT order_number,COALESCE(created_by,user_id,1) AS actor,stock_deducted_at FROM orders"
+                            "SELECT order_number,COALESCE(user_id,1) AS actor,stock_deducted_at FROM orders"
                                     + " WHERE order_id=? FOR UPDATE",
                             orderId);
             if (orders.isEmpty() || orders.get(0).get("stock_deducted_at") != null) return 0;

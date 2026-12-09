@@ -72,7 +72,7 @@ class AuthServiceUnitTest {
   }
 
   private AuthController controller(AuthService auth, PasswordChangeRequirementRepository changes) {
-    return new AuthController(auth, mock(OtpService.class), users, sessions, mock(OtpSender.class), null, changes);
+    return new AuthController(auth, mock(OtpService.class), users, sessions, mock(OtpSender.class), null, changes, codes);
   }
 
   private static ApiException apiStatus(int status, Executable call) {
@@ -109,7 +109,8 @@ class AuthServiceUnitTest {
     @Test
     @DisplayName("UTC-ACC-087: Tài khoản do Owner cấp phải đổi mật khẩu lần đầu")
     void acc087() {
-      var staff = account(30, "STAFF", "PENDING_VERIFICATION", "staff@shop.com");
+      // Tài khoản Owner cấp đã hoạt động ngay, chỉ bị buộc đổi mật khẩu lần đầu
+      var staff = account(30, "STAFF", "ACTIVE", "staff@shop.com");
       when(auth.authenticate("staff@shop.com", GOOD)).thenReturn(staff);
       when(passwordChanges.required(30)).thenReturn(true);
 
@@ -204,19 +205,19 @@ class AuthServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-ACC-093: Mật khẩu mới 9 ký tự")
+    @DisplayName("UTC-ACC-093: Mật khẩu mới 5 ký tự")
     void acc093() {
-      api(400, "PASSWORD", "Mật khẩu cần 10–64 ký tự và tối đa 72 byte.",
-              () -> authService.change(actor, new ChangePassword(GOOD, "Pass@1234", "Pass@1234")));
+      api(400, "PASSWORD", "Mật khẩu cần từ 6 đến 64 ký tự.",
+              () -> authService.change(actor, new ChangePassword(GOOD, "Pas@1", "Pas@1")));
       verifyNoPasswordChange();
     }
 
     @Test
-    @DisplayName("UTC-ACC-094: Mật khẩu mới đúng 10 ký tự")
+    @DisplayName("UTC-ACC-094: Mật khẩu mới đúng 6 ký tự")
     void acc094() {
-      when(passwords.matches("Pass@12345", OLD_HASH)).thenReturn(false);
-      assertDoesNotThrow(() -> authService.change(actor, new ChangePassword(GOOD, "Pass@12345", "Pass@12345")));
-      verify(users).password(30, "bcrypt:Pass@12345", false);
+      when(passwords.matches("Pass@1", OLD_HASH)).thenReturn(false);
+      assertDoesNotThrow(() -> authService.change(actor, new ChangePassword(GOOD, "Pass@1", "Pass@1")));
+      verify(users).password(30, "bcrypt:Pass@1", false);
       verify(passwordChanges).clear(30);
     }
 
@@ -229,7 +230,7 @@ class AuthServiceUnitTest {
       when(passwords.matches("NewMember@2026", OLD_HASH)).thenReturn(false);
       // Repository thật trên JPA giả: tài khoản không bị buộc đổi, UPDATE ảnh hưởng 0 dòng
       var jpaUsers = mock(com.thors.module.account.repository.UserJpaRepository.class);
-      when(jpaUsers.setMustChangePassword(10, false)).thenReturn(0);
+      when(jpaUsers.setMustChangePassword(10, 0)).thenReturn(0);
       var changes = spy(new PasswordChangeRequirementRepository(
               new com.thors.module.account.repository.AccountJpa(
                       jpaUsers, mock(com.thors.module.account.repository.AuditLogJpaRepository.class))));
@@ -239,7 +240,7 @@ class AuthServiceUnitTest {
               () -> auth.change(member, new ChangePassword("Member@2026", "NewMember@2026", "NewMember@2026")));
       verify(users).password(10, "bcrypt:NewMember@2026", false);
       verify(changes).clear(10);
-      verify(jpaUsers).setMustChangePassword(10, false);
+      verify(jpaUsers).setMustChangePassword(10, 0);
     }
   }
 }

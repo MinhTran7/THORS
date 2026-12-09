@@ -54,13 +54,8 @@ public class GoogleAccountService {
     if (existing.isPresent()) {
       // Email đã có tài khoản THORS (vd đăng ký bằng email trước đó): Google đã xác minh email này thuộc về
       // người đang đăng nhập → tự liên kết Google vào tài khoản đó và đăng nhập luôn, không bắt liên kết thủ công.
+      // Áp dụng cho mọi vai trò, kể cả Admin: ai giữ được email này vốn đã đặt lại mật khẩu được bằng OTP email.
       var a = users.lock(existing.get().id());
-      // Admin vẫn phải đăng nhập bằng mật khẩu (tài khoản quản trị không tự liên kết)
-      if ("ADMIN".equals(a.role()))
-        throw new ApiException(
-                409,
-                "GOOGLE_LINK_REQUIRED",
-                "Email đã có tài khoản THORS. Đăng nhập bằng mật khẩu để liên kết Google trước.");
       if (!a.active() && !a.pending())
         throw new ApiException(403, "ACCOUNT_BLOCKED", "Tài khoản chưa kích hoạt hoặc đã bị khóa.");
       if (a.googleSubject() != null && !a.googleSubject().equals(users.googleKey(subject)))

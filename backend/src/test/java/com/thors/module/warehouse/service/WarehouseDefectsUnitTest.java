@@ -153,8 +153,9 @@ class WarehouseDefectsUnitTest {
       assertEquals(2, ((List<?>) result.get("items")).size());
       assertEquals(5, stock(1), "báo lỗi không trừ tồn");
       assertEquals(2, open());
-      assertEquals("Rách, Bung chỉ", db.queryForObject(
-          "SELECT DISTINCT defect_types FROM product_unit WHERE defect_status='OPEN'", String.class));
+      // hai chiếc cùng một lần báo: cùng nội dung lỗi
+      for (int id : db.queryForList("SELECT unit_id FROM product_unit WHERE defect_status='OPEN'", Integer.class))
+        assertEquals("Rách, Bung chỉ", defectInfo(id, "types"));
       assertEquals(1, rows("SELECT COUNT(*) FROM audit_log WHERE action_type='DEFECT_REPORT'"));
     }
 
@@ -222,7 +223,7 @@ class WarehouseDefectsUnitTest {
     @DisplayName("UTC011 - N - Chủ cửa hàng gõ lỗi mới: được lưu và thành lựa chọn trong mẫu lỗi")
     void utc011() {
       run(() -> defects.report(OWNER, "TH000001", 1, List.of("  Thủng   lỗ "), null, "CUSTOMER", null));
-      assertEquals("Thủng lỗ", db.queryForObject("SELECT defect_types FROM product_unit", String.class));
+      assertEquals("Thủng lỗ", defectInfo(db.queryForObject("SELECT unit_id FROM product_unit", Integer.class), "types"));
       assertTrue(run(() -> defects.types(FAMILY)).contains("Thủng lỗ"));
       assertEquals(1, audits("DEFECT_REPORT"));
     }
@@ -246,7 +247,7 @@ class WarehouseDefectsUnitTest {
       var row = run(() -> defects.fix(FAMILY, id, "Giặt sạch"));
       assertEquals("FIXED", row.get("status"));
       assertEquals("FIXED", defectStatus(id));
-      assertEquals("Giặt sạch", db.queryForObject("SELECT defect_resolve_note FROM product_unit WHERE unit_id=?", String.class, id));
+      assertEquals("Giặt sạch", defectInfo(id, "resolve_note"));
       assertEquals(5, stock(1));
       assertEquals(1, audits("DEFECT_FIX"));
     }
@@ -272,27 +273,27 @@ class WarehouseDefectsUnitTest {
   @DisplayName("discard(Account a, int unitId, String note)")
   class Discard {
     @Test
-    @DisplayName("UTC016 - N - Chủ cửa hàng bỏ hẳn 1 chiếc lỗi: tồn 5→4, lấy từ hàng chưa xếp, ghi sổ điều chỉnh -1")
+    @DisplayName("UTC016 - N - Chủ cửa hàng bỏ hẳn 1 chiếc lỗi: tồn 5→4, lấy từ kệ nhiều hàng nhất (A1 2→1), ghi sổ điều chỉnh -1")
     void utc016() {
       int id = report("TH000001", 1);
       var row = run(() -> defects.discard(OWNER, id, "Rách nặng"));
       assertEquals("DISCARDED", row.get("status"));
       assertEquals(4, stock(1));
-      assertEquals(2, shelf(), "còn hàng chưa xếp nên ô kệ giữ nguyên");
+      assertEquals(1, shelf(), "lấy từ kệ trước, hàng chưa lên kệ để sau");
       assertEquals("LOST", db.queryForObject("SELECT status FROM product_unit WHERE unit_id=?", String.class, id));
-      assertEquals(-1, rows("SELECT quantity_change FROM stock_adjustment WHERE idempotency_key=?", "defect:" + id));
+      assertEquals(-1, rows("SELECT quantity_change FROM stock_adjustment WHERE request_key=?", "defect:" + id));
       assertEquals(1, rows("SELECT COUNT(*) FROM audit_log WHERE action_type='DEFECT_DISCARD' AND entity_id=?", id));
     }
 
     @Test
-    @DisplayName("UTC017 - N - Không còn hàng chưa xếp: bỏ hẳn lấy 1 chiếc ra khỏi ô kệ A1")
+    @DisplayName("UTC017 - N - Hàng chỉ ở kệ A1: bỏ hẳn trừ tổng tồn và trừ 1 chiếc ở A1, sổ ghi lấy từ A1")
     void utc017() {
-      db.update("UPDATE product_detail SET stock_quantity=2 WHERE detail_id=1"); // cả 2 chiếc đều ở A1
+      db.update("UPDATE product_detail SET stock_quantity=2 WHERE detail_id=1"); // hàng đang để ở A1
       int id = report("TH000001", 1);
       run(() -> defects.discard(OWNER, id, "Rách nặng"));
       assertEquals(1, stock(1));
-      assertEquals(1, shelf());
-      assertEquals(1, rows("SELECT source_location_id FROM stock_adjustment WHERE idempotency_key=?", "defect:" + id));
+      assertEquals(1, shelf(), "A1 bớt 1 chiếc");
+      assertEquals(1, rows("SELECT COUNT(source_location_id) FROM stock_adjustment WHERE request_key=?", "defect:" + id));
       assertEquals(1, audits("DEFECT_DISCARD"));
     }
 
@@ -399,4 +400,15 @@ class WarehouseDefectsUnitTest {
       error(fails(() -> defects.list(FAMILY, "BROKEN", null)), 409, "WAREHOUSE_CONFLICT", "Trạng thái không hợp lệ.");
     }
   }
+  /** Một trường trong nội dung lỗi (cột JSON product_unit.defect_info, SQL_v4.1) của chiếc {@code id}. */
+  private String defectInfo(int id, String field) {
+    try {
+      var node = new com.fasterxml.jackson.databind.ObjectMapper()
+          .readTree(db.queryForObject("SELECT defect_info FROM product_unit WHERE unit_id=?", String.class, id));
+      return node.hasNonNull(field) ? node.get(field).asText() : null;
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
 }

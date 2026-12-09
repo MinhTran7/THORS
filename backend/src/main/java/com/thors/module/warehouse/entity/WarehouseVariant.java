@@ -34,8 +34,9 @@ public class WarehouseVariant {
     @Column(name = "min_stock_quantity")
     public Integer minStockQuantity;
 
+    /** 1 = bán online (cột int ở SQL_v4.1). */
     @Column(name = "online_sales_enabled")
-    public Boolean onlineSalesEnabled;
+    public Integer onlineSalesEnabled;
 
     @Column(name = "status")
     public String status;

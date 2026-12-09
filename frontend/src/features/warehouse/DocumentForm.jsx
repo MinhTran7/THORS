@@ -551,9 +551,7 @@ function SourceDocumentForm({
                             type,
                             variants: data.variants,
                             sourceItems:
-                              sourceDocument?.items || [],
-                            manufacturer:
-                              f.values.manufacturer
+                              sourceDocument?.items || []
                           });
                         } catch (e) {
                           setError(
@@ -954,21 +952,9 @@ function SourceDocumentForm({
           variants={data.variants}
           sourceItems={sourceDocument?.items || []}
           currentItems={f.values.items}
-          manufacturer={f.values.manufacturer}
           onClose={() => setExcelOpen(false)}
           onApply={(report) => {
             f.setFieldValue('items', report.items);
-
-            if (
-              type === 'PURCHASE_ORDER' &&
-              !f.values.manufacturer.trim() &&
-              report.importedManufacturer
-            ) {
-              f.setFieldValue(
-                'manufacturer',
-                report.importedManufacturer
-              );
-            }
 
             setImportMessage(
               `Đã điền ${report.imports.length} biến thể từ Excel. Hãy kiểm tra rồi lưu phiếu nháp.`

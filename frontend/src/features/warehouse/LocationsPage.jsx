@@ -51,7 +51,6 @@ import {
   RACK_TIER_GAP,
   MAX_COORDINATE
 } from './rackLayout';
-import MoveRequestsPanel from './MoveRequestsPanel';
 import ReceivePlacement, { canHold, receiveLines } from './ReceivePlacement';
 
 function RackForm({ rack, tier, rackId, onClose }) {
@@ -63,6 +62,34 @@ function RackForm({ rack, tier, rackId, onClose }) {
   const tierHasStock = Boolean(
     tier && data.locations.some((l) => l.shelf_level_id === tier.shelf_level_id && l.quantity > 0)
   );
+  // Xóa kệ / tầng: chỉ khi không còn hàng (máy chủ kiểm tra lại)
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleteTarget = isTier ? tier : rack;
+  const rackTierIds = rack ? data.tiers.filter((t) => t.rack_id === rack.rack_id).map((t) => t.shelf_level_id) : [];
+  const hasStock = isTier
+    ? tierHasStock
+    : data.locations.some((l) => rackTierIds.includes(l.shelf_level_id) && l.quantity > 0);
+  const deleteName = isTier ? (tier ? tierName(rack || data.racks.find((r) => r.rack_id === rackId), tier) : '') : `Kệ ${rack?.rack_code || ''}`;
+  const remove = async () => {
+    setDeleting(true);
+    setError('');
+    try {
+      await run(
+        () =>
+          api(isTier ? `/warehouse/racks/${rackId}/tiers/${tier.shelf_level_id}` : `/warehouse/racks/${rack.rack_id}`, {
+            method: 'DELETE'
+          }),
+        isTier ? `Đã xóa tầng ${deleteName}.` : `Đã xóa kệ ${rack.rack_code}.`
+      );
+      onClose();
+    } catch (e) {
+      setError(e.message);
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const layout = useMemo(
     () => buildRackLayout(data.racks, data.tiers),
@@ -405,14 +432,49 @@ function RackForm({ rack, tier, rackId, onClose }) {
             )}
 
             {error && <Alert severity="error">{error}</Alert>}
+
+            {deleteTarget && hasStock && (
+              <Typography variant="caption" color="text.secondary">
+                {isTier ? 'Tầng' : 'Kệ'} còn hàng nên chưa xóa được. Hãy chuyển hết hàng sang {isTier ? 'tầng' : 'kệ'} khác trước.
+              </Typography>
+            )}
+
+            {confirmDelete && (
+              <Alert
+                severity="warning"
+                action={
+                  <Stack direction="row" spacing={1}>
+                    <Button color="error" variant="contained" size="small" onClick={remove} disabled={deleting}>
+                      Xóa
+                    </Button>
+                    <Button color="inherit" size="small" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+                      Không
+                    </Button>
+                  </Stack>
+                }
+              >
+                Xóa {isTier ? `tầng ${deleteName}` : deleteName}
+                {isTier ? '' : ' cùng các tầng của kệ'}? Không hoàn tác được.
+              </Alert>
+            )}
           </Stack>
         </DialogContent>
 
         <DialogActions>
+          {deleteTarget && (
+            <Button
+              color="error"
+              onClick={() => setConfirmDelete(true)}
+              disabled={f.isSubmitting || deleting || hasStock || confirmDelete}
+              sx={{ mr: 'auto' }}
+            >
+              {isTier ? 'Xóa tầng' : 'Xóa kệ'}
+            </Button>
+          )}
           <Button
             type="submit"
             variant="contained"
-            disabled={f.isSubmitting}
+            disabled={f.isSubmitting || deleting}
           >
             Lưu
           </Button>
@@ -422,11 +484,11 @@ function RackForm({ rack, tier, rackId, onClose }) {
   );
 }
 
-// Giá trị đích "Đưa về chưa xếp". Để trống ('') nghĩa là chưa chọn đích và bị chặn.
+// Giá trị đích "Bỏ khỏi kệ" (thành hàng chưa lên kệ). Để trống ('') nghĩa là chưa chọn đích và bị chặn.
 const UNASSIGNED = 'UNASSIGNED';
 
 /**
- * mode = 'place': xếp hàng chưa xếp lên kệ (nguồn cố định là hàng chưa xếp).
+ * mode = 'place': xếp hàng chưa lên kệ (vd hàng khách trả về) lên kệ; nguồn cố định là hàng chưa lên kệ.
  * mode = 'move': chuyển từ một tầng (nguồn cố định là dòng hàng của tầng đó).
  * Không truyền mode: form chung, được chọn nguồn.
  */
@@ -442,10 +504,15 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
       (l) => l.product_location_id === Number(fromLocationId)
     );
 
+  // Số chiếc tối đa chuyển được: số đang ở kệ nguồn, hoặc số chưa lên kệ khi xếp từ hàng chưa lên kệ
+  const available = (fromLocationId) =>
+    fromLocationId ? Number(sourceOf(fromLocationId)?.quantity || 0) : Number(variant.unassigned_quantity || 0);
+
   const f = useFormik({
     initialValues: {
       fromLocationId: mode === 'place' ? '' : from || '',
       toShelfId: selectedShelf || '',
+      quantity: available(mode === 'place' ? '' : from || '') || '',
       description: '',
       photoKeys: []
     },
@@ -464,6 +531,16 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
         errors.toShelfId = 'Hãy chọn một tầng.';
       }
 
+      const max = available(values.fromLocationId);
+      const qty = Number(values.quantity);
+      if (!Number.isInteger(qty) || qty < 1) {
+        errors.quantity = 'Nhập số chiếc cần chuyển (từ 1 trở lên).';
+      } else if (qty > max) {
+        errors.quantity = values.fromLocationId
+          ? `Kệ nguồn chỉ còn ${max} chiếc.`
+          : `Chỉ còn ${max} chiếc chưa lên kệ.`;
+      }
+
       return errors;
     },
 
@@ -473,8 +550,8 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
       try {
         await run(
           () =>
-            // Owner: saved at once. Family: becomes a request the owner confirms.
-            api(owner ? '/warehouse/moves' : '/warehouse/move-requests', {
+            // Chỉ chủ cửa hàng được xếp / chuyển kệ
+            api('/warehouse/moves', {
               method: 'POST',
               body: {
                 detailId: variant.detail_id,
@@ -485,13 +562,13 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
                   values.toShelfId === UNASSIGNED
                     ? null
                     : Number(values.toShelfId),
-                quantity: 1, // không đếm số lượng theo vị trí
+                quantity: Number(values.quantity),
                 description: values.description,
                 photoKeys: values.photoKeys,
                 requestKey: requestKey.current
               }
             }),
-          owner ? 'Đã sắp xếp vị trí.' : 'Đã gửi yêu cầu. Kho sẽ cập nhật khi chủ cửa hàng xác nhận.'
+          'Đã sắp xếp vị trí.'
         );
 
         onClose();
@@ -548,7 +625,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <FlashAlert severity="info">
-              Chỉ ghi sản phẩm để ở kệ nào, tổng tồn không đổi.
+              Chuyển số chiếc sang kệ khác, tổng tồn không đổi.
               {!owner && ' Kho cập nhật khi chủ cửa hàng xác nhận.'}
             </FlashAlert>
 
@@ -556,12 +633,13 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
               label="Chuyển từ"
               value={f.values.fromLocationId}
               disabled={lockSource}
-              onChange={(e) =>
-                f.setFieldValue('fromLocationId', e.target.value)
-              }
+              onChange={(e) => {
+                f.setFieldValue('fromLocationId', e.target.value);
+                f.setFieldValue('quantity', available(e.target.value) || '');
+              }}
             >
               <MenuItem value="">
-                Không chuyển — thêm kệ mới cho sản phẩm
+                Hàng chưa lên kệ (còn {Number(variant.unassigned_quantity || 0)} chiếc)
               </MenuItem>
 
               {data.locations
@@ -575,7 +653,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
                     key={l.product_location_id}
                     value={l.product_location_id}
                   >
-                    {locationLabel(data, l.shelf_level_id)}
+                    {locationLabel(data, l.shelf_level_id)} · {l.quantity} chiếc
                   </MenuItem>
                 ))}
             </Choice>
@@ -619,10 +697,22 @@ export function MoveForm({ variant, selectedShelf, from, mode, onClose }) {
                   value={UNASSIGNED}
                   sx={{ fontStyle: 'italic', color: 'text.secondary' }}
                 >
-                  Bỏ khỏi kệ này (không để ở kệ nào khác)
+                  Bỏ khỏi kệ này (thành hàng chưa lên kệ)
                 </MenuItem>
               )}
             </Choice>
+
+            <Field
+              id="move-qty"
+              label="Số chiếc chuyển"
+              name="quantity"
+              type="number"
+              value={f.values.quantity}
+              onChange={f.handleChange}
+              error={Boolean(f.errors.quantity)}
+              helperText={f.errors.quantity || `Tối đa ${available(f.values.fromLocationId)} chiếc`}
+              slotProps={{ htmlInput: { min: 1, max: available(f.values.fromLocationId) } }}
+            />
 
             {needMetadata && (
               <>
@@ -839,15 +929,19 @@ export default function LocationsPage() {
     const line = lines.find((i) => i.detail_id === receiveCurrent);
     if (!line) return setReceiveHint('Chọn một màu/size trong khung "Cất hàng" trước.');
     if (!canHold(data, t)) return setReceiveHint('Tầng này đã đầy hoặc đang bảo trì, không xếp thêm hàng được. Chọn tầng khác.');
-    // Kho không đếm số lượng theo vị trí: bấm tầng = chọn kệ cho màu/size này (bấm lại tầng đã chọn thì bỏ chọn)
+    // Bấm tầng = thêm kệ cho màu/size này với số còn lại chưa xếp (sửa số ở khung "Cất hàng"); bấm lại tầng đã chọn thì bỏ chọn
     const rows = receivePlaces[line.detail_id] || [];
+    const placed = rows.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
+    if (!rows.some((r) => r.shelfId === t.shelf_level_id) && placed >= line.need)
+      return setReceiveHint(`Đã xếp đủ ${line.need} chiếc. Muốn chia sang kệ này thì giảm số ở kệ khác trước.`);
     const next = rows.some((r) => r.shelfId === t.shelf_level_id)
       ? rows.filter((r) => r.shelfId !== t.shelf_level_id)
-      : [...rows, { shelfId: t.shelf_level_id, quantity: 1 }];
+      : [...rows, { shelfId: t.shelf_level_id, quantity: line.need - placed }];
     const all = { ...receivePlaces, [line.detail_id]: next };
     setReceivePlaces(all);
-    // Vừa chọn kệ cho dòng này thì tự chuyển sang dòng tiếp theo chưa có kệ
-    const pendingLine = next.length > rows.length && lines.find((i) => !(all[i.detail_id] || []).length);
+    // Màu/size này đã xếp đủ thì tự chuyển sang dòng tiếp theo chưa xếp đủ
+    const full = (i) => (all[i.detail_id] || []).reduce((sum, r) => sum + Number(r.quantity || 0), 0) === i.need;
+    const pendingLine = next.length > rows.length && full(line) && lines.find((i) => !full(i));
     if (pendingLine) setReceiveCurrent(pendingLine.detail_id);
   };
 
@@ -864,7 +958,7 @@ export default function LocationsPage() {
   // ?variant=..&move=1 (from Tồn kho) opens the existing place/move form for that variant.
   // ?variant=..&place=1 opens "Xếp lên kệ" with source = hàng chưa xếp of that variant.
   useEffect(() => {
-    if (!variant) return;
+    if (!variant || !owner) return;
     const place = params.get('place') === '1';
     if (!place && params.get('move') !== '1') return;
     setMove(
@@ -876,7 +970,7 @@ export default function LocationsPage() {
     next.delete('move');
     next.delete('place');
     setParams(next, { replace: true });
-  }, [variant, params, setParams]);
+  }, [variant, owner, params, setParams]);
 
   const tier = data.tiers.find(
     (t) => t.shelf_level_id === selected
@@ -1165,8 +1259,6 @@ export default function LocationsPage() {
         ))}
       </Box>
 
-      {!editLayout && <MoveRequestsPanel />}
-
       {/* Bước cất hàng khi xác nhận nhập kho: chọn tầng trên sơ đồ bên dưới */}
       {receiveId && !editLayout && (
         <ReceivePlacement
@@ -1252,9 +1344,10 @@ export default function LocationsPage() {
             <Alert severity="info" sx={{ mb: 2 }}>
               {variantLabel(variant)}
               {' '}· Tổng tồn {number(variant.stock_quantity)}
-              {Number(variant.unassigned_quantity) > 0 && ' · Chưa xếp kệ'}
+              {Number(variant.unassigned_quantity) > 0 &&
+                ` · Hàng trả về chờ xếp kệ ${number(variant.unassigned_quantity)} chiếc`}
 
-              {Number(variant.unassigned_quantity) > 0 && (
+              {owner && Number(variant.unassigned_quantity) > 0 && (
                 <Button
                   size="small"
                   onClick={() =>
@@ -1265,8 +1358,8 @@ export default function LocationsPage() {
                 </Button>
               )}
 
-              {/* Family can shelve too; the owner confirms the request. */}
-              {(
+              {/* Chỉ chủ cửa hàng được xếp / chuyển kệ */}
+              {owner && (
                 <Button
                   size="small"
                   onClick={() => setMove({ variant })}
@@ -1683,6 +1776,7 @@ export default function LocationsPage() {
                         {v
                           ? variantLabel(v)
                           : 'Sản phẩm không còn trong danh sách'}
+                        {` · ${number(l.quantity)} chiếc`}
                       </Typography>
 
                       <Typography
@@ -1734,7 +1828,7 @@ export default function LocationsPage() {
                           direction="row"
                           sx={{ flexWrap: 'wrap' }}
                         >
-                          {v && (
+                          {owner && v && (
                             <Button
                               size="small"
                               onClick={() =>
@@ -1763,7 +1857,8 @@ export default function LocationsPage() {
                   );
                 })}
 
-                {variant &&
+                {owner &&
+                  variant &&
                   tier.status === 'AVAILABLE' && (
                     <Button
                       variant="contained"
@@ -1795,7 +1890,7 @@ export default function LocationsPage() {
         />
       )}
 
-      {move && (
+      {move && owner && (
         <MoveForm
           {...move}
           onClose={() => setMove(null)}

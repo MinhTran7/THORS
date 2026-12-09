@@ -138,8 +138,8 @@ class WarehouseSettlementsUnitTest {
 
   /** Ghi thẳng một khoản vào supplier_settlement (dựng dữ liệu cho các ca đọc). */
   private int entry(String type, Integer returnId, Integer target, long amount, String method) {
-    db.update("INSERT INTO supplier_settlement(settlement_type,supplier_name,return_id,target_receipt_id,amount,payment_method,"
-        + "transaction_date,created_by,request_key) VALUES(?,'NCC A',?,?,?,?,CURRENT_DATE,1,?)",
+    db.update("INSERT INTO supplier_settlement(settlement_type,return_id,target_receipt_id,amount,payment_method,"
+        + "transaction_date,created_by,request_key) VALUES(?,?,?,?,?,CURRENT_DATE,1,?)",
         type, returnId, target, amount, method, key());
     return db.queryForObject("SELECT MAX(settlement_id) FROM supplier_settlement", Integer.class);
   }

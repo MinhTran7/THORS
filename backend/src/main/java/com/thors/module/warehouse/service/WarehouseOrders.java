@@ -236,7 +236,8 @@ public class WarehouseOrders {
                 .queryForList(
                         """
             SELECT r.receipt_id,r.manufacturer_name,r.receipt_date,r.status,r.created_by,r.note,
-              r.confirmed_at,r.rejection_reason,r.closed_at,r.close_reason,
+              r.confirmed_at,CASE WHEN r.status<>'CLOSED' THEN r.status_reason END AS rejection_reason,r.closed_at,
+              CASE WHEN r.status='CLOSED' THEN r.status_reason END AS close_reason,
               u.full_name AS creator_name,u.role AS creator_role,c.full_name AS confirmer_name
             FROM stock_receipt r JOIN `user` u ON u.user_id=r.created_by
             LEFT JOIN `user` c ON c.user_id=r.confirmed_by
@@ -542,8 +543,8 @@ public class WarehouseOrders {
         if (!productIds.isEmpty()) {
             String marks = String.join(",", java.util.Collections.nCopies(productIds.size(), "?"));
             for (var img : s.jdbc().queryForList(
-                    "SELECT product_id,image_url FROM product_image WHERE deleted_at IS NULL AND product_id IN (" + marks + ")"
-                            + " ORDER BY is_primary DESC,image_id ASC",
+                    "SELECT owner_id AS product_id,url AS image_url FROM media WHERE owner_type='PRODUCT' AND deleted_at IS NULL"
+                            + " AND owner_id IN (" + marks + ") ORDER BY is_primary DESC,media_id ASC",
                     productIds.toArray())) {
                 images.computeIfAbsent(num(img, "product_id"), k -> new ArrayList<>()).add((String) img.get("image_url"));
             }

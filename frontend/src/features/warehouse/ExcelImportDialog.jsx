@@ -44,7 +44,6 @@ export default function ExcelImportDialog({
   variants,
   sourceItems,
   currentItems,
-  manufacturer,
   onApply,
   onClose,
   onQuickCreate,
@@ -78,7 +77,6 @@ export default function ExcelImportDialog({
         variants,
         sourceItems,
         currentItems,
-        manufacturer,
         mergeDuplicates,
         existingMode,
         priceMode,
@@ -94,7 +92,6 @@ export default function ExcelImportDialog({
       variants,
       sourceItems,
       currentItems,
-      manufacturer,
       mergeDuplicates
     ]
   );

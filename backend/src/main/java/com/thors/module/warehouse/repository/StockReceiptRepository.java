@@ -2,6 +2,8 @@ package com.thors.module.warehouse.repository;
 
 import com.thors.module.warehouse.entity.StockReceiptEntity;
 import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -9,11 +11,18 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Ghi bảng stock_receipt (đơn đặt / phiếu nhập / phiếu trả NCC). Câu ghi thời điểm (confirmed_at, closed_at)
- * viết SQL gốc để lấy đúng đồng hồ DB như trước. Hàm trả số dòng đổi: 0 = phiếu không còn ở trạng thái chờ.
+ * Đọc / ghi bảng stock_receipt (đơn đặt / phiếu nhập / phiếu trả NCC). Câu ghi thời điểm (confirmed_at, closed_at)
+ * viết SQL gốc để lấy đúng đồng hồ DB như trước. Hàm ghi trả số dòng đổi: 0 = phiếu không còn ở trạng thái chờ.
+ * Lý do từ chối / hủy / đóng phiếu cùng nằm ở cột status_reason (SQL_v4.1).
  */
 @Transactional
 public interface StockReceiptRepository extends JpaRepository<StockReceiptEntity, Integer> {
+    /** Các phiếu nhập (hoặc loại khác) lập từ phiếu {@code source} đang ở một trong các trạng thái. */
+    List<StockReceiptEntity> findBySourceReceiptIdAndReceiptTypeAndStatusInOrderByReceiptId(
+            int source, String type, Collection<String> statuses);
+
+    long countBySourceReceiptIdAndReceiptTypeAndStatusIn(int source, String type, Collection<String> statuses);
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockReceiptEntity r set r.manufacturerName = :manufacturer, r.note = :note where r.receiptId = :id")
     int setHeader(@Param("id") int id, @Param("manufacturer") String manufacturer, @Param("note") String note);
@@ -40,24 +49,24 @@ public interface StockReceiptRepository extends JpaRepository<StockReceiptEntity
     int receive(@Param("id") int id, @Param("by") int by, @Param("note") String note);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(value = "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,close_reason=:reason"
+    @Query(value = "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,status_reason=:reason"
             + " WHERE receipt_id=:id", nativeQuery = true)
     int close(@Param("id") int id, @Param("reason") String reason);
 
     /** Đóng đơn đặt đã xác nhận (nhận thiếu → tự đóng). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(value = "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,close_reason=:reason"
+    @Query(value = "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,status_reason=:reason"
             + " WHERE receipt_id=:id AND status='CONFIRMED'", nativeQuery = true)
     int closeConfirmed(@Param("id") int id, @Param("reason") String reason);
 
     /** Hủy / từ chối kèm lý do. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update StockReceiptEntity r set r.status = :status, r.rejectionReason = :reason where r.receiptId = :id")
+    @Query("update StockReceiptEntity r set r.status = :status, r.statusReason = :reason where r.receiptId = :id")
     int end(@Param("id") int id, @Param("status") String status, @Param("reason") String reason);
 
     /** Hủy đơn đặt đã xác nhận mà chưa nhận hàng. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update StockReceiptEntity r set r.status = 'CANCELLED', r.rejectionReason = :reason"
+    @Query("update StockReceiptEntity r set r.status = 'CANCELLED', r.statusReason = :reason"
             + " where r.receiptId = :id and r.status = 'CONFIRMED'")
     int cancelConfirmed(@Param("id") int id, @Param("reason") String reason);
 

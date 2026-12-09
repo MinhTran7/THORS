@@ -175,8 +175,8 @@ class WarehouseBarcodesUnitTest {
       assertEquals(1, ((Number) item.get("detail_id")).intValue());
       assertEquals("Áo thun", item.get("product_name"));
       assertEquals(150000, ((Number) item.get("price")).intValue());
-      assertEquals(12, ((Number) item.get("assigned_quantity")).intValue());
-      assertEquals(8, ((Number) item.get("unassigned_quantity")).intValue());
+      assertEquals(12, ((Number) item.get("assigned_quantity")).intValue(), "5 + 7 chiếc trên kệ");
+      assertEquals(8, ((Number) item.get("unassigned_quantity")).intValue(), "tồn 20 − 12 trên kệ");
       assertEquals(0, item.get("defective_quantity"));
       @SuppressWarnings("unchecked")
       var locations = (List<Map<String, Object>>) found.get("locations");

@@ -10,7 +10,6 @@ import com.thors.module.account.repository.AccountRepository;
 import com.thors.module.account.repository.PasswordChangeRequirementRepository;
 import com.thors.module.auth.dto.AuthRequests.ChangePassword;
 import com.thors.module.auth.dto.AuthRequests.Register;
-import com.thors.module.auth.entity.OtpChallenge;
 import com.thors.module.auth.repository.OtpRepository;
 import com.thors.module.notification.service.NotificationPublisher;
 import com.thors.module.notification.service.NotificationTypes;
@@ -29,13 +28,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  */
 @DisplayName("AuthService Unit Test")
 class AuthServiceTest {
-  private static final String EMAIL = "minh@thors.vn";
+  private static final String EMAIL = "minh@gmail.com";
   private static final String HASH = "bcrypt:thors123";
 
   private AccountRepository users;
   private OtpRepository codes;
   private OtpService otp;
-  private NotificationPublisher notices;
+  private NotificationPublisher notices;// bên gửi thông báo
   private PasswordChangeRequirementRepository passwordChanges;
   private AuthService service;
 
@@ -85,66 +84,65 @@ class AuthServiceTest {
   // ------------------------------------------------------------------ register
 
   @Nested
-  @DisplayName("register(Register r)")
+  @DisplayName("startRegistration(Register r) / completeRegistration(PendingRegistration p)")
   class RegisterTests {
-    private final OtpChallenge challenge =
-        new OtpChallenge("token-1", 10, "REGISTER_EMAIL", "EMAIL", EMAIL, 0, "REGISTER");
-
     @Test
-    @DisplayName("UTC001 - N - đăng ký hợp lệ: tạo CUSTOMER chờ xác minh và gửi OTP")
+    @DisplayName("UTC001 - N - đăng ký hợp lệ: chưa ghi DB, giữ họ tên + email chuẩn hóa + mật khẩu đã mã hóa")
     void utc001() {
-      when(users.create(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
-          .thenReturn(customer("PENDING_VERIFICATION"));
-      when(otp.issue(10, "REGISTER", "EMAIL", false)).thenReturn(challenge);
+      when(users.byIdentifier(EMAIL)).thenReturn(Optional.empty());
 
-      var result = service.register(new Register(" Trần Minh ", " Minh@THORS.vn ", "thors123", "thors123"));
+      var pending = service.startRegistration(new Register(" Trần Minh ", " Minh@GMAIL.com ", "thors123", "thors123"));
 
-      assertSame(challenge, result);
+      assertEquals("Trần Minh", pending.name);
+      assertEquals(EMAIL, pending.email);
+      assertEquals(HASH, pending.passwordHash);
       verify(otp).requireAvailable("EMAIL");
-      verify(users).create("CUSTOMER", "Trần Minh", "bcrypt:thors123", EMAIL, null, "PENDING_VERIFICATION", null, null, false);
+      verify(users, never()).create(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean());
     }
 
     @Test
     @DisplayName("UTC002 - A - mật khẩu xác nhận không khớp")
     void utc002() {
-      fails(() -> service.register(new Register("Trần Minh", EMAIL, "thors123", "thors124")), 400, "PASSWORD_CONFIRM");
+      fails(() -> service.startRegistration(new Register("Trần Minh", EMAIL, "thors123", "thors124")), 400, "PASSWORD_CONFIRM");
       verifyNoInteractions(users, otp);
     }
 
     @Test
-    @DisplayName("UTC003 - A - dịch vụ email chưa cấu hình: không tạo tài khoản")
+    @DisplayName("UTC003 - A - dịch vụ email chưa cấu hình: không đi tiếp")
     void utc003() {
       doThrow(new ApiException(503, "DELIVERY_NOT_CONFIGURED", "Dịch vụ email OTP chưa được cấu hình."))
           .when(otp).requireAvailable("EMAIL");
-      fails(() -> service.register(new Register("Trần Minh", EMAIL, "thors123", "thors123")), 503, "DELIVERY_NOT_CONFIGURED");
+      fails(() -> service.startRegistration(new Register("Trần Minh", EMAIL, "thors123", "thors123")), 503, "DELIVERY_NOT_CONFIGURED");
       verifyNoInteractions(users);
     }
 
     @Test
-    @DisplayName("UTC004 - A - email đã có tài khoản (repository báo trùng)")
+    @DisplayName("UTC004 - A - email đã có tài khoản đang hoạt động")
     void utc004() {
-      when(users.create(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
-          .thenThrow(new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng."));
-      var e = fails(() -> service.register(new Register("Trần Minh", EMAIL, "thors123", "thors123")), 409, "EMAIL_IN_USE");
+      when(users.byIdentifier(EMAIL)).thenReturn(Optional.of(customer("ACTIVE")));
+      var e = fails(() -> service.startRegistration(new Register("Trần Minh", EMAIL, "thors123", "thors123")), 409, "EMAIL_IN_USE");
       assertEquals("Email đã được sử dụng.", e.getMessage());
-      verify(otp, never()).issue(anyInt(), any(), any(), anyBoolean());
     }
 
     @Test
     @DisplayName("UTC005 - A - không nhập ô xác nhận mật khẩu (null)")
     void utc005() {
-      fails(() -> service.register(new Register("Trần Minh", EMAIL, "thors123", null)), 400, "PASSWORD_CONFIRM");
+      fails(() -> service.startRegistration(new Register("Trần Minh", EMAIL, "thors123", null)), 400, "PASSWORD_CONFIRM");
       verifyNoInteractions(users, otp);
     }
 
     @Test
-    @DisplayName("UTC006 - A - gửi email OTP thất bại: báo lỗi 503 (giao dịch bị hủy)")
+    @DisplayName("UTC006 - N - nhập đúng OTP: tạo CUSTOMER ACTIVE đã xác minh email, ghi ACCOUNT_VERIFIED")
     void utc006() {
-      when(users.create(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
-          .thenReturn(customer("PENDING_VERIFICATION"));
-      when(otp.issue(10, "REGISTER", "EMAIL", false))
-          .thenThrow(new ApiException(503, "DELIVERY_FAILED", "Chưa gửi được OTP. Vui lòng thử lại sau."));
-      fails(() -> service.register(new Register("Trần Minh", EMAIL, "thors123", "thors123")), 503, "DELIVERY_FAILED");
+      when(users.byIdentifier(EMAIL)).thenReturn(Optional.empty());
+      when(users.create(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(customer("ACTIVE"));
+
+      var a = service.completeRegistration(new com.thors.module.auth.entity.PendingRegistration("Trần Minh", EMAIL, HASH));
+
+      assertEquals(10, a.id());
+      verify(users).lockIdentityRegistry();
+      verify(users).create("CUSTOMER", "Trần Minh", HASH, EMAIL, null, "ACTIVE", null, null, true);
+      verify(users).audit(10, "ACCOUNT_VERIFIED", 10, "EMAIL");
     }
   }
 
@@ -168,7 +166,7 @@ class AuthServiceTest {
     void utc008() {
       var a = customer("ACTIVE");
       stored(a);
-      assertSame(a, service.authenticate("  MINH@thors.VN ", "thors123"));
+      assertSame(a, service.authenticate("  MINH@Gmail.COM ", "thors123"));
     }
 
     @Test

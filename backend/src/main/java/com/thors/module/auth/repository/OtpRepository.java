@@ -113,7 +113,7 @@ public class OtpRepository {
   }
   // Ghi đăng nhập đúng mật khẩu → chuỗi sai liên tiếp coi như về 0
   public void loginSuccess(int user) { loginAudit(user,"LOGIN_SUCCESS"); }
-  // Ghi 1 dòng audit_log do hệ thống thực hiện (user_id NULL, actor_type SYSTEM)
+  // Ghi 1 dòng audit_log do hệ thống thực hiện (user_id NULL = hệ thống)
   private void loginAudit(int user,String action) {
     system(user, action, "LOGIN_LOCK".equals(action)?"Password login paused for 15 minutes":action);
   }
@@ -146,7 +146,7 @@ public class OtpRepository {
     users.clearCodeIf(code.userId(), code.id() + ":%");
   }
 
-  /** Một dòng audit_log về user do hệ thống ghi (user_id NULL, actor_type SYSTEM). */
+  /** Một dòng audit_log về user do hệ thống ghi (user_id NULL = hệ thống). */
   private void system(int user, String action, String detail) {
     logs.save(AuditLogEntity.of(null, action, USER, user, detail));
   }

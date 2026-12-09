@@ -379,6 +379,13 @@ export default function ReceiptCheck({ doc, readOnly }) {
           </Button>
         </Box>
       )}
+      {!readOnly && doc.receive_request && (
+        <Alert severity="info">
+          {owner
+            ? `${doc.receive_request.requester_name || 'Người nhà'} đã kiểm hàng, xếp kệ và gửi bạn xác nhận. Bấm "Xác nhận nhập kho" để xem các kệ đã chọn và nhập kho.`
+            : 'Đã gửi chủ cửa hàng xác nhận. Tồn kho và kệ chỉ thay đổi khi chủ cửa hàng xác nhận.'}
+        </Alert>
+      )}
       {!readOnly && noPrice.length > 0 && (
         <Typography variant="caption" color="error" sx={{ textAlign: 'right' }}>
           {`Còn ${number(noPrice.length)} màu/size chưa có giá bán (${noPrice.map(variantLabel).join('; ')}). `}
@@ -419,9 +426,9 @@ export default function ReceiptCheck({ doc, readOnly }) {
               ? `Nhập kho ${number(scanned)} / ${number(expected)} sản phẩm đã đếm, thiếu ${number(expected - scanned)} sản phẩm ở ${number(
                   shortLines.length
                 )} màu/size dưới đây. Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên.`
-              : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay và hàng được cất lên kệ/tầng chọn bên dưới.${
-                  owner ? '' : ' Vị trí sẽ được cập nhật khi chủ cửa hàng xác nhận.'
-                }`
+              : owner
+                ? `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay và hàng được cất lên kệ/tầng chọn bên dưới.`
+                : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Chọn kệ/tầng rồi gửi chủ cửa hàng; tồn kho và kệ chỉ thay đổi khi chủ cửa hàng xác nhận.`
           }
           onClose={() => {
             setClosing(false);

@@ -53,27 +53,45 @@ const mergeHistory = (history = []) =>
     return [...rows, h];
   }, []);
 
-/** Các kệ đang có màu/size này (chỉ để biết đi đếm ở đâu, không ghi số theo kệ). */
-const placesOf = (data, detailId) =>
-  data.locations
-    .filter((l) => l.detail_id === detailId && Number(l.quantity) > 0)
-    .map((l) => locationLabel(data, l.shelf_level_id))
-    .join(', ') || 'Chưa xếp kệ';
+const UNSHELVED_LABEL = 'Chưa lên kệ (hàng trả về chờ xếp kệ)';
 
-/** Kho không đếm số lượng theo vị trí: mỗi màu/size một dòng, số trên máy = tổng tồn. */
+/**
+ * Các chỗ cần đếm của một màu/size: mỗi kệ đang có hàng một ô, cộng phần chưa lên kệ (nếu có).
+ * Màu/size chưa ở kệ nào thì vẫn có một ô "chưa lên kệ" để ghi số đếm được.
+ */
+function partsFor(data, variant) {
+  const shelves = data.locations
+    .filter((l) => l.detail_id === variant.detail_id && Number(l.quantity) > 0)
+    .map((l) => ({
+      locationId: l.product_location_id,
+      label: locationLabel(data, l.shelf_level_id),
+      system: Number(l.quantity),
+      counted: ''
+    }));
+  const unshelved = Math.max(0, Number(variant.stock_quantity) - shelves.reduce((sum, p) => sum + p.system, 0));
+  return unshelved > 0 || !shelves.length
+    ? [...shelves, { locationId: null, label: UNSHELVED_LABEL, system: unshelved, counted: '' }]
+    : shelves;
+}
+
+/** Tổng của một mặt hàng: số trên máy = cộng các ô; số đếm = cộng các ô khi đã đếm đủ mọi ô. */
+const withTotals = (l) => ({
+  ...l,
+  system: l.parts.reduce((sum, p) => sum + p.system, 0),
+  counted: l.parts.every((p) => p.counted !== '') ? String(l.parts.reduce((sum, p) => sum + Number(p.counted), 0)) : ''
+});
+
+/** Kiểm kê theo mặt hàng: mỗi màu/size một dòng, bên trong đếm từng kệ đang chứa nó. */
 function linesFor(data, variant) {
   return [
-    {
+    withTotals({
       key: String(variant.detail_id),
       detailId: variant.detail_id,
-      locationId: null,
       label: variantLabel(variant),
-      place: placesOf(data, variant.detail_id),
-      system: Number(variant.stock_quantity),
-      counted: '',
+      parts: partsFor(data, variant),
       reason: '',
       note: ''
-    }
+    })
   ];
 }
 
@@ -83,30 +101,37 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
   const [note, setNote] = useState(count?.note || '');
   const [lines, setLines] = useState(() => {
     if (count) {
-      // Mỗi màu/size một dòng. Phiếu cũ còn tách theo vị trí thì gộp lại, cộng số đếm của các vị trí.
+      // Mở lại phiếu: lấy các kệ hiện tại của từng mặt hàng, điền lại số đã đếm ở từng kệ
       const merged = new Map();
       for (const l of count.lines) {
-        const old = merged.get(l.detail_id);
-        if (old) {
-          old.counted = String(Number(old.counted) + Number(l.counted_quantity));
-          continue;
+        let item = merged.get(l.detail_id);
+        if (!item) {
+          const v = data.variants.find((x) => x.detail_id === l.detail_id);
+          item = {
+            key: String(l.detail_id),
+            detailId: l.detail_id,
+            label: `${l.product_name} · ${l.color} · ${l.size}`,
+            parts: v ? partsFor(data, v) : [],
+            reason: l.reason_code || '',
+            note: l.note || ''
+          };
+          merged.set(l.detail_id, item);
         }
-        merged.set(l.detail_id, {
-          key: String(l.detail_id),
-          detailId: l.detail_id,
-          locationId: null,
-          label: `${l.product_name} · ${l.color} · ${l.size}`,
-          place: placesOf(data, l.detail_id),
-          system: Number(l.current_quantity ?? l.system_quantity),
-          counted: String(l.counted_quantity),
-          reason: l.reason_code || '',
-          note: l.note || ''
-        });
+        const locationId = l.product_location_id ?? null;
+        const part = item.parts.find((p) => p.locationId === locationId);
+        if (part) part.counted = String(l.counted_quantity);
+        else
+          item.parts.push({
+            locationId,
+            label: locationId == null ? UNSHELVED_LABEL : l.location_label || 'Kệ cũ',
+            system: Number(l.current_quantity ?? l.system_quantity),
+            counted: String(l.counted_quantity)
+          });
       }
       // Lý do không hợp chiều lệch thì bỏ chọn để chọn lại (số đã báo mất chưa biết lúc này nên tạm cho phép "tìm lại")
-      return [...merged.values()].map((l) =>
-        countReasonsFor(l.counted, l.system, Infinity).includes(l.reason) ? l : { ...l, reason: '' }
-      );
+      return [...merged.values()]
+        .map(withTotals)
+        .map((l) => (countReasonsFor(l.counted, l.system, Infinity).includes(l.reason) ? l : { ...l, reason: '' }));
     }
     const v = data.variants.find((x) => x.detail_id === initialVariant);
     return v ? linesFor(data, v) : [];
@@ -124,12 +149,17 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
     if (allowed.length === 1) return { ...l, reason: allowed[0] };
     return allowed.includes(l.reason) ? l : { ...l, reason: '' };
   };
-  const change = (key, patch) => setLines((all) => all.map((l) => (l.key === key ? fitReason({ ...l, ...patch }) : l)));
+  const change = (key, patch) => setLines((all) => all.map((l) => (l.key === key ? fitReason(withTotals({ ...l, ...patch })) : l)));
+  const changePart = (key, index, counted) =>
+    setLines((all) =>
+      all.map((l) =>
+        l.key === key ? fitReason(withTotals({ ...l, parts: l.parts.map((p, i) => (i === index ? { ...p, counted } : p)) })) : l
+      )
+    );
   const problems = lines.filter(
     (l) =>
       l.counted === '' ||
-      Number(l.counted) < 0 ||
-      !Number.isInteger(Number(l.counted)) ||
+      l.parts.some((p) => Number(p.counted) < 0 || !Number.isInteger(Number(p.counted))) ||
       (Number(l.counted) !== l.system && !l.reason) ||
       // Tìm lại không được nhiều hơn số đã báo mất mà chưa tìm lại
       (l.reason === 'FOUND' && Number(l.counted) - l.system > openLost(l))
@@ -141,13 +171,16 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
   const payload = {
     note,
     requestKey: count ? undefined : requestKey,
-    lines: lines.map((l) => ({
-      detailId: l.detailId,
-      locationId: l.locationId,
-      counted: Number(l.counted),
-      reason: Number(l.counted) !== l.system ? l.reason : null,
-      note: l.note || null
-    }))
+    // Mỗi kệ một dòng gửi lên; lý do áp cho cả mặt hàng khi tổng lệch
+    lines: lines.flatMap((l) =>
+      l.parts.map((p) => ({
+        detailId: l.detailId,
+        locationId: p.locationId,
+        counted: Number(p.counted),
+        reason: Number(l.counted) !== l.system ? l.reason : null,
+        note: l.note || null
+      }))
+    )
   };
   const save = async (next) => {
     setError('');
@@ -195,7 +228,8 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
           <FlashAlert severity="info">
-            Nhập số đếm thực tế ở từng vị trí. Tồn kho chỉ thay đổi khi phiếu được xác nhận.
+            Mỗi màu/size một dòng: đếm ở từng kệ đang chứa nó (và phần chưa lên kệ nếu có). Tổng lệch so với máy thì chọn lý do;
+            chỉ lệch giữa các kệ (để nhầm kệ) thì không cần lý do. Tồn kho và số theo kệ chỉ thay đổi khi phiếu được xác nhận.
           </FlashAlert>
           <Autocomplete
             options={data.variants.filter((v) => !used.has(v.detail_id))}
@@ -226,30 +260,33 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
               {
                 key: 'label',
                 label: 'Sản phẩm',
-                render: (l) => (
-                  <>
-                    <Typography variant="subtitle2">{l.label}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Ở kệ: {l.place}
-                    </Typography>
-                  </>
-                )
+                render: (l) => <Typography variant="subtitle2">{l.label}</Typography>
               },
-              { key: 'system', label: 'Số lượng trên hệ thống', align: 'right', render: (l) => number(l.system) },
               {
                 key: 'counted',
-                label: 'Thực đếm',
+                label: 'Đếm từng kệ (trên máy → thực đếm)',
                 render: (l) => (
-                  <TextField
-                    size="small"
-                    type="number"
-                    value={l.counted}
-                    onChange={(e) => change(l.key, { counted: e.target.value })}
-                    slotProps={{ htmlInput: { min: 0, step: 1, 'aria-label': `Thực đếm ${l.label} ${l.place}` } }}
-                    sx={{ width: 100 }}
-                  />
+                  <Stack spacing={0.75}>
+                    {l.parts.map((p, i) => (
+                      <Stack key={p.locationId ?? 'unshelved'} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                        <Typography variant="body2" sx={{ minWidth: 160 }}>
+                          {p.label} · máy {number(p.system)}
+                        </Typography>
+                        <TextField
+                          size="small"
+                          type="number"
+                          value={p.counted}
+                          onChange={(e) => changePart(l.key, i, e.target.value)}
+                          slotProps={{ htmlInput: { min: 0, step: 1, 'aria-label': `Thực đếm ${l.label} ${p.label}` } }}
+                          sx={{ width: 90 }}
+                        />
+                      </Stack>
+                    ))}
+                  </Stack>
                 )
               },
+              { key: 'system', label: 'Tổng trên máy', align: 'right', render: (l) => number(l.system) },
+              { key: 'total', label: 'Tổng đếm', align: 'right', render: (l) => (l.counted === '' ? '—' : number(l.counted)) },
               {
                 key: 'diff',
                 label: 'Chênh lệch',
@@ -281,7 +318,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
                           ? `Chỉ tìm lại được tối đa ${number(openLost(l))} cái. Phần dư còn lại phải lập phiếu nhập.`
                           : undefined
                       }
-                      slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': `Lý do ${l.label} ${l.place}` } } }}
+                      slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': `Lý do ${l.label}` } } }}
                     >
                       <MenuItem value="">Chọn lý do</MenuItem>
                       {countReasonsFor(l.counted, l.system, openLost(l)).map((k) => (
@@ -347,7 +384,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
       </DialogContent>
       <DialogActions>
         <Typography sx={{ mr: 'auto', ml: 2 }} color={problems.length ? 'warning.main' : 'text.secondary'}>
-          {problems.length ? `${problems.length} dòng chưa nhập số đếm hoặc chưa chọn lý do` : `${lines.length} dòng`}
+          {problems.length ? `${problems.length} mặt hàng chưa đếm đủ các kệ hoặc chưa chọn lý do` : `${lines.length} mặt hàng`}
         </Typography>
         <Button disabled={busy} onClick={onClose}>
           Đóng
@@ -427,8 +464,8 @@ function CountDetail({ id, onClose, onEdit }) {
                         {l.product_name} · {l.color} · {l.size}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
-                        {/* Phiếu cũ lập theo vị trí vẫn hiện vị trí đã ghi; phiếu mới không ghi theo vị trí */}
-                        {l.location_label || ''}
+                        {/* Mỗi dòng là một kệ của mặt hàng, hoặc phần chưa lên kệ */}
+                        {l.location_label || 'Chưa lên kệ'}
                       </Typography>
                     </>
                   )

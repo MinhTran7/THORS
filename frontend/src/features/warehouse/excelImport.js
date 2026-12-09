@@ -11,12 +11,12 @@ export const IMPORT_FIELDS = [
   ['category', 'Danh mục (hàng mới)'],
   ['quantity', 'Số lượng'],
   ['unitPrice', 'Giá nhập'],
-  ['salePrice', 'Giá bán (không bắt buộc)'],
-  ['manufacturer', 'Nhà sản xuất / nhà cung cấp']
+  ['salePrice', 'Giá bán (không bắt buộc)']
 ];
+// Nhà cung cấp chọn trên phiếu, không đọc từ file Excel (file cũ còn cột này thì bỏ qua).
 
 // Các trường chỉ có ở phiếu đặt hàng
-export const ORDER_ONLY_FIELDS = ['unitPrice', 'salePrice', 'category', 'manufacturer'];
+export const ORDER_ONLY_FIELDS = ['unitPrice', 'salePrice', 'category'];
 
 const aliases = {
   category: ['danh muc', 'danh muc san pham', 'loai hang', 'category'],
@@ -47,14 +47,6 @@ const aliases = {
     'gia von',
     'unit price',
     'unit_price'
-  ],
-  manufacturer: [
-    'nha cung cap',
-    'nha san xuat',
-    'nha san xuat nha cung cap',
-    'ncc',
-    'supplier',
-    'manufacturer'
   ]
 };
 
@@ -160,7 +152,6 @@ export function checkImport(
     variants,
     sourceItems = [],
     currentItems = [],
-    manufacturer = '',
     mergeDuplicates = false,
     existingMode = '',
     priceMode = '',
@@ -384,10 +375,7 @@ export function checkImport(
       quantity,
       unitPrice,
       source,
-      errors,
-      supplier: String(
-        read(row, mapping, 'manufacturer')
-      ).trim()
+      errors
     };
   });
 
@@ -445,37 +433,6 @@ export function checkImport(
         )
       );
     }
-  }
-
-  const suppliers = [
-    ...new Set(
-      inspected
-        .filter((r) => !r.skipped && r.supplier)
-        .map((r) => matchText(r.supplier))
-    )
-  ];
-
-  if (
-    type === 'PURCHASE_ORDER' &&
-    suppliers.length > 1
-  ) {
-    issues.push(
-      'Một phiếu đặt chỉ thuộc một nhà cung cấp. Hãy tách dữ liệu theo nhà cung cấp.'
-    );
-  }
-
-  const importedManufacturer =
-    inspected.find((r) => !r.skipped && r.supplier)?.supplier || '';
-
-  if (
-    type === 'PURCHASE_ORDER' &&
-    importedManufacturer &&
-    manufacturer.trim() &&
-    matchText(importedManufacturer) !== matchText(manufacturer)
-  ) {
-    issues.push(
-      'Nhà cung cấp trong file khác nhà cung cấp trên phiếu. Hãy kiểm tra lại.'
-    );
   }
 
   const imports = [];
@@ -584,7 +541,6 @@ export function checkImport(
     duplicateGroups,
     items,
     imports,
-    importedManufacturer,
     replaced: conflicts.length,
     conflicts: conflicts.length,
     priceConflicts: priceConflicts.length,

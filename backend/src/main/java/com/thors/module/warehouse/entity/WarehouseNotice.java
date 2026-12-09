@@ -34,4 +34,27 @@ public class WarehouseNotice {
 
     @Column(name = "related_entity_id")
     public Integer relatedEntityId;
+
+    /** NULL = chưa đọc (SQL_v4.1 bỏ cột is_read). */
+    @Column(name = "read_at", insertable = false, updatable = false)
+    public java.time.LocalDateTime readAt;
+
+    @Column(name = "created_at", insertable = false, updatable = false)
+    public java.time.LocalDateTime createdAt;
+
+    /** Dòng như {@code SELECT n.*} trước đây; is_read tính từ read_at, user_notification_id giữ tên cũ. */
+    public java.util.Map<String, Object> row() {
+        return Rows.of(
+                "notification_id", notificationId,
+                "user_notification_id", notificationId,
+                "user_id", userId,
+                "title", title,
+                "message", message,
+                "type", type,
+                "related_entity_type", relatedEntityType,
+                "related_entity_id", relatedEntityId,
+                "is_read", readAt == null ? 0 : 1,
+                "read_at", readAt,
+                "created_at", createdAt);
+    }
 }

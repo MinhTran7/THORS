@@ -2,7 +2,7 @@ import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { FacebookIcon, GoogleIcon } from '../components/ShopAuthArt';
 import { LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Alert, Button, Divider } from '@mui/material';
+import { Alert, AlertTitle, Button, Divider } from '@mui/material';
 import * as Yup from 'yup';
 import { FieldsForm } from '../components/AuthForm';
 import { useCapabilities } from '../components/ChannelPicker';
@@ -10,6 +10,7 @@ import { useAuth } from '../AuthProvider';
 import { identity, landingAfterLogin, safeReturn } from '../validation';
 import { post } from 'services/http';
 import { useEffect, useState } from 'react';
+import { useAutoClear } from '../components/useAutoClear';
 /**
  * MÀN HÌNH ĐĂNG NHẬP (đường dẫn /login, khai báo ở routes/index.jsx).
  *
@@ -39,6 +40,9 @@ const googleMessages = {
   google_in_use: 'Google đã liên kết với tài khoản khác.',
   google_failed: 'Đăng nhập Google chưa thành công. Vui lòng thử lại.'
 };
+/** Tiêu đề khung lỗi: cho biết lỗi đến từ nút Google hay nút Facebook. */
+const socialTitle = (code) =>
+  code.startsWith('google') ? 'Đăng nhập bằng Google chưa được' : code.startsWith('facebook') ? 'Tiếp tục với Facebook chưa được' : 'Chưa đăng nhập được';
 export default function LoginPage() {
   const capabilities = useCapabilities();
   const { setAccount } = useAuth();
@@ -52,15 +56,20 @@ export default function LoginPage() {
   const returnTo = safeReturn(params.get('returnTo'));
   // Thông báo thành công chỉ hiện một lần: giữ lại trong state rồi xoá khỏi URL, F5 sẽ không hiện lại
   const [message, setMessage] = useState(() => params.get('message'));
-  // Thông báo thành công chỉ hiện khoảng 3 giây rồi tự ẩn
+  // Lỗi khi Google / Facebook chuyển về (?error=<mã>): cũng chỉ hiện một lần, không dính sang bước sau
+  const [socialError, setSocialError] = useState(() => params.get('error'));
+  // Thông báo thành công hiện khoảng 3 giây, lỗi hiện 5 giây rồi tự ẩn
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(null), 3000);
     return () => clearTimeout(timer);
   }, [message]);
+  useAutoClear(socialError, () => setSocialError(null));
+  // Xóa message / error khỏi URL ngay khi đọc xong: F5 hoặc chuyển bước sẽ không hiện lại
   useEffect(() => {
-    if (!params.has('message')) return;
+    if (!params.has('message') && !params.has('error')) return;
     params.delete('message');
+    params.delete('error');
     const rest = params.toString();
     navigate({ pathname: location.pathname, search: rest ? '?' + rest : '' }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -77,6 +86,7 @@ export default function LoginPage() {
     // Tài khoản chưa xác minh email: backend KHÔNG tạo phiên đăng nhập.
     // Nhớ lại email + mật khẩu để bước sau gọi POST /auth/activation gửi mã xác minh.
     if (result.verificationRequired) {
+      setSocialError(null);
       setPending({ ...values, channel: result.channel, deliveryAvailable: result.deliveryAvailable });
       sessionStorage.setItem('thorsReturnTo', returnTo);
       return;
@@ -99,8 +109,11 @@ export default function LoginPage() {
       subtitle={pending ? 'Xác minh email trước khi sử dụng tài khoản.' : 'Đăng nhập để tiếp tục trải nghiệm mua sắm của bạn.'}
     >
       {message && <Alert severity="success">{message}</Alert>}
-      {params.get('error') && (
-        <Alert severity="error">{googleMessages[params.get('error')] || 'Chưa thể đăng nhập. Vui lòng thử lại.'}</Alert>
+      {socialError && !pending && (
+        <Alert severity="error">
+          <AlertTitle>{socialTitle(socialError)}</AlertTitle>
+          {googleMessages[socialError] || 'Vui lòng thử lại.'}
+        </Alert>
       )}
       {pending ? (
         <>

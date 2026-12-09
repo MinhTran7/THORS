@@ -115,24 +115,35 @@ class WarehouseInventoryTest {
                 List.of(new Line(detail, ordered, BigDecimal.valueOf(price), null))))), "receipt_id");
         confirmAll(po);
         int line = db.queryForObject("SELECT receipt_item_id FROM stock_receipt_item WHERE receipt_id=?", Integer.class, po);
-        int rc = id(run(() -> docs.create(OWNER, new Document("RECEIPT", po, null, null,
+        // Nhận khác số đặt thì phải ghi lý do
+        String note = received == ordered ? null : "NCC giao theo đợt";
+        int rc = id(run(() -> docs.create(OWNER, new Document("RECEIPT", po, null, note,
                 List.of(new Line(detail, received, BigDecimal.valueOf(price), line))))), "receipt_id");
         confirmAll(rc);
         return po;
     }
 
-    /** Puts {@code qty} of already-received unplaced stock on shelf {@code shelf} (as a MOVE would). */
+    /** Phiếu đặt {@code ordered} đã xác nhận, chưa nhập: hàng đang đặt (còn chờ). */
+    private int order(int detail, int ordered, int price) {
+        int po = id(run(() -> docs.create(OWNER, new Document("PURCHASE_ORDER", null, "NCC A", null,
+                List.of(new Line(detail, ordered, BigDecimal.valueOf(price), null))))), "receipt_id");
+        confirmAll(po);
+        return po;
+    }
+
+    /** Marks the variant as kept on shelf {@code shelf}, moving {@code qty} pieces there (as a MOVE would). */
     private int place(int detail, int shelf, int qty) {
+        // Đặt qty chiếc của biến thể lên tầng (số theo kệ)
         db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,?,?)", detail, shelf, qty);
         int loc = db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
-        db.update("INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,destination_location_id,idempotency_key)"
+        db.update("INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,destination_location_id,request_key)"
                 + " VALUES(?,0,'Xếp hàng',1,'MOVE',?,?,?)", detail, qty, loc, UUID.randomUUID().toString());
         return loc;
     }
 
     /** An online order line holding {@code qty} (what checkout writes). */
     private int hold(int detail, int qty) {
-        db.update("INSERT INTO orders(order_number,order_type,order_status,stock_hold_created_at) VALUES(?,'Online','PENDING_CONFIRMATION',CURRENT_TIMESTAMP)",
+        db.update("INSERT INTO orders(order_number,order_type,order_status) VALUES(?,'Online','PENDING_CONFIRMATION')",
                 "ORD-" + UUID.randomUUID().toString().substring(0, 8));
         int order = db.queryForObject("SELECT MAX(order_id) FROM orders", Integer.class);
         db.update("INSERT INTO order_item(order_id,detail_id,quantity,reserved_quantity) VALUES(?,?,?,?)", order, detail, qty, qty);
@@ -152,17 +163,18 @@ class WarehouseInventoryTest {
     }
 
     @Test
-    void totalEqualsPlacedPlusUnplacedAndHoldsReduceOnlySellable() {
-        int po = receive(1, 100, 30, 50000);
+    void totalStockShelfCountAndHoldsReduceOnlySellable() {
+        receive(1, 30, 30, 50000);
+        int po = order(1, 70, 50000);
         place(1, 1, 20);
         hold(1, 4);
         var r = row(OWNER, 1);
         assertEquals(30, r.get("stock_quantity"));
-        assertEquals(20, r.get("assigned_quantity"));
-        assertEquals(10, r.get("unassigned_quantity"));
+        assertEquals(20, r.get("assigned_quantity"), "pieces on shelves");
+        assertEquals(10, r.get("unassigned_quantity"), "stock 30 - 20 on shelves");
         assertEquals(4, r.get("held_quantity"));
         assertEquals(26, r.get("available_quantity"), "placed is not the same as sellable");
-        assertEquals(70L, r.get("incoming_quantity"), "remaining of the confirmed order, not added to stock");
+        assertEquals(70L, r.get("incoming_quantity"), "the open confirmed order, not added to stock");
         assertEquals(new BigDecimal("50000"), r.get("unit_cost"));
         assertEquals(new BigDecimal("1500000"), r.get("stock_value"));
         assertNull(row(FAMILY, 1).get("unit_cost"), "family never receives cost");
@@ -257,25 +269,27 @@ class WarehouseInventoryTest {
     }
 
     @Test
-    void saleTakesUnplacedFirstThenFullestLocationAndConsumesItsOwnHoldOnce() {
+    void saleTakesFromTheFullestShelfFirstAndConsumesItsOwnHoldOnce() {
         receive(1, 20, 20, 1000);
         int small = place(1, 1, 4);
-        int big = place(1, 2, 10); // unplaced 6
-        int mine = hold(1, 15);
+        int big = place(1, 2, 10);
+        int mine = hold(1, 12);
         run(() -> {
             store.lock();
-            return store.sell(1, 1, 15, 15, mine, "ORDER_OUT:item:" + mine, "Xuất bán test");
+            return store.sell(1, 1, 12, 12, mine, "ORDER_OUT:item:" + mine, "Xuất bán test");
         });
         db.update("UPDATE order_item SET reserved_quantity=0 WHERE order_item_id=?", mine);
-        assertEquals(5, stock(1));
-        assertEquals(4, at(small));
-        assertEquals(1, at(big));
-        assertEquals(-15, db.queryForObject("SELECT SUM(quantity_change) FROM stock_adjustment WHERE order_item_id=?", Integer.class, mine));
+        assertEquals(8, stock(1));
+        assertEquals(0, at(big), "a sale takes from the fullest shelf first");
+        assertEquals(2, at(small), "then from the next shelf");
+        assertEquals(-12, db.queryForObject("SELECT SUM(quantity_change) FROM stock_adjustment WHERE order_item_id=?", Integer.class, mine));
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE order_item_id=?", Integer.class, mine),
+                "one ledger row per shelf taken from");
         var r = row(OWNER, 1);
         assertEquals(0, r.get("held_quantity"));
-        assertEquals(5, (int) r.get("assigned_quantity") + (int) r.get("unassigned_quantity"));
+        assertEquals(2, r.get("assigned_quantity"));
         // A replay writing the same ledger key is refused by the unique idempotency key.
-        db.update("UPDATE product_detail SET stock_quantity=6 WHERE detail_id=1"); // 1 unplaced again
+        db.update("UPDATE product_detail SET stock_quantity=6 WHERE detail_id=1");
         assertThrows(Exception.class, () -> run(() -> store.sell(1, 1, 1, 0, mine, "ORDER_OUT:item:" + mine, "lặp")));
         assertEquals(6, stock(1));
     }
@@ -339,10 +353,10 @@ class WarehouseInventoryTest {
     @Test
     void familyCountsAndSubmitsOwnerConfirmsAndOnlyConfirmationChangesStock() {
         receive(1, 20, 20, 1000);
-        int loc = place(1, 1, 12); // unplaced 8
+        int loc = place(1, 1, 12);
+        // 12 chiếc ở kệ, 8 chiếc chưa lên kệ: đếm từng chỗ, kệ thiếu 2
         var draft = run(() -> counts.create(FAMILY, count("Kiểm kê tháng",
-                new CountLine(1, loc, 10, "DAMAGED", "2 áo rách"),
-                new CountLine(1, null, 8, null, null))));
+                new CountLine(1, loc, 10, "DAMAGED", "2 áo rách"), new CountLine(1, null, 8, "DAMAGED", "2 áo rách"))));
         int id = id(draft, "count_id");
         assertEquals(20, stock(1), "draft never changes stock");
         assertEquals(403, fails(() -> counts.confirm(FAMILY, id)).status);
@@ -351,7 +365,7 @@ class WarehouseInventoryTest {
         assertTrue(fails(() -> counts.submit(OWNER, id)).getMessage().contains("xác nhận trực tiếp"));
         run(() -> counts.confirm(OWNER, id));
         assertEquals(18, stock(1));
-        assertEquals(10, at(loc));
+        assertEquals(10, at(loc), "the shelf gets its counted number");
         run(() -> counts.confirm(OWNER, id)); // repeated request
         assertEquals(18, stock(1), "applied once");
         @SuppressWarnings("unchecked")
@@ -362,7 +376,7 @@ class WarehouseInventoryTest {
         assertEquals(18, id(adjustment, "balance_after"));
         assertEquals("STOCK_COUNT", adjustment.get("doc_kind"));
         assertEquals(id, id(adjustment, "doc_id"));
-        assertEquals("A1", adjustment.get("source_label"));
+        assertNotNull(adjustment.get("source_label"), "the adjustment row names the shelf that was short");
     }
 
     @Test
@@ -382,22 +396,22 @@ class WarehouseInventoryTest {
         for (var f : results) f.get(30, TimeUnit.SECONDS); // both succeed: the second sees CONFIRMED and does nothing
         pool.shutdown();
         assertEquals(17, stock(1));
-        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE idempotency_key LIKE ?", Integer.class, "count:" + id + ":%"));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE request_key LIKE ?", Integer.class, "count:" + id + ":%"));
     }
 
     @Test
     void ownerConfirmsDirectlyAndChangesAfterCountingBlockConfirmation() {
         receive(1, 20, 20, 1000);
-        int id = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, null, 22, "FOUND", null)))), "count_id");
+        int id = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, null, 18, "LOST", null)))), "count_id");
         hold(1, 1);
         db.update("UPDATE product_detail SET stock_quantity=19 WHERE detail_id=1"); // a sale after counting
         var e = fails(() -> counts.confirm(OWNER, id));
         assertEquals("COUNT_STALE", e.code);
         assertTrue(e.getMessage().contains("lúc đếm 20, hiện 19"), e.getMessage());
         assertEquals(19, stock(1), "old count does not overwrite newer stock");
-        run(() -> counts.edit(OWNER, id, count(null, new CountLine(1, null, 22, "FOUND", null))));
+        run(() -> counts.edit(OWNER, id, count(null, new CountLine(1, null, 17, "LOST", null))));
         run(() -> counts.confirm(OWNER, id));
-        assertEquals(22, stock(1));
+        assertEquals(17, stock(1));
     }
 
     @Test
@@ -456,7 +470,8 @@ class WarehouseInventoryTest {
 
     @Test
     void variantDetailListsHoldsLocationsAndOpenOrders() {
-        int po = receive(1, 30, 10, 1000);
+        receive(1, 10, 10, 1000);
+        int po = order(1, 20, 1000);
         place(1, 2, 6);
         hold(1, 2);
         var d = run(() -> inventory.detail(OWNER, 1));

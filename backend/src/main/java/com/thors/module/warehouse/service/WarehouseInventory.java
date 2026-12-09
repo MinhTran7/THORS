@@ -234,7 +234,7 @@ public class WarehouseInventory {
                   sale.last_sale_at,fin.first_in_at,COALESCE(led.total,0) AS ledger_total
                 FROM product_detail d JOIN product p ON p.product_id=d.product_id
                 LEFT JOIN category c ON c.category_id=p.category_id
-                LEFT JOIN (SELECT detail_id,COUNT(*) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l
+                LEFT JOIN (SELECT detail_id,SUM(quantity) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l
                   ON l.detail_id=d.detail_id
                 LEFT JOIN (SELECT detail_id,SUM(reserved_quantity) AS held FROM order_item WHERE reserved_quantity>0
                   GROUP BY detail_id) h ON h.detail_id=d.detail_id
@@ -307,10 +307,9 @@ public class WarehouseInventory {
             row.put("price", v.get("price"));
             row.put("status", v.get("status"));
             row.put("stock_quantity", stock);
-            // Kho không đếm số lượng theo vị trí: assigned = số kệ/tầng đang có sản phẩm này.
-            // Chưa có kệ nào mà còn hàng thì cả tồn coi là "chưa xếp kệ"; đã có kệ thì 0.
+            // assigned = số đang nằm trên các kệ; phần còn lại là hàng chưa lên kệ (hàng khách trả về chờ xếp kệ).
             row.put("assigned_quantity", assigned);
-            row.put("unassigned_quantity", assigned == 0 ? Math.max(0, stock) : 0);
+            row.put("unassigned_quantity", Math.max(0, stock - assigned));
             row.put("held_quantity", held);
             row.put("available_quantity", Math.max(0, stock - held));
             row.put("hold_shortage", Math.max(0, held - stock));
@@ -567,7 +566,7 @@ public class WarehouseInventory {
         var holdsTask = ParallelReads.start(() -> s.jdbc()
                 .queryForList(
                         """
-                SELECT o.order_id,o.order_number,o.order_type,o.order_status,o.order_date,o.stock_hold_created_at,
+                SELECT o.order_id,o.order_number,o.order_type,o.order_status,o.order_date,o.order_date AS stock_hold_created_at,
                   i.order_item_id,i.quantity,i.reserved_quantity
                 FROM order_item i JOIN orders o ON o.order_id=i.order_id
                 WHERE i.detail_id=? AND i.reserved_quantity>0 ORDER BY o.order_date
@@ -633,10 +632,12 @@ public class WarehouseInventory {
         policy.owner(a);
         if (min != null && (min < 0 || min > 1_000_000))
             throw new ApiException(400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
-        var old = s.migrated(() -> s.one("SELECT min_stock_quantity,status FROM product_detail WHERE detail_id=? FOR UPDATE", detail));
-        if ("DELETED".equals(old.get("status"))) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
+        var old = s.jpa().variants().lockById(detail)
+                .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
+        if ("DELETED".equals(old.status)) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
+        Integer before = old.minStockQuantity;
         s.jpa().variants().setMinimum(detail, min);
-        s.audit(a.id(), "INVENTORY_THRESHOLD", detail, old.get("min_stock_quantity") + " -> " + min);
+        s.audit(a.id(), "INVENTORY_THRESHOLD", detail, before + " -> " + min);
         return Map.of("detail_id", detail, "min_stock_quantity", min == null ? "" : min);
     }
 
@@ -707,7 +708,8 @@ public class WarehouseInventory {
     public Map<String, Object> history(
             Account a, int detail, String kind, String type, LocalDate from, LocalDate to, int page, int pageSize) {
         policy.view(a);
-        var variant = s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=?", detail);
+        int stockNow = s.jpa().variants().stockOf(detail)
+                .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
         boolean moves = "move".equals(kind);
         var labels = locationLabels();
         var offset = dbOffset();
@@ -716,7 +718,7 @@ public class WarehouseInventory {
                         .queryForList(
                                 """
                 SELECT m.adjustment_id,m.detail_id,m.quantity_change,m.reason,m.adjusted_at,m.movement_type,
-                  m.movement_quantity,m.source_location_id,m.destination_location_id,m.idempotency_key,
+                  m.movement_quantity,m.source_location_id,m.destination_location_id,m.request_key AS idempotency_key,
                   u.full_name AS actor_name,r.receipt_id,r.receipt_type,o.order_id,o.order_number,o.order_type,
                   rri.return_request_id
                 FROM stock_adjustment m JOIN `user` u ON u.user_id=m.adjusted_by
@@ -725,11 +727,11 @@ public class WarehouseInventory {
                 LEFT JOIN order_item oi ON oi.order_item_id=m.order_item_id
                 LEFT JOIN orders o ON o.order_id=oi.order_id
                 LEFT JOIN return_request_item rri ON rri.return_request_item_id=m.return_request_item_id
-                WHERE m.detail_id=? AND (m.idempotency_key IS NULL OR m.idempotency_key NOT LIKE 'movereq:%')
+                WHERE m.detail_id=? AND (m.request_key IS NULL OR m.request_key NOT LIKE 'movereq:%')
                 ORDER BY m.adjusted_at DESC,m.adjustment_id DESC
                 """,
                                 detail);
-        int balance = num(variant, "stock_quantity");
+        int balance = stockNow;
         var rows = new ArrayList<Map<String, Object>>();
         for (var raw : all) {
             var m = copy(raw);

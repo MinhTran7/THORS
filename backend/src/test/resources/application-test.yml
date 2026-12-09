@@ -16,6 +16,8 @@ thors:
     enabled: false
   google:
     enabled: false
+  warehouse:
+    default-racks: false
 cloudinary:
   cloud-name: test-cloud
   api-key: test-key

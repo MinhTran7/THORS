@@ -5,13 +5,14 @@ import com.thors.module.warehouse.util.RackGeometry;
 
 import static com.thors.module.warehouse.repository.WarehouseStore.*;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
 import com.thors.module.warehouse.entity.ProductLocationEntity;
 import com.thors.module.warehouse.entity.RackEntity;
 import com.thors.module.warehouse.entity.ShelfLevelEntity;
 import com.thors.module.warehouse.entity.StockAdjustmentEntity;
+import com.thors.module.warehouse.entity.WarehouseMedia;
+import com.thors.module.warehouse.entity.WarehouseNotice;
 import com.thors.module.warehouse.dto.WarehouseRequests;
 import com.thors.module.warehouse.dto.WarehouseRequests.*;
 import java.math.BigDecimal;
@@ -44,28 +45,29 @@ public class WarehouseLayout {
 
         var variants = s.jdbc().queryForList("""
 SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.stock_quantity,d.status,p.product_name,
-  COALESCE(l.assigned,0) AS assigned_quantity,CASE WHEN COALESCE(l.assigned,0)=0 THEN GREATEST(0,d.stock_quantity) ELSE 0 END AS unassigned_quantity
+  COALESCE(l.assigned,0) AS assigned_quantity,GREATEST(0,d.stock_quantity-COALESCE(l.assigned,0)) AS unassigned_quantity
 FROM product_detail d JOIN product p ON p.product_id=d.product_id
-LEFT JOIN (SELECT detail_id,COUNT(*) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l ON l.detail_id=d.detail_id
+LEFT JOIN (SELECT detail_id,SUM(quantity) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l ON l.detail_id=d.detail_id
 WHERE d.status<>'DELETED'
 ORDER BY p.product_name,d.color,d.size
 """);
 
         // (SQL_v4 không còn trạng thái "Tạm khóa" BLOCKED: ràng buộc ck_shelf_level_2 chặn, nên không cần đổi lại.)
-        var tiers = s.jdbc().queryForList(
-                "SELECT * FROM shelf_level ORDER BY rack_id,level_number DESC");
+        var tiers = tierRows();
 
-        var racks = RackGeometry.normalize(
-                s.jdbc().queryForList("SELECT * FROM rack ORDER BY rack_code"),
-                tiers);
+        var racks = RackGeometry.normalize(rackRows(live(s.jpa().racks().findAllByOrderByRackCode())), tiers);
 
-        // Ảnh vị trí nằm trong cột JSON product_location.images; giao diện vẫn nhận danh sách "images" riêng như cũ.
-        var locations = s.jdbc().queryForList(
-                "SELECT * FROM product_location ORDER BY product_location_id");
-        var images = new ArrayList<Map<String, Object>>();
-        for (var l : locations) {
-            images.addAll(imageRows(num(l, "product_location_id"), l.remove("images")));
-        }
+        // Vị trí trên tầng đã xóa (chỉ còn để giữ lịch sử, số lượng 0) không hiện trên sơ đồ
+        var liveTiers = new HashSet<Object>();
+        for (var t : tiers) liveTiers.add(t.get("shelf_level_id"));
+        var locations = s.jpa().locations().findAllByOrderByProductLocationId().stream()
+                .map(ProductLocationEntity::row)
+                .filter(l -> liveTiers.contains(l.get("shelf_level_id")))
+                .toList();
+        // Ảnh vị trí nằm trong bảng media (owner_type LOCATION); giao diện vẫn nhận danh sách "images" riêng như cũ.
+        var images = s.jpa().media().findByOwnerTypeAndDeletedAtIsNullOrderByMediaId(WarehouseMedia.LOCATION).stream()
+                .map(WarehouseLayout::imageRow)
+                .toList();
 
         return Map.of(
                 "variants", variants,
@@ -75,54 +77,60 @@ ORDER BY p.product_name,d.color,d.size
                 "images", images);
     }
 
-    // ===== Ảnh thực tế tại vị trí: product_location.images = [{"url","public_id"}] =====
+    // ===== Ảnh thực tế tại vị trí: bảng media, owner_type LOCATION, owner_id = product_location_id =====
 
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private static final TypeReference<List<Map<String, Object>>> IMAGE_LIST = new TypeReference<>() {};
+    /** Mỗi vị trí tối đa 8 ảnh. */
+    private static final int MAX_IMAGES = 8;
 
-    /** Đọc cột images (chuỗi JSON); trống → danh sách rỗng (sửa được). */
-    private static List<Map<String, Object>> parseImages(Object value) {
-        if (value instanceof byte[] bytes) value = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-        if (value == null || value.toString().isBlank()) return new ArrayList<>();
-        try {
-            return new ArrayList<>(JSON.readValue(value.toString(), IMAGE_LIST));
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException("Cột product_location.images không phải JSON hợp lệ.", e);
-        }
+    /** Ảnh theo dạng giao diện dùng; mã ảnh (product_location_image_id) = media_id, nút "giữ ảnh" gửi lại mã này. */
+    private static Map<String, Object> imageRow(WarehouseMedia m) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("product_location_image_id", m.mediaId);
+        row.put("product_location_id", m.ownerId);
+        row.put("image_url", m.url);
+        row.put("cloud_public_id", m.cloudPublicId);
+        return row;
     }
 
-    private static String imagesJson(List<Map<String, Object>> images) {
-        if (images.isEmpty()) return null;
-        try {
-            return JSON.writeValueAsString(images);
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException(e);
-        }
+    private List<WarehouseMedia> storedImages(int location) {
+        return s.jpa().media().findByOwnerTypeAndOwnerIdAndDeletedAtIsNullOrderByMediaId(WarehouseMedia.LOCATION, location);
     }
 
     /**
-     * Ảnh của một vị trí theo dạng giao diện dùng. Mã ảnh = mã vị trí × 100 + thứ tự ảnh (mỗi vị trí tối đa 8
-     * ảnh), để nút "giữ ảnh" gửi lại đúng ảnh nào.
+     * Tầng đang dùng của các kệ đang dùng, dạng {@code SELECT * FROM shelf_level} trước SQL_v4.1 (có is_active),
+     * theo kệ, tầng cao trước. Tầng/kệ đã xóa nhưng còn giữ để đọc lịch sử (status INACTIVE / is_active 0) bị bỏ qua.
      */
-    private static List<Map<String, Object>> imageRows(int location, Object value) {
-        var rows = new ArrayList<Map<String, Object>>();
-        var images = parseImages(value);
-        for (int i = 0; i < images.size(); i++) {
-            var row = new LinkedHashMap<String, Object>();
-            row.put("product_location_image_id", location * IMAGE_SLOTS + i);
-            row.put("product_location_id", location);
-            row.put("image_url", images.get(i).get("url"));
-            row.put("cloud_public_id", images.get(i).get("public_id"));
-            rows.add(row);
-        }
-        return rows;
+    private List<Map<String, Object>> tierRows() {
+        var racks = new HashSet<Integer>();
+        for (var r : live(s.jpa().racks().findAll())) racks.add(r.rackId);
+        return s.jpa().tiers().findAllByOrderByRackIdAscLevelNumberDesc().stream()
+                .filter(t -> t.active() && racks.contains(t.rackId))
+                .map(ShelfLevelEntity::row)
+                .toList();
     }
 
-    private static final int IMAGE_SLOTS = 100;
+    /** Chỉ kệ đang dùng (is_active = 1); kệ đã xóa nhưng còn giữ để đọc lịch sử thì bỏ qua. */
+    private static List<RackEntity> live(List<RackEntity> racks) {
+        return racks.stream().filter(r -> Objects.equals(r.isActive, 1)).toList();
+    }
 
-    private List<Map<String, Object>> storedImages(int location) {
-        return parseImages(s.one(
-                "SELECT images FROM product_location WHERE product_location_id=?", location).get("images"));
+    /** Kệ đang dùng; kệ đã xóa coi như không còn. */
+    private RackEntity liveRack(int id) {
+        var r = rack(id);
+        if (!Objects.equals(r.isActive, 1)) throw notFound();
+        return r;
+    }
+
+    private static List<Map<String, Object>> rackRows(List<RackEntity> racks) {
+        return racks.stream().map(RackEntity::row).toList();
+    }
+
+    private RackEntity rack(int id) {
+        return s.jpa().racks().findById(id).orElseThrow(WarehouseLayout::notFound);
+    }
+
+    private static ApiException notFound() {
+        return new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
     }
 
     public Map<String, Object> saveRack(
@@ -132,10 +140,7 @@ ORDER BY p.product_name,d.color,d.size
         policy.owner(a);
         s.lock();
 
-        if (s.count(
-                "SELECT COUNT(*) FROM rack WHERE LOWER(rack_code)=LOWER(?) AND rack_id<>?",
-                r.code().trim(),
-                id == null ? 0 : id) > 0) {
+        if (s.jpa().racks().countSameCode(r.code().trim(), id == null ? 0 : id) > 0) {
             throw invalid(
                     "Mã kệ " + r.code().trim()
                             + " đã tồn tại. Hãy chọn mã khác hoặc sửa kệ hiện có.");
@@ -149,13 +154,10 @@ ORDER BY p.product_name,d.color,d.size
         candidate.put("coordinate_x", r.x());
         candidate.put("coordinate_y", r.y());
 
-        RackGeometry.requireFree(
-                candidate,
-                s.jdbc().queryForList("SELECT * FROM rack"),
-                s.jdbc().queryForList("SELECT * FROM shelf_level"));
+        RackGeometry.requireFree(candidate, rackRows(live(s.jpa().racks().findAll())), tierRows());
 
         if (id != null) {
-            s.one("SELECT * FROM rack WHERE rack_id=?", id);
+            liveRack(id);
 
             if (!r.active()
                     && s.count(
@@ -167,19 +169,19 @@ ORDER BY p.product_name,d.color,d.size
                         "Chỉ được ẩn kệ khi đã chuyển hết hàng ra ngoài.");
             }
 
-            s.jpa().racks().update(id, r.code().trim(), r.zone(), r.x(), r.y(), r.active());
+            s.jpa().racks().update(id, r.code().trim(), r.zone(), r.x(), r.y(), r.active() ? 1 : 0);
         } else {
             var rack = new RackEntity();
             rack.rackCode = r.code().trim();
             rack.zone = r.zone();
             rack.coordinateX = r.x();
             rack.coordinateY = r.y();
-            rack.isActive = r.active();
+            rack.isActive = r.active() ? 1 : 0;
             id = s.jpa().racks().save(rack).rackId;
         }
 
         s.audit(a.id(), "RACK_SAVE", id, r.code());
-        return s.one("SELECT * FROM rack WHERE rack_id=?", id);
+        return rack(id).row();
     }
 
     public Map<String, Object> saveRelativeRack(
@@ -190,14 +192,12 @@ ORDER BY p.product_name,d.color,d.size
         s.lock();
         normalizeStored(a);
 
-        var racks = s.jdbc().queryForList(
-                "SELECT * FROM rack ORDER BY rack_id");
-        var tiers = s.jdbc().queryForList(
-                "SELECT * FROM shelf_level");
+        var racks = rackRows(live(s.jpa().racks().findAllByOrderByRackId()));
+        var tiers = tierRows();
 
         var current = id == null
                 ? null
-                : s.one("SELECT * FROM rack WHERE rack_id=?", id);
+                : liveRack(id).row();
 
         var others = racks.stream()
                 .filter(v -> id == null || num(v, "rack_id") != id)
@@ -353,10 +353,8 @@ ORDER BY p.product_name,d.color,d.size
         policy.owner(a);
         s.lock();
 
-        var racks = s.jdbc().queryForList(
-                "SELECT * FROM rack ORDER BY is_active DESC,rack_code,rack_id");
-        var tiers = s.jdbc().queryForList(
-                "SELECT * FROM shelf_level");
+        var racks = rackRows(live(s.jpa().racks().findAllByOrderByIsActiveDescRackCodeAscRackIdAsc()));
+        var tiers = tierRows();
 
         double y = 40;
 
@@ -406,64 +404,181 @@ ORDER BY p.product_name,d.color,d.size
         s.lock();
         normalizeStored(a);
 
-        s.one("SELECT * FROM rack WHERE rack_id=?", rack);
+        String code = liveRack(rack).rackCode;
+        var current = id == null
+                ? null
+                : s.jpa().tiers().findByShelfLevelIdAndRackId(id, rack)
+                        .filter(ShelfLevelEntity::active)
+                        .orElseThrow(WarehouseLayout::notFound);
+
+        // Mỗi kệ chỉ có một tầng mang mỗi số (tầng đã xóa đã được đổi sang số ngoài 1–10)
+        if (s.count("SELECT COUNT(*) FROM shelf_level WHERE rack_id=? AND level_number=? AND shelf_level_id<>?",
+                rack, r.number(), id == null ? 0 : id) > 0) {
+            throw invalid("Kệ " + code + " đã có tầng số " + r.number() + ". Hãy chọn số tầng khác.");
+        }
 
         if (id != null) {
-            var current = s.one(
-                    "SELECT * FROM shelf_level WHERE shelf_level_id=? AND rack_id=?",
-                    id,
-                    rack);
-
             // Chỉ được chuyển tầng sang Bảo trì khi tầng không còn hàng
             if ("MAINTENANCE".equals(r.status())
-                    && !is(current, "status", "MAINTENANCE")
-                    && s.count(
-                    "SELECT COALESCE(SUM(quantity),0) FROM product_location "
-                            + "WHERE shelf_level_id=?",
-                    id) > 0) {
+                    && !"MAINTENANCE".equals(current.status)
+                    && s.jpa().locations().quantityOnTier(id) > 0) {
                 throw invalid(
                         "Tầng còn hàng nên chưa chuyển sang Bảo trì được. Hãy chuyển hết hàng sang tầng khác trước.");
             }
 
-            if (!r.active()
-                    && s.count(
-                    "SELECT COALESCE(SUM(quantity),0) FROM product_location "
-                            + "WHERE shelf_level_id=?",
-                    id) > 0) {
+            if (!r.active() && s.jpa().locations().quantityOnTier(id) > 0) {
                 throw invalid(
                         "Chỉ được ẩn tầng khi đã chuyển hết hàng.");
             }
 
-            s.jpa().tiers().update(id, r.number(), r.status(), r.active());
+            // SQL_v4.1: tầng ẩn lưu status INACTIVE (không còn cột is_active)
+            s.jpa().tiers().update(id, r.number(), ShelfLevelEntity.stored(r.status(), r.active()));
         } else {
             var tier = new ShelfLevelEntity();
             tier.rackId = rack;
             tier.levelNumber = r.number();
-            tier.status = r.status();
-            tier.isActive = r.active();
+            tier.status = ShelfLevelEntity.stored(r.status(), r.active());
             id = s.jpa().tiers().save(tier).shelfLevelId;
         }
 
-        RackGeometry.requireFree(
-                s.one("SELECT * FROM rack WHERE rack_id=?", rack),
-                s.jdbc().queryForList("SELECT * FROM rack"),
-                s.jdbc().queryForList("SELECT * FROM shelf_level"));
+        RackGeometry.requireFree(rack(rack).row(), rackRows(live(s.jpa().racks().findAll())), tierRows());
 
         String name = r.name() == null || r.name().isBlank() ? null : r.name().trim().replaceAll("\\s+", " ");
         s.jpa().tiers().rename(id, name);
 
         s.audit(a.id(), "TIER_SAVE", id, r.status());
 
-        return s.one(
-                "SELECT * FROM shelf_level WHERE shelf_level_id=?",
+        return s.jpa().tiers().findById(id).orElseThrow(WarehouseLayout::notFound).row();
+    }
+
+    // ===== Xóa kệ / tầng: chỉ khi không còn hàng =====
+
+    public Map<String, Object> deleteRack(Account a, int id) {
+        policy.owner(a);
+        s.lock();
+        String code = liveRack(id).rackCode;
+
+        long left = s.count(
+                "SELECT COALESCE(SUM(p.quantity),0) FROM product_location p "
+                        + "JOIN shelf_level l ON l.shelf_level_id=p.shelf_level_id WHERE l.rack_id=?",
                 id);
+        if (left > 0) {
+            throw invalid("Kệ " + code + " còn " + left
+                    + " chiếc hàng nên chưa xóa được. Hãy chuyển hết hàng sang kệ khác rồi xóa.");
+        }
+
+        for (int tier : s.jdbc().queryForList(
+                "SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND status<>'INACTIVE'", Integer.class, id)) {
+            removeTier(tier, code);
+        }
+
+        if (s.count("SELECT COUNT(*) FROM shelf_level WHERE rack_id=?", id) == 0) {
+            s.jdbc().update("DELETE FROM rack WHERE rack_id=?", id);
+        } else {
+            // Còn tầng giữ lịch sử: ẩn kệ và đổi mã để mã cũ dùng lại được cho kệ mới
+            String suffix = " - đã xóa " + id;
+            String kept = code.length() + suffix.length() > 100 ? code.substring(0, 100 - suffix.length()).trim() : code;
+            s.jdbc().update("UPDATE rack SET rack_code=?, is_active=0 WHERE rack_id=?", kept + suffix, id);
+        }
+
+        s.audit(a.id(), "RACK_DELETE", id, code);
+        return Map.of("message", "Đã xóa kệ " + code + ".");
+    }
+
+    public Map<String, Object> deleteTier(Account a, int rack, int id) {
+        policy.owner(a);
+        s.lock();
+        String code = liveRack(rack).rackCode;
+        var tier = s.jpa().tiers().findByShelfLevelIdAndRackId(id, rack)
+                .filter(ShelfLevelEntity::active)
+                .orElseThrow(WarehouseLayout::notFound);
+        String label = tier.levelName == null || tier.levelName.isBlank() ? code + tier.levelNumber : tier.levelName.trim();
+
+        long left = s.jpa().locations().quantityOnTier(id);
+        if (left > 0) {
+            throw invalid("Tầng " + label + " còn " + left
+                    + " chiếc hàng nên chưa xóa được. Hãy chuyển hết hàng sang tầng khác rồi xóa.");
+        }
+
+        removeTier(id, code);
+        s.audit(a.id(), "TIER_DELETE", id, label);
+        return Map.of("message", "Đã xóa tầng " + label + ".");
+    }
+
+    /**
+     * Xóa một tầng đã hết hàng. Tầng chưa từng dính tới phiếu, chuyển kệ, kiểm kê hay hàng lỗi thì xóa hẳn.
+     * Có lịch sử thì không xóa được dòng (lịch sử trỏ tới nó): ẩn tầng (INACTIVE), giữ tên cũ để lịch sử vẫn đọc đúng,
+     * và đổi số tầng sang số ngoài 1–10 để thêm lại tầng cùng số được.
+     */
+    private void removeTier(int tier, String rackCode) {
+        long used = s.count("""
+                SELECT COUNT(*) FROM product_location l WHERE l.shelf_level_id=? AND (
+                  EXISTS (SELECT 1 FROM stock_adjustment x
+                          WHERE x.source_location_id=l.product_location_id OR x.destination_location_id=l.product_location_id)
+                  OR EXISTS (SELECT 1 FROM stock_count_item c WHERE c.product_location_id=l.product_location_id)
+                  OR EXISTS (SELECT 1 FROM product_unit u WHERE u.product_location_id=l.product_location_id))
+                """, tier);
+
+        if (used == 0) {
+            s.jdbc().update("""
+                    UPDATE media SET deleted_at=CURRENT_TIMESTAMP
+                    WHERE owner_type='LOCATION' AND deleted_at IS NULL
+                      AND owner_id IN (SELECT product_location_id FROM product_location WHERE shelf_level_id=?)
+                    """, tier);
+            s.jdbc().update("DELETE FROM product_location WHERE shelf_level_id=?", tier);
+            s.jdbc().update("DELETE FROM shelf_level WHERE shelf_level_id=?", tier);
+            return;
+        }
+
+        var row = s.jdbc().queryForMap("SELECT level_number,level_name FROM shelf_level WHERE shelf_level_id=?", tier);
+        String name = row.get("level_name") == null ? "" : row.get("level_name").toString().trim();
+        String label = name.isEmpty() ? rackCode + row.get("level_number") : name;
+        if (label.length() > 50) label = label.substring(0, 50).trim();
+        s.jdbc().update(
+                "UPDATE shelf_level SET level_name=?, status='INACTIVE', level_number=? WHERE shelf_level_id=?",
+                label, 1000 + tier, tier);
+    }
+
+    // ===== Kho mới: tạo sẵn kệ =====
+
+    /** Đánh dấu ở website_setting: đã tạo kệ mặc định (chỉ tạo một lần, xóa hết kệ sau đó không tạo lại). */
+    public static final String DEFAULT_RACKS_KEY = "warehouse.defaultRacks";
+    public static final int DEFAULT_RACKS = 4;
+    public static final int DEFAULT_TIERS = 5;
+
+    /**
+     * Kho không có kệ nào và chưa từng được tạo kệ mặc định: tạo sẵn 4 kệ A, B, C, D, mỗi kệ 5 tầng "Còn chỗ",
+     * xếp một hàng trên sơ đồ. Kho đang có kệ thì không tạo (và chưa đánh dấu). Trả true khi vừa tạo.
+     */
+    public boolean createDefaultRacks() {
+        s.lock();
+        if (s.count("SELECT COUNT(*) FROM website_setting WHERE setting_key=?", DEFAULT_RACKS_KEY) > 0) return false;
+
+        if (s.count("SELECT COUNT(*) FROM rack") > 0) return false;
+
+        for (int i = 0; i < DEFAULT_RACKS; i++) {
+            var rack = new RackEntity();
+            rack.rackCode = String.valueOf((char) ('A' + i));
+            rack.coordinateX = BigDecimal.valueOf(40 + i * (RackGeometry.WIDTH + RackGeometry.GAP));
+            rack.coordinateY = BigDecimal.valueOf(40);
+            rack.isActive = 1;
+            int id = s.jpa().racks().save(rack).rackId;
+            for (int n = 1; n <= DEFAULT_TIERS; n++) {
+                var tier = new ShelfLevelEntity();
+                tier.rackId = id;
+                tier.levelNumber = n;
+                tier.status = "AVAILABLE";
+                s.jpa().tiers().save(tier);
+            }
+        }
+
+        s.jdbc().update("INSERT INTO website_setting(setting_key,setting_value) VALUES(?,?)", DEFAULT_RACKS_KEY, "created");
+        return true;
     }
 
     private void normalizeStored(Account a) {
-        var original = s.jdbc().queryForList(
-                "SELECT * FROM rack ORDER BY rack_code");
-        var tiers = s.jdbc().queryForList(
-                "SELECT * FROM shelf_level");
+        var original = rackRows(live(s.jpa().racks().findAllByOrderByRackCode()));
+        var tiers = tierRows();
 
         for (var r : RackGeometry.normalize(original, tiers)) {
             var before = original.stream()
@@ -495,27 +610,21 @@ ORDER BY p.product_name,d.color,d.size
         policy.owner(a);
         s.lock();
 
-        var old = s.jdbc().queryForList(
-                "SELECT * FROM stock_adjustment WHERE idempotency_key=?",
-                "move:" + r.requestKey());
+        var old = s.jpa().movements().findByRequestKey("move:" + r.requestKey());
 
-        if (!old.isEmpty()) {
-            var m = old.get(0);
+        if (old.isPresent()) {
+            var m = old.get();
             Integer target = null;
 
-            if (m.get("destination_location_id") != null) {
-                target = num(
-                        s.one(
-                                "SELECT shelf_level_id FROM product_location "
-                                        + "WHERE product_location_id=?",
-                                m.get("destination_location_id")),
-                        "shelf_level_id");
+            if (m.destinationLocationId != null) {
+                target = s.jpa().locations().findById(m.destinationLocationId)
+                        .orElseThrow(WarehouseLayout::notFound).shelfLevelId;
             }
 
-            if (num(m, "detail_id") != r.detailId()
-                    || num(m, "movement_quantity") != r.quantity()
+            if (!Objects.equals(m.detailId, r.detailId())
+                    || !Objects.equals(m.movementQuantity, r.quantity())
                     || !Objects.equals(
-                    m.get("source_location_id"),
+                    m.sourceLocationId,
                     r.fromLocationId())
                     || !Objects.equals(target, r.toShelfId())) {
                 throw invalid(
@@ -525,55 +634,45 @@ ORDER BY p.product_name,d.color,d.size
             return Map.of("message", "Thao tác đã được xử lý.");
         }
 
-        // Kho không đếm số lượng theo vị trí: product_location chỉ đánh dấu "sản phẩm có ở tầng này"
-        // (quantity > 0 = có, 0 = đã chuyển đi). Xếp/chuyển kệ không cộng trừ số, tổng tồn giữ nguyên.
-        s.one(
-                "SELECT * FROM product_detail WHERE detail_id=? FOR UPDATE",
-                r.detailId());
+        // Xếp / chuyển N chiếc: từ hàng chưa lên kệ (fromLocationId = null) hoặc từ một kệ, sang kệ khác hoặc về
+        // "chưa lên kệ" (toShelfId = null). Tổng tồn giữ nguyên.
+        int stock = s.lockedStock(r.detailId());
 
         if (r.fromLocationId() == null) {
             if (r.toShelfId() == null) {
                 throw invalid("Phải chọn vị trí đích.");
             }
+            long unshelved = Math.max(0, stock - s.jpa().locations().shelved(r.detailId()));
+            if (r.quantity() > unshelved) {
+                throw invalid("Không đủ hàng chưa lên kệ: còn " + unshelved + " chiếc, cần xếp " + r.quantity() + ".");
+            }
         } else {
-            var from = s.one(
-                    "SELECT * FROM product_location WHERE product_location_id=? FOR UPDATE",
-                    r.fromLocationId());
+            var from = s.jpa().locations().lockById(r.fromLocationId()).orElseThrow(WarehouseLayout::notFound);
 
-            if (num(from, "detail_id") != r.detailId()
-                    || num(from, "quantity") <= 0) {
+            if (!Objects.equals(from.detailId, r.detailId())
+                    || from.quantity <= 0) {
                 throw invalid(
                         "Sản phẩm này hiện không ở vị trí nguồn đã chọn.");
             }
 
             if (Objects.equals(
-                    from.get("shelf_level_id"),
+                    from.shelfLevelId,
                     r.toShelfId())) {
                 throw invalid(
                         "Vị trí nguồn và đích phải khác nhau.");
+            }
+
+            if (r.quantity() > from.quantity) {
+                throw invalid("Kệ nguồn chỉ còn " + from.quantity + " chiếc, không chuyển được " + r.quantity() + ".");
             }
         }
 
         Integer destination = null;
 
         if (r.toShelfId() != null) {
-            var tier = s.one(
-                    "SELECT l.*,r.is_active AS rack_active FROM shelf_level l "
-                            + "JOIN rack r ON r.rack_id=l.rack_id WHERE l.shelf_level_id=?",
-                    r.toShelfId());
+            requireOpenShelf(r.toShelfId());
 
-            if (num(tier, "is_active") != 1
-                    || num(tier, "rack_active") != 1
-                    || !is(tier, "status", "AVAILABLE")) {
-                throw invalid(
-                        "Chỉ được đưa hàng vào tầng đang hoạt động và còn chỗ.");
-            }
-
-            var found = s.jdbc().queryForList(
-                    "SELECT * FROM product_location WHERE detail_id=? "
-                            + "AND shelf_level_id=? FOR UPDATE",
-                    r.detailId(),
-                    r.toShelfId());
+            var found = s.jpa().locations().lockByDetailAndShelf(r.detailId(), r.toShelfId());
 
             if (found.isEmpty()) {
                 // Mô tả và ảnh thực tế tại vị trí: không bắt buộc.
@@ -585,9 +684,7 @@ ORDER BY p.product_name,d.color,d.size
                         r.description() == null || r.description().isBlank() ? null : r.description().trim();
                 destination = s.jpa().locations().save(location).productLocationId;
             } else {
-                destination = num(
-                        found.get(0),
-                        "product_location_id");
+                destination = found.get().productLocationId;
             }
 
             if (r.description() != null
@@ -597,16 +694,14 @@ ORDER BY p.product_name,d.color,d.size
 
             if (r.photoKeys() != null
                     && !r.photoKeys().isEmpty()) {
-                attach(destination, r.photoKeys());
+                attach(a, destination, r.photoKeys());
             }
 
-            // Đánh dấu sản phẩm có ở tầng đích
-            s.jpa().locations().mark(destination, 1);
+            s.jpa().locations().change(destination, r.quantity());
         }
 
-        if (r.fromLocationId() != null) {
-            // Chuyển đi: sản phẩm không còn ở tầng nguồn
-            s.jpa().locations().mark(r.fromLocationId(), 0);
+        if (r.fromLocationId() != null && s.jpa().locations().change(r.fromLocationId(), -r.quantity()) != 1) {
+            throw invalid("Số hàng ở kệ nguồn vừa thay đổi, hãy tải lại.");
         }
 
         // Dòng MOVE: tổng tồn không đổi (quantity_change = 0), movement_quantity = số lượng xếp/chuyển
@@ -627,32 +722,44 @@ ORDER BY p.product_name,d.color,d.size
                 "Đã cập nhật vị trí; tổng tồn giữ nguyên.");
     }
 
-    private void attach(
-            int location,
-            List<String> keys) {
-        saveImages(location, storedImages(location), keys);
+    /** Tầng còn nhận hàng: kệ đang dùng, tầng đang dùng và còn chỗ (tầng ẩn có status INACTIVE nên cũng bị chặn). */
+    public void requireOpenShelf(int shelf) {
+        var tier = s.jpa().tiers().findById(shelf).orElseThrow(WarehouseLayout::notFound);
+        if (!Objects.equals(rack(tier.rackId).isActive, 1) || !"AVAILABLE".equals(tier.status))
+            throw invalid("Chỉ được đưa hàng vào tầng đang hoạt động và còn chỗ.");
     }
 
-    /** Thêm ảnh mới (bỏ qua ảnh trùng link) vào {@code images} rồi ghi lại cột JSON của vị trí. */
-    private void saveImages(int location, List<Map<String, Object>> images, List<String> keys) {
+    private void attach(Account a, int location, List<String> keys) {
+        var current = storedImages(location);
+        saveImages(a, location, current.size(), current, keys);
+    }
+
+    /**
+     * Thêm ảnh mới (bỏ qua ảnh trùng link với ảnh {@code kept}) cho vị trí. {@code kept} = số ảnh còn giữ.
+     * Ảnh mới nằm trên Cloudinary: lưu link Cloudinary và public_id để thay/xóa sau này.
+     */
+    private void saveImages(Account a, int location, int kept, List<WarehouseMedia> current, List<String> keys) {
+        var urls = new HashSet<String>();
+        for (var m : current) urls.add(m.url);
+        var added = new ArrayList<WarehouseMedia>();
         for (var key : new LinkedHashSet<>(keys)) {
             photos.existing(key);
-
-            // Ảnh mới nằm trên Cloudinary: lưu thẳng link Cloudinary và public_id để thay/xóa sau này.
             String url = photos.url(key);
-
-            if (images.stream().noneMatch(i -> url.equals(i.get("url")))) {
-                var image = new LinkedHashMap<String, Object>();
-                image.put("url", url);
-                image.put("public_id", photos.publicId(key));
-                images.add(image);
+            if (urls.add(url)) {
+                var image = new WarehouseMedia();
+                image.ownerType = WarehouseMedia.LOCATION;
+                image.ownerId = location;
+                image.url = url;
+                image.cloudPublicId = photos.publicId(key);
+                image.uploadedBy = a.id();
+                added.add(image);
             }
         }
 
-        if (images.size() > 8) {
+        if (kept + added.size() > MAX_IMAGES) {
             throw invalid("Mỗi vị trí tối đa 8 ảnh.");
         }
-        s.jpa().locations().setImages(location, imagesJson(images));
+        s.jpa().media().saveAll(added);
     }
 
     public Map<String, Object> metadata(
@@ -662,27 +769,23 @@ ORDER BY p.product_name,d.color,d.size
         policy.owner(a);
         s.lock();
 
-        var location = s.one(
-                "SELECT * FROM product_location WHERE product_location_id=?",
-                id);
+        s.jpa().locations().findById(id).orElseThrow(WarehouseLayout::notFound);
 
         var keep = r.keepImageIds() == null
                 ? List.<Integer>of()
                 : r.keepImageIds();
 
-        // Mã ảnh = mã vị trí × 100 + thứ tự ảnh (xem imageRows)
-        var stored = parseImages(location.get("images"));
+        // Mã ảnh = media_id (xem imageRow); chỉ giữ được ảnh của chính vị trí này
+        var stored = storedImages(id);
         for (int image : keep) {
-            if (image / IMAGE_SLOTS != id || image % IMAGE_SLOTS >= stored.size())
-                throw new com.thors.common.ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
+            if (stored.stream().noneMatch(m -> m.mediaId == image)) throw notFound();
         }
 
-        // Ảnh không được giữ thì bỏ khỏi vị trí; ảnh giữ lại giữ nguyên thứ tự
-        var kept = new ArrayList<Map<String, Object>>();
-        for (int i = 0; i < stored.size(); i++) {
-            if (keep.contains(id * IMAGE_SLOTS + i)) kept.add(stored.get(i));
-        }
-        saveImages(id, kept, r.photoKeys() == null ? List.of() : r.photoKeys());
+        // Ảnh không được giữ thì xóa mềm khỏi vị trí; ảnh giữ lại giữ nguyên thứ tự
+        var kept = stored.stream().filter(m -> keep.contains(m.mediaId)).toList();
+        var dropped = stored.stream().filter(m -> !keep.contains(m.mediaId)).map(m -> m.mediaId).toList();
+        saveImages(a, id, kept.size(), kept, r.photoKeys() == null ? List.of() : r.photoKeys());
+        if (!dropped.isEmpty()) s.jpa().media().softDelete(dropped);
 
         // Mô tả và ảnh thực tế tại vị trí: không bắt buộc.
         String description = r.description() == null || r.description().isBlank() ? null : r.description().trim();
@@ -703,12 +806,11 @@ ORDER BY p.product_name,d.color,d.size
         policy.view(a);
 
         // SQL_v4: mỗi người nhận một dòng notification; user_notification_id giữ tên cũ cho giao diện
-        return s.jdbc().queryForList(
-                "SELECT n.*,n.notification_id AS user_notification_id "
-                        + "FROM notification n "
-                        + "WHERE n.user_id=? AND n.type LIKE 'WAREHOUSE_%' "
-                        + "ORDER BY n.notification_id DESC LIMIT 50",
-                a.id());
+        return s.jpa().notices()
+                .findTop50ByUserIdAndTypeStartingWithOrderByNotificationIdDesc(a.id(), "WAREHOUSE_")
+                .stream()
+                .map(WarehouseNotice::row)
+                .toList();
     }
 
     public void readNotice(Account a, int id) {

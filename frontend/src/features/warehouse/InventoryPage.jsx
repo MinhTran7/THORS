@@ -192,7 +192,7 @@ export default function InventoryPage() {
           incoming_quantity: Number(r.incoming_quantity),
           threshold: r.min_stock_quantity ?? '',
           state: stockStateLabel[r.stock_state],
-          places: r.locations.map((l) => l.label).join(', ') || 'Chưa xếp kệ',
+          places: r.locations.map((l) => `${l.label}: ${l.quantity}`).join(', ') || 'Chưa xếp kệ',
           ...(owner
             ? {
                 // Giá trung bình = Tiền hàng tồn ÷ Tồn kho (không làm tròn trong ô, chỉ hiển thị số nguyên),
@@ -577,10 +577,10 @@ export default function InventoryPage() {
               {
                 key: 'locations',
                 label: 'Vị trí',
-                // Chỉ ghi tên vị trí (không ghi số lượng). Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
+                // Ghi tên vị trí kèm số chiếc ở đó. Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
                 render: (r) => {
                   if (!r.locations.length) return '—';
-                  const text = (l) => l.label;
+                  const text = (l) => `${l.label}: ${number(l.quantity)}`;
                   const shown = r.locations.slice(0, 2).map(text).join(', ');
                   if (r.locations.length <= 2) return shown;
                   return (

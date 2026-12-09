@@ -30,17 +30,15 @@ public class UserEntity {
   @Column(name = "phone")
   public String phone;
 
-  @Column(name = "address")
-  public String address;
-
   @Column(name = "avatar_url")
   public String avatarUrl;
 
   @Column(name = "password_hash")
   public String passwordHash;
 
+  /** 1 = phải đổi mật khẩu ở lần đăng nhập tới (cột int ở SQL_v4.1). */
   @Column(name = "must_change_password")
-  public Boolean mustChangePassword;
+  public Integer mustChangePassword;
 
   @Column(name = "account_status")
   public String accountStatus;

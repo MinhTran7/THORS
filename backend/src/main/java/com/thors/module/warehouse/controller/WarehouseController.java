@@ -8,7 +8,6 @@ import com.thors.module.warehouse.service.WarehouseDocuments;
 import com.thors.module.warehouse.service.WarehouseReceiving;
 import com.thors.module.warehouse.service.WarehouseInventory;
 import com.thors.module.warehouse.service.WarehouseLayout;
-import com.thors.module.warehouse.service.WarehouseMoveRequests;
 import com.thors.module.warehouse.service.WarehouseOrders;
 import com.thors.module.warehouse.service.WarehousePhotos;
 import com.thors.module.warehouse.service.WarehousePolicy;
@@ -35,7 +34,6 @@ public class WarehouseController {
     private final WarehouseSettlements settlements;
     private final WarehouseInventory inventory;
     private final WarehouseCounts counts;
-    private final WarehouseMoveRequests moveRequests;
     private final WarehouseDefects defects;
     // Nhập kho kèm xếp kệ bắt buộc. null = cách cũ (chỉ dùng khi test tự dựng controller).
     private final WarehouseReceiving receiving;
@@ -53,7 +51,6 @@ public class WarehouseController {
             WarehouseSettlements settlements,
             WarehouseInventory inventory,
             WarehouseCounts counts,
-            WarehouseMoveRequests moveRequests,
             WarehouseDefects defects,
             WarehouseReceiving receiving) {
         this.sessions = sessions;
@@ -67,7 +64,6 @@ public class WarehouseController {
         this.settlements = settlements;
         this.inventory = inventory;
         this.counts = counts;
-        this.moveRequests = moveRequests;
         this.defects = defects;
         this.receiving = receiving;
     }
@@ -84,7 +80,6 @@ public class WarehouseController {
             WarehouseSettlements settlements,
             WarehouseInventory inventory,
             WarehouseCounts counts,
-            WarehouseMoveRequests moveRequests,
             WarehouseDefects defects) {
         this.sessions = sessions;
         this.docs = docs;
@@ -97,7 +92,6 @@ public class WarehouseController {
         this.settlements = settlements;
         this.inventory = inventory;
         this.counts = counts;
-        this.moveRequests = moveRequests;
         this.defects = defects;
         this.receiving = null;
     }
@@ -427,6 +421,20 @@ public class WarehouseController {
         return layout.saveRack(sessions.current(), id, r);
     }
 
+    /** Xóa kệ (chỉ chủ cửa hàng, kệ không còn hàng). */
+    @DeleteMapping("/racks/{id}")
+    public Object deleteRack(@PathVariable int id) {
+        return layout.deleteRack(sessions.current(), id);
+    }
+
+    /** Xóa tầng (chỉ chủ cửa hàng, tầng không còn hàng). */
+    @DeleteMapping("/racks/{rack}/tiers/{id}")
+    public Object deleteTier(
+            @PathVariable int rack,
+            @PathVariable int id) {
+        return layout.deleteTier(sessions.current(), rack, id);
+    }
+
     @PostMapping("/racks/{rack}/tiers")
     public Object tier(
             @PathVariable int rack,
@@ -463,32 +471,6 @@ public class WarehouseController {
     @PostMapping("/moves")
     public Object move(@Valid @RequestBody Move r) {
         return layout.move(sessions.current(), r);
-    }
-
-    /** Family: shelving/moving waits for the owner. Owner: applied at once (same as /moves). */
-    @PostMapping("/move-requests")
-    public Object requestMove(@Valid @RequestBody Move r) {
-        return moveRequests.submit(sessions.current(), r);
-    }
-
-    @GetMapping("/move-requests")
-    public Object moveRequests(@RequestParam(required = false) String status) {
-        return moveRequests.list(sessions.current(), status);
-    }
-
-    @PostMapping("/move-requests/{id}/approve")
-    public Object approveMove(@PathVariable int id) {
-        return moveRequests.approve(sessions.current(), id);
-    }
-
-    @PostMapping("/move-requests/{id}/reject")
-    public Object rejectMove(@PathVariable int id, @Valid @RequestBody Reason r) {
-        return moveRequests.end(sessions.current(), id, "reject", r.reason());
-    }
-
-    @PostMapping("/move-requests/{id}/cancel")
-    public Object cancelMove(@PathVariable int id) {
-        return moveRequests.end(sessions.current(), id, "cancel", null);
     }
 
     @PatchMapping("/locations/{id}")

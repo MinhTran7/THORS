@@ -65,7 +65,7 @@ public class AccountRepository {
             rs.getString("password_hash"),
             rs.getString("email"),
             rs.getString("phone"),
-            rs.getString("address"),
+            null, // SQL_v4.1 bỏ cột user.address
             rs.getString("avatar_url"),
             rs.getString("account_status"),
             time(rs, "created_at"),
@@ -279,11 +279,14 @@ public class AccountRepository {
         users.setPhone(id, phone);
     }
 
-    /** Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa) cho mọi trường. */
+    /**
+     * Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa) cho mọi trường.
+     * SQL_v4.1 bỏ cột user.address nên {@code address} không còn được lưu (giữ tham số cho nơi gọi cũ).
+     */
     public void updateProfile(int id, String name, String phone, String address) {
         // So trùng theo dạng chuẩn +84 để khớp cả số cũ đã lưu dạng +84 lẫn dạng 0xxxxxxxxx
         ensurePhoneAvailable(normalizedPhone(phone), id);
-        users.setProfile(id, name, phone, address);
+        users.setProfile(id, name, phone);
     }
 
     /** Chỉ AccountService.setAvatar gọi, với link do backend nhận từ Cloudinary (hoặc null để gỡ). */

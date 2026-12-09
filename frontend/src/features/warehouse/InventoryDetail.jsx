@@ -161,7 +161,7 @@ function StockCard({ id, kind, variant }) {
         // Tồn và các kệ đang có sản phẩm này
         <Alert severity="info" icon={false}>
           Hiện tại: tồn {number(variant.stock_quantity)} · Vị trí:{' '}
-          {variant.location_rows.filter((l) => l.quantity > 0).map((l) => l.label).join(', ') || 'chưa xếp vị trí nào'}
+          {variant.location_rows.filter((l) => l.quantity > 0).map((l) => `${l.label}: ${number(l.quantity)}`).join(', ') || 'chưa xếp vị trí nào'}
         </Alert>
       )}
       {data?.ledger_gap ? (
@@ -287,16 +287,17 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
                       )
                     }
                   >
-                    Sản phẩm này chưa được xếp lên kệ nào.
+                    Hàng trả về chờ xếp kệ: {number(v.unassigned_quantity)} chiếc chưa lên kệ nào.
                   </Alert>
                 )}
                 {v.hold_shortage > 0 && <Alert severity="error">Đơn đang giữ nhiều hơn tồn {number(v.hold_shortage)} sản phẩm.</Alert>}
-                {/* Vị trí đang chứa hàng (gộp từ tab Vị trí cũ); không ghi số lượng tại từng vị trí */}
+                {/* Vị trí đang chứa hàng và số chiếc ở từng vị trí */}
                 <Typography variant="subtitle1">Vị trí</Typography>
                 <DataTable
                   rows={v.location_rows.filter((l) => l.quantity > 0).map((l) => ({ ...l, _key: l.product_location_id }))}
                   columns={[
                     { key: 'label', label: 'Vị trí' },
+                    { key: 'quantity', label: 'Số chiếc', align: 'right', render: (l) => number(l.quantity) },
                     { key: 'description', label: 'Mô tả tại vị trí', render: (l) => l.description || '—' },
                     { key: 'updated_at', label: 'Cập nhật', render: (l) => (l.updated_at ? when(l.updated_at) : '—') }
                   ]}

@@ -1,6 +1,7 @@
 package com.thors.module.warehouse.repository;
 
 import com.thors.module.account.repository.AuditLogJpaRepository;
+import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Component;
 
 /** Các repository JPA của Kho, gom lại để WarehouseStore nhận một tham số. */
@@ -18,4 +19,6 @@ public record WarehouseJpa(
         SupplierSettlementRepository settlements,
         WarehouseVariantRepository variants,
         WarehouseNoticeRepository notices,
-        AuditLogJpaRepository logs) {}
+        WarehouseMediaRepository media,
+        AuditLogJpaRepository logs,
+        EntityManager em) {}

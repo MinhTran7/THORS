@@ -1,15 +1,23 @@
 package com.thors.module.warehouse.repository;
 
 import com.thors.module.warehouse.entity.StockReceiptItemEntity;
+import java.math.BigDecimal;
+import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Ghi bảng stock_receipt_item (dòng hàng của phiếu kho). */
+/** Đọc / ghi bảng stock_receipt_item (dòng hàng của phiếu kho). */
 @Transactional
 public interface StockReceiptItemRepository extends JpaRepository<StockReceiptItemEntity, Integer> {
+    List<StockReceiptItemEntity> findByReceiptIdOrderByReceiptItemId(int receipt);
+
+    /** Giá trị phiếu: Σ số lượng × đơn giá. */
+    @Query("select coalesce(sum(i.quantity * i.unitPrice), 0) from StockReceiptItemEntity i where i.receiptId = :receipt")
+    BigDecimal value(@Param("receipt") int receipt);
+
     /** Xóa mọi dòng của phiếu (sửa phiếu nháp ghi lại từ đầu). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from StockReceiptItemEntity i where i.receiptId = :receipt")

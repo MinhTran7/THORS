@@ -337,7 +337,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                     onClick={async () => {
                       setExcelBusy(true);
                       try {
-                        await downloadImportTemplate({ type: 'PURCHASE_ORDER', variants, sourceItems: [], manufacturer: supplier, categories: leafCategories });
+                        await downloadImportTemplate({ type: 'PURCHASE_ORDER', variants, sourceItems: [], categories: leafCategories });
                       } catch (e) {
                         setError(e.message || 'Không tạo được file mẫu Excel.');
                       } finally {
@@ -557,7 +557,6 @@ export default function PurchaseOrderForm({ document, onClose }) {
           variants={variants}
           sourceItems={[]}
           currentItems={items}
-          manufacturer={supplier}
           onClose={() => setExcelOpen(false)}
           onQuickCreate={owner ? (initial, assign) => setQuick({ initial, assign }) : undefined}
           leafCategories={leafCategories}

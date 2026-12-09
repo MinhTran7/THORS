@@ -5,7 +5,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.hibernate.annotations.DynamicInsert;
 
-/** Bảng {@code supplier_settlement}: thanh toán / hoàn tiền / đối trừ / đổi hàng với nhà cung cấp. */
+/**
+ * Bảng {@code supplier_settlement}: thanh toán / hoàn tiền / đối trừ / đổi hàng với nhà cung cấp. SQL_v4.1 bỏ
+ * cột supplier_name: nhà cung cấp lấy theo phiếu (return_id hoặc target_receipt_id → manufacturer_name).
+ */
 @Entity
 @Table(name = "supplier_settlement")
 @DynamicInsert
@@ -18,9 +21,6 @@ public class SupplierSettlementEntity {
     /** PAYMENT / REFUND / DEBT_OFFSET / CREDIT_HOLD / CREDIT_USE / EXCHANGE. */
     @Column(name = "settlement_type")
     public String settlementType;
-
-    @Column(name = "supplier_name")
-    public String supplierName;
 
     @Column(name = "return_id")
     public Integer returnId;
@@ -53,4 +53,8 @@ public class SupplierSettlementEntity {
 
     @Column(name = "created_by")
     public Integer createdBy;
+
+    /** Hủy khoản này: ghi bằng câu UPDATE theo đồng hồ DB. */
+    @Column(name = "voided_at", insertable = false, updatable = false)
+    public java.time.LocalDateTime voidedAt;
 }

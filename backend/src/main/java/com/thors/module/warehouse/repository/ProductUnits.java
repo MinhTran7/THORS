@@ -1,23 +1,31 @@
 package com.thors.module.warehouse.repository;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.thors.module.warehouse.entity.ProductUnitEntity;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
-import org.springframework.dao.DataAccessException;
+import java.util.function.Supplier;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Sổ hàng lỗi, dùng lại bảng product_unit (migration 2026-11-16_product_unit.sql + 2026-11-17_unit_defect.sql).
+ * Sổ hàng lỗi, dùng lại bảng product_unit.
  *
  * <p>Kho dùng MÃ CHUNG cho mỗi biến thể (product_detail.barcode): nhập N chiếc thì in N tem giống nhau,
  * mọi thao tác kho tính theo số lượng. Không còn serial từng chiếc. Bảng product_unit chỉ còn để ghi
  * hàng lỗi: báo N chiếc lỗi = thêm N dòng có defect_status='OPEN'. Cột serial_code của các dòng này là mã
  * nội bộ (không in tem, không quét). Các dòng serial cũ không lỗi (defect_status NULL) không còn được đọc.
  *
+ * <p>Nội dung lỗi nằm trong cột JSON defect_info (SQL_v4.1, thay các cột defect_* cũ):
+ * {"types","note","source","by","at","resolved_by","resolved_at","resolve_note"}. JSON được dựng bằng Java
+ * (không dùng hàm JSON riêng của MySQL); các mốc giờ lấy theo đồng hồ DB như trước.
+ *
  * <p>Số chiếc đang lỗi của một biến thể không bao giờ vượt tồn: khi tồn giảm (bán, kiểm kê thiếu...) mà
  * số lỗi đang mở lớn hơn tồn, phần dư được đóng ({@link #clampDefects}). Trả NCC đóng lỗi trước
  * ({@link #closeDefects}), vì hàng lỗi được trả trước.
- *
- * <p>Database chưa chạy migration: mọi hàm ở đây không làm gì (kho vẫn chạy như cũ).
  */
 public final class ProductUnits {
     public static final String IN_STOCK = "IN_STOCK",
@@ -25,27 +33,35 @@ public final class ProductUnits {
             RETURNED_SUPPLIER = "RETURNED_SUPPLIER",
             LOST = "LOST";
 
-    private final JdbcTemplate db;
-    /** Ghi qua JPA; null khi chỉ dùng để đọc (vd POS hỏi số chiếc lỗi). */
-    private final ProductUnitRepository repo;
-    private volatile Boolean ready;
-    private volatile long checkedAt;
-    private volatile Boolean defectsReady;
-    private volatile long defectsCheckedAt;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    public ProductUnits(JdbcTemplate db, ProductUnitRepository repo) {
-        this.db = db;
-        this.repo = repo;
+    /** Chỉ dùng khi tạo kiểu chỉ đọc ({@link #ProductUnits(JdbcTemplate)}). */
+    private final JdbcTemplate db;
+    private final ProductUnitRepository units;
+    private final WarehouseVariantRepository variants;
+    /** Giờ hiện tại theo đồng hồ DB. */
+    private final Supplier<LocalDateTime> clock;
+
+    public ProductUnits(
+            ProductUnitRepository units, WarehouseVariantRepository variants, Supplier<LocalDateTime> clock) {
+        this.db = null;
+        this.units = units;
+        this.variants = variants;
+        this.clock = clock;
     }
 
-    /** Chỉ đọc (không ghi được hàng lỗi). */
+    /** Chỉ đọc số chiếc lỗi bằng SQL (vd quầy bán hỏi số chiếc lỗi trong test); không ghi được hàng lỗi. */
     public ProductUnits(JdbcTemplate db) {
-        this(db, null);
+        this.db = db;
+        this.units = null;
+        this.variants = null;
+        this.clock = null;
     }
 
     private ProductUnitRepository writer() {
-        if (repo == null) throw new IllegalStateException("ProductUnits tạo không kèm repository nên chỉ đọc được.");
-        return repo;
+        if (units == null) throw new IllegalStateException("ProductUnits tạo kiểu chỉ đọc nên không ghi được hàng lỗi.");
+        return units;
     }
 
     /** Mã nội bộ của một dòng hàng lỗi: TH + 6 số mã biến thể + "-" + số thứ tự 4 số (không in tem). */
@@ -53,52 +69,31 @@ public final class ProductUnits {
         return String.format(Locale.ROOT, "TH%06d-%04d", detail, seq);
     }
 
-    /** Bảng product_unit đã có chưa (kiểm lại mỗi 30 giây khi chưa có). */
+    /** SQL_v4.1 luôn có bảng product_unit (giữ hàm cho nơi gọi cũ). */
     public boolean ready() {
-        if (Boolean.TRUE.equals(ready)) return true;
-        long now = System.currentTimeMillis();
-        if (ready != null && now - checkedAt < 30_000) return false;
-        try {
-            db.queryForObject("SELECT COUNT(*) FROM product_unit WHERE 1=0", Long.class);
-            ready = true;
-        } catch (DataAccessException e) {
-            ready = false;
-        }
-        checkedAt = now;
-        return ready;
+        return true;
     }
 
-    /** Cột lỗi defect_* của product_unit đã có chưa (migration 2026-11-17_unit_defect.sql). */
+    /** SQL_v4.1 luôn có cột lỗi (defect_status, defect_info) (giữ hàm cho nơi gọi cũ). */
     public boolean defectsReady() {
-        if (Boolean.TRUE.equals(defectsReady)) return true;
-        long now = System.currentTimeMillis();
-        if (defectsReady != null && now - defectsCheckedAt < 30_000) return false;
-        try {
-            db.queryForObject("SELECT COUNT(defect_status) FROM product_unit WHERE 1=0", Long.class);
-            defectsReady = true;
-        } catch (DataAccessException e) {
-            defectsReady = false;
-        }
-        defectsCheckedAt = now;
-        return defectsReady;
-    }
-
-    private boolean usable() {
-        return ready() && defectsReady();
+        return true;
     }
 
     /** Số chiếc đang báo lỗi (chưa xử lý) của một biến thể. */
     public int openDefects(int detail) {
-        if (!usable()) return 0;
-        return db.queryForObject(
-                "SELECT COUNT(*) FROM product_unit WHERE detail_id=? AND defect_status='OPEN'", Integer.class, detail);
+        if (units == null) {
+            Integer n = db.queryForObject(
+                    "SELECT COUNT(*) FROM product_unit WHERE detail_id=? AND defect_status='OPEN'", Integer.class, detail);
+            return n == null ? 0 : n;
+        }
+        return (int) units.countByDetailIdAndDefectStatus(detail, "OPEN");
     }
 
     /** Thêm {@code count} dòng hàng lỗi (đang trong kho) cho biến thể; trả về unit_id theo thứ tự. */
     public List<Integer> create(int detail, int count, String note) {
         if (count <= 0) return List.of();
-        var units = writer();
-        int next = units.maxSeq(detail) + 1;
+        var repo = writer();
+        int next = repo.maxSeq(detail) + 1;
         var rows = new ArrayList<ProductUnitEntity>(count);
         for (int i = 0; i < count; i++) {
             var unit = new ProductUnitEntity();
@@ -109,9 +104,29 @@ public final class ProductUnits {
             unit.note = note;
             rows.add(unit);
         }
-        var ids = units.saveAll(rows).stream().map(u -> u.unitId).sorted().toList();
-        units.stampIn(ids); // in_at theo đồng hồ DB như trước
-        return ids;
+        // Lúc nhập = created_at do DB điền (SQL_v4.1 bỏ cột in_at)
+        return repo.saveAll(rows).stream().map(u -> u.unitId).sorted().toList();
+    }
+
+    /** Báo lỗi các chiếc {@code ids}: một nội dung lỗi chung, giờ báo theo đồng hồ DB. */
+    public void report(Collection<Integer> ids, String types, String note, String source, int by) {
+        var info = JSON.createObjectNode();
+        info.put("types", types);
+        info.put("note", note);
+        info.put("source", source);
+        info.put("by", by);
+        info.put("at", now());
+        writer().report(ids, text(info));
+    }
+
+    /** "Sửa xong" một chiếc đang lỗi; trả số dòng đổi (0 = lỗi đã được xử lý trước đó). */
+    public int fix(int id, int by, String note) {
+        return writer().fix(id, resolved(id, by, note));
+    }
+
+    /** "Bỏ hẳn" một chiếc lỗi: thành Mất/hỏng. */
+    public void discard(int id, String text, int by, String reason) {
+        writer().discard(id, text, resolved(id, by, reason));
     }
 
     /**
@@ -119,12 +134,9 @@ public final class ProductUnits {
      * RETURNED (trả NCC), SOLD (bán), DISCARDED (mất / kiểm kê thiếu). Trả về số lỗi đã đóng.
      */
     public int closeDefects(int detail, int count, String defectStatus, String note) {
-        if (count <= 0 || !usable()) return 0;
-        var ids = db.queryForList(
-                "SELECT unit_id FROM product_unit WHERE detail_id=? AND defect_status='OPEN'"
-                        + " ORDER BY defect_at,unit_id LIMIT " + count,
-                Integer.class,
-                detail);
+        if (count <= 0) return 0;
+        var repo = writer();
+        var ids = repo.openIds(detail, PageRequest.of(0, count));
         if (ids.isEmpty()) return 0;
         String status = switch (defectStatus) {
             case "RETURNED" -> RETURNED_SUPPLIER;
@@ -132,17 +144,74 @@ public final class ProductUnits {
             default -> LOST;
         };
         String text = note == null ? null : note.length() > 255 ? note.substring(0, 255) : note;
-        writer().close(ids, status, defectStatus, text);
+        String at = now();
+        // Các chiếc cùng một lần báo lỗi có cùng nội dung: gom lại, mỗi nhóm một câu UPDATE.
+        var groups = new LinkedHashMap<String, List<Integer>>();
+        for (var row : repo.info(ids)) {
+            var info = parse(row.getDefectInfo());
+            info.put("resolved_at", at);
+            info.put("resolve_note", text);
+            groups.computeIfAbsent(text(info), k -> new ArrayList<>()).add(row.getUnitId());
+        }
+        for (var g : groups.entrySet()) repo.close(g.getValue(), status, defectStatus, g.getKey());
         return ids.size();
     }
 
     /** Sau khi tồn giảm: số lỗi đang mở không được vượt tồn, phần dư đóng theo {@code defectStatus}. */
     public void clampDefects(int detail, String defectStatus, String note) {
-        if (!usable()) return;
-        var stock = db.queryForList("SELECT stock_quantity FROM product_detail WHERE detail_id=?", Integer.class, detail);
+        var stock = variants.stockOf(detail);
         if (stock.isEmpty()) return;
-        int extra = openDefects(detail) - Math.max(0, stock.get(0) == null ? 0 : stock.get(0));
+        int extra = openDefects(detail) - Math.max(0, stock.get());
         closeDefects(detail, extra, defectStatus, note);
+    }
+
+    /** Nội dung lỗi của các chiếc (unit_id → JSON đã đọc); chiếc không có nội dung lỗi thì không có trong kết quả. */
+    public Map<Integer, ObjectNode> info(Collection<Integer> ids) {
+        var result = new HashMap<Integer, ObjectNode>();
+        if (ids.isEmpty()) return result;
+        for (var row : writer().info(ids))
+            if (row.getDefectInfo() != null) result.put(row.getUnitId(), parse(row.getDefectInfo()));
+        return result;
+    }
+
+    /** Mọi tên lỗi đã từng ghi (types cách nhau ", "). */
+    public Set<String> usedTypes() {
+        var used = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var raw : writer().distinctInfo()) {
+            String types = parse(raw).path("types").asText("");
+            if (!types.isEmpty()) used.addAll(Arrays.asList(types.split(", ")));
+        }
+        return used;
+    }
+
+    private String resolved(int id, int by, String note) {
+        var rows = writer().info(List.of(id));
+        var info = rows.isEmpty() ? JSON.createObjectNode() : parse(rows.get(0).getDefectInfo());
+        info.put("resolved_by", by);
+        info.put("resolved_at", now());
+        info.put("resolve_note", note);
+        return text(info);
+    }
+
+    private String now() {
+        return clock.get().format(AT);
+    }
+
+    static ObjectNode parse(String json) {
+        if (json == null || json.isBlank()) return JSON.createObjectNode();
+        try {
+            return (ObjectNode) JSON.readTree(json);
+        } catch (JsonProcessingException | ClassCastException e) {
+            throw new IllegalStateException("Cột product_unit.defect_info không phải JSON hợp lệ.", e);
+        }
+    }
+
+    private static String text(ObjectNode info) {
+        try {
+            return JSON.writeValueAsString(info);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public static String marks(int n) {
