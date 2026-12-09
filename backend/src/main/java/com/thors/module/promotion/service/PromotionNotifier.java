@@ -33,7 +33,7 @@ public class PromotionNotifier {
     }
 
     private void send(int id, Promotion p) {
-        boolean startsNow = !p.startDate().isAfter(LocalDateTime.now());
+        boolean startsNow = !p.startDate().isAfter(ShopTime.now());
         String title = p.isOrderVoucher()
                 ? (startsNow ? "Mã giảm giá mới" : "Sắp có mã giảm giá mới")
                 : (startsNow ? "Sản phẩm đang giảm giá" : "Sắp có giảm giá sản phẩm");

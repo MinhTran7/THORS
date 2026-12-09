@@ -2,6 +2,7 @@ export const MAX_ORDERS = 8;
 export const KEEP_MS = 24 * 3600 * 1000;
 export const PREFETCH_MS = 15 * 1000;
 export const TRANSFER_POLL_MS = 3000;
+export const HOLD_IDLE_MS = 15 * 60 * 1000;
 export const FAMILY_DISCOUNT_PERCENT = 10;
 export const HISTORY_PAGE_SIZE = 8;
 

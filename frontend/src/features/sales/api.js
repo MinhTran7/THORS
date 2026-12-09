@@ -17,6 +17,7 @@ export const salesApi = {
   paymentSummary: ({ from, to }) => api(`/sales/in-store/payment-summary${query({ from, to })}`),
   variantSales: (productId) => api(`/sales/in-store/prices/${productId}`),
   cancel: (orderId, draftKey) => api(`/sales/in-store/${orderId}/cancel`, { method: 'POST', body: { draftKey } }),
+  keepTransfer: (orderId) => api(`/sales/in-store/${orderId}/hold`, { method: 'PUT' }),
   holdDraft: (draftKey, items) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'PUT', body: { items } }),
   releaseDraft: (draftKey) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'DELETE' }),
   variantBarcodes: () => api('/warehouse/inventory?all=true').then((res) => res.items ?? []),

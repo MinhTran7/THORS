@@ -26,6 +26,16 @@ export const salePrice = (price, discountType, discountValue) => {
   return Math.max(0, value - discount);
 };
 
+export const freeProducts = (products, form) =>
+  Number(form.discountValue) > 0
+    ? products.filter(
+        (p) =>
+          form.productIds.includes(productIdOf(p)) &&
+          Number(p.minPrice) > 0 &&
+          salePrice(p.minPrice, form.discountType, form.discountValue) <= 0
+      )
+    : [];
+
 const pad = (n) => String(n).padStart(2, '0');
 const toDate = (value) => {
   const d = value ? new Date(value) : null;

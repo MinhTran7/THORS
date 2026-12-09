@@ -11,43 +11,86 @@ public class ShippingAddressEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "address_id")
-    public Integer addressId;
+    private Integer addressId;
 
     @Column(name = "user_id", nullable = false, updatable = false)
-    public int userId;
+    private int userId;
 
     @Column(name = "recipient_name", nullable = false)
-    public String recipientName;
+    private String recipientName;
 
     @Column(name = "phone", nullable = false)
-    public String phone;
+    private String phone;
 
     @Column(name = "province_code", nullable = false)
-    public String provinceCode;
+    private String provinceCode;
 
     @Column(name = "province_name", nullable = false)
-    public String provinceName;
+    private String provinceName;
 
     @Column(name = "ward_code", nullable = false)
-    public String wardCode;
+    private String wardCode;
 
     @Column(name = "ward_name", nullable = false)
-    public String wardName;
+    private String wardName;
 
     @Column(name = "address_detail", nullable = false)
-    public String addressDetail;
+    private String addressDetail;
 
     @Column(name = "is_default", nullable = false)
-    public int defaultFlag;
+    private int defaultFlag;
 
     @Column(name = "is_deleted", nullable = false)
-    public int deletedFlag;
+    private int deletedFlag;
 
     @Column(name = "created_at", insertable = false, updatable = false)
-    public LocalDateTime createdAt;
+    private LocalDateTime createdAt;
 
     @Column(name = "updated_at", insertable = false, updatable = false)
-    public LocalDateTime updatedAt;
+    private LocalDateTime updatedAt;
+
+    protected ShippingAddressEntity() {
+    }
+
+    public ShippingAddressEntity(int userId) {
+        this.userId = userId;
+    }
+
+    public Integer addressId() {
+        return addressId;
+    }
+
+    public int userId() {
+        return userId;
+    }
+
+    public String recipientName() {
+        return recipientName;
+    }
+
+    public String phone() {
+        return phone;
+    }
+
+    public String provinceCode() {
+        return provinceCode;
+    }
+
+    public String provinceName() {
+        return provinceName;
+    }
+
+    public String wardCode() {
+        return wardCode;
+    }
+
+    public String wardName() {
+        return wardName;
+    }
+
+    public String addressDetail() {
+        return addressDetail;
+    }
 
     public boolean isDefault() {
         return defaultFlag == 1;
@@ -55,5 +98,16 @@ public class ShippingAddressEntity {
 
     public void setDefault(boolean value) {
         defaultFlag = value ? 1 : 0;
+    }
+
+    public void edit(String recipientName, String phone, String provinceCode, String provinceName,
+                     String wardCode, String wardName, String addressDetail) {
+        this.recipientName = recipientName;
+        this.phone = phone;
+        this.provinceCode = provinceCode;
+        this.provinceName = provinceName;
+        this.wardCode = wardCode;
+        this.wardName = wardName;
+        this.addressDetail = addressDetail;
     }
 }

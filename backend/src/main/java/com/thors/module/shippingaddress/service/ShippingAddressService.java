@@ -20,11 +20,14 @@ public class ShippingAddressService {
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{M} ]+");
     private static final Pattern PHONE = Pattern.compile("^0\\d{9}$");
     private static final int PHONE_MIN_LENGTH = 10;
+    private static final Pattern CODE = Pattern.compile("^\\d+$");
 
     private final ShippingAddressRepository addresses;
+    private final AddressCatalog catalog;
 
-    public ShippingAddressService(ShippingAddressRepository addresses) {
+    public ShippingAddressService(ShippingAddressRepository addresses, AddressCatalog catalog) {
         this.addresses = addresses;
+        this.catalog = catalog;
     }
 
     @Transactional(readOnly = true)
@@ -50,7 +53,7 @@ public class ShippingAddressService {
         } else if (address.isDefault()) {
             addresses.clearDefault(userId);
         }
-        return addresses.save(address).addressId;
+        return addresses.save(address).addressId();
     }
 
     @Transactional
@@ -104,15 +107,35 @@ public class ShippingAddressService {
         String phone = text(r.phone(), "Số điện thoại", 1, 20).replaceAll("[\\s.-]", "");
         validatePhone(userId, phone);
 
-        return new ShippingAddressRequest(
-                name,
-                phone,
-                text(r.provinceCode(), "Tỉnh/Thành phố", 1, 20),
-                text(r.provinceName(), "Tỉnh/Thành phố", 1, 100),
-                text(r.wardCode(), "Phường/Xã", 1, 20),
-                text(r.wardName(), "Phường/Xã", 1, 100),
-                text(r.addressDetail(), "Số nhà, tên đường", 2, 255),
-                Boolean.TRUE.equals(r.isDefault()));
+        String provinceCode = code(r.provinceCode(), "Tỉnh/Thành phố");
+        String provinceName = text(r.provinceName(), "Tỉnh/Thành phố", 1, 100);
+        String wardCode = code(r.wardCode(), "Phường/Xã");
+        String wardName = text(r.wardName(), "Phường/Xã", 1, 100);
+        String detail = text(r.addressDetail(), "Số nhà, tên đường", 2, 255);
+        boolean isDefault = Boolean.TRUE.equals(r.isDefault());
+
+        AddressCatalog.Result found = catalog.province(provinceCode);
+        if (found instanceof AddressCatalog.NotFound) {
+            throw invalid("ADDRESS_INVALID", "Tỉnh/Thành phố không hợp lệ. Vui lòng chọn lại.");
+        }
+        if (found instanceof AddressCatalog.Found f) {
+            AddressCatalog.Province province = f.province();
+            String officialWard = province.wards().get(wardCode);
+            if (officialWard == null) {
+                throw invalid("ADDRESS_INVALID", "Phường/Xã không thuộc Tỉnh/Thành phố đã chọn. Vui lòng chọn lại.");
+            }
+            provinceName = province.name();
+            wardName = officialWard;
+        }
+        return new ShippingAddressRequest(name, phone, provinceCode, provinceName, wardCode, wardName, detail, isDefault);
+    }
+
+    private static String code(String value, String label) {
+        String result = text(value, label, 1, 20);
+        if (!CODE.matcher(result).matches()) {
+            throw invalid("ADDRESS_INVALID", label + " không hợp lệ. Vui lòng chọn lại.");
+        }
+        return result;
     }
 
     private void validatePhone(int userId, String phone) {

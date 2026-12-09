@@ -5,7 +5,7 @@ import { ordersApi } from 'features/order/api';
 import { getImageColors, imagesForColor } from 'features/product/productDescription';
 import { addScannedLine, scanToCartLine } from 'features/warehouse/scanToCart';
 import { salesApi } from './api';
-import { KEEP_MS, MAX_ORDERS, PREFETCH_MS, TRANSFER_POLL_MS } from './constants';
+import { HOLD_IDLE_MS, KEEP_MS, MAX_ORDERS, PREFETCH_MS, TRANSFER_POLL_MS } from './constants';
 import { isActive, isPaid, lineLabel, newRequestId, normalizeCode, saleTotals } from './utils';
 
 export const variantSalesOf = (productId) => salesApi.variantSales(productId).catch(() => ({}));
@@ -28,7 +28,7 @@ function loadSaved(key) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     const fresh = (o) => Date.now() - o.createdAt < KEEP_MS;
-    const orders = saved.orders.filter(fresh).map((o) => (o.draftKey ? o : { ...o, draftKey: newRequestId() }));
+    const orders = saved.orders.filter(fresh).map((o) => ({ ...o, draftKey: o.draftKey || newRequestId(), heldAt: Date.now() }));
     const dropped = saved.orders.filter((o) => !fresh(o) && o.draftKey && !o.transfer && !o.paid).map((o) => o.draftKey);
     return { orders, activeOrderId: saved.activeOrderId, dropped };
   } catch {
@@ -122,7 +122,7 @@ export function usePosOrders(accountId, codes, onError) {
         const { orderNumber, lines } = await salesApi.holdDraft(order.draftKey, toItems(next));
         const max = new Map(lines.map((l) => [l.detailId, l.max]));
         const cart = next.map((line) => (max.has(line.variantId) ? { ...line, stock: max.get(line.variantId) } : line));
-        const patch = { cart, draftNumber: orderNumber };
+        const patch = { cart, draftNumber: orderNumber, heldAt: Date.now() };
         ordersRef.current = ordersRef.current.map((o) => (o.id === tabId ? { ...o, ...patch } : o));
         setOrders((prev) => prev.map((o) => (o.id === tabId ? { ...o, ...patch } : o)));
         return cart;
@@ -197,7 +197,21 @@ export function usePosOrders(accountId, codes, onError) {
     updateOrder(id, { discount: '', discountType: 'amount', customerPaid: '' });
   };
 
-  const setTransfer = (id, transfer) => updateOrder(id, { transfer });
+  const keepHolding = (id) =>
+    holdCart(id, (current) => current, { force: true }).catch((err) => {
+      updateOrder(id, { heldAt: Date.now() });
+      refreshPrices(id, false);
+      throw err;
+    });
+
+  const setTransfer = (id, transfer) => updateOrder(id, (o) => ({ ...o, transfer, heldAt: o.transfer ? o.heldAt : Date.now() }));
+
+  const keepTransfer = async (id) => {
+    const order = ordersRef.current.find((o) => o.id === id);
+    const sale = await salesApi.keepTransfer(order.transfer.orderId);
+    if (sale.orderStatus === 'AWAITING_PAYMENT') updateOrder(id, { heldAt: Date.now() });
+    return sale;
+  };
 
   const reopenOrder = (id) => updateOrder(id, { transfer: null, requestId: newRequestId() });
 
@@ -213,9 +227,10 @@ export function usePosOrders(accountId, codes, onError) {
     });
   };
 
-  const cancelTransfer = async (tabId, orderId) => {
-    const sale = await salesApi.cancel(orderId, ordersRef.current.find((o) => o.id === tabId)?.draftKey);
-    if (!isPaid(sale)) await holdCart(tabId, (cart) => cart, { force: true }).catch(() => {});
+  const cancelTransfer = async (tabId, orderId, keepItems = true) => {
+    const draftKey = keepItems ? ordersRef.current.find((o) => o.id === tabId)?.draftKey : null;
+    const sale = await salesApi.cancel(orderId, draftKey);
+    if (keepItems && !isPaid(sale)) await holdCart(tabId, (cart) => cart, { force: true }).catch(() => {});
     return sale;
   };
 
@@ -277,6 +292,8 @@ export function usePosOrders(accountId, codes, onError) {
     addOrder,
     removeOrder,
     clearActiveOrder,
+    keepHolding,
+    keepTransfer,
     setTransfer,
     reopenOrder,
     checkout,
@@ -291,22 +308,42 @@ export function usePosOrders(accountId, codes, onError) {
   };
 }
 
-export function useTransferWatcher(orders, onPaid) {
-  const latest = useRef({ orders, onPaid });
+export function useIdleOrder(orders) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return orders.find((o) => o.cart.length && !o.paid && o.heldAt && now - o.heldAt >= HOLD_IDLE_MS) ?? null;
+}
+
+export function useTransferWatcher(orders, onPaid, onExpired) {
+  const latest = useRef({ orders, onPaid, onExpired });
   const handled = useRef(new Set());
   const watching = orders.some((o) => o.transfer);
 
   useEffect(() => {
-    latest.current = { orders, onPaid };
+    latest.current = { orders, onPaid, onExpired };
   });
 
   useEffect(() => {
     if (!watching) return undefined;
     const check = async (tabId, orderId) => {
       const { paid } = await ordersApi.checkPayOSStatus(orderId);
-      if (!paid || handled.current.has(orderId)) return;
+      if (handled.current.has(orderId)) return;
+      if (paid) {
+        handled.current.add(orderId);
+        latest.current.onPaid(tabId, await salesApi.detail(orderId));
+        return;
+      }
+      const order = latest.current.orders.find((o) => o.id === tabId);
+      if (!order?.heldAt || Date.now() - order.heldAt < HOLD_IDLE_MS) return;
+      const sale = await salesApi.detail(orderId);
+      if (sale.orderStatus !== 'CANCELLED' || handled.current.has(orderId)) return;
       handled.current.add(orderId);
-      latest.current.onPaid(tabId, await salesApi.detail(orderId));
+      latest.current.onExpired(tabId);
     };
     const timer = setInterval(
       () => latest.current.orders.filter((o) => o.transfer).forEach((o) => check(o.id, o.transfer.orderId).catch(() => {})),

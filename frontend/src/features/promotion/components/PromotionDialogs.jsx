@@ -64,6 +64,26 @@ export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, o
   );
 }
 
+export function ZeroPriceDialog({ open, onCancel, onSave }) {
+  return (
+    <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth slotProps={dialogPaper}>
+      <DialogContent sx={{ pt: 3 }}>
+        <Typography sx={{ fontSize: 14, color: C.text, lineHeight: 1.6 }}>
+          Hiện có sản phẩm giảm còn 0đ. Bạn có chắc chắn muốn lưu khuyến mãi không?
+        </Typography>
+      </DialogContent>
+      <DialogActions sx={{ p: 2, pt: 1 }}>
+        <Button onClick={onCancel} sx={{ color: C.muted, textTransform: 'none', fontSize: 13.5, borderRadius: 2 }}>
+          Hủy
+        </Button>
+        <Button variant="contained" onClick={onSave} sx={actionButtonSx}>
+          Lưu
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 export function ErrorToast({ message, onClose }) {
   return (
     <Snackbar

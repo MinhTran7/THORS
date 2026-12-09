@@ -75,6 +75,9 @@ public class InStoreOrder {
     @Column(name = "stock_deducted_at")
     private LocalDateTime stockDeductedAt;
 
+    @Column(name = "payment_expires_at")
+    private LocalDateTime paymentExpiresAt;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("orderItemId")
     private List<InStoreOrderItem> items = new ArrayList<>();
@@ -158,6 +161,10 @@ public class InStoreOrder {
 
     public void touch(LocalDateTime at) {
         orderDate = at;
+    }
+
+    public void holdUntil(LocalDateTime until) {
+        paymentExpiresAt = until;
     }
 
     public void complete(String method, LocalDateTime at) {

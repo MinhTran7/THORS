@@ -21,7 +21,7 @@ public class PricingService {
     }
 
     public SalePrice quote(int productId, BigDecimal price) {
-        return priced(repository.findRunningProductPromotion(productId, LocalDateTime.now()), price);
+        return priced(repository.findRunningProductPromotion(productId, ShopTime.now()), price);
     }
 
     public BigDecimal salePrice(int productId, BigDecimal price) {
@@ -29,7 +29,7 @@ public class PricingService {
     }
 
     public BiFunction<Integer, BigDecimal, SalePrice> quoter() {
-        List<Promotion> running = repository.findRunningProductPromotions(LocalDateTime.now());
+        List<Promotion> running = repository.findRunningProductPromotions(ShopTime.now());
         return (productId, price) -> priced(running.stream()
                 .filter(p -> p.productIds().contains(productId))
                 .findFirst(), price);

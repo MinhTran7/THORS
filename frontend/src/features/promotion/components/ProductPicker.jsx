@@ -23,6 +23,7 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
   const sale = discounted ? priceRange({ minPrice: saleMin, maxPrice: saleMax }) : '—';
   const hasCost = product.minCost != null;
   const belowCost = discounted && hasCost && (saleMin < Number(product.minCost) || saleMax < Number(product.maxCost ?? product.minCost));
+  const free = discounted && Number(product.minPrice) > 0 && saleMin <= 0;
   return (
     <Box
       onClick={blocked ? undefined : onToggle}
@@ -64,7 +65,7 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
       </Typography>
       <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text, textAlign: 'right' }}>{priceRange(product)}</Typography>
       <Box sx={{ ...desktop, textAlign: 'right' }}>
-        <Typography sx={{ fontSize: 13, fontWeight: 700, color: belowCost ? C.error : C.yellowText }}>{sale}</Typography>
+        <Typography sx={{ fontSize: 13, fontWeight: 700, color: belowCost || free ? C.error : C.yellowText }}>{sale}</Typography>
         {belowCost && <Typography sx={{ fontSize: 11, color: C.error }}>Thấp hơn giá nhập</Typography>}
       </Box>
     </Box>

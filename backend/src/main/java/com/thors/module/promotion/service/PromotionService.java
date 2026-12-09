@@ -39,7 +39,7 @@ public class PromotionService {
 
     @Transactional(readOnly = true)
     public List<PromotionView> list(Account actor) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = ShopTime.now();
         List<Promotion> promotions = "OWNER".equals(actor.role())
                 ? repository.findAllByOrderByPromotionIdDesc()
                 : availableVouchers(now, actor.id());
@@ -48,12 +48,12 @@ public class PromotionService {
 
     @Transactional(readOnly = true)
     public PromotionView detail(int id) {
-        return PromotionMapper.toView(find(id), LocalDateTime.now());
+        return PromotionMapper.toView(find(id), ShopTime.now());
     }
 
     @Transactional(readOnly = true)
     public List<VoucherView> getVouchers(Integer customerId) {
-        return availableVouchers(LocalDateTime.now(), customerId).stream().map(PromotionMapper::toVoucher).toList();
+        return availableVouchers(ShopTime.now(), customerId).stream().map(PromotionMapper::toVoucher).toList();
     }
 
     @Transactional
@@ -70,7 +70,7 @@ public class PromotionService {
     @Transactional
     public void update(int id, PromotionRequest request) {
         Promotion existing = find(id);
-        if (!existing.canEdit(LocalDateTime.now())) {
+        if (!existing.canEdit(ShopTime.now())) {
             throw badRequest("PROMOTION_STARTED", "Khuyến mãi đã bắt đầu nên không thể chỉnh sửa.");
         }
         Promotion changes = PromotionMapper.toEntity(validate(request));
@@ -87,7 +87,7 @@ public class PromotionService {
     public void adjust(int id, PromotionAdjustRequest request) {
         if (!find(id).isOrderVoucher()) repository.lockForWrite();
         Promotion p = repository.lockById(id).orElseThrow(PromotionService::notFound);
-        if (!p.canAdjust(LocalDateTime.now())) {
+        if (!p.canAdjust(ShopTime.now())) {
             throw badRequest("PROMOTION_NOT_RUNNING", "Chỉ sửa được thời gian và lượt dùng khi khuyến mãi đang diễn ra.");
         }
         LocalDateTime end = extendedEnd(p, request.endDate());
@@ -102,7 +102,7 @@ public class PromotionService {
     public void changeStatus(int id, String status) {
         String next = status(status);
         Promotion p = find(id);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = ShopTime.now();
         Schedule schedule = p.schedule(now);
         if (schedule == Schedule.ENDED) {
             throw badRequest("PROMOTION_ENDED", "Khuyến mãi đã kết thúc nên không thể bật hoặc tắt.");
@@ -124,7 +124,7 @@ public class PromotionService {
     @Transactional
     public void endEarly(int id) {
         Promotion p = find(id);
-        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        LocalDateTime now = ShopTime.now().truncatedTo(ChronoUnit.SECONDS);
         if (!p.canEndEarly(now)) {
             throw badRequest("PROMOTION_NOT_RUNNING", "Chỉ kết thúc sớm được khuyến mãi đang diễn ra.");
         }
@@ -134,7 +134,7 @@ public class PromotionService {
     @Transactional
     public void delete(int id) {
         Promotion p = find(id);
-        if (!p.canDelete(LocalDateTime.now()) || repository.hasOrders(id)) {
+        if (!p.canDelete(ShopTime.now()) || repository.hasOrders(id)) {
             throw badRequest("PROMOTION_NOT_DELETABLE", "Chỉ xóa được khuyến mãi sắp diễn ra và chưa có đơn nào sử dụng.");
         }
         repository.delete(p);
@@ -216,7 +216,7 @@ public class PromotionService {
 
         LocalDateTime start = r.startDate();
         LocalDateTime end = r.endDate();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = ShopTime.now();
         LocalDateTime opened = r.openedAt() == null ? now.minusMinutes(15) : r.openedAt();
         if (opened.isAfter(now.plusMinutes(5)) || opened.isBefore(now.minusDays(1))) {
             throw badRequest("PROMOTION_FORM_EXPIRED", "Form đã mở quá lâu hoặc giờ trên máy không đúng. Vui lòng tải lại trang rồi thử lại.");

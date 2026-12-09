@@ -5,6 +5,7 @@ import com.thors.module.account.entity.Account;
 import com.thors.module.payment.service.PayOSService;
 import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.promotion.service.PricingService;
+import com.thors.module.promotion.service.ShopTime;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest.ItemRequest;
 import com.thors.module.sales.dto.HoldDraftRequest;
@@ -26,9 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,8 +51,9 @@ public class InStoreSalesService {
     private static final int MAX_PAGE_SIZE = 50;
     private static final BigDecimal FAMILY_DISCOUNT_PERCENT = BigDecimal.TEN;
     private static final Pattern KEY = Pattern.compile("^[A-Za-z0-9-]{8,64}$");
-    private static final ZoneId SHOP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String CANCEL_REASON = "Người bán hủy hóa đơn";
+    private static final String EXPIRE_REASON = "Hết thời gian chờ chuyển khoản";
+    private static final Duration HOLD_RELEASE_AFTER = Duration.ofMinutes(20);
 
     private final InStoreSalesRepository repository;
     private final InStoreSaleCompleter completer;
@@ -97,7 +99,7 @@ public class InStoreSalesService {
             held.add(new HoldDraftResponse.Line(detailId, quantity, Math.max(quantity, variant.available())));
         });
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = ShopTime.nowUtc();
         InStoreOrder order = draft.orElseGet(() -> InStoreSalesMapper.toDraft(newOrderNumber(), seller.id(), key, now));
         order.fill(items, BigDecimal.ZERO);
         order.touch(now);
@@ -113,6 +115,14 @@ public class InStoreSalesService {
         }
         warehouse.lock();
         ownDraft(seller, key).ifPresent(repository::delete);
+    }
+
+    @Transactional
+    public int releaseIdleDrafts() {
+        warehouse.lock();
+        List<InStoreOrder> drafts = repository.lockIdleDrafts(ShopTime.nowUtc().minus(HOLD_RELEASE_AFTER));
+        drafts.forEach(repository::delete);
+        return drafts.size();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -149,8 +159,11 @@ public class InStoreSalesService {
         draft.ifPresent(repository::delete);
         repository.flush();
         InStoreOrder order = InStoreSalesMapper.toSale(newOrderNumber(), seller.id(), sale.paymentMethod(), sale.requestId(),
-                LocalDateTime.now());
+                ShopTime.nowUtc());
         order.fill(items, sale.discountAmount());
+        if (InStoreOrder.TRANSFER.equals(sale.paymentMethod())) {
+            order.holdUntil(ShopTime.nowUtc().plus(HOLD_RELEASE_AFTER));
+        }
         repository.save(order);
         if (InStoreOrder.CASH.equals(sale.paymentMethod())) {
             completer.complete(order.orderId(), InStoreOrder.CASH);
@@ -160,22 +173,44 @@ public class InStoreSalesService {
 
     @Transactional
     public InStoreSaleDetailResponse cancel(Account seller, int orderId, String draftKey) {
-        String key = draftKey(draftKey);
+        cancelTransfer(seller, orderId, CANCEL_REASON, draftKey(draftKey));
+        return findSale(orderId);
+    }
+
+    @Transactional
+    public InStoreSaleDetailResponse keepTransfer(int orderId) {
+        if (!repository.isDraft(orderId)) {
+            completer.lockAwaiting(orderId).ifPresent(order -> order.holdUntil(ShopTime.nowUtc().plus(HOLD_RELEASE_AFTER)));
+        }
+        return findSale(orderId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InStoreSalesRepository.ExpiredTransfer> findExpiredTransfers() {
+        LocalDateTime now = ShopTime.nowUtc();
+        return repository.findExpiredTransfers(now, now.minus(HOLD_RELEASE_AFTER));
+    }
+
+    @Transactional
+    public void expireTransfer(Account seller, int orderId) {
+        cancelTransfer(seller, orderId, EXPIRE_REASON, null);
+    }
+
+    private void cancelTransfer(Account seller, int orderId, String reason, String reholdKey) {
         InStoreSaleDetailResponse sale = findSale(orderId);
         if (!InStoreOrder.AWAITING_PAYMENT.equals(sale.orderStatus()) || repository.isDraft(orderId)) {
-            return sale;
+            return;
         }
         if (!payOS.cancelPaymentLink(seller, orderId)) {
             completer.lockAwaiting(orderId).ifPresent(order -> {
-                repository.failPendingPayments(orderId, CANCEL_REASON);
+                repository.failPendingPayments(orderId, reason);
                 Map<Integer, Integer> quantities = new TreeMap<>(order.quantities());
-                order.cancel(CANCEL_REASON, LocalDateTime.now());
-                if (key != null) {
-                    rehold(seller, key, quantities);
+                order.cancel(reason, ShopTime.nowUtc());
+                if (reholdKey != null) {
+                    rehold(seller, reholdKey, quantities);
                 }
             });
         }
-        return findSale(orderId);
     }
 
     @Transactional(readOnly = true)
@@ -201,11 +236,11 @@ public class InStoreSalesService {
 
     @Transactional(readOnly = true)
     public PaymentSummary paymentSummary(Account viewer, LocalDate fromDate, LocalDate toDate) {
-        LocalDate to = toDate != null ? toDate : LocalDate.now();
+        LocalDate to = toDate != null ? toDate : ShopTime.today();
         LocalDate from = fromDate != null ? fromDate : to;
         checkDateRange(from, to);
         Integer sellerId = "OWNER".equals(viewer.role()) ? null : viewer.id();
-        return repository.paymentSummary(from.atStartOfDay(), to.plusDays(1).atStartOfDay(), sellerId);
+        return repository.paymentSummary(ShopTime.toUtc(from.atStartOfDay()), ShopTime.toUtc(to.plusDays(1).atStartOfDay()), sellerId);
     }
 
     @Transactional(readOnly = true)
@@ -353,7 +388,7 @@ public class InStoreSalesService {
             SalePrice price = InStoreSalesMapper.toDraftPrice(quoter.apply(variant.productId(), variant.price()));
             items.add(InStoreSalesMapper.toItem(variant, quantity, price));
         });
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = ShopTime.nowUtc();
         InStoreOrder draft = ownDraft(seller, draftKey)
                 .orElseGet(() -> InStoreSalesMapper.toDraft(newOrderNumber(), seller.id(), draftKey, now));
         draft.fill(items, BigDecimal.ZERO);
@@ -370,7 +405,7 @@ public class InStoreSalesService {
     }
 
     private String newOrderNumber() {
-        String date = LocalDate.now(SHOP_ZONE).format(DateTimeFormatter.BASIC_ISO_DATE);
+        String date = ShopTime.today().format(DateTimeFormatter.BASIC_ISO_DATE);
         while (true) {
             String number = "POS-" + date + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
             if (!repository.existsByOrderNumber(number)) {

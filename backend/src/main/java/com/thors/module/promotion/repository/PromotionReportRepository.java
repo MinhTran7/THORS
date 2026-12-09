@@ -4,10 +4,12 @@ import com.thors.module.promotion.dto.ProductCost;
 import com.thors.module.promotion.dto.ProductDiscountReport;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
 import com.thors.module.promotion.dto.VoucherReport;
+import com.thors.module.promotion.service.ShopTime;
 import com.thors.module.sales.repository.InStoreSalesRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,6 +27,8 @@ public class PromotionReportRepository {
         this.jdbc = jdbc;
     }
 
+    private static final String PAID_IN_STORE = "(o.order_type <> 'In-Store' OR o.order_status = 'COMPLETED')";
+
     public List<VoucherReport.Order> findOrders(int promotionId) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_date, COALESCE(u.full_name, o.delivery_name) AS customer_name,
@@ -34,7 +38,7 @@ public class PromotionReportRepository {
                 WHERE o.promotion_id = ?
                 ORDER BY o.order_date DESC, o.order_id DESC
                 """, (rs, i) -> new VoucherReport.Order(rs.getInt("order_id"), rs.getString("order_number"),
-                        rs.getTimestamp("order_date").toLocalDateTime(), rs.getString("customer_name"),
+                        ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getString("customer_name"),
                         rs.getBigDecimal("items_amount"), rs.getBigDecimal("discount_amount"),
                         rs.getBigDecimal("total_amount"), rs.getString("order_status")),
                 promotionId);
@@ -48,12 +52,12 @@ public class PromotionReportRepository {
                        SUM(oi.unit_price * oi.quantity) AS revenue
                 FROM order_item oi
                 JOIN orders o ON o.order_id = oi.order_id
-                WHERE oi.promotion_id = ? AND o.%s AND (? IS NULL OR o.order_type = ?)
+                WHERE oi.promotion_id = ? AND o.%s AND %s AND (? IS NULL OR o.order_type = ?)
                 GROUP BY o.order_id, o.order_number, o.order_type, o.order_date
                 ORDER BY o.order_date DESC, o.order_id DESC
-                """.formatted(COUNTED_ORDER), (rs, i) -> new ProductDiscountReport.Order(rs.getInt("order_id"),
+                """.formatted(COUNTED_ORDER, PAID_IN_STORE), (rs, i) -> new ProductDiscountReport.Order(rs.getInt("order_id"),
                         rs.getString("order_number"), rs.getString("order_type"),
-                        rs.getTimestamp("order_date").toLocalDateTime(), rs.getInt("quantity"),
+                        ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getInt("quantity"),
                         rs.getBigDecimal("original_amount"),
                         rs.getBigDecimal("original_amount").subtract(rs.getBigDecimal("revenue")),
                         rs.getBigDecimal("revenue")),
@@ -69,11 +73,11 @@ public class PromotionReportRepository {
                        IF(o.order_type = 'Online', COALESCE(u.full_name, o.delivery_name), o.delivery_name) AS customer_name
                 FROM orders o
                 LEFT JOIN `user` u ON u.user_id = o.user_id
-                WHERE o.order_id = ?
+                WHERE o.order_id = ? AND %s
                   AND (o.promotion_id = ?
                        OR EXISTS (SELECT 1 FROM order_item oi WHERE oi.order_id = o.order_id AND oi.promotion_id = ?))
-                """, (rs, i) -> new PromotionOrderDetail(rs.getInt("order_id"), rs.getString("order_number"),
-                        rs.getString("order_type"), rs.getTimestamp("order_date").toLocalDateTime(),
+                """.formatted(PAID_IN_STORE), (rs, i) -> new PromotionOrderDetail(rs.getInt("order_id"), rs.getString("order_number"),
+                        rs.getString("order_type"), ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)),
                         rs.getString("customer_name"), rs.getString("order_status"), rs.getBigDecimal("items_amount"),
                         rs.getBigDecimal("voucher_discount"), rs.getBigDecimal("other_discount"),
                         rs.getBigDecimal("shipping_fee"), rs.getBigDecimal("total_amount"),

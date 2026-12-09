@@ -17,6 +17,7 @@ import com.thors.module.shippingaddress.dto.ShippingAddressRequest;
 import com.thors.module.shippingaddress.dto.ShippingAddressResponse;
 import com.thors.module.shippingaddress.entity.ShippingAddressEntity;
 import com.thors.module.shippingaddress.repository.ShippingAddressRepository;
+import com.thors.module.shippingaddress.service.AddressCatalog;
 import com.thors.module.shippingaddress.service.ShippingAddressService;
 import java.util.List;
 import java.util.Optional;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Unit test cho sheet "ShippingAddress" (Report Unit Test): ShippingAddressService thật (gồm cả phần kiểm tra dữ liệu),
@@ -38,6 +40,7 @@ class ShippingAddressUnitTest {
     static final int OTHER_CUSTOMER = 6;
 
     ShippingAddressRepository repo;
+    AddressCatalog catalog;
     ShippingAddressService service;
 
     @BeforeEach
@@ -47,10 +50,12 @@ class ShippingAddressUnitTest {
         // save() của JPA trả về chính entity; dòng mới được gán id như DB tự tăng
         when(repo.save(any())).thenAnswer(i -> {
             ShippingAddressEntity e = i.getArgument(0);
-            if (e.addressId == null) e.addressId = 100;
+            if (e.addressId() == null) ReflectionTestUtils.setField(e, "addressId", 100);
             return e;
         });
-        service = new ShippingAddressService(repo);
+        catalog = mock(AddressCatalog.class);
+        when(catalog.province(any())).thenReturn(new AddressCatalog.Unavailable());
+        service = new ShippingAddressService(repo, catalog);
     }
 
     // ---- helpers ----
@@ -77,16 +82,9 @@ class ShippingAddressUnitTest {
     }
 
     static ShippingAddressEntity stored(int id, int userId, boolean isDefault) {
-        ShippingAddressEntity a = new ShippingAddressEntity();
-        a.addressId = id;
-        a.userId = userId;
-        a.recipientName = "Trần Thị Bình";
-        a.phone = "0987654321";
-        a.provinceCode = "79";
-        a.provinceName = "Thành phố Hồ Chí Minh";
-        a.wardCode = "26734";
-        a.wardName = "Phường Bến Nghé";
-        a.addressDetail = "12 Lê Lợi";
+        ShippingAddressEntity a = new ShippingAddressEntity(userId);
+        ReflectionTestUtils.setField(a, "addressId", id);
+        a.edit("Trần Thị Bình", "0987654321", "79", "Thành phố Hồ Chí Minh", "26734", "Phường Bến Nghé", "12 Lê Lợi");
         a.setDefault(isDefault);
         return a;
     }
@@ -101,7 +99,7 @@ class ShippingAddressUnitTest {
     /** Địa chỉ mới được thêm: save() một entity chưa có id (id 100 do mock gán như DB). */
     ShippingAddressEntity inserted() {
         ShippingAddressEntity a = saved();
-        assertEquals(100, a.addressId);
+        assertEquals(100, a.addressId());
         return a;
     }
 
@@ -131,8 +129,8 @@ class ShippingAddressUnitTest {
         service.create(CUSTOMER, valid(false));
         ShippingAddressEntity a = inserted();
         assertTrue(a.isDefault());
-        assertEquals(CUSTOMER, a.userId);
-        assertEquals("Nguyễn Văn An", a.recipientName);
+        assertEquals(CUSTOMER, a.userId());
+        assertEquals("Nguyễn Văn An", a.recipientName());
         verify(repo).lockCustomer(CUSTOMER);
         verify(repo, never()).clearDefault(anyInt());
     }
@@ -182,12 +180,12 @@ class ShippingAddressUnitTest {
         service.create(CUSTOMER, req("  Nguyễn   Văn  An ", " 091 234.56-78 ", " 1 ", "Thành phố Hà Nội ", "9934",
                 " Xã Hưng Đạo", "  Số 186, đường 72  ", false));
         ShippingAddressEntity a = inserted();
-        assertEquals("0912345678", a.phone);
-        assertEquals("Nguyễn Văn An", a.recipientName);
-        assertEquals("1", a.provinceCode);
-        assertEquals("Thành phố Hà Nội", a.provinceName);
-        assertEquals("Xã Hưng Đạo", a.wardName);
-        assertEquals("Số 186, đường 72", a.addressDetail);
+        assertEquals("0912345678", a.phone());
+        assertEquals("Nguyễn Văn An", a.recipientName());
+        assertEquals("1", a.provinceCode());
+        assertEquals("Thành phố Hà Nội", a.provinceName());
+        assertEquals("Xã Hưng Đạo", a.wardName());
+        assertEquals("Số 186, đường 72", a.addressDetail());
     }
 
     @Test
@@ -196,7 +194,7 @@ class ShippingAddressUnitTest {
         when(repo.knownPhones(CUSTOMER)).thenReturn(List.of("+84900000003"));
         when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withPhone("+84900000003"));
-        assertEquals("+84900000003", inserted().phone);
+        assertEquals("+84900000003", inserted().phone());
     }
 
     @Test
@@ -217,7 +215,7 @@ class ShippingAddressUnitTest {
     void utc010_name4() {
         when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withName("Linh"));
-        assertEquals("Linh", inserted().recipientName);
+        assertEquals("Linh", inserted().recipientName());
     }
 
     @Test
@@ -227,7 +225,7 @@ class ShippingAddressUnitTest {
         assertEquals(30, name.length());
         when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withName(name));
-        assertEquals(name, inserted().recipientName);
+        assertEquals(name, inserted().recipientName());
     }
 
     @Test
@@ -243,7 +241,7 @@ class ShippingAddressUnitTest {
     void utc013_nameCollapsedBoundary() {
         when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withName("A   Bc"));
-        assertEquals("A Bc", inserted().recipientName);
+        assertEquals("A Bc", inserted().recipientName());
     }
 
     @Test
@@ -329,7 +327,7 @@ class ShippingAddressUnitTest {
     void utc026_detail2() {
         when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withDetail("12"));
-        assertEquals("12", inserted().addressDetail);
+        assertEquals("12", inserted().addressDetail());
     }
 
     @Test
@@ -337,7 +335,7 @@ class ShippingAddressUnitTest {
     void utc027_detail255() {
         when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withDetail("a".repeat(255)));
-        assertEquals(255, inserted().addressDetail.length());
+        assertEquals(255, inserted().addressDetail().length());
     }
 
     @Test
@@ -360,9 +358,9 @@ class ShippingAddressUnitTest {
         ShippingAddressEntity a = stored(11, CUSTOMER, false);
         when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(a));
         service.update(CUSTOMER, 11, valid(false));
-        assertEquals(11, a.addressId);
-        assertEquals(CUSTOMER, a.userId);
-        assertEquals("Số 186, đường 72", a.addressDetail);
+        assertEquals(11, a.addressId());
+        assertEquals(CUSTOMER, a.userId());
+        assertEquals("Số 186, đường 72", a.addressDetail());
         assertFalse(a.isDefault());
         verify(repo, never()).clearDefault(anyInt());
         verify(repo, never()).markDefault(anyInt(), anyInt());
@@ -374,7 +372,7 @@ class ShippingAddressUnitTest {
         ShippingAddressEntity a = stored(11, CUSTOMER, false);
         when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(a));
         service.update(CUSTOMER, 11, valid(true));
-        assertEquals("Số 186, đường 72", a.addressDetail);
+        assertEquals("Số 186, đường 72", a.addressDetail());
         InOrder order = inOrder(repo);
         order.verify(repo).clearDefault(CUSTOMER);
         order.verify(repo).markDefault(CUSTOMER, 11);
@@ -405,7 +403,7 @@ class ShippingAddressUnitTest {
         ShippingAddressEntity a = stored(11, CUSTOMER, true);
         when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(a));
         service.update(CUSTOMER, 11, withPhone("+84900000003"));
-        assertEquals("+84900000003", a.phone);
+        assertEquals("+84900000003", a.phone());
         assertTrue(a.isDefault(), "editing does not drop the default flag");
     }
 

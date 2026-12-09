@@ -41,6 +41,11 @@ public class InStoreSalesController {
         return service.cancel(sessions.current(), orderId, body == null ? null : body.get("draftKey"));
     }
 
+    @PutMapping("/{orderId}/hold")
+    public InStoreSaleDetailResponse keepTransfer(@PathVariable int orderId) {
+        return service.keepTransfer(orderId);
+    }
+
     @PutMapping("/drafts/{draftKey}")
     public HoldDraftResponse holdDraft(@PathVariable String draftKey, @RequestBody HoldDraftRequest request) {
         return service.holdDraft(sessions.current(), draftKey, request);

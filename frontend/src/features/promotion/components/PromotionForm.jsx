@@ -8,6 +8,7 @@ import { C, fieldSx } from '../theme';
 import {
   busyLabel,
   busyProducts,
+  freeProducts,
   productIdOf,
   productNameOf,
   toAdjustRequest,
@@ -16,7 +17,7 @@ import {
   validateAdjust,
   validatePromotion
 } from '../utils';
-import { ErrorToast } from './PromotionDialogs';
+import { ErrorToast, ZeroPriceDialog } from './PromotionDialogs';
 import ProductPicker from './ProductPicker';
 
 const PERCENT_PRESETS = [10, 20, 30, 40, 50];
@@ -119,6 +120,7 @@ export default function PromotionForm({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [free, setFree] = useState([]);
   const [minStart] = useState(() => toInputDateTime());
   const others = useOtherProductPromotions(promotionId, !voucher);
   const formRef = useRef(null);
@@ -150,6 +152,16 @@ export default function PromotionForm({
       });
       return;
     }
+    const zero = voucher || adjustOnly ? [] : freeProducts(products, form);
+    if (zero.length) {
+      setFree(zero);
+      return;
+    }
+    save();
+  };
+
+  const save = async () => {
+    setFree([]);
     setSaving(true);
     try {
       await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, minStart));
@@ -165,6 +177,7 @@ export default function PromotionForm({
         {title}
       </Typography>
       <ErrorToast message={error} onClose={() => setError('')} />
+      <ZeroPriceDialog open={free.length > 0} onCancel={() => setFree([])} onSave={save} />
 
       <Box sx={{ bgcolor: C.surface, borderRadius: 3.5, border: `1px solid ${C.border}`, p: { xs: 2.5, sm: 3 } }}>
         <Section title="Thông tin chung" description="Tên, mô tả và thời gian diễn ra chương trình.">

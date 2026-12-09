@@ -2,6 +2,7 @@ package com.thors.module.sales.repository;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.thors.module.promotion.service.ShopTime;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
@@ -14,7 +15,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -95,6 +95,27 @@ public class InStoreSalesRepository {
                 .getResultStream().findFirst();
     }
 
+    // Lấy và khóa các hóa đơn chờ không được cập nhật từ trước mốc "before" (giờ UTC)
+    public List<InStoreOrder> lockIdleDrafts(LocalDateTime before) {
+        return em.createQuery("SELECT o FROM InStoreOrder o WHERE o.requestKey LIKE :prefix AND o.orderDate < :before",
+                        InStoreOrder.class)
+                .setParameter("prefix", InStoreOrder.DRAFT_KEY + "%")
+                .setParameter("before", before)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+    }
+
+    // Các đơn đang chờ chuyển khoản đã quá hạn giữ hàng (đơn cũ chưa có hạn thì tính từ lúc tạo)
+    public List<ExpiredTransfer> findExpiredTransfers(LocalDateTime now, LocalDateTime createdBefore) {
+        String sql = "SELECT order_id, user_id FROM orders WHERE order_type = 'In-Store' AND order_status = 'AWAITING_PAYMENT' "
+                + "AND request_key LIKE ? AND (payment_expires_at < ? OR (payment_expires_at IS NULL AND order_date < ?))";
+        return jdbc.query(sql, (rs, i) -> new ExpiredTransfer(rs.getInt("order_id"), rs.getInt("user_id")),
+                InStoreOrder.SALE_KEY + "%", now, createdBefore);
+    }
+
+    public record ExpiredTransfer(int orderId, int sellerId) {
+    }
+
     // Tìm đơn đã tạo từ lần bấm thanh toán trước (cùng requestId)
     public Optional<InStoreOrder> findByRequestId(String requestId) {
         return em.createQuery("SELECT o FROM InStoreOrder o WHERE o.requestKey = :key", InStoreOrder.class)
@@ -142,7 +163,7 @@ public class InStoreSalesRepository {
     // Ghi một lần thanh toán tiền mặt thành công
     public void insertCashPayment(int orderId, BigDecimal amount, LocalDateTime paidAt) {
         String sql = "INSERT INTO payment (order_id, payment_status, amount, paid_at) VALUES (?, 'SUCCESS', ?, ?)";
-        jdbc.update(sql, orderId, amount, Timestamp.valueOf(paidAt));
+        jdbc.update(sql, orderId, amount, paidAt);
     }
 
     // Đánh dấu các lần chuyển khoản đang chờ của đơn là thất bại (khi người bán hủy)
@@ -167,7 +188,7 @@ public class InStoreSalesRepository {
         args.add(limit);
         args.add(offset);
         return jdbc.query(sql, (rs, i) -> new InStoreSalePageResponse.Item(rs.getInt("order_id"), rs.getString("order_number"),
-                rs.getTimestamp("order_date").toLocalDateTime(), rs.getString("full_name"),
+                ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getString("full_name"),
                 rs.getBigDecimal("total_amount"), rs.getString("payment_method")), args.toArray());
     }
 
@@ -178,7 +199,7 @@ public class InStoreSalesRepository {
                 + "FROM orders o JOIN `user` u ON u.user_id = o.user_id "
                 + "WHERE o.order_id = ? AND o.order_type = 'In-Store'";
         return jdbc.query(sql, (rs, i) -> new InStoreSaleDetailResponse(rs.getInt("order_id"), rs.getString("order_number"),
-                rs.getTimestamp("order_date").toLocalDateTime(), rs.getString("full_name"),
+                ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getString("full_name"),
                 rs.getBigDecimal("items_amount"), rs.getBigDecimal("discount_amount"), rs.getBigDecimal("total_amount"),
                 rs.getString("order_status"), rs.getString("payment_method"), rs.getString("payment_status"),
                 findSaleItems(orderId)), orderId).stream().findFirst();
@@ -249,17 +270,17 @@ public class InStoreSalesRepository {
         return jdbc.query(sql, (rs, i) -> new SellerOption(rs.getInt("user_id"), rs.getString("full_name")));
     }
 
-    // Tiền thu tại quầy chia theo tiền mặt / chuyển khoản trong khoảng [from, to), đã trừ tiền hoàn;
+    // Tiền thu từ đơn tại quầy đã hoàn tất, chia theo tiền mặt / chuyển khoản trong khoảng [from, to), đã trừ tiền hoàn;
     // sellerId = null thì tính cả cửa hàng
     public PaymentSummary paymentSummary(LocalDateTime from, LocalDateTime to, Integer sellerId) {
         String sql = "SELECT o.payment_method, COUNT(*) AS orders, "
                 + "SUM(o.total_amount - (SELECT COALESCE(SUM(p.refunded_amount), 0) FROM payment p WHERE p.order_id = o.order_id)) AS amount "
-                + "FROM orders o WHERE o.order_type = 'In-Store' "
+                + "FROM orders o WHERE o.order_type = 'In-Store' AND o.order_status = 'COMPLETED' "
                 + "AND o.payment_status IN ('PAID', 'REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED') "
                 + "AND o.order_date >= ? AND o.order_date < ?"
                 + (sellerId == null ? "" : " AND o.user_id = ?")
                 + " GROUP BY o.payment_method";
-        List<Object> args = new ArrayList<>(List.of(Timestamp.valueOf(from), Timestamp.valueOf(to)));
+        List<Object> args = new ArrayList<>(List.of(from, to));
         if (sellerId != null) {
             args.add(sellerId);
         }
@@ -285,17 +306,18 @@ public class InStoreSalesRepository {
     private static String where(Filter f, List<Object> args) {
         String where = " WHERE o.order_type = 'In-Store' AND o.order_status = 'COMPLETED'";
         if (f.keyword() != null) {
+            String keyword = "%" + f.keyword().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             where += " AND (o.order_number LIKE ? OR u.full_name LIKE ?)";
-            args.add("%" + f.keyword() + "%");
-            args.add("%" + f.keyword() + "%");
+            args.add(keyword);
+            args.add(keyword);
         }
         if (f.fromDate() != null) {
             where += " AND o.order_date >= ?";
-            args.add(Timestamp.valueOf(f.fromDate().atStartOfDay()));
+            args.add(ShopTime.toUtc(f.fromDate().atStartOfDay()));
         }
         if (f.toDate() != null) {
             where += " AND o.order_date < ?";
-            args.add(Timestamp.valueOf(f.toDate().plusDays(1).atStartOfDay()));
+            args.add(ShopTime.toUtc(f.toDate().plusDays(1).atStartOfDay()));
         }
         if (f.sellerId() != null) {
             where += " AND o.user_id = ?";

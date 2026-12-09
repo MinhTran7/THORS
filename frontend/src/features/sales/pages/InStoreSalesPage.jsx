@@ -11,7 +11,8 @@ import ProductInfoDialog from '../components/ProductInfoDialog';
 import ProductSearch from '../components/ProductSearch';
 import ReceiptDialog from '../components/ReceiptDialog';
 import TransferDialog from '../components/TransferDialog';
-import { usePosOrders, useSaleCodes, useTransferWatcher } from '../hooks';
+import HoldExpiryDialog from '../components/HoldExpiryDialog';
+import { useIdleOrder, usePosOrders, useSaleCodes, useTransferWatcher } from '../hooks';
 import { C, NO_EFFECTS, noEffectStyles, noticeSx } from '../theme';
 import { FAMILY_DISCOUNT_PERCENT } from '../constants';
 import { isPaid, saleTotals } from '../utils';
@@ -27,6 +28,7 @@ export default function InStoreSalesPage() {
   const { codes, reload } = useSaleCodes();
   const pos = usePosOrders(account?.id, codes, (error) => setNotice({ error, success: '' }));
   const { activeOrder, cart } = pos;
+  const idleOrder = useIdleOrder(pos.orders);
   const receipt = activeOrder.paid;
   const locked = Boolean(activeOrder.transfer || receipt);
   const { subtotal, discount, total, paid, change } = saleTotals(activeOrder);
@@ -102,7 +104,7 @@ export default function InStoreSalesPage() {
     }
   }
 
-  useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen);
+  useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen && !idleOrder);
 
   function finishOrder(tabId, sale, received) {
     if (tabId === activeOrder.id) setTransferOpen(false);
@@ -110,12 +112,53 @@ export default function InStoreSalesPage() {
     reload();
   }
 
-  useTransferWatcher(pos.orders, (tabId, sale) => {
+  function transferExpired(tabId) {
     const order = pos.orders.find((o) => o.id === tabId);
     if (!order) return;
-    if (tabId !== activeOrder.id) showSuccess(`${order.label} đã nhận chuyển khoản.`);
-    finishOrder(tabId, sale);
-  });
+    if (tabId === activeOrder.id) setTransferOpen(false);
+    pos.reopenOrder(tabId);
+    showError(`${order.label}: hết thời gian chờ chuyển khoản nên đơn đã bị hủy.`);
+    pos.keepHolding(tabId).catch((err) => showError(`${order.label}: ${err.message || 'không giữ được hàng.'}`));
+  }
+
+  useTransferWatcher(
+    pos.orders,
+    (tabId, sale) => {
+      const order = pos.orders.find((o) => o.id === tabId);
+      if (!order) return;
+      if (tabId !== activeOrder.id) showSuccess(`${order.label} đã nhận chuyển khoản.`);
+      finishOrder(tabId, sale);
+    },
+    transferExpired
+  );
+
+  function keepIdle(id) {
+    const order = pos.orders.find((o) => o.id === id);
+    if (!order?.transfer) return guard(pos.keepHolding(id));
+    return guard(
+      pos.keepTransfer(id).then((sale) => {
+        if (isPaid(sale)) finishOrder(id, sale);
+        else if (sale.orderStatus === 'CANCELLED') transferExpired(id);
+      })
+    );
+  }
+
+  function cancelIdle(id) {
+    const order = pos.orders.find((o) => o.id === id);
+    const done = () => pos.removeOrder(id).then(() => showSuccess('Đã hủy hóa đơn.'));
+    if (!order?.transfer) return guard(done());
+    return guard(
+      pos.cancelTransfer(id, order.transfer.orderId, false).then((sale) => {
+        if (isPaid(sale)) {
+          showSuccess('Khách đã chuyển khoản thành công nên không hủy được.');
+          finishOrder(id, sale);
+          return undefined;
+        }
+        if (id === activeOrder.id) setTransferOpen(false);
+        return done();
+      })
+    );
+  }
 
   async function createQr(tabId, transfer) {
     try {
@@ -286,6 +329,8 @@ export default function InStoreSalesPage() {
       />
 
       <ProductInfoDialog line={infoLine} draftNumber={activeOrder.draftNumber} onClose={() => setInfoLine(null)} />
+
+      <HoldExpiryDialog order={idleOrder} onCancelOrder={cancelIdle} onKeep={keepIdle} />
 
       {transferOpen && activeOrder.transfer && (
         <TransferDialog
