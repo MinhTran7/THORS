@@ -1,8 +1,13 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
-import com.thors.module.chat.ChatRepository.Conversation;
-import com.thors.module.chat.ChatViews.Message;
-import com.thors.module.order.delivery.GhnClient;
+import com.thors.module.chat.ai.ChatAssistant;
+import com.thors.module.chat.ai.GeminiChat;
+import com.thors.module.chat.ai.GeminiEmbeddings;
+import com.thors.module.chat.dto.ChatViews;
+import com.thors.module.chat.repository.ChatRepository;
+import com.thors.module.chat.repository.ChatRepository.Conversation;
+import com.thors.module.chat.dto.ChatViews.Message;
+import com.thors.module.order.client.GhnClient;
 import com.thors.module.shop.repository.ShopRepository;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.SystemMessage;

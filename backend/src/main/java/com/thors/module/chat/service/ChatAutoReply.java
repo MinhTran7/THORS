@@ -1,4 +1,4 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
 import com.thors.module.website.WebsiteSettingRepository;
 import java.time.LocalTime;

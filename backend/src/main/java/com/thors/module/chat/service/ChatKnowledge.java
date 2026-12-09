@@ -1,6 +1,9 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
-import com.thors.module.chat.ChatKnowledgeRepository.ProductDoc;
+import com.thors.module.chat.ai.GeminiEmbeddings;
+import com.thors.module.chat.repository.ChatKnowledgeRepository;
+import com.thors.module.chat.repository.MySqlEmbeddingStore;
+import com.thors.module.chat.repository.ChatKnowledgeRepository.ProductDoc;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.rag.content.Content;
@@ -245,7 +248,7 @@ public class ChatKnowledge {
     }
 
     /** Độ giống nhau cosine; 0 khi khác số chiều hoặc có vector 0. */
-    static double cosine(float[] a, float[] b) {
+    public static double cosine(float[] a, float[] b) {
         if (a == null || b == null || a.length != b.length) return 0;
         double dot = 0, na = 0, nb = 0;
         for (int i = 0; i < a.length; i++) {
@@ -259,13 +262,13 @@ public class ChatKnowledge {
 
     // ------------------------------------------------------------------ Lưu vector (float32 little-endian)
 
-    static byte[] toBytes(float[] v) {
+    public static byte[] toBytes(float[] v) {
         ByteBuffer buf = ByteBuffer.allocate(v.length * 4).order(ByteOrder.LITTLE_ENDIAN);
         for (float f : v) buf.putFloat(f);
         return buf.array();
     }
 
-    static float[] fromBytes(byte[] b) {
+    public static float[] fromBytes(byte[] b) {
         if (b == null || b.length % 4 != 0)
             throw new IllegalArgumentException("Dữ liệu vector không hợp lệ (" + (b == null ? 0 : b.length) + " byte).");
         ByteBuffer buf = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);

@@ -1,4 +1,4 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.repository;
 
 import java.util.List;
 import java.util.Optional;

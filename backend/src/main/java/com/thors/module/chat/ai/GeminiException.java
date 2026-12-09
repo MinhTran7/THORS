@@ -1,4 +1,4 @@
-package com.thors.module.chat;
+package com.thors.module.chat.ai;
 
 /** Lỗi khi gọi Gemini; quota = true khi hết hạn mức (HTTP 429); status = mã HTTP (0 nếu không có). */
 public class GeminiException extends RuntimeException {

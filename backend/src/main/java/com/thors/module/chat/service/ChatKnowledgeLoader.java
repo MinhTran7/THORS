@@ -1,6 +1,7 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
-import com.thors.module.chat.ChatKnowledgeRepository.ProductDoc;
+import com.thors.module.chat.repository.ChatKnowledgeRepository;
+import com.thors.module.chat.repository.ChatKnowledgeRepository.ProductDoc;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.DocumentSplitter;

@@ -14,6 +14,8 @@ export const ordersApi = {
   detail: (id) => api(`/orders/${id}`),
   // Số đơn theo từng trạng thái, để hiện số trên các tab
   counts: (params) => api(`/orders/counts${query(params)}`),
+  // Cửa hàng: số đơn cho từng tab / tab con ("TO_SHIP", "TO_SHIP.UNPROCESSED"...), xem SellerBoard
+  boardCounts: (params) => api(`/orders/board-counts${query(params)}`),
   // Owner: xác nhận / từ chối / giao / hoàn tất. Customer: hủy đơn.
   // carrier chỉ dùng khi chuyển sang SHIPPING: SELF (tự giao) hoặc mã đơn vị vận chuyển
   // ghn (chỉ khi carrier = GHN): { provinceId, wardId, weightG } theo danh mục mới (2 cấp) của GHN
@@ -53,9 +55,24 @@ export const ordersApi = {
   deliverySuggestion: (id) => api(`/orders/${id}/delivery-suggestion`),
   // Owner: đã chuyển khoản trả lại khách cho đơn "Chờ hoàn tiền" (đơn đã thanh toán online nhưng bị hủy / từ chối)
   markRefunded: (id) => post(`/orders/${id}/refunded`, {}),
+  // Owner, đơn cửa hàng tự giao: báo giao không thành công, giao lại, hoặc hủy sau khi giao không thành công
+  deliveryFailed: (id, reason) => api(`/orders/${id}/delivery-failed${query({ reason })}`, { method: 'POST' }),
+  redeliver: (id) => api(`/orders/${id}/redeliver`, { method: 'POST' }),
+  cancelFailed: (id, reason) => api(`/orders/${id}/cancel-failed${query({ reason })}`, { method: 'POST' }),
   confirmPaid: (id) => post(`/orders/${id}/paid`, {}),
   createPayOSLink: (orderId) => post('/payment/payos/create-link', { orderId }),
   checkPayOSStatus: (orderId) => api(`/payment/payos/status/${orderId}`)
+};
+
+/**
+ * Gửi một thao tác trên đơn (orderActions). Giao không thành công / giao lại / hủy sau khi giao không thành công
+ * có API riêng; các thao tác khác là đổi trạng thái. Dùng chung cho danh sách và trang chi tiết.
+ */
+export const submitOrderAction = (id, action, reason, carrier, ghn, refund) => {
+  if (action.to === 'DELIVERY_FAILED') return ordersApi.deliveryFailed(id, reason);
+  if (action.to === 'REDELIVER') return ordersApi.redeliver(id);
+  if (action.to === 'CANCEL_FAILED') return ordersApi.cancelFailed(id, reason);
+  return ordersApi.changeStatus(id, action.to, reason, carrier, ghn, refund);
 };
 
 // Danh mục địa chỉ của GHN theo địa giới mới 2 cấp (Tỉnh > Phường/Xã), mỗi mục { id, name }

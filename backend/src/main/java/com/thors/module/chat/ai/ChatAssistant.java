@@ -1,4 +1,4 @@
-package com.thors.module.chat;
+package com.thors.module.chat.ai;
 
 import dev.langchain4j.service.Result;
 

@@ -1,4 +1,4 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.service;
 
 import com.thors.module.notification.service.NotificationPublisher;
 import com.thors.module.notification.service.NotificationTypes;
@@ -25,7 +25,7 @@ public class GhnStatusService {
     /** Người xử lý đơn phía cửa hàng: chủ shop và người nhà đều nhận thông báo GHN. */
     private static final List<String> STORE_NOTIFY_ROLES = List.of("OWNER", "FAMILY_MEMBER");
 
-    /** Trạng thái GHN -> shipment_status (theo ràng buộc ck_orders_12). Trạng thái không có ở đây bị bỏ qua. */
+    /** Trạng thái GHN -> shipment.status (theo ràng buộc ck_shipment_status). Trạng thái không có ở đây bị bỏ qua. */
     private static final Map<String, String> STATUS =
             Map.ofEntries(
                     Map.entry("ready_to_pick", "AWAITING_PICKUP"),

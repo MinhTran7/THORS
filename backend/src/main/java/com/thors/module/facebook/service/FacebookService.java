@@ -12,7 +12,7 @@ import jakarta.annotation.PostConstruct;
 import com.thors.common.ApiException;
 import com.thors.config.Settings;
 import com.thors.module.account.entity.Account;
-import com.thors.module.order.delivery.GeoClient;
+import com.thors.module.order.client.GeoClient;
 import com.thors.module.order.service.OrderService;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionRepository;

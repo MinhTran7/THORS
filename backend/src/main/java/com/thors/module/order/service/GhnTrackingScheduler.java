@@ -1,5 +1,6 @@
-package com.thors.module.order.delivery;
+package com.thors.module.order.service;
 
+import com.thors.module.order.client.GhnClient;
 import com.thors.module.order.repository.OrderRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

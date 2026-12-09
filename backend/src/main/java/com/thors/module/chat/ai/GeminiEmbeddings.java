@@ -1,4 +1,4 @@
-package com.thors.module.chat;
+package com.thors.module.chat.ai;
 
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -106,7 +106,7 @@ public class GeminiEmbeddings {
     }
 
     /** Đổi lỗi của LangChain4j thành GeminiException (quota = true khi hết hạn mức, HTTP 429) như trước. */
-    static <T> T call(java.util.function.Supplier<T> action) {
+    public static <T> T call(java.util.function.Supplier<T> action) {
         try {
             return action.get();
         } catch (GeminiException e) {

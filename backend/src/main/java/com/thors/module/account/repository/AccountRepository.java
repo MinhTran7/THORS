@@ -279,11 +279,8 @@ public class AccountRepository {
         users.setPhone(id, phone);
     }
 
-    /**
-     * Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa) cho mọi trường.
-     * SQL_v4.1 bỏ cột user.address nên {@code address} không còn được lưu (giữ tham số cho nơi gọi cũ).
-     */
-    public void updateProfile(int id, String name, String phone, String address) {
+    /** Ghi đè các trường hồ sơ; người gọi truyền giá trị cuối cùng (đã chuẩn hóa). SQL_v4 không còn user.address. */
+    public void updateProfile(int id, String name, String phone) {
         // So trùng theo dạng chuẩn +84 để khớp cả số cũ đã lưu dạng +84 lẫn dạng 0xxxxxxxxx
         ensurePhoneAvailable(normalizedPhone(phone), id);
         users.setProfile(id, name, phone);

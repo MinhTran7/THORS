@@ -1,9 +1,10 @@
-package com.thors.module.chat;
+package com.thors.module.chat.service;
 
+import com.thors.module.chat.repository.ChatRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.thors.module.order.delivery.GhnClient;
+import com.thors.module.order.client.GhnClient;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.shop.repository.ShopRepository;
 import dev.langchain4j.agent.tool.P;
@@ -252,7 +253,7 @@ public class ChatTools {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
-    /** Trạng thái giao hàng (orders.shipment_status) -> chữ cho khách. */
+    /** Trạng thái giao hàng (shipment.status của chuyến giao đi) -> chữ cho khách. */
     private static final Map<String, String> SHIPMENT =
             Map.of(
                     "CREATED", "Đã tạo vận đơn", "AWAITING_PICKUP", "Chờ đơn vị vận chuyển lấy hàng",
