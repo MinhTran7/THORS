@@ -15,6 +15,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.thors.common.ApiException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.thors.module.facebook.dto.FacebookOrderRequest;
+import com.thors.module.facebook.dto.FacebookOrderResponse;
+import com.thors.module.facebook.dto.AddressCheckResponse;
 import com.thors.module.account.entity.Account;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
 import com.thors.module.facebook.repository.FacebookOrderRepository.NewOrder;
@@ -110,8 +114,15 @@ class FacebookServiceUnitTest {
         return m;
     }
 
+    // Body JSON -> DTO giống cách Spring đọc @RequestBody (Jackson)
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static FacebookOrderRequest toReq(Map<String, Object> body) {
+        return MAPPER.convertValue(body, FacebookOrderRequest.class);
+    }
+
     private ApiException createFails(Map<String, Object> req) {
-        ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(req));
+        ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(toReq(req)));
         verify(orders, never()).insertOrder(any());
         return ex;
     }
@@ -130,16 +141,16 @@ class FacebookServiceUnitTest {
         req.put("customerPhone", "+84 912 345 678");
         req.put("paymentMethod", "cod");
 
-        Map<String, Object> res = service.createOrderFromFacebook(req);
+        FacebookOrderResponse res = service.createOrderFromFacebook(toReq(req));
 
-        assertEquals(101, res.get("orderId"));
-        assertTrue(String.valueOf(res.get("orderNumber")).matches("FB-\\d{8}-[0-9A-F]{6}"), String.valueOf(res.get("orderNumber")));
-        assertEquals("PENDING_CONFIRMATION", res.get("status"));
-        assertEquals("COD", res.get("paymentMethod"));
-        assertEquals("0912345678", res.get("deliveryPhone"));
-        assertEquals(200_000L, res.get("itemsAmount"));
-        assertEquals(0L, res.get("shippingFee"));
-        assertEquals(200_000L, res.get("totalAmount"));
+        assertEquals(101, res.orderId());
+        assertTrue(String.valueOf(res.orderNumber()).matches("FB-\\d{8}-[0-9A-F]{6}"), String.valueOf(res.orderNumber()));
+        assertEquals("PENDING_CONFIRMATION", res.status());
+        assertEquals("COD", res.paymentMethod());
+        assertEquals("0912345678", res.deliveryPhone());
+        assertEquals(200_000L, res.itemsAmount());
+        assertEquals(0L, res.shippingFee());
+        assertEquals(200_000L, res.totalAmount());
         ArgumentCaptor<NewOrder> captor = ArgumentCaptor.forClass(NewOrder.class);
         verify(orders).insertOrder(captor.capture());
         assertEquals("PENDING_CONFIRMATION", captor.getValue().status());
@@ -166,9 +177,9 @@ class FacebookServiceUnitTest {
         stubVariant(variantRow(200_000L, 5));
         when(orders.heldQuantity(10)).thenReturn(3);
 
-        Map<String, Object> res = service.createOrderFromFacebook(request(List.of(line(10, 1), line(10, 1))));
+        FacebookOrderResponse res = service.createOrderFromFacebook(toReq(request(List.of(line(10, 1), line(10, 1)))));
 
-        assertEquals(400_000L, res.get("itemsAmount"));
+        assertEquals(400_000L, res.itemsAmount());
         verify(orders, times(2)).insertItem(eq(101), eq(10), any(), any(), any(), eq(1), eq(200_000L));
     }
 
@@ -179,9 +190,9 @@ class FacebookServiceUnitTest {
         req.put("customerName", "  ");
         req.put("psid", "psid_987654");
 
-        Map<String, Object> res = service.createOrderFromFacebook(req);
+        FacebookOrderResponse res = service.createOrderFromFacebook(toReq(req));
 
-        assertEquals("Khách Facebook (#987654)", res.get("deliveryName"));
+        assertEquals("Khách Facebook (#987654)", res.deliveryName());
         ArgumentCaptor<NewOrder> captor = ArgumentCaptor.forClass(NewOrder.class);
         verify(orders).insertOrder(captor.capture());
         assertEquals("Khách Facebook (#987654)", captor.getValue().deliveryName());
@@ -204,7 +215,7 @@ class FacebookServiceUnitTest {
         FacebookService noSession = new FacebookService(orders, null, geo, orderService);
 
         ApiException ex = assertThrows(ApiException.class,
-                () -> noSession.createOrderFromFacebook(request(List.of(line(10, 1)))));
+                () -> noSession.createOrderFromFacebook(toReq(request(List.of(line(10, 1))))));
 
         assertEquals(401, ex.status);
         assertEquals("UNAUTHENTICATED", ex.code);
@@ -283,7 +294,11 @@ class FacebookServiceUnitTest {
 
     @Test
     void createOrder_nonNumericDetailId_invalidItem() {
-        ApiException ex = createFails(request(List.of(line("abc", 1))));
+        // detailId sai kiểu bị Jackson chặn ngay khi đọc body (HTTP 400), không vào tới service
+        assertThrows(IllegalArgumentException.class, () -> toReq(request(List.of(line("abc", 1)))));
+
+        // Thiếu detailId thì service báo INVALID_ITEM
+        ApiException ex = createFails(request(List.of(line(null, 1))));
 
         assertEquals(400, ex.status);
         assertEquals("INVALID_ITEM", ex.code);
@@ -396,22 +411,22 @@ class FacebookServiceUnitTest {
                 new GeoClient.Place("12 Nguyễn Trãi, Thanh Xuân, Hà Nội", 21.0, 105.8, GeoClient.Precision.HOUSE)),
                 false));
 
-        Map<String, Object> res = service.checkAddress(" 12 Nguyễn Trãi, Hà Nội ");
+        AddressCheckResponse res = service.checkAddress(" 12 Nguyễn Trãi, Hà Nội ");
 
-        assertEquals("FOUND", res.get("status"));
-        assertEquals("HOUSE", res.get("precision"));
-        assertEquals("12 Nguyễn Trãi, Thanh Xuân, Hà Nội", res.get("matchedAddress"));
-        assertEquals(21.0, res.get("lat"));
-        assertEquals(105.8, res.get("lng"));
+        assertEquals("FOUND", res.status());
+        assertEquals("HOUSE", res.precision());
+        assertEquals("12 Nguyễn Trãi, Thanh Xuân, Hà Nội", res.matchedAddress());
+        assertEquals(21.0, res.lat().doubleValue());
+        assertEquals(105.8, res.lng().doubleValue());
     }
 
     @Test
     void checkAddress_notFound_returnsNotFound() {
         when(geo.lookup("Số 999 Đường Không Tồn Tại")).thenReturn(new GeoClient.Lookup(Optional.empty(), false));
 
-        Map<String, Object> res = service.checkAddress("Số 999 Đường Không Tồn Tại");
+        AddressCheckResponse res = service.checkAddress("Số 999 Đường Không Tồn Tại");
 
-        assertEquals(Map.of("status", "NOT_FOUND"), res);
+        assertEquals(AddressCheckResponse.of("NOT_FOUND"), res);
     }
 
     // ===== processWebhookPayload =====

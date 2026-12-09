@@ -113,7 +113,8 @@ public class PaymentRepository {
         String sql = """
             SELECT p.payment_id, p.order_id, p.transaction_ref, o.payment_method, p.payment_status,
                    p.amount, p.attempted_at, p.provider, p.paid_at, p.failure_reason
-            FROM payment p JOIN orders o ON o.order_id = p.order_id
+            FROM payment p
+            JOIN orders o ON o.order_id = p.order_id
             WHERE p.transaction_ref = ?
         """;
         try {
@@ -139,7 +140,8 @@ public class PaymentRepository {
         String sql = """
             SELECT p.payment_id, p.order_id, p.transaction_ref, o.payment_method, p.payment_status,
                    p.amount, p.attempted_at, p.provider, p.paid_at, p.failure_reason
-            FROM payment p JOIN orders o ON o.order_id = p.order_id
+            FROM payment p
+            JOIN orders o ON o.order_id = p.order_id
             WHERE p.order_id = ?
             ORDER BY p.payment_id DESC
             LIMIT 1
@@ -182,6 +184,7 @@ public class PaymentRepository {
         if (number == null) return;
         try {
             db.update(
+                    // Schema v4 bỏ payer_bank_name: tên ngân hàng tra lại từ BIN khi hiển thị
                     "UPDATE payment SET payer_bank_bin = ?, payer_account_number = ?,"
                             + " payer_account_name = ? WHERE transaction_ref = ?",
                     text(source.get("counterAccountBankId")),

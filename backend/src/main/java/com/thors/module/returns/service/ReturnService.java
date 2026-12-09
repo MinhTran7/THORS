@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -197,6 +198,46 @@ public class ReturnService {
         return expected.length() >= 4 && entered.length() >= 4 && expected.endsWith(entered);
     }
 
+    // Chống dò 4 số cuối SĐT (chỉ 10.000 khả năng): sai 5 lần liên tiếp với cùng một mã đơn thì khóa 15 phút
+    // kể từ lần sai cuối. Đếm theo MÃ ĐƠN (không theo IP) nên đổi IP / mạng cũng không dò tiếp được.
+    // Lưu trong bộ nhớ: khởi động lại server thì đếm lại từ đầu (chấp nhận được với quy mô shop).
+    static final int MAX_PHONE_ATTEMPTS = 5;
+    static final long PHONE_LOCK_MILLIS = 15 * 60 * 1000L;
+
+    private record PhoneAttempts(int failures, long lastFailure) {}
+
+    private final ConcurrentHashMap<String, PhoneAttempts> phoneAttempts = new ConcurrentHashMap<>();
+
+    /** Như phoneMatches nhưng có đếm số lần sai theo mã đơn; đang bị khóa thì ném 429 (không so SĐT). */
+    boolean verifyPhone(String orderNumber, String orderPhone, String input) {
+        String key = orderNumber == null ? "" : orderNumber.trim().toUpperCase();
+        long now = System.currentTimeMillis();
+        PhoneAttempts a = phoneAttempts.get(key);
+        if (a != null && now - a.lastFailure() > PHONE_LOCK_MILLIS) {
+            phoneAttempts.remove(key, a);
+            a = null;
+        }
+        if (a != null && a.failures() >= MAX_PHONE_ATTEMPTS) {
+            long minutes = Math.max(1, (PHONE_LOCK_MILLIS - (now - a.lastFailure()) + 59_999) / 60_000);
+            throw new ApiException(429, "PHONE_TOO_MANY_ATTEMPTS",
+                    "Bạn đã nhập sai số điện thoại quá " + MAX_PHONE_ATTEMPTS + " lần. Vui lòng thử lại sau "
+                            + minutes + " phút.");
+        }
+        if (phoneMatches(orderPhone, input)) {
+            phoneAttempts.remove(key);
+            return true;
+        }
+        phoneAttempts.merge(key, new PhoneAttempts(1, now),
+                (old, first) -> now - old.lastFailure() > PHONE_LOCK_MILLIS
+                        ? first
+                        : new PhoneAttempts(old.failures() + 1, now));
+        // Dọn bớt mục đã hết hạn để bộ nhớ không phình khi bị dò nhiều mã đơn
+        if (phoneAttempts.size() > 10_000) {
+            phoneAttempts.entrySet().removeIf(e -> now - e.getValue().lastFailure() > PHONE_LOCK_MILLIS);
+        }
+        return false;
+    }
+
     /**
      * Khách xác nhận "Đã nhận được hàng" trên trang tra cứu công khai (khách mua qua Facebook không có tài
      * khoản nên không có nút này ở trang đơn của khách). Bắt buộc xác thực SĐT; chỉ đơn đang "Đã giao"
@@ -210,7 +251,7 @@ public class ReturnService {
         ReturnableOrderResponse order = returnRepository.findOrderByNumber(orderNumber.trim())
                 .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng với mã: " + orderNumber));
 
-        if (!phoneMatches(order.getCustomerPhone(), phone)) {
+        if (!verifyPhone(orderNumber, order.getCustomerPhone(), phone)) {
             throw new ApiException(403, "PHONE_NOT_VERIFIED", "Vui lòng xác thực đúng 4 số cuối số điện thoại người nhận.");
         }
         if ("COMPLETED".equals(order.getOrderStatus())) {
@@ -234,7 +275,9 @@ public class ReturnService {
                 .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng với mã: " + orderNumber));
 
         String rawPhone = order.getCustomerPhone() != null ? order.getCustomerPhone().replaceAll("[^0-9]", "") : "";
-        boolean isVerified = phoneMatches(order.getCustomerPhone(), phone);
+        // Mở trang lần đầu (chưa nhập SĐT) chỉ xem bản che, không tính là một lần nhập sai
+        boolean isVerified = phone != null && !phone.isBlank()
+                && verifyPhone(orderNumber, order.getCustomerPhone(), phone);
 
         order.setVerified(isVerified);
 
@@ -280,7 +323,7 @@ public class ReturnService {
         String orderPhone = order.getCustomerPhone() != null ? order.getCustomerPhone().replaceAll("[^0-9]", "") : "";
 
         // Cùng quy tắc trang tra cứu: tối thiểu 4 số cuối SĐT người nhận (trước đây 1 chữ số cũng qua)
-        if (!phoneMatches(orderPhone, reqPhone)) {
+        if (!verifyPhone(orderNumber, orderPhone, reqPhone)) {
             throw new ApiException(400, "PHONE_MISMATCH", "Số điện thoại xác thực không khớp với đơn hàng.");
         }
 

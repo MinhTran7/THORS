@@ -32,7 +32,7 @@ public class FacebookOrderRepository {
                            long itemsAmount, Integer promotionId, String promotionName,
                            long promotionDiscountAmount, long shippingFee, long totalAmount,
                            String deliveryName, String deliveryPhone, String deliveryAddress,
-                           Double deliveryLat, Double deliveryLng, String facebookPsid) {
+                           String facebookPsid) {
     }
 
     /**
@@ -61,13 +61,14 @@ public class FacebookOrderRepository {
 
     /**
      * Ghi ai chịu phí ship của đơn Facebook (SHOP / CUSTOMER) - chỉ để xem lại thỏa thuận, không cộng vào tổng đơn.
-     * DB chưa chạy migration 2026-12-01_order_shipping_payer.sql thì bỏ qua, vẫn tạo đơn bình thường.
+     * Schema v4: lưu ở shipment.fee_payer của chuyến giao đi (OUTBOUND). Lúc chốt đơn chưa có chuyến nào nên tạo
+     * sẵn dòng OUTBOUND (carrier NULL = chưa xử lý giao, như OrderRepository.ensureOutbound), có rồi thì cập nhật.
      */
     public void setShippingPayer(int orderId, String payer) {
-        try {
-            jdbc.update("UPDATE orders SET shipping_payer = ? WHERE order_id = ?", payer, orderId);
-        } catch (DataAccessException ignored) {
-            // thiếu cột shipping_payer
+        int updated = jdbc.update(
+                "UPDATE shipment SET fee_payer = ? WHERE order_id = ? AND direction = 'OUTBOUND'", payer, orderId);
+        if (updated == 0) {
+            jdbc.update("INSERT INTO shipment (order_id, direction, fee_payer) VALUES (?, 'OUTBOUND', ?)", orderId, payer);
         }
     }
 
@@ -77,37 +78,34 @@ public class FacebookOrderRepository {
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
                     INSERT INTO orders (
-                        user_id, created_by, order_number, order_type, order_date,
-                        order_status, preparation_status, payment_method, payment_status,
-                        items_amount, promotion_id, promotion_name_snapshot, promotion_discount_amount,
-                        coupon_discount_amount, shipping_fee, total_amount,
-                        delivery_name, delivery_phone, delivery_address,
-                        delivery_lat, delivery_lng
+                        user_id, order_number, order_type, order_date,
+                        order_status, payment_method, payment_status,
+                        items_amount, promotion_id, promotion_name_snapshot, discount_amount,
+                        shipping_fee, total_amount,
+                        delivery_name, delivery_phone, delivery_address
                     ) VALUES (
-                        ?, ?, ?, 'Online', NOW(),
-                        ?, 'NOT_STARTED', ?, 'UNPAID',
+                        ?, ?, 'Online', NOW(),
+                        ?, ?, 'UNPAID',
                         ?, ?, ?, ?,
-                        0, ?, ?,
-                        ?, ?, ?,
-                        ?, ?
+                        ?, ?,
+                        ?, ?, ?
                     )
                     """, Statement.RETURN_GENERATED_KEYS);
+            // Schema v4: user_id gộp created_by (người chốt đơn); promotion_discount_amount + coupon -> discount_amount;
+            // bỏ preparation_status, delivery_lat / delivery_lng (tọa độ chỉ dùng để kiểm tra địa chỉ, không lưu)
             ps.setInt(1, o.actorId());
-            ps.setInt(2, o.actorId());
-            ps.setString(3, o.orderNumber());
-            ps.setString(4, o.status());
-            ps.setString(5, o.paymentMethod());
-            ps.setLong(6, o.itemsAmount());
-            ps.setObject(7, o.promotionId(), java.sql.Types.INTEGER);
-            ps.setString(8, o.promotionName());
-            ps.setLong(9, o.promotionDiscountAmount());
-            ps.setLong(10, o.shippingFee());
-            ps.setLong(11, o.totalAmount());
-            ps.setString(12, o.deliveryName());
-            ps.setString(13, o.deliveryPhone());
-            ps.setString(14, o.deliveryAddress());
-            ps.setObject(15, o.deliveryLat());
-            ps.setObject(16, o.deliveryLng());
+            ps.setString(2, o.orderNumber());
+            ps.setString(3, o.status());
+            ps.setString(4, o.paymentMethod());
+            ps.setLong(5, o.itemsAmount());
+            ps.setObject(6, o.promotionId(), java.sql.Types.INTEGER);
+            ps.setString(7, o.promotionName());
+            ps.setLong(8, o.promotionDiscountAmount());
+            ps.setLong(9, o.shippingFee());
+            ps.setLong(10, o.totalAmount());
+            ps.setString(11, o.deliveryName());
+            ps.setString(12, o.deliveryPhone());
+            ps.setString(13, o.deliveryAddress());
             return ps;
         }, keyHolder);
         int orderId = Objects.requireNonNull(keyHolder.getKey(), "Không lấy được mã đơn vừa tạo.").intValue();
