@@ -1,19 +1,22 @@
 import { Box, IconButton, Typography } from '@mui/material';
 import {
+  CloseOutlined,
   DeleteOutlined,
   EditOutlined,
   EnvironmentOutlined,
+  ExclamationCircleOutlined,
   PhoneOutlined,
-  StarFilled,
+  PlusOutlined,
   StarOutlined,
   UserOutlined
 } from '@ant-design/icons';
 import { C as STORE, focusRing } from 'features/shop/storeTheme';
-import { C, YELLOW } from '../theme';
+import { C, RED, YELLOW, addButtonSx, cardSx } from '../theme';
+import { DefaultBadge } from './AddressDisplay';
 
 const TONES = {
-  neutral: { color: '#1F2937', bg: '#FFFFFF', border: C.border, hover: '#F8FAFC' },
-  danger: { color: '#DC2626', bg: '#FFFFFF', border: '#FECACA', hover: '#FEF2F2' }
+  neutral: { color: C.text, bg: C.surface, border: C.border, hover: C.hover },
+  danger: { color: RED.strong, bg: C.surface, border: RED.border, hover: RED.bg }
 };
 
 function ActionButton({ tone, icon, children, ...props }) {
@@ -50,10 +53,9 @@ function ActionButton({ tone, icon, children, ...props }) {
   );
 }
 
-export default function AddressCard({ address: a, onOpen, onDefault, onEdit, onDelete }) {
+export function AddressCard({ address: a, onOpen, onDefault, onEdit, onDelete }) {
   return (
     <Box
-      // Bấm vào thẻ (trừ các nút trong thẻ) để xem chi tiết địa chỉ
       onClick={(e) => !e.target.closest('button') && onOpen()}
       sx={{
         bgcolor: C.surface,
@@ -85,29 +87,11 @@ export default function AddressCard({ address: a, onOpen, onDefault, onEdit, onD
 
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-            <Typography sx={{ fontWeight: 800, fontSize: 15.5, color: '#0F172A', lineHeight: 1.3, wordBreak: 'break-word' }}>
+            <Typography sx={{ fontWeight: 800, fontSize: 15.5, color: C.heading, lineHeight: 1.3, wordBreak: 'break-word' }}>
               {a.addressDetail}
             </Typography>
             {a.isDefault ? (
-              <Box
-                sx={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 0.5,
-                  flexShrink: 0,
-                  px: 1.25,
-                  py: 0.35,
-                  borderRadius: 99,
-                  bgcolor: YELLOW.bg,
-                  border: `1px solid ${YELLOW.border}`,
-                  color: YELLOW.text,
-                  fontSize: 11.5,
-                  fontWeight: 800
-                }}
-              >
-                <StarFilled style={{ fontSize: 11, color: YELLOW.star }} />
-                Mặc định
-              </Box>
+              <DefaultBadge />
             ) : (
               <IconButton
                 size="small"
@@ -127,7 +111,7 @@ export default function AddressCard({ address: a, onOpen, onDefault, onEdit, onD
         </Box>
       </Box>
 
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2.5, rowGap: 0.5, color: '#374151', fontSize: 13.5 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2.5, rowGap: 0.5, color: C.label, fontSize: 13.5 }}>
         <Box title="Tên người nhận" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, fontWeight: 700 }}>
           <UserOutlined style={{ fontSize: 14, color: C.muted }} />
           {a.recipientName}
@@ -150,6 +134,64 @@ export default function AddressCard({ address: a, onOpen, onDefault, onEdit, onD
           </ActionButton>
         </Box>
       </Box>
+    </Box>
+  );
+}
+
+export function EmptyAddresses({ onAdd }) {
+  return (
+    <Box sx={{ ...cardSx, p: { xs: 4, md: 8 }, textAlign: 'center', boxShadow: 'none', border: `1px solid ${C.border}` }}>
+      <Box
+        sx={{
+          width: 112,
+          height: 112,
+          mx: 'auto',
+          mb: 2.5,
+          borderRadius: '50%',
+          bgcolor: STORE.sand,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}
+      >
+        <EnvironmentOutlined style={{ fontSize: 40, color: STORE.accent }} />
+      </Box>
+      <Typography sx={{ fontSize: 18, fontWeight: 800, mb: 1 }}>Bạn chưa lưu địa chỉ giao hàng nào</Typography>
+      <Typography sx={{ fontSize: 13.5, color: C.muted, maxWidth: 420, mx: 'auto', mb: 3, lineHeight: 1.6 }}>
+        Thêm địa chỉ nhận hàng để thanh toán nhanh hơn và theo dõi đơn hàng chính xác.
+      </Typography>
+      <Box component="button" type="button" onClick={onAdd} sx={addButtonSx}>
+        <PlusOutlined />
+        Thêm địa chỉ giao hàng
+      </Box>
+    </Box>
+  );
+}
+
+export function ErrorBanner({ message, onClose }) {
+  if (!message) return null;
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.25,
+        mb: 2.5,
+        px: 2,
+        py: 1.25,
+        borderRadius: '12px',
+        bgcolor: RED.bg,
+        border: `1px solid ${RED.border}`,
+        color: RED.text,
+        fontSize: 13.5,
+        fontWeight: 600
+      }}
+    >
+      <ExclamationCircleOutlined style={{ fontSize: 16 }} />
+      <Box sx={{ flex: 1 }}>{message}</Box>
+      <IconButton size="small" onClick={onClose} sx={{ color: RED.text }}>
+        <CloseOutlined style={{ fontSize: 12 }} />
+      </IconButton>
     </Box>
   );
 }

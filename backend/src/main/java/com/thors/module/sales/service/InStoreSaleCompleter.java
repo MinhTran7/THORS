@@ -1,9 +1,9 @@
 package com.thors.module.sales.service;
 
 import com.thors.common.ApiException;
+import com.thors.module.sales.entity.InStoreOrder;
+import com.thors.module.sales.entity.InStoreOrderItem;
 import com.thors.module.sales.repository.InStoreSalesRepository;
-import com.thors.module.sales.repository.InStoreSalesRepository.OrderLine;
-import com.thors.module.sales.repository.InStoreSalesRepository.PendingSale;
 import com.thors.module.warehouse.repository.WarehouseStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,58 +24,48 @@ public class InStoreSaleCompleter {
 
     @Transactional
     public void complete(int orderId, String paymentMethod) {
-        finish(lockAwaiting(orderId), paymentMethod);
-    }
-
-    // Khóa hóa đơn trước khi hủy; false nếu hóa đơn đã thanh toán hoặc đã hủy
-    @Transactional
-    public boolean lockIfAwaiting(int orderId) {
-        return lockSale(orderId).filter(PendingSale::awaitingPayment).isPresent();
-    }
-
-    private PendingSale lockAwaiting(int orderId) {
-        PendingSale sale = lockSale(orderId)
+        InStoreOrder order = lock(orderId)
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy hóa đơn bán hàng tại quầy."));
-        if (!sale.awaitingPayment()) {
+        if (!order.isAwaitingPayment()) {
             throw new ApiException(400, "SALE_NOT_PENDING", "Hóa đơn không còn chờ thanh toán.");
         }
-        return sale;
+        finish(order, paymentMethod);
+    }
+
+    @Transactional
+    public Optional<InStoreOrder> lockAwaiting(int orderId) {
+        return lock(orderId).filter(InStoreOrder::isAwaitingPayment);
     }
 
     @Transactional
     public void onTransferPaid(int orderId) {
-        lockSale(orderId).ifPresent(sale -> {
-            if (sale.awaitingPayment()) {
-                finish(sale, "ONLINE");
-            } else if ("CANCELLED".equals(sale.orderStatus())) {
-                repository.markRefundPending(orderId);
+        lock(orderId).ifPresent(order -> {
+            if (order.isAwaitingPayment()) {
+                finish(order, InStoreOrder.TRANSFER);
+            } else if (order.isCancelled()) {
+                order.markRefundPending();
             }
         });
     }
 
-    private Optional<PendingSale> lockSale(int orderId) {
+    private Optional<InStoreOrder> lock(int orderId) {
         warehouse.lock();
-        return repository.lockSale(orderId);
+        repository.flush();
+        return repository.lockById(orderId);
     }
 
-    private void finish(PendingSale sale, String paymentMethod) {
+    private void finish(InStoreOrder order, String paymentMethod) {
         LocalDateTime now = LocalDateTime.now();
-        String reason = "Bán tại cửa hàng " + sale.orderNumber();
-        for (OrderLine line : repository.findOrderLines(sale.orderId())) {
-            if (!repository.deductStock(line.detailId(), line.quantity())) {
-                throw new ApiException(409, "INVALID_SALE", "Tồn kho vừa thay đổi. Vui lòng tải lại sản phẩm và thử lại.");
-            }
-            warehouse.recordSold(sale.sellerId(), line.detailId(), line.quantity(), line.orderItemId(),
-                    "POS_OUT:item:" + line.orderItemId(), reason);
+        String reason = "Bán tại cửa hàng " + order.orderNumber();
+        repository.flush();
+        for (InStoreOrderItem item : order.items()) {
+            warehouse.sell(order.sellerId(), item.detailId(), item.quantity(), item.reservedQuantity(), item.orderItemId(),
+                    "POS_OUT:item:" + item.orderItemId(), reason);
         }
-        repository.releaseItems(sale.orderId());
-        if ("CASH".equals(paymentMethod) && sale.total().signum() > 0) {
-            repository.insertPayment(sale.orderId(), paymentMethod, sale.total(), now);
+        order.complete(paymentMethod, now);
+        if (InStoreOrder.CASH.equals(paymentMethod) && order.totalAmount().signum() > 0) {
+            repository.insertCashPayment(order.orderId(), order.totalAmount(), now);
         }
-        repository.markCompleted(sale.orderId(), paymentMethod, now);
-        SaleNumbers.insertWithUniqueNumber("INV", number -> {
-            repository.insertInvoice(sale.orderId(), number, sale.sellerId(), now);
-            return number;
-        });
+        repository.flush();
     }
 }

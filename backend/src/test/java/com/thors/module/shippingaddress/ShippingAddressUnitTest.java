@@ -13,13 +13,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.thors.common.ApiException;
-import com.thors.module.address.repository.AddressRepository;
 import com.thors.module.shippingaddress.dto.ShippingAddressRequest;
 import com.thors.module.shippingaddress.dto.ShippingAddressResponse;
-import com.thors.module.shippingaddress.entity.ShippingAddress;
+import com.thors.module.shippingaddress.entity.ShippingAddressEntity;
 import com.thors.module.shippingaddress.repository.ShippingAddressRepository;
 import com.thors.module.shippingaddress.service.ShippingAddressService;
-import com.thors.module.shippingaddress.service.ShippingAddressValidator;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,8 +27,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
 /**
- * Unit test cho sheet "ShippingAddress" (Report Unit Test): ShippingAddressService + ShippingAddressValidator thật,
- * ShippingAddressRepository và AddressRepository (knownPhones, module address) được mock bằng Mockito.
+ * Unit test cho sheet "ShippingAddress" (Report Unit Test): ShippingAddressService thật (gồm cả phần kiểm tra dữ liệu),
+ * ShippingAddressRepository (JPA, gồm cả knownPhones) được mock bằng Mockito.
  * Mỗi @DisplayName bắt đầu bằng mã UTCxxx để khớp 1:1 với dòng trong sheet.
  */
 @DisplayName("Shipping Address Unit Test")
@@ -40,15 +38,19 @@ class ShippingAddressUnitTest {
     static final int OTHER_CUSTOMER = 6;
 
     ShippingAddressRepository repo;
-    AddressRepository addressRepo;
     ShippingAddressService service;
 
     @BeforeEach
     void setUp() {
         repo = mock(ShippingAddressRepository.class);
-        addressRepo = mock(AddressRepository.class);
-        when(addressRepo.knownPhones(anyInt())).thenReturn(List.of());
-        service = new ShippingAddressService(repo, new ShippingAddressValidator(addressRepo));
+        when(repo.knownPhones(anyInt())).thenReturn(List.of());
+        // save() của JPA trả về chính entity; dòng mới được gán id như DB tự tăng
+        when(repo.save(any())).thenAnswer(i -> {
+            ShippingAddressEntity e = i.getArgument(0);
+            if (e.addressId == null) e.addressId = 100;
+            return e;
+        });
+        service = new ShippingAddressService(repo);
     }
 
     // ---- helpers ----
@@ -74,21 +76,39 @@ class ShippingAddressUnitTest {
         return req("Nguyễn Văn An", "0912345678", "1", "Thành phố Hà Nội", "9934", "Xã Hưng Đạo", detail, false);
     }
 
-    static ShippingAddress stored(int id, int userId, boolean isDefault) {
-        return new ShippingAddress(id, userId, "Trần Thị Bình", "0987654321", "79", "Thành phố Hồ Chí Minh",
-                "26734", "Phường Bến Nghé", "12 Lê Lợi", isDefault);
+    static ShippingAddressEntity stored(int id, int userId, boolean isDefault) {
+        ShippingAddressEntity a = new ShippingAddressEntity();
+        a.addressId = id;
+        a.userId = userId;
+        a.recipientName = "Trần Thị Bình";
+        a.phone = "0987654321";
+        a.provinceCode = "79";
+        a.provinceName = "Thành phố Hồ Chí Minh";
+        a.wardCode = "26734";
+        a.wardName = "Phường Bến Nghé";
+        a.addressDetail = "12 Lê Lợi";
+        a.setDefault(isDefault);
+        return a;
     }
 
-    ShippingAddress inserted() {
-        ArgumentCaptor<ShippingAddress> captor = ArgumentCaptor.forClass(ShippingAddress.class);
-        verify(repo).insert(captor.capture());
+    /** Entity được ghi xuống DB qua save() (thêm mới hoặc sửa). */
+    ShippingAddressEntity saved() {
+        ArgumentCaptor<ShippingAddressEntity> captor = ArgumentCaptor.forClass(ShippingAddressEntity.class);
+        verify(repo).save(captor.capture());
         return captor.getValue();
     }
 
+    /** Địa chỉ mới được thêm: save() một entity chưa có id (id 100 do mock gán như DB). */
+    ShippingAddressEntity inserted() {
+        ShippingAddressEntity a = saved();
+        assertEquals(100, a.addressId);
+        return a;
+    }
+
     ApiException createFails(ShippingAddressRequest r) {
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         ApiException e = assertThrows(ApiException.class, () -> service.create(CUSTOMER, r));
-        verify(repo, never()).insert(any());
+        verify(repo, never()).save(any());
         return e;
     }
 
@@ -107,12 +127,12 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC001 create: first address of the customer becomes default even when isDefault = false")
     void utc001_firstAddressBecomesDefault() {
-        when(repo.count(CUSTOMER)).thenReturn(0);
+        when(repo.countActive(CUSTOMER)).thenReturn(0);
         service.create(CUSTOMER, valid(false));
-        ShippingAddress a = inserted();
+        ShippingAddressEntity a = inserted();
         assertTrue(a.isDefault());
-        assertEquals(CUSTOMER, a.userId());
-        assertEquals("Nguyễn Văn An", a.recipientName());
+        assertEquals(CUSTOMER, a.userId);
+        assertEquals("Nguyễn Văn An", a.recipientName);
         verify(repo).lockCustomer(CUSTOMER);
         verify(repo, never()).clearDefault(anyInt());
     }
@@ -120,18 +140,18 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC002 create: new address marked default clears the old default before insert")
     void utc002_newDefaultClearsOldDefault() {
-        when(repo.count(CUSTOMER)).thenReturn(2);
+        when(repo.countActive(CUSTOMER)).thenReturn(2);
         service.create(CUSTOMER, valid(true));
         InOrder order = inOrder(repo);
         order.verify(repo).clearDefault(CUSTOMER);
-        order.verify(repo).insert(any());
+        order.verify(repo).save(any());
         assertTrue(inserted().isDefault());
     }
 
     @Test
     @DisplayName("UTC003 create: non-default address when the customer already has addresses keeps the old default")
     void utc003_nonDefaultKeepsOldDefault() {
-        when(repo.count(CUSTOMER)).thenReturn(2);
+        when(repo.countActive(CUSTOMER)).thenReturn(2);
         service.create(CUSTOMER, valid(false));
         assertFalse(inserted().isDefault());
         verify(repo, never()).clearDefault(anyInt());
@@ -140,7 +160,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC004 create: customer has 4 addresses -> 5th address is accepted (boundary)")
     void utc004_fourToFive() {
-        when(repo.count(CUSTOMER)).thenReturn(4);
+        when(repo.countActive(CUSTOMER)).thenReturn(4);
         service.create(CUSTOMER, valid(null));
         assertFalse(inserted().isDefault());
     }
@@ -148,41 +168,41 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC005 create: customer already has 5 addresses -> 409 ADDRESS_LIMIT")
     void utc005_limitFive() {
-        when(repo.count(CUSTOMER)).thenReturn(5);
+        when(repo.countActive(CUSTOMER)).thenReturn(5);
         ApiException e = assertThrows(ApiException.class, () -> service.create(CUSTOMER, valid(false)));
         assertError(e, 409, "ADDRESS_LIMIT", "Bạn chỉ được lưu tối đa 5 địa chỉ giao hàng.");
-        verify(repo, never()).insert(any());
+        verify(repo, never()).save(any());
         verify(repo, never()).clearDefault(anyInt());
     }
 
     @Test
     @DisplayName("UTC006 create: phone with spaces/dots/dashes is normalised, name spaces collapsed, fields trimmed")
     void utc006_normalisation() {
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, req("  Nguyễn   Văn  An ", " 091 234.56-78 ", " 1 ", "Thành phố Hà Nội ", "9934",
                 " Xã Hưng Đạo", "  Số 186, đường 72  ", false));
-        ShippingAddress a = inserted();
-        assertEquals("0912345678", a.phone());
-        assertEquals("Nguyễn Văn An", a.recipientName());
-        assertEquals("1", a.provinceCode());
-        assertEquals("Thành phố Hà Nội", a.provinceName());
-        assertEquals("Xã Hưng Đạo", a.wardName());
-        assertEquals("Số 186, đường 72", a.addressDetail());
+        ShippingAddressEntity a = inserted();
+        assertEquals("0912345678", a.phone);
+        assertEquals("Nguyễn Văn An", a.recipientName);
+        assertEquals("1", a.provinceCode);
+        assertEquals("Thành phố Hà Nội", a.provinceName);
+        assertEquals("Xã Hưng Đạo", a.wardName);
+        assertEquals("Số 186, đường 72", a.addressDetail);
     }
 
     @Test
     @DisplayName("UTC007 create: old-format phone the customer already has (+84..., knownPhones) is accepted")
     void utc007_knownOldPhoneAccepted() {
-        when(addressRepo.knownPhones(CUSTOMER)).thenReturn(List.of("+84900000003"));
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.knownPhones(CUSTOMER)).thenReturn(List.of("+84900000003"));
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withPhone("+84900000003"));
-        assertEquals("+84900000003", inserted().phone());
+        assertEquals("+84900000003", inserted().phone);
     }
 
     @Test
     @DisplayName("UTC008 create: old-format phone NOT known for this customer -> 400 PHONE_INVALID")
     void utc008_unknownOldPhoneRejected() {
-        when(addressRepo.knownPhones(CUSTOMER)).thenReturn(List.of("0987654321"));
+        when(repo.knownPhones(CUSTOMER)).thenReturn(List.of("0987654321"));
         assertError(createFails(withPhone("+84900000003")), 400, "PHONE_INVALID", PHONE_FORMAT);
     }
 
@@ -195,9 +215,9 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC010 create: recipient name 4 characters -> accepted (boundary min)")
     void utc010_name4() {
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withName("Linh"));
-        assertEquals("Linh", inserted().recipientName());
+        assertEquals("Linh", inserted().recipientName);
     }
 
     @Test
@@ -205,9 +225,9 @@ class ShippingAddressUnitTest {
     void utc011_name30() {
         String name = "Nguyễn Thị Minh Khai Phương Th"; // 30 chars
         assertEquals(30, name.length());
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withName(name));
-        assertEquals(name, inserted().recipientName());
+        assertEquals(name, inserted().recipientName);
     }
 
     @Test
@@ -221,9 +241,9 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC013 create: name length is counted after collapsing spaces ('A   Bc' -> 'A Bc' = 4) -> accepted")
     void utc013_nameCollapsedBoundary() {
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withName("A   Bc"));
-        assertEquals("A Bc", inserted().recipientName());
+        assertEquals("A Bc", inserted().recipientName);
     }
 
     @Test
@@ -307,17 +327,17 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC026 create: addressDetail 2 characters -> accepted (boundary min)")
     void utc026_detail2() {
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withDetail("12"));
-        assertEquals("12", inserted().addressDetail());
+        assertEquals("12", inserted().addressDetail);
     }
 
     @Test
     @DisplayName("UTC027 create: addressDetail 255 characters -> accepted (boundary max)")
     void utc027_detail255() {
-        when(repo.count(CUSTOMER)).thenReturn(1);
+        when(repo.countActive(CUSTOMER)).thenReturn(1);
         service.create(CUSTOMER, withDetail("a".repeat(255)));
-        assertEquals(255, inserted().addressDetail().length());
+        assertEquals(255, inserted().addressDetail.length());
     }
 
     @Test
@@ -337,13 +357,13 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC030 update: valid data, isDefault = false -> address updated, default flags untouched")
     void utc030_updateNonDefault() {
-        when(repo.findById(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, false)));
+        ShippingAddressEntity a = stored(11, CUSTOMER, false);
+        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(a));
         service.update(CUSTOMER, 11, valid(false));
-        ArgumentCaptor<ShippingAddress> captor = ArgumentCaptor.forClass(ShippingAddress.class);
-        verify(repo).update(captor.capture());
-        assertEquals(11, captor.getValue().addressId());
-        assertEquals(CUSTOMER, captor.getValue().userId());
-        assertEquals("Số 186, đường 72", captor.getValue().addressDetail());
+        assertEquals(11, a.addressId);
+        assertEquals(CUSTOMER, a.userId);
+        assertEquals("Số 186, đường 72", a.addressDetail);
+        assertFalse(a.isDefault());
         verify(repo, never()).clearDefault(anyInt());
         verify(repo, never()).markDefault(anyInt(), anyInt());
     }
@@ -351,10 +371,11 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC031 update: isDefault = true -> address updated, old default cleared, this one marked default")
     void utc031_updateSwitchDefault() {
-        when(repo.findById(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, false)));
+        ShippingAddressEntity a = stored(11, CUSTOMER, false);
+        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(a));
         service.update(CUSTOMER, 11, valid(true));
+        assertEquals("Số 186, đường 72", a.addressDetail);
         InOrder order = inOrder(repo);
-        order.verify(repo).update(any());
         order.verify(repo).clearDefault(CUSTOMER);
         order.verify(repo).markDefault(CUSTOMER, 11);
     }
@@ -362,10 +383,10 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC032 update: address id does not exist / is deleted -> 404 ADDRESS_NOT_FOUND")
     void utc032_updateNotFound() {
-        when(repo.findById(CUSTOMER, 99)).thenReturn(Optional.empty());
+        when(repo.findActive(CUSTOMER, 99)).thenReturn(Optional.empty());
         ApiException e = assertThrows(ApiException.class, () -> service.update(CUSTOMER, 99, valid(false)));
         assertError(e, 404, "ADDRESS_NOT_FOUND", "Không tìm thấy địa chỉ giao hàng.");
-        verify(repo, never()).update(any());
+        verify(repo, never()).save(any());
     }
 
     @Test
@@ -374,18 +395,18 @@ class ShippingAddressUnitTest {
         ApiException e = assertThrows(ApiException.class, () -> service.update(CUSTOMER, 11, withPhone("12345")));
         assertError(e, 400, "PHONE_INVALID", PHONE_FORMAT);
         verify(repo, never()).lockCustomer(anyInt());
-        verify(repo, never()).update(any());
+        verify(repo, never()).save(any());
     }
 
     @Test
     @DisplayName("UTC034 update: keeps the old +84 phone already saved on the address (knownPhones)")
     void utc034_updateKeepsKnownPhone() {
-        when(addressRepo.knownPhones(CUSTOMER)).thenReturn(List.of("+84900000003"));
-        when(repo.findById(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, true)));
+        when(repo.knownPhones(CUSTOMER)).thenReturn(List.of("+84900000003"));
+        ShippingAddressEntity a = stored(11, CUSTOMER, true);
+        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(a));
         service.update(CUSTOMER, 11, withPhone("+84900000003"));
-        ArgumentCaptor<ShippingAddress> captor = ArgumentCaptor.forClass(ShippingAddress.class);
-        verify(repo).update(captor.capture());
-        assertEquals("+84900000003", captor.getValue().phone());
+        assertEquals("+84900000003", a.phone);
+        assertTrue(a.isDefault(), "editing does not drop the default flag");
     }
 
     // ================= setDefault =================
@@ -393,7 +414,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC035 setDefault: own address -> old default cleared then this address marked default")
     void utc035_setDefault() {
-        when(repo.findById(CUSTOMER, 12)).thenReturn(Optional.of(stored(12, CUSTOMER, false)));
+        when(repo.findActive(CUSTOMER, 12)).thenReturn(Optional.of(stored(12, CUSTOMER, false)));
         service.setDefault(CUSTOMER, 12);
         InOrder order = inOrder(repo);
         order.verify(repo).lockCustomer(CUSTOMER);
@@ -404,7 +425,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC036 setDefault: address not found / of another customer -> 404, default unchanged")
     void utc036_setDefaultNotFound() {
-        when(repo.findById(CUSTOMER, 77)).thenReturn(Optional.empty());
+        when(repo.findActive(CUSTOMER, 77)).thenReturn(Optional.empty());
         ApiException e = assertThrows(ApiException.class, () -> service.setDefault(CUSTOMER, 77));
         assertError(e, 404, "ADDRESS_NOT_FOUND", "Không tìm thấy địa chỉ giao hàng.");
         verify(repo, never()).clearDefault(anyInt());
@@ -416,7 +437,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC037 delete: non-default address -> soft deleted")
     void utc037_deleteNonDefault() {
-        when(repo.findById(CUSTOMER, 12)).thenReturn(Optional.of(stored(12, CUSTOMER, false)));
+        when(repo.findActive(CUSTOMER, 12)).thenReturn(Optional.of(stored(12, CUSTOMER, false)));
         service.delete(CUSTOMER, 12);
         verify(repo).softDelete(CUSTOMER, 12);
     }
@@ -424,7 +445,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC038 delete: default address -> 409 DEFAULT_ADDRESS_CANNOT_DELETE, nothing deleted")
     void utc038_deleteDefault() {
-        when(repo.findById(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, true)));
+        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, true)));
         ApiException e = assertThrows(ApiException.class, () -> service.delete(CUSTOMER, 11));
         assertError(e, 409, "DEFAULT_ADDRESS_CANNOT_DELETE",
                 "Không thể xóa địa chỉ mặc định. Vui lòng chọn địa chỉ khác làm mặc định trước.");
@@ -435,8 +456,8 @@ class ShippingAddressUnitTest {
     @DisplayName("UTC039 delete: address belongs to another customer -> 404 ADDRESS_NOT_FOUND, nothing deleted")
     void utc039_deleteOtherCustomer() {
         // Địa chỉ 20 thuộc khách 6: truy vấn theo (user 5, id 20) không trả về dòng nào
-        when(repo.findById(OTHER_CUSTOMER, 20)).thenReturn(Optional.of(stored(20, OTHER_CUSTOMER, false)));
-        when(repo.findById(CUSTOMER, 20)).thenReturn(Optional.empty());
+        when(repo.findActive(OTHER_CUSTOMER, 20)).thenReturn(Optional.of(stored(20, OTHER_CUSTOMER, false)));
+        when(repo.findActive(CUSTOMER, 20)).thenReturn(Optional.empty());
         ApiException e = assertThrows(ApiException.class, () -> service.delete(CUSTOMER, 20));
         assertError(e, 404, "ADDRESS_NOT_FOUND", "Không tìm thấy địa chỉ giao hàng.");
         verify(repo, never()).softDelete(anyInt(), anyInt());
@@ -447,7 +468,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC040 list: returns the customer's addresses in repository order (default first)")
     void utc040_list() {
-        when(repo.findAll(CUSTOMER)).thenReturn(List.of(stored(11, CUSTOMER, true), stored(12, CUSTOMER, false)));
+        when(repo.findActiveByUser(CUSTOMER)).thenReturn(List.of(stored(11, CUSTOMER, true), stored(12, CUSTOMER, false)));
         List<ShippingAddressResponse> list = service.list(CUSTOMER);
         assertEquals(2, list.size());
         assertEquals(11, list.get(0).addressId());
@@ -459,14 +480,14 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC041 list: customer without addresses -> empty list")
     void utc041_listEmpty() {
-        when(repo.findAll(CUSTOMER)).thenReturn(List.of());
+        when(repo.findActiveByUser(CUSTOMER)).thenReturn(List.of());
         assertTrue(service.list(CUSTOMER).isEmpty());
     }
 
     @Test
     @DisplayName("UTC042 detail: own address -> all fields returned")
     void utc042_detail() {
-        when(repo.findById(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, true)));
+        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, true)));
         ShippingAddressResponse r = service.detail(CUSTOMER, 11);
         assertEquals("Trần Thị Bình", r.recipientName());
         assertEquals("0987654321", r.phone());
@@ -478,7 +499,7 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC043 detail: address not found -> 404 ADDRESS_NOT_FOUND")
     void utc043_detailNotFound() {
-        when(repo.findById(CUSTOMER, 99)).thenReturn(Optional.empty());
+        when(repo.findActive(CUSTOMER, 99)).thenReturn(Optional.empty());
         ApiException e = assertThrows(ApiException.class, () -> service.detail(CUSTOMER, 99));
         assertError(e, 404, "ADDRESS_NOT_FOUND", "Không tìm thấy địa chỉ giao hàng.");
     }

@@ -5,7 +5,6 @@ import { usePromotionOrder } from '../hooks';
 import { C, dialogPaper } from '../theme';
 import { formatDateTime, money } from '../utils';
 
-// Màu nhãn trạng thái đơn theo tone của features/order/constants
 const TONE = {
   success: { bg: '#DCFCE7', color: '#166534' },
   warning: { bg: '#FEF9C3', color: '#854D0E' },
@@ -52,7 +51,6 @@ function Row({ label, value, strong, color }) {
   );
 }
 
-// Dòng hàng: ảnh đúng màu đã bán; dòng được giảm bởi khuyến mãi đang xem thì hiện giá gốc gạch ngang
 function Line({ index, item }) {
   const discounted = item.promoted && Number(item.originalPrice) > Number(item.unitPrice);
   return (
@@ -127,7 +125,6 @@ function OrderContent({ order }) {
   );
 }
 
-// Popup một đơn trong báo cáo khuyến mãi (thay cho mở trang đơn hàng)
 export default function OrderDialog({ promotionId, orderId, onClose }) {
   const { order, error } = usePromotionOrder(promotionId, orderId);
   return (

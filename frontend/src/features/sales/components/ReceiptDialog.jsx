@@ -1,14 +1,7 @@
 import { Box, Button, Dialog, DialogActions, DialogContent, Divider, Stack, Typography } from '@mui/material';
 import { PrinterOutlined, PlusOutlined } from '@ant-design/icons';
-import { NO_EFFECTS } from '../theme';
+import { C, NO_EFFECTS } from '../theme';
 import { formatDateTime, money } from '../utils';
-
-const C = {
-  text: '#202D42',
-  muted: '#75869F',
-  border: '#E5EBF2',
-  main: '#8DE9F2'
-};
 
 const buttonSx = {
   textTransform: 'none',
@@ -16,7 +9,6 @@ const buttonSx = {
   fontWeight: 600
 };
 
-// sale: chi tiết hóa đơn từ backend (GET/POST /sales/in-store)
 export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán đơn mới', receivedAmount, changeAmount }) {
   if (!sale) return null;
 
@@ -31,16 +23,13 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
             size: auto;
             margin: 5mm;
           }
-          /* Loại bỏ hoàn toàn ứng dụng (#root) và các overlay khác khỏi flow in */
           body > *:not(.MuiDialog-root) {
             display: none !important;
           }
-          /* Ẩn backdrop xám và các nút bấm của Dialog */
           .MuiBackdrop-root,
           .MuiDialogActions-root {
             display: none !important;
           }
-          /* Reset container của Dialog để không chiếm chiều cao toàn màn hình */
           .MuiDialog-root {
             position: static !important;
             inset: auto !important;
@@ -94,7 +83,6 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
         }}
       >
         <DialogContent sx={{ p: 0, pb: 1 }}>
-          {/* ─── Khối nội dung in được ─── */}
           <Box
             id="receipt-printable"
             sx={{
@@ -103,7 +91,6 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
               fontFamily: '"Courier New", Courier, monospace'
             }}
           >
-            {/* Header cửa hàng */}
             <Box sx={{ textAlign: 'center', mb: 1.5 }}>
               <Typography sx={{ fontSize: 15, fontWeight: 800, color: C.text, letterSpacing: 1 }}>THORS</Typography>
               <Typography sx={{ fontSize: 10.5, color: C.muted }}>Hệ thống bán lẻ THORS</Typography>
@@ -112,9 +99,8 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
 
             <Divider sx={{ borderStyle: 'dashed', borderColor: C.border, mb: 1.25 }} />
 
-            {/* Thông tin hóa đơn — lấy từ Backend response */}
             <Stack spacing={0.4} sx={{ mb: 1.25, fontSize: 11 }}>
-              <ReceiptRow label="Số hóa đơn" value={sale.invoiceNumber} />
+              <ReceiptRow label="Số hóa đơn" value={sale.orderNumber} />
               <ReceiptRow label="Thời gian" value={formatDateTime(sale.orderDate)} />
               <ReceiptRow label="Người bán" value={sale.sellerName || '—'} />
               <ReceiptRow label="Khách hàng" value="Khách mua tại quầy" />
@@ -122,7 +108,6 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
 
             <Divider sx={{ borderStyle: 'dashed', borderColor: C.border, mb: 1.25 }} />
 
-            {/* Danh sách sản phẩm */}
             <Box sx={{ mb: 1.25 }}>
               {sale.items.map((line) => (
                 <Box key={line.orderItemId} sx={{ mb: 1 }}>
@@ -165,16 +150,14 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
 
             <Divider sx={{ borderStyle: 'dashed', borderColor: C.border, mb: 1.25 }} />
 
-            {/* Tổng kết tiền — lấy từ Backend response */}
             <Stack spacing={0.5} sx={{ mb: 1.25 }}>
               <ReceiptRow label="Tổng tiền hàng" value={money(sale.subtotal)} />
-              {sale.manualDiscount > 0 && <ReceiptRow label="Giảm giá thêm" value={`− ${money(sale.manualDiscount)}`} />}
+              {sale.discountAmount > 0 && <ReceiptRow label="Giảm giá thêm" value={`− ${money(sale.discountAmount)}`} />}
               <Divider sx={{ borderStyle: 'dashed', borderColor: C.border }} />
               <ReceiptRow label="TỔNG THANH TOÁN" value={money(sale.totalAmount)} strong />
               <Typography sx={{ fontSize: 10, color: C.muted, textAlign: 'right' }}>Giá bán đã bao gồm thuế</Typography>
             </Stack>
 
-            {/* Thông tin thanh toán — lấy từ Backend response */}
             <Stack spacing={0.4} sx={{ mb: 1 }}>
               <ReceiptRow label="Phương thức" value={sale.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'} />
               {sale.paymentMethod === 'CASH' && (
@@ -202,7 +185,6 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
         </DialogContent>
 
         <DialogActions sx={{ px: 2.5, pb: 2, pt: 0.5, gap: 1 }}>
-          {/* Nút in hóa đơn */}
           <Button
             variant="contained"
             startIcon={<PrinterOutlined />}
@@ -227,9 +209,9 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
               ...buttonSx,
               flex: 1,
               py: 1,
-              bgcolor: C.main,
+              bgcolor: C.cyan,
               color: C.text,
-              '&:hover': { bgcolor: C.main }
+              '&:hover': { bgcolor: C.cyan }
             }}
           >
             {closeText}

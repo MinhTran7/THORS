@@ -5,14 +5,8 @@ import { StoreAccountShell } from 'features/account/components/StoreAccount';
 import { C } from 'features/shop/storeTheme';
 import { useCrumbs } from 'layouts/crumbs';
 import { ConditionDialog, isUpcoming, STUB_BG, timeLeft, VoucherTicket } from '../components/VoucherTicket';
+import { WALLET_TABS } from '../constants';
 import { useVouchers } from '../hooks';
-
-const TABS = [
-  ['ALL', 'Tất cả'],
-  ['ONGOING', 'Đang diễn ra'],
-  ['EXPIRING', 'Sắp hết hạn'],
-  ['UPCOMING', 'Sắp diễn ra']
-];
 
 const matchTab = (p, tab) =>
   tab === 'ALL' ||
@@ -20,7 +14,6 @@ const matchTab = (p, tab) =>
   (tab === 'EXPIRING' && !isUpcoming(p) && Boolean(timeLeft(p.endDate))) ||
   (tab === 'UPCOMING' && isUpcoming(p));
 
-// Kho voucher của khách: mã giảm giá online còn dùng được
 export default function VoucherWalletPage() {
   useCrumbs(['Kho voucher']);
 
@@ -73,7 +66,7 @@ export default function VoucherWalletPage() {
             }
           }}
         >
-          {TABS.map(([value, label]) => (
+          {WALLET_TABS.map(([value, label]) => (
             <Tab
               key={value}
               value={value}

@@ -18,7 +18,6 @@ function Column({ label, children }) {
   );
 }
 
-// Tên, mức giảm, thời hạn, lịch
 export function OverviewCard({ promotion: p }) {
   return (
     <Card sx={cardSx}>
@@ -70,7 +69,6 @@ export function OverviewCard({ promotion: p }) {
   );
 }
 
-// Điều kiện của mã giảm giá online
 export function ConditionCard({ promotion: p }) {
   const items = [
     ['Loại giảm giá', p.discountType === 'PERCENT' ? 'Theo phần trăm (%)' : 'Số tiền cố định (VNĐ)'],
@@ -158,10 +156,8 @@ function ProductTable({ products, categoryName }) {
   );
 }
 
-// Phạm vi của khuyến mãi sản phẩm: toàn bộ cửa hàng hoặc bảng sản phẩm được chọn
 export function ProductScopeCard({ promotion: p }) {
-  const selectedScope = p.applyScope === 'SELECTED';
-  const { products, loading } = useProducts(selectedScope);
+  const { products, loading } = useProducts(true);
   const categories = useCategories();
   const ids = new Set((p.productIds || []).map(String));
   const selected = products.filter((product) => ids.has(String(product.productId)));
@@ -173,28 +169,15 @@ export function ProductScopeCard({ promotion: p }) {
   return (
     <Card sx={cardSx}>
       <Typography sx={{ fontWeight: 800, fontSize: 16, color: C.text, mb: 2 }}>Phạm vi áp dụng</Typography>
-      {!selectedScope ? (
-        <Box sx={{ p: 2.5, borderRadius: 2.5, bgcolor: C.bg, border: `1px solid ${C.borderLight}` }}>
-          <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>Toàn bộ sản phẩm trong cửa hàng</Typography>
-          <Typography sx={{ mt: 0.5, fontSize: 13, color: C.muted }}>
-            Khuyến mãi được tự động áp dụng cho tất cả sản phẩm trong cửa hàng.
-          </Typography>
+      <Typography sx={{ fontSize: 13.5, color: C.muted, mb: 2 }}>Khuyến mãi áp dụng cho {ids.size} sản phẩm dưới đây:</Typography>
+      {loading ? (
+        <Box sx={{ py: 4, textAlign: 'center' }}>
+          <CircularProgress size={30} sx={{ color: C.cyan }} />
         </Box>
+      ) : selected.length === 0 ? (
+        <Typography sx={{ fontSize: 13.5, color: C.muted, py: 2 }}>Không tìm thấy thông tin sản phẩm.</Typography>
       ) : (
-        <>
-          <Typography sx={{ fontSize: 13.5, color: C.muted, mb: 2 }}>
-            Khuyến mãi chỉ áp dụng cho {ids.size} sản phẩm được chọn dưới đây:
-          </Typography>
-          {loading ? (
-            <Box sx={{ py: 4, textAlign: 'center' }}>
-              <CircularProgress size={30} sx={{ color: C.cyan }} />
-            </Box>
-          ) : selected.length === 0 ? (
-            <Typography sx={{ fontSize: 13.5, color: C.muted, py: 2 }}>Không tìm thấy thông tin sản phẩm.</Typography>
-          ) : (
-            <ProductTable products={selected} categoryName={categoryName} />
-          )}
-        </>
+        <ProductTable products={selected} categoryName={categoryName} />
       )}
     </Card>
   );

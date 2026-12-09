@@ -13,7 +13,6 @@ const actionButtonSx = {
   '&:hover': { bgcolor: C.cyanHover, boxShadow: 'none' }
 };
 
-// Lý do thao tác bị chặn hoặc lỗi từ backend
 function NoticeDialog({ message, onClose }) {
   return (
     <Dialog open={Boolean(message)} onClose={onClose} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -30,7 +29,6 @@ function NoticeDialog({ message, onClose }) {
   );
 }
 
-// Xác nhận bật/tắt, kết thúc sớm, xóa; confirm tạo bởi usePromotionActions
 function ConfirmDialog({ confirm, working, onCancel, onConfirm }) {
   return (
     <Dialog open={Boolean(confirm)} onClose={() => !working && onCancel()} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -57,7 +55,6 @@ function ConfirmDialog({ confirm, working, onCancel, onConfirm }) {
   );
 }
 
-// Cả hai hộp thoại của usePromotionActions
 export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, onCloseNotice }) {
   return (
     <>
@@ -67,7 +64,6 @@ export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, o
   );
 }
 
-// Thông báo lỗi góc trên phải, tự ẩn sau 5 giây
 export function ErrorToast({ message, onClose }) {
   return (
     <Snackbar

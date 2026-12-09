@@ -1,7 +1,5 @@
 package com.thors.module.shippingaddress.dto;
 
-import com.thors.module.shippingaddress.entity.ShippingAddress;
-
 public record ShippingAddressResponse(
         int addressId,
         String recipientName,
@@ -12,9 +10,4 @@ public record ShippingAddressResponse(
         String wardName,
         String addressDetail,
         boolean isDefault) {
-
-    public static ShippingAddressResponse from(ShippingAddress a) {
-        return new ShippingAddressResponse(a.addressId(), a.recipientName(), a.phone(), a.provinceCode(),
-                a.provinceName(), a.wardCode(), a.wardName(), a.addressDetail(), a.isDefault());
-    }
 }

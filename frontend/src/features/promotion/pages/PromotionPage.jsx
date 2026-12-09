@@ -10,22 +10,9 @@ import { ActionDialogs, ErrorToast } from '../components/PromotionDialogs';
 import PromotionTable from '../components/PromotionTable';
 import { usePromotionActions, usePromotions } from '../hooks';
 import { C, filterInputSx, primaryButtonSx } from '../theme';
-import { isRunning, KIND } from '../utils';
+import { KIND, NO_FILTER, PAGE_SIZE, SCHEDULE_FILTERS, STATUS_FILTERS } from '../constants';
+import { isRunning } from '../utils';
 import VoucherWalletPage from './VoucherWalletPage';
-
-const PAGE_SIZE = 8;
-const SCHEDULES = [
-  ['ALL', 'Tất cả'],
-  ['ONGOING', 'Đang diễn ra'],
-  ['UPCOMING', 'Sắp diễn ra'],
-  ['ENDED', 'Đã kết thúc']
-];
-const STATUSES = [
-  ['ALL', 'Tất cả'],
-  ['ACTIVE', 'Đang bật'],
-  ['INACTIVE', 'Đang tắt']
-];
-const NO_FILTER = { search: '', schedule: 'ALL', status: 'ALL' };
 
 function Filter({ label, children }) {
   return (
@@ -55,7 +42,6 @@ const matches = (p, { search, schedule, status }) =>
   (schedule === 'ALL' || p.schedule === schedule) &&
   (status === 'ALL' || (status === 'ACTIVE') === isRunning(p));
 
-// Danh sách khuyến mãi của Owner, lọc và phân trang phía trình duyệt
 function OwnerPromotionList({ kind }) {
   const { base, title, name } = KIND[kind];
   useCrumbs([title]);
@@ -118,8 +104,13 @@ function OwnerPromotionList({ kind }) {
             sx={{ '& .MuiOutlinedInput-root': filterInputSx }}
           />
         </Filter>
-        <FilterSelect label="Thời gian" value={filter.schedule} options={SCHEDULES} onChange={(schedule) => changeFilter({ schedule })} />
-        <FilterSelect label="Trạng thái" value={filter.status} options={STATUSES} onChange={(status) => changeFilter({ status })} />
+        <FilterSelect
+          label="Thời gian"
+          value={filter.schedule}
+          options={SCHEDULE_FILTERS}
+          onChange={(schedule) => changeFilter({ schedule })}
+        />
+        <FilterSelect label="Trạng thái" value={filter.status} options={STATUS_FILTERS} onChange={(status) => changeFilter({ status })} />
         <FilterResetButton onClick={() => changeFilter(NO_FILTER)} />
       </Box>
 
@@ -156,7 +147,6 @@ function OwnerPromotionList({ kind }) {
   );
 }
 
-// /promotions: khách xem Kho voucher, Owner quản lý khuyến mãi
 export default function PromotionPage({ kind = 'PRODUCT' }) {
   const { account } = useAuth();
   if (account?.role === 'CUSTOMER') return <VoucherWalletPage />;

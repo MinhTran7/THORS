@@ -12,7 +12,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-// Báo khách khi có khuyến mãi mới; chỉ gửi sau khi transaction tạo khuyến mãi commit thành công
 @Component
 public class PromotionNotifier {
 
@@ -33,7 +32,6 @@ public class PromotionNotifier {
         });
     }
 
-    // Khuyến mãi chưa bắt đầu thì không gắn liên kết
     private void send(int id, Promotion p) {
         boolean startsNow = !p.startDate().isAfter(LocalDateTime.now());
         String title = p.isOrderVoucher()
@@ -55,7 +53,7 @@ public class PromotionNotifier {
 
     private static String target(Promotion p) {
         if (p.isOrderVoucher()) return "cho đơn từ " + money(p.minOrderValue());
-        return "ALL".equals(p.applyScope()) ? "cho toàn bộ sản phẩm" : "cho " + p.productIds().size() + " sản phẩm";
+        return "cho " + p.productIds().size() + " sản phẩm";
     }
 
     private static String money(BigDecimal value) {
