@@ -34,8 +34,8 @@ public class ShopRepository {
 
     // Ngày thêm sản phẩm: bảng product không có cột ngày tạo nên lấy lúc tải ảnh đầu tiên lên
     // (tính cả ảnh đã xóa mềm). Sản phẩm chưa có ảnh nào = NULL.
-    private static final String CREATED_AT =
-            "(SELECT MIN(pi0.uploaded_at) FROM product_image pi0 WHERE pi0.product_id = p.product_id)";
+    // thors_v4: product đã có cột created_at
+    private static final String CREATED_AT = "p.created_at";
 
     /** "Hàng mới về": sản phẩm có ảnh đầu tiên tải lên trong ngần này ngày gần đây. */
     public static final int NEW_ARRIVAL_DAYS = 30;
@@ -90,9 +90,9 @@ public class ShopRepository {
                    p.product_name AS productName,
                    c.category_name AS categoryName,
             """ + CREATED_AT + " AS createdAt," + """
-                   (SELECT pi.image_url FROM product_image pi
-                     WHERE pi.product_id = p.product_id AND pi.deleted_at IS NULL
-                     ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl,
+                   (SELECT pi.url FROM media pi
+                     WHERE pi.owner_type = 'PRODUCT' AND pi.owner_id = p.product_id AND pi.deleted_at IS NULL
+                     ORDER BY pi.is_primary DESC, pi.media_id ASC LIMIT 1) AS imageUrl,
                    MIN(pd.price) AS minPrice,
                    MAX(pd.price) AS maxPrice,
                    SUM(GREATEST(
@@ -139,9 +139,9 @@ public class ShopRepository {
 
     public List<String> findImageUrls(int productId) {
         return jdbcTemplate.queryForList("""
-            SELECT image_url FROM product_image
-            WHERE product_id = ? AND deleted_at IS NULL
-            ORDER BY is_primary DESC, image_id ASC
+            SELECT url FROM media
+            WHERE owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL
+            ORDER BY is_primary DESC, media_id ASC
             """, String.class, productId);
     }
 
@@ -192,7 +192,7 @@ public class ShopRepository {
             args.add(categoryId);
         }
         if (promotionId != null && promotionId > 0) {
-            sb.append(" AND ((SELECT apply_scope FROM promotion WHERE promotion_id = ?) = 'ALL' OR p.product_id IN (SELECT product_id FROM promotion_product WHERE promotion_id = ?)) ");
+            sb.append(" AND ((SELECT apply_scope FROM promotion WHERE promotion_id = ?) IN ('ALL', 'ORDER') OR p.product_id IN (SELECT product_id FROM promotion_product WHERE promotion_id = ?)) ");
             args.add(promotionId);
             args.add(promotionId);
         }

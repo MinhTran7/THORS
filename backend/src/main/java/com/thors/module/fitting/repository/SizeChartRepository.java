@@ -1,70 +1,96 @@
 package com.thors.module.fitting.repository;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.thors.module.fitting.entity.SizeChartRow;
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+/**
+ * Bảng size của sản phẩm. thors_v4 bỏ bảng product_size_chart: bảng size là cột JSON product.size_chart
+ * = [{"size_label","height_min",...,"foot_min","foot_max"}], thứ tự mảng = thứ tự hiển thị.
+ */
 @Repository
 public class SizeChartRepository {
 
-    private static RowMapper<SizeChartRow> mapper(boolean foot) {
-        return (rs, rowNum) -> new SizeChartRow(
-                rs.getString("size_label"),
-                rs.getBigDecimal("height_min"),
-                rs.getBigDecimal("height_max"),
-                rs.getBigDecimal("weight_min"),
-                rs.getBigDecimal("weight_max"),
-                rs.getBigDecimal("chest_min"),
-                rs.getBigDecimal("chest_max"),
-                rs.getBigDecimal("waist_min"),
-                rs.getBigDecimal("waist_max"),
-                rs.getBigDecimal("hip_min"),
-                rs.getBigDecimal("hip_max"),
-                foot ? rs.getBigDecimal("foot_min") : null,
-                foot ? rs.getBigDecimal("foot_max") : null,
-                rs.getInt("sort_order"));
-    }
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcTemplate jdbc;
-    private final FittingSchema schema;
 
-    public SizeChartRepository(JdbcTemplate jdbc, FittingSchema schema) {
+    public SizeChartRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.schema = schema;
     }
 
-    /** Cột foot_min / foot_max (size giày) có từ migration 2026-11-17_foot_length. */
+    /** thors_v4 luôn có foot_min / foot_max trong JSON. */
     public boolean supportsFoot() {
-        return schema.hasColumn("product_size_chart", "foot_min");
+        return true;
+    }
+
+    private static BigDecimal dec(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        return v == null || v.isNull() ? null : new BigDecimal(v.asText());
     }
 
     public List<SizeChartRow> findByProduct(int productId) {
-        return jdbc.query(
-                "SELECT * FROM product_size_chart WHERE product_id = ? ORDER BY sort_order, size_label",
-                mapper(supportsFoot()), productId);
+        var raw = jdbc.queryForList(
+                "SELECT size_chart FROM product WHERE product_id = ? AND size_chart IS NOT NULL", String.class, productId);
+        var rows = new ArrayList<SizeChartRow>();
+        if (raw.isEmpty() || raw.get(0) == null) return rows;
+        JsonNode arr;
+        try {
+            arr = JSON.readTree(raw.get(0));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Cột product.size_chart không phải JSON hợp lệ.", e);
+        }
+        int i = 0;
+        for (JsonNode n : arr) {
+            rows.add(new SizeChartRow(
+                    n.path("size_label").asText(null),
+                    dec(n, "height_min"), dec(n, "height_max"),
+                    dec(n, "weight_min"), dec(n, "weight_max"),
+                    dec(n, "chest_min"), dec(n, "chest_max"),
+                    dec(n, "waist_min"), dec(n, "waist_max"),
+                    dec(n, "hip_min"), dec(n, "hip_max"),
+                    dec(n, "foot_min"), dec(n, "foot_max"),
+                    n.has("sort_order") && !n.get("sort_order").isNull() ? n.get("sort_order").asInt() : i));
+            i++;
+        }
+        rows.sort(java.util.Comparator.comparing((SizeChartRow r) -> r.sortOrder() == null ? 0 : r.sortOrder())
+                .thenComparing(SizeChartRow::sizeLabel, java.util.Comparator.nullsLast(String::compareTo)));
+        return rows;
     }
 
-    /** Ghi đè cả bảng size của sản phẩm (xóa cũ, thêm mới) - gọi trong @Transactional. */
+    /** Ghi đè cả bảng size của sản phẩm (cột JSON product.size_chart); danh sách rỗng = xóa bảng size. */
     public void replace(int productId, List<SizeChartRow> rows) {
-        jdbc.update("DELETE FROM product_size_chart WHERE product_id = ?", productId);
-        if (rows.isEmpty()) return;
-        boolean foot = supportsFoot();
-        jdbc.batchUpdate(
-                "INSERT INTO product_size_chart (product_id, size_label, height_min, height_max, weight_min, weight_max,"
-                        + " chest_min, chest_max, waist_min, waist_max, hip_min, hip_max,"
-                        + (foot ? " foot_min, foot_max," : "") + " sort_order)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?," + (foot ? " ?, ?," : "") + " ?)",
-                rows.stream().map(r -> foot
-                        ? new Object[] {
-                                productId, r.sizeLabel(), r.heightMin(), r.heightMax(), r.weightMin(), r.weightMax(),
-                                r.chestMin(), r.chestMax(), r.waistMin(), r.waistMax(), r.hipMin(), r.hipMax(),
-                                r.footMin(), r.footMax(), r.sortOrder()}
-                        : new Object[] {
-                                productId, r.sizeLabel(), r.heightMin(), r.heightMax(), r.weightMin(), r.weightMax(),
-                                r.chestMin(), r.chestMax(), r.waistMin(), r.waistMax(), r.hipMin(), r.hipMax(),
-                                r.sortOrder()}).toList());
+        if (rows.isEmpty()) {
+            jdbc.update("UPDATE product SET size_chart = NULL WHERE product_id = ?", productId);
+            return;
+        }
+        var sorted = new ArrayList<>(rows);
+        sorted.sort(java.util.Comparator.comparing((SizeChartRow r) -> r.sortOrder() == null ? 0 : r.sortOrder()));
+        ArrayNode arr = JSON.createArrayNode();
+        for (var r : sorted) {
+            ObjectNode n = arr.addObject();
+            n.put("size_label", r.sizeLabel());
+            n.put("height_min", r.heightMin());
+            n.put("height_max", r.heightMax());
+            n.put("weight_min", r.weightMin());
+            n.put("weight_max", r.weightMax());
+            n.put("chest_min", r.chestMin());
+            n.put("chest_max", r.chestMax());
+            n.put("waist_min", r.waistMin());
+            n.put("waist_max", r.waistMax());
+            n.put("hip_min", r.hipMin());
+            n.put("hip_max", r.hipMax());
+            n.put("foot_min", r.footMin());
+            n.put("foot_max", r.footMax());
+        }
+        jdbc.update("UPDATE product SET size_chart = CAST(? AS JSON) WHERE product_id = ?", arr.toString(), productId);
     }
 
     public boolean productExists(int productId) {
