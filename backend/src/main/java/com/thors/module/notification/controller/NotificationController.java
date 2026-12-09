@@ -43,7 +43,7 @@ public class NotificationController {
         return service.updatePreferences(sessions.current(), request);
     }
 
-    /** GET /api/notifications/{id}: chi tiết một thông báo của người đang đăng nhập (id = user_notification_id). */
+    /** GET /api/notifications/{id}: chi tiết một thông báo của người đang đăng nhập (id = notification_id). */
     @GetMapping("/{id}")
     Object detail(@PathVariable int id) {
         return service.detail(sessions.current(), id);

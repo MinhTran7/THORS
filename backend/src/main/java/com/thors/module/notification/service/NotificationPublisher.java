@@ -1,6 +1,5 @@
 package com.thors.module.notification.service;
 
-import com.thors.module.notification.repository.NotificationMuteSchema;
 import com.thors.module.notification.repository.NotificationRepository;
 import java.util.Collection;
 import java.util.HashSet;
@@ -24,11 +23,9 @@ public class NotificationPublisher {
     private static final Logger log = LoggerFactory.getLogger(NotificationPublisher.class);
 
     private final NotificationRepository repository;
-    private final NotificationMuteSchema muteSchema;
 
-    public NotificationPublisher(NotificationRepository repository, NotificationMuteSchema muteSchema) {
+    public NotificationPublisher(NotificationRepository repository) {
         this.repository = repository;
-        this.muteSchema = muteSchema;
     }
 
     /** Gửi cho một người, không gắn với thực thể nào. */
@@ -75,8 +72,8 @@ public class NotificationPublisher {
                 }
             }
             if (targets.isEmpty()) return;
-            int id = repository.insert(type, title, message, entityType, entityId);
-            repository.linkUsers(id, targets);
+            // thors_v4: mỗi người nhận một dòng notification
+            repository.insertFor(targets, type, title, message, entityType, entityId);
         } catch (RuntimeException e) {
             log.warn("Could not publish notification {}: {}", type, e.getClass().getSimpleName());
         }
@@ -90,15 +87,14 @@ public class NotificationPublisher {
             String roleName, String type, String title, String message, String entityType, Integer entityId) {
         if ("ADMIN".equals(roleName) && !NotificationTypes.ADMIN_TYPES.contains(type)) return;
         try {
-            int id = repository.insert(type, title, message, entityType, entityId);
-            repository.linkRole(id, roleName, skipMuted(type) ? type : null);
+            repository.insertForRole(roleName, skipMuted(type) ? type : null, type, title, message, entityType, entityId);
         } catch (RuntimeException e) {
             log.warn("Could not publish notification {}: {}", type, e.getClass().getSimpleName());
         }
     }
 
-    /** Chỉ lọc người đã tắt khi loại này được phép tắt và DB đã có bảng notification_mute. */
+    /** Chỉ lọc người đã tắt khi loại này được phép tắt (user.muted_notification_types). */
     private boolean skipMuted(String type) {
-        return NotificationTypes.MUTABLE.contains(type) && muteSchema.ready();
+        return NotificationTypes.MUTABLE.contains(type);
     }
 }
