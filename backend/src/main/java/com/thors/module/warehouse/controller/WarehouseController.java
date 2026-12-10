@@ -455,6 +455,18 @@ public class WarehouseController {
         return layout.saveRelativeRack(sessions.current(), id, r);
     }
 
+    /** Tạo Khu tạm (chỗ để hàng ngoài kệ khi kho đầy). */
+    @PostMapping("/racks/temporary")
+    public Object temporaryArea(@Valid @RequestBody(required = false) TempArea r) {
+        return layout.createTemporaryArea(sessions.current(), r == null ? null : r.name());
+    }
+
+    /** Tạo khu "Cửa hàng" (hàng đang bày bán), mỗi kho một khu. */
+    @PostMapping("/racks/store")
+    public Object storeArea() {
+        return layout.createStoreArea(sessions.current());
+    }
+
     @PostMapping("/racks/tidy")
     public Object tidyRacks() {
         return layout.tidyRacks(sessions.current());
