@@ -1,11 +1,10 @@
 import { Link as RouterLink } from 'react-router-dom';
-import { Alert, Box, Button, Chip, Skeleton, Typography } from '@mui/material';
+import { Alert, Box, Button, Skeleton, Typography } from '@mui/material';
 import { C, SERIF } from 'features/shop/storeTheme';
 import { StoreAccountShell, storePanelSx, storePanelTitleSx } from '../components/StoreAccount';
 import { Stack } from '../components/Flex';
 import {
   CalendarOutlined,
-  CheckCircleFilled,
   EditOutlined,
   KeyOutlined,
   MailOutlined,
@@ -46,29 +45,13 @@ function SectionHeader({ icon, title, subtitle }) {
         <Typography variant="h5" component="h2" sx={{ color: brand.ink, fontSize: fs.cardTitle, fontWeight: 600 }}>
           {title}
         </Typography>
-        <Typography sx={{ color: brand.muted, fontSize: fs.caption }}>{subtitle}</Typography>
+        {subtitle && <Typography sx={{ color: brand.muted, fontSize: fs.caption }}>{subtitle}</Typography>}
       </Box>
     </Stack>
   );
 }
 
-// Một dòng thông tin nhỏ có icon ở thẻ đầu hồ sơ (email, ngày tham gia…)
-function MetaItem({ icon, children }) {
-  return (
-    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-      <Box component="span" sx={{ display: 'flex', fontSize: 13, color: brand.muted }}>
-        {icon}
-      </Box>
-      <Typography sx={{ color: brand.muted, fontSize: fs.caption, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {children}
-      </Typography>
-    </Stack>
-  );
-}
-
-const pillSx = (bg, color) => ({ bgcolor: bg, color, fontWeight: 600, fontSize: 12.5, height: 26, '& .MuiChip-icon': { ml: '6px' } });
-
-function InfoItem({ label, value, caption, icon }) {
+function InfoItem({ label, value, icon }) {
   return (
     <Box
       sx={{
@@ -101,13 +84,6 @@ function InfoItem({ label, value, caption, icon }) {
           >
             {value || '—'}
           </Typography>
-          {caption && (
-            <Typography
-              sx={{ color: brand.muted, fontSize: 11.5, mt: 0.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-            >
-              {caption}
-            </Typography>
-          )}
         </Box>
       </Stack>
     </Box>
@@ -212,114 +188,97 @@ export default function ProfilePage() {
 
   return (
     <Box>
-      <PageHeader title="Hồ sơ cá nhân" subtitle="Thông tin cá nhân và cài đặt tài khoản của bạn." />
+      <PageHeader title="Hồ sơ cá nhân" />
       {errorText && (
         <Alert severity="error" sx={{ mb: 2.5, borderRadius: '10px' }}>
           {errorText}
         </Alert>
       )}
 
-      {/* Thẻ đầu hồ sơ: ảnh, tên, vai trò, email, ngày tham gia; nút Cập nhật hồ sơ / Đổi mật khẩu bên phải */}
-      <Box sx={{ ...cardSx, overflow: 'hidden', mb: 2.5 }}>
-        <Box sx={{ background: `linear-gradient(135deg, ${brand.cyanSoft} 0%, #D2F4F7 45%, ${brand.yellowSoft} 100%)`, height: 64 }} />
-        <Box
-          sx={{
-            px: { xs: 2.5, sm: 3 },
-            pb: 2.5,
-            display: 'flex',
-            flexDirection: { xs: 'column', md: 'row' },
-            alignItems: { xs: 'center', md: 'flex-end' },
-            gap: { xs: 1.5, md: 2.5 },
-            textAlign: { xs: 'center', md: 'left' }
-          }}
-        >
-          <Box sx={{ mt: '-44px', flexShrink: 0, position: 'relative', zIndex: 2 }}>
-            {loading ? (
-              <Skeleton variant="circular" width={96} height={96} />
-            ) : (
-              <UserAvatar
-                name={fullName}
-                src={data?.avatarUrl}
-                size={96}
-                sx={{ border: '4px solid #fff', boxShadow: '0 4px 14px rgba(0, 0, 0, 0.1)', bgcolor: brand.cyanSoft }}
-              />
-            )}
-          </Box>
-
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
-              justifyContent={{ xs: 'center', md: 'flex-start' }}
-              sx={{ flexWrap: 'wrap', rowGap: 0.75 }}
-            >
-              <Typography variant="h4" component="h2" sx={{ color: brand.ink, fontSize: 20, fontWeight: 700, letterSpacing: -0.2 }}>
-                {fullName}
-              </Typography>
-              <RoleChip role={role} />
-            </Stack>
-            <Stack
-              direction={{ xs: 'column', sm: 'row' }}
-              spacing={{ xs: 0.5, sm: 2 }}
-              alignItems="center"
-              justifyContent={{ xs: 'center', md: 'flex-start' }}
-              sx={{ mt: 0.75, flexWrap: 'wrap' }}
-            >
-              {data?.email && <MetaItem icon={<MailOutlined />}>{data.email}</MetaItem>}
-              {data?.createdAt && <MetaItem icon={<CalendarOutlined />}>Thành viên từ {formatMonthYear(data.createdAt)}</MetaItem>}
-            </Stack>
-            <Stack direction="row" spacing={1} justifyContent={{ xs: 'center', md: 'flex-start' }} sx={{ mt: 1.25, flexWrap: 'wrap', rowGap: 1 }}>
-              <Chip
-                size="small"
-                icon={<CheckCircleFilled style={{ color: brand.successInk, fontSize: 13 }} />}
-                label="Tài khoản đang hoạt động"
-                sx={pillSx(brand.successBg, brand.successInk)}
-              />
-            </Stack>
-          </Box>
-
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            spacing={1.25}
-            sx={{ flexShrink: 0, width: { xs: '100%', md: 'auto' }, alignSelf: { md: 'center' }, mt: { md: 3 } }}
-          >
-            <BrandButton component={RouterLink} to="/profile/edit" startIcon={<EditOutlined />} sx={{ fontSize: fs.body, py: 1, px: 2.5 }}>
-              Cập nhật hồ sơ
-            </BrandButton>
-            {passwordEnabled && (
-              <OutlineButton component={RouterLink} to="/profile/password" startIcon={<KeyOutlined />} sx={{ fontSize: fs.body, py: 1, px: 2.5 }}>
-                Đổi mật khẩu
-              </OutlineButton>
-            )}
+      {/* Cùng bố cục 3 : 2 với trang Cập nhật hồ sơ: trái là thông tin, phải là ảnh + nút; hai khung cao bằng nhau */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 3fr) minmax(0, 2fr)' },
+          gap: 3,
+          alignItems: 'stretch'
+        }}
+      >
+        {/* Thông tin cá nhân: mỗi ô một dòng */}
+        <Box sx={{ ...cardSx, p: { xs: 3, md: 4 } }}>
+          <SectionHeader icon={<UserOutlined />} title="Thông tin cá nhân" />
+          <Stack spacing={2}>
+            <InfoItem
+              label="Họ và tên"
+              value={loading ? <Skeleton width="70%" /> : data?.fullName}
+              icon={<UserOutlined style={{ fontSize: 18 }} />}
+            />
+            <InfoItem
+              label="Địa chỉ email"
+              value={loading ? <Skeleton width="85%" /> : data?.email}
+              icon={<MailOutlined style={{ fontSize: 18 }} />}
+            />
+            <InfoItem
+              label="Số điện thoại"
+              value={loading ? <Skeleton width="60%" /> : data?.phone}
+              icon={<PhoneOutlined style={{ fontSize: 18 }} />}
+            />
+            <InfoItem
+              label="Thành viên từ"
+              value={loading ? <Skeleton width="50%" /> : data?.createdAt && formatMonthYear(data.createdAt)}
+              icon={<CalendarOutlined style={{ fontSize: 18 }} />}
+            />
           </Stack>
         </Box>
-      </Box>
 
-      {/* Thông tin cá nhân */}
-      <Box sx={{ ...cardSx, p: 2.5 }}>
-        <SectionHeader icon={<UserOutlined />} title="Thông tin cá nhân" subtitle="Thông tin liên hệ chính thức dùng cho tài khoản của bạn." />
-
-        {/* auto-fit: tự chia 3/2/1 cột theo chỗ trống thực tế của khung, không theo độ rộng cửa sổ */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: 2 }}>
-          <InfoItem
-            label="Họ và tên"
-            value={loading ? <Skeleton width="70%" /> : data?.fullName}
-            caption="Tên hiển thị người dùng"
-            icon={<UserOutlined style={{ fontSize: 18 }} />}
-          />
-          <InfoItem
-            label="Địa chỉ email"
-            value={loading ? <Skeleton width="85%" /> : data?.email}
-            caption="Tài khoản đăng nhập chính"
-            icon={<MailOutlined style={{ fontSize: 18 }} />}
-          />
-          <InfoItem
-            label="Số điện thoại"
-            value={loading ? <Skeleton width="60%" /> : data?.phone}
-            caption="Số liên lạc phục vụ công việc"
-            icon={<PhoneOutlined style={{ fontSize: 18 }} />}
-          />
+        {/* Ảnh, tên, vai trò; nút Cập nhật hồ sơ / Đổi mật khẩu ở đáy khung */}
+        <Box sx={{ ...cardSx, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <Box sx={{ background: `linear-gradient(135deg, ${brand.cyanSoft} 0%, #D2F4F7 45%, ${brand.yellowSoft} 100%)`, height: 96 }} />
+          <Box
+            sx={{
+              px: { xs: 3, md: 4 },
+              pb: { xs: 3, md: 4 },
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center'
+            }}
+          >
+            <Box sx={{ mt: '-72px', position: 'relative', zIndex: 2 }}>
+              {loading ? (
+                <Skeleton variant="circular" width={144} height={144} />
+              ) : (
+                <UserAvatar
+                  name={fullName}
+                  src={data?.avatarUrl}
+                  size={144}
+                  sx={{ border: '4px solid #fff', boxShadow: '0 4px 14px rgba(0, 0, 0, 0.1)', bgcolor: brand.cyanSoft }}
+                />
+              )}
+            </Box>
+            <Typography
+              variant="h4"
+              component="h2"
+              sx={{ mt: 2, color: brand.ink, fontSize: 22, fontWeight: 700, letterSpacing: -0.2, overflowWrap: 'anywhere' }}
+            >
+              {fullName}
+            </Typography>
+            <Box sx={{ mt: 1 }}>
+              <RoleChip role={role} />
+            </Box>
+            <Box sx={{ flex: 1, minHeight: 24 }} />
+            <Stack spacing={1.25} sx={{ width: '100%' }}>
+              <BrandButton component={RouterLink} to="/profile/edit" startIcon={<EditOutlined />} fullWidth sx={{ fontSize: fs.body, py: 1.1 }}>
+                Cập nhật hồ sơ
+              </BrandButton>
+              {passwordEnabled && (
+                <OutlineButton component={RouterLink} to="/profile/password" startIcon={<KeyOutlined />} fullWidth sx={{ fontSize: fs.body, py: 1.1 }}>
+                  Đổi mật khẩu
+                </OutlineButton>
+              )}
+            </Stack>
+          </Box>
         </Box>
       </Box>
     </Box>
