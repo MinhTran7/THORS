@@ -95,6 +95,37 @@ export const CUSTOMER_ACTIONS = {
   DELIVERED: [{ to: 'COMPLETED', label: 'Đã nhận hàng', primary: true }]
 };
 
+/**
+ * Câu báo thành công (toast) sau một thao tác trên đơn; dùng chung cho danh sách và trang chi tiết.
+ * carrier: hình thức giao đã chọn khi chuyển sang đang giao (SELF / GHN).
+ */
+export const actionDoneMessage = (action, orderNumber, carrier) => {
+  const n = orderNumber ? ` ${orderNumber}` : '';
+  switch (action?.to) {
+    case 'AWAITING_PICKUP':
+      return `Đã xác nhận đơn${n}.`;
+    case 'REJECTED':
+      return `Đã từ chối đơn${n}.`;
+    case 'SHIPPING':
+      return carrier === 'GHN'
+        ? `Đã tạo vận đơn GHN cho đơn${n}. Đơn tự chuyển sang Đang giao khi GHN lấy hàng.`
+        : `Đơn${n} đã chuyển sang Đang giao.`;
+    case 'DELIVERED':
+      return `Đã xác nhận giao thành công đơn${n}.`;
+    case 'DELIVERY_FAILED':
+      return `Đã ghi nhận giao không thành công đơn${n}.`;
+    case 'REDELIVER':
+      return `Đơn${n} đã chuyển sang giao lại.`;
+    case 'CANCELLED':
+    case 'CANCEL_FAILED':
+      return `Đã hủy đơn${n}.`;
+    case 'COMPLETED':
+      return `Cảm ơn bạn đã xác nhận đã nhận đơn${n}.`;
+    default:
+      return `Đã cập nhật đơn${n}.`;
+  }
+};
+
 // Hình thức giao: địa chỉ gần thì cửa hàng tự giao, địa chỉ xa thì gửi GHN (hãng duy nhất đã kết nối API)
 export const CARRIERS = [
   { value: 'SELF', label: 'Cửa hàng tự giao' },

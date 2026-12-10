@@ -36,7 +36,8 @@ import { StatusPill } from 'features/account/components/Chips';
 import { bodyCellSx, headCellSx, NoticeBox, PageHeader } from 'features/account/components/Blocks';
 import { PAGE_TYPE } from 'themes/pageType';
 import { FINAL_STATUSES, LIVE_INTERVAL, LIVE_SWR, ordersApi, refreshAllOrders, submitOrderAction } from './api';
-import { CUSTOMER_ACTIONS, OWNER_ACTIONS, carrierLabel, ownerDetailActions } from './orderActions';
+import { CUSTOMER_ACTIONS, OWNER_ACTIONS, actionDoneMessage, carrierLabel, ownerDetailActions } from './orderActions';
+import { useToast } from 'features/account/components/Toast';
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
 import DeliveryChoice from './DeliveryChoice';
 import { ghnReady } from './GhnAddressFields';
@@ -50,7 +51,6 @@ import RefundAccountForm, {
 } from './components/RefundAccountForm';
 import { generateVietQrUrl } from 'utils/vietqr';
 import { post } from 'services/http';
-import AutoDismissAlert from 'components/AutoDismissAlert';
 import ShippingReceiptPanel from 'features/returns/ShippingReceiptPanel';
 
 // Giá trị radio "Lý do khác" trong hộp thoại thao tác có danh sách lý do
@@ -927,14 +927,17 @@ export default function OrderDetailPage() {
   const [refundBusy, setRefundBusy] = useState(false);
   // Tài khoản nhận hoàn khi khách hủy đơn đã thanh toán (null = không cần)
   const [refundForm, setRefundForm] = useState(null);
-  const [returnSuccessMsg, setReturnSuccessMsg] = useState(() => location.state?.returnSuccess || '');
-  // Đã lấy thông báo ra rồi thì bỏ khỏi history state, để F5 không hiện lại (giữ nguyên backTo / backLabel)
+  // Thông báo nổi khi thao tác thành công (cùng kiểu trang Hồ sơ / Tài khoản)
+  const [toast, showToast] = useToast();
+  // Gửi yêu cầu trả hàng xong quay về đây: báo bằng thông báo nổi, rồi bỏ khỏi history state để F5 không hiện
+  // lại (giữ nguyên backTo / backLabel)
   useEffect(() => {
     if (!location.state?.returnSuccess) return;
+    showToast(location.state.returnSuccess);
     const rest = { ...location.state };
     delete rest.returnSuccess;
     navigate(location.pathname + location.search, { replace: true, state: Object.keys(rest).length ? rest : null });
-  }, [location, navigate]);
+  }, [location, navigate, showToast]);
 
   // Tự động kiểm tra trạng thái thanh toán PayOS (khi quay lại ?payment=success hoặc khi mở đơn chuyển khoản chưa trả tiền)
   const orderIdVal = order?.id || Number(id);
@@ -972,7 +975,7 @@ export default function OrderDetailPage() {
       if (res?.paid) {
         await mutate();
         refreshAllOrders(globalMutate);
-        setPayCheckMsg({ tone: 'success', text: 'Đã đồng bộ thanh toán thành công từ PayOS.' });
+        showToast('Đã đồng bộ thanh toán thành công từ PayOS.');
       } else {
         setPayCheckMsg({ tone: 'info', text: 'PayOS chưa ghi nhận giao dịch thanh toán cho đơn này.' });
       }
@@ -993,7 +996,7 @@ export default function OrderDetailPage() {
       setConfirmPaidOpen(false);
       await mutate();
       refreshAllOrders(globalMutate);
-      setPayCheckMsg({ tone: 'success', text: 'Đã xác nhận thu tiền đơn hàng.' });
+      showToast('Đã xác nhận thu tiền đơn hàng.');
     } catch (err) {
       setPayError(err.message || 'Không xác nhận được thanh toán.');
       setConfirmPaidOpen(false);
@@ -1062,6 +1065,7 @@ export default function OrderDetailPage() {
       setDialog(null);
       setReason('');
       setReasonChoice('');
+      showToast(actionDoneMessage(action, order.orderNumber, carrierValue));
       await mutate();
       refreshAllOrders(globalMutate); // để danh sách và số đếm trên tab cũng cập nhật theo
     } catch (e) {
@@ -1124,6 +1128,7 @@ export default function OrderDetailPage() {
     setActionError('');
     try {
       await ordersApi.markRefunded(order.id);
+      showToast('Đã xác nhận hoàn tiền cho khách.');
       await mutate();
       refreshAllOrders(globalMutate);
     } catch (e) {
@@ -1148,18 +1153,13 @@ export default function OrderDetailPage() {
 
   return (
     <Box>
-      {/* Thông báo gửi yêu cầu trả hàng thành công: tự tắt sau 4 giây (giống trang Danh mục, rê chuột để tạm dừng) */}
-      {returnSuccessMsg && (
-        <AutoDismissAlert severity="success" onClose={() => setReturnSuccessMsg('')} sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}>
-          {returnSuccessMsg}
-        </AutoDismissAlert>
-      )}
       {isCustomer ? (
         <CustomerView
           {...viewProps}
           back={back}
           onSaveRefund={async (account) => {
             await ordersApi.saveRefundAccount(order.id, account);
+            showToast('Đã lưu tài khoản nhận tiền hoàn.');
             await mutate();
           }}
         />
@@ -1177,6 +1177,7 @@ export default function OrderDetailPage() {
           canRefund={account.role === 'OWNER'}
           onSaveRefund={async (refund) => {
             await ordersApi.saveRefundAccount(order.id, refund);
+            showToast('Đã lưu tài khoản nhận tiền hoàn.');
             await mutate();
           }}
         />
@@ -1280,6 +1281,7 @@ export default function OrderDetailPage() {
         order={proofOpen ? order : null}
         onClose={() => setProofOpen(false)}
         onDone={async () => {
+          showToast(actionDoneMessage({ to: 'DELIVERED' }, order.orderNumber));
           await mutate();
           refreshAllOrders(globalMutate);
         }}
@@ -1312,6 +1314,7 @@ export default function OrderDetailPage() {
         onClose={() => setPayModalOpen(false)}
         paymentData={paymentData}
         onSuccess={async () => {
+          showToast('Thanh toán thành công.');
           await mutate();
           refreshAllOrders(globalMutate);
         }}
@@ -1320,6 +1323,7 @@ export default function OrderDetailPage() {
           refreshAllOrders(globalMutate);
         }}
       />
+      {toast}
     </Box>
   );
 }
