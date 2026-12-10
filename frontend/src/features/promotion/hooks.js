@@ -6,6 +6,7 @@ import { promotionApi } from './api';
 import { EMPTY_PRODUCT_REPORT, EMPTY_VOUCHER_REPORT, KIND } from './constants';
 import { editBlockedMessage, isActive, kindOf, productIdOf, rowsOf, toggleBlockedMessage } from './utils';
 
+// Tải dữ liệu một lần (gọi reload để tải lại), trả về data, lỗi và trạng thái đang tải
 function useLoad(load) {
   const [state, setState] = useState({ data: null, error: '' });
   const [version, setVersion] = useState(0);
@@ -28,11 +29,13 @@ function useLoad(load) {
   };
 }
 
+// Danh sách khuyến mãi theo loại
 export function usePromotions(kind) {
   const { data, ...rest } = useLoad(promotionApi.list);
   return { promotions: (data || []).filter((p) => kindOf(p) === kind), ...rest };
 }
 
+// Chi tiết một khuyến mãi; sai loại so với trang thì chuyển sang đúng trang
 export function usePromotion(promotionId, kind, suffix = '') {
   const navigate = useNavigate();
   const { data, error, reload } = useLoad(useCallback(() => promotionApi.detail(promotionId), [promotionId]));
@@ -45,6 +48,7 @@ export function usePromotion(promotionId, kind, suffix = '') {
   return { promotion: wrongKind ? null : data, error, reload };
 }
 
+// Gắn khoảng giá nhập vào từng sản phẩm
 const withCosts = (products) =>
   promotionApi.productCosts().then(
     (costs) => {
@@ -58,6 +62,7 @@ const withCosts = (products) =>
     () => products
   );
 
+// Danh sách sản phẩm (có thể kèm giá nhập)
 export function useProducts(enabled, includeCost = false) {
   const load = useCallback(
     () =>
@@ -72,14 +77,17 @@ export function useProducts(enabled, includeCost = false) {
   return { products: data || [], loading };
 }
 
+// Danh mục đang dùng, xếp theo cây
 const loadCategories = () =>
   getCategories().then(
     (res) => sortCategoriesAsTree(rowsOf(res).filter(isActive)),
     () => []
   );
 
+// Danh mục sản phẩm
 export const useCategories = () => useLoad(loadCategories).data || [];
 
+// Các khuyến mãi sản phẩm khác đang bật (để biết sản phẩm nào đã bị chiếm)
 export function useOtherProductPromotions(promotionId, enabled) {
   const load = useCallback(
     () =>
@@ -94,11 +102,13 @@ export function useOtherProductPromotions(promotionId, enabled) {
   return useLoad(load).data || [];
 }
 
+// Báo cáo mã giảm giá
 export function useVoucherReport(promotionId) {
   const load = useCallback(() => promotionApi.voucherReport(promotionId).catch(() => EMPTY_VOUCHER_REPORT), [promotionId]);
   return useLoad(load).data;
 }
 
+// Báo cáo giảm giá sản phẩm theo kênh bán
 export function useProductDiscountReport(promotionId, channel) {
   const load = useCallback(
     () => promotionApi.productDiscountReport(promotionId, channel).catch(() => EMPTY_PRODUCT_REPORT),
@@ -107,11 +117,13 @@ export function useProductDiscountReport(promotionId, channel) {
   return useLoad(load).data;
 }
 
+// Chi tiết một đơn trong báo cáo
 export function usePromotionOrder(promotionId, orderId) {
   const { data, error } = useLoad(useCallback(() => promotionApi.order(promotionId, orderId), [promotionId, orderId]));
   return { order: data, error };
 }
 
+// Ví mã giảm giá của khách, tự tải lại khi quay lại tab
 export function useVouchers() {
   const { data, loading, reload } = useLoad(promotionApi.vouchers);
   useEffect(() => {
@@ -121,12 +133,22 @@ export function useVouchers() {
   return { vouchers: data || [], loading };
 }
 
+// Lưu khuyến mãi: chưa có id thì tạo, có id thì sửa (đang chạy thì chỉ gia hạn)
+export const savePromotion =
+  (promotionId, adjustOnly = false) =>
+  (body) => {
+    if (!promotionId) return promotionApi.create(body);
+    return adjustOnly ? promotionApi.adjust(promotionId, body) : promotionApi.update(promotionId, body);
+  };
+
+// Các thao tác trên khuyến mãi: bật/tắt, kết thúc sớm, xóa, sửa (có popup xác nhận)
 export function usePromotionActions(onDone) {
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState(null);
   const [notice, setNotice] = useState('');
   const [working, setWorking] = useState(false);
 
+  // Bật / tắt
   const toggle = (p) => {
     const turningOff = isActive(p);
     if (!(turningOff ? p.canDisable : p.canEnable)) return setNotice(toggleBlockedMessage(p));
@@ -138,6 +160,7 @@ export function usePromotionActions(onDone) {
     });
   };
 
+  // Kết thúc sớm
   const endEarly = (p) =>
     setConfirm({
       promotion: p,
@@ -150,6 +173,7 @@ export function usePromotionActions(onDone) {
       run: () => promotionApi.endEarly(p.promotionId)
     });
 
+  // Xóa
   const remove = (p) =>
     setConfirm({
       promotion: p,
@@ -159,11 +183,13 @@ export function usePromotionActions(onDone) {
       run: () => promotionApi.remove(p.promotionId)
     });
 
+  // Sửa; không sửa được thì báo lý do
   const edit = (p) => {
     if (p.canEdit || p.canAdjust) navigate(`${KIND[kindOf(p)].base}/${p.promotionId}/edit`);
     else setNotice(editBlockedMessage(p));
   };
 
+  // Bấm xác nhận: chạy thao tác rồi tải lại
   const run = async () => {
     setWorking(true);
     try {

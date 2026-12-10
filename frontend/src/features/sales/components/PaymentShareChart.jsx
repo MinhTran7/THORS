@@ -1,6 +1,7 @@
 import { Box, CircularProgress, Typography } from '@mui/material';
 import { PieChart } from '@mui/x-charts/PieChart';
 import { usePaymentSummary } from '../hooks';
+import { CONNECTION_ERROR } from '../constants';
 import { C } from '../theme';
 import { money } from '../utils';
 
@@ -8,11 +9,11 @@ const SIZE = 180;
 const CASH_COLOR = '#A5F3FC';
 const TRANSFER_COLOR = '#DDD6FE';
 
+// Biểu đồ tỷ lệ tiền mặt / chuyển khoản trong khoảng ngày
 export default function PaymentShareChart({ from, to }) {
   const { data, error } = usePaymentSummary(from, to);
 
-  if (error)
-    return <Typography sx={{ fontSize: 13, color: C.error }}>{error.message || 'Không tải được số liệu bán tại quầy.'}</Typography>;
+  if (error) return <Typography sx={{ fontSize: 13, color: C.error }}>{error.message || CONNECTION_ERROR}</Typography>;
   if (!data) {
     return (
       <Box sx={{ height: SIZE, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

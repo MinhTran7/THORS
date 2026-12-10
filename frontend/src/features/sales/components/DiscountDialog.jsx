@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { Box, Button, Dialog, InputAdornment, TextField, Typography } from '@mui/material';
 import { C, choiceSx, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
 import { DISCOUNT_TYPES } from '../constants';
-import { discountAmount, formatNumberInput, money } from '../utils';
+import { cleanPercentInput, discountAmount, formatNumberInput, money, percentText } from '../utils';
 
+// Popup nhập giảm giá cho hóa đơn
 export default function DiscountDialog({ open, type, value, subtotal, maxPercent, onApply, onClose }) {
   const [draftType, setDraftType] = useState(type);
   const [draftValue, setDraftValue] = useState(value);
   const [draftError, setDraftError] = useState('');
 
+  // Mỗi lần mở popup thì lấy lại giá trị hiện tại
   useEffect(() => {
     if (!open) return;
     setDraftType(type);
@@ -16,10 +18,11 @@ export default function DiscountDialog({ open, type, value, subtotal, maxPercent
     setDraftError('');
   }, [open, type, value]);
 
+  // Kiểm tra mức giảm rồi áp dụng
   function apply() {
     const number = Number(draftValue) || 0;
-    if (draftType === 'percent' && number > 100) return setDraftError('Phần trăm giảm tối đa là 100%.');
-    if (draftType === 'amount' && number > subtotal) return setDraftError('Giảm giá không được vượt quá tổng tiền hàng.');
+    if ((draftType === 'percent' && number > 100) || (draftType === 'amount' && number > subtotal))
+      return setDraftError('Giảm giá không được vượt tổng tiền hàng.');
     const amount = discountAmount(draftType, number, subtotal);
     if (maxPercent != null && amount * 100 > subtotal * maxPercent)
       return setDraftError(`Thành viên gia đình chỉ được giảm tối đa ${maxPercent}% tổng tiền hàng.`);
@@ -63,9 +66,10 @@ export default function DiscountDialog({ open, type, value, subtotal, maxPercent
           autoFocus
           size="small"
           placeholder={draftType === 'percent' ? 'Nhập % giảm' : 'Nhập số tiền giảm'}
-          value={draftType === 'amount' ? formatNumberInput(draftValue) : draftValue}
+          value={draftType === 'amount' ? formatNumberInput(draftValue) : percentText(draftValue)}
           onChange={(e) => {
-            setDraftValue(e.target.value.replace(/\D/g, '').slice(0, draftType === 'percent' ? 3 : 12));
+            const raw = e.target.value;
+            setDraftValue(draftType === 'percent' ? cleanPercentInput(raw) : raw.replace(/\D/g, '').slice(0, 12));
             setDraftError('');
           }}
           onKeyDown={(e) => e.key === 'Enter' && apply()}
@@ -78,7 +82,7 @@ export default function DiscountDialog({ open, type, value, subtotal, maxPercent
           }
           slotProps={{
             input: { endAdornment: <InputAdornment position="end">{draftType === 'percent' ? '%' : 'đ'}</InputAdornment> },
-            htmlInput: { inputMode: 'numeric' }
+            htmlInput: { inputMode: draftType === 'percent' ? 'decimal' : 'numeric' }
           }}
           sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, height: 40 } }}
         />

@@ -1,31 +1,42 @@
 import { KIND } from './constants';
 
+// Loại của khuyến mãi: ORDER (mã giảm giá) hoặc PRODUCT
 export const kindOf = (p) => (p?.type === KIND.ORDER.type ? 'ORDER' : 'PRODUCT');
 
+// Lấy mảng dữ liệu từ các kiểu trả về khác nhau của API
 export const rowsOf = (res) => (Array.isArray(res) ? res : (res?.content ?? res?.data ?? []));
+// Đang bật
 export const isActive = (item) => item.status === 'ACTIVE';
+// Đang bật và chưa kết thúc
 export const isRunning = (p) => p.schedule !== 'ENDED' && isActive(p);
+// Id và tên của sản phẩm
 export const productIdOf = (product) => Number(product.productId);
 export const productNameOf = (product) => product.productName || 'Sản phẩm chưa có tên';
 
+// Định dạng tiền: 120.000 đ
 export const money = (value) => `${Number(value || 0).toLocaleString('vi-VN')} đ`;
 
+// Mức giảm: 10% hoặc 20.000 đ
 export const discountText = (p) => (p.discountType === 'PERCENT' ? `${Number(p.discountValue)}%` : money(p.discountValue));
 
+// Mức giảm tối đa của mã giảm theo %
 export const capText = (p) => (p.discountType === 'PERCENT' && p.maxDiscountAmount ? `Tối đa ${money(p.maxDiscountAmount)}` : '');
 
+// Khoảng giá: 100.000 – 200.000 đ
 export const priceRange = ({ minPrice, maxPrice }) => {
   if (minPrice == null && maxPrice == null) return 'Chưa có giá';
   if (minPrice == null || maxPrice == null || Number(minPrice) === Number(maxPrice)) return money(minPrice ?? maxPrice);
   return `${Number(minPrice).toLocaleString('vi-VN')} – ${money(maxPrice)}`;
 };
 
+// Giá sau giảm, thấp nhất là 0
 export const salePrice = (price, discountType, discountValue) => {
   const value = Number(price);
   const discount = discountType === 'PERCENT' ? Math.round((value * Number(discountValue)) / 100) : Number(discountValue);
   return Math.max(0, value - discount);
 };
 
+// Các sản phẩm đã chọn bị giảm còn 0 đ (để hỏi lại trước khi lưu)
 export const freeProducts = (products, form) =>
   Number(form.discountValue) > 0
     ? products.filter(
@@ -36,24 +47,30 @@ export const freeProducts = (products, form) =>
       )
     : [];
 
+// Thêm số 0 phía trước: 5 -> 05
 const pad = (n) => String(n).padStart(2, '0');
+// Đổi sang Date, không hợp lệ thì null
 const toDate = (value) => {
   const d = value ? new Date(value) : null;
   return d && !Number.isNaN(d.getTime()) ? d : null;
 };
 
+// Ngày dd/mm/yyyy
 export const formatDate = (value) => {
   const d = toDate(value);
   return d ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : '—';
 };
 
+// Giờ hh:mm
 export const formatTime = (value) => {
   const d = toDate(value);
   return d ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '—';
 };
 
+// Ngày giờ dd/mm/yyyy hh:mm
 export const formatDateTime = (value) => (toDate(value) ? `${formatDate(value)} ${formatTime(value)}` : '—');
 
+// Giá trị cho ô chọn ngày giờ (giờ máy người dùng)
 export const toInputDateTime = (value = new Date()) => {
   const d = toDate(value);
   if (!d) return '';
@@ -61,17 +78,21 @@ export const toInputDateTime = (value = new Date()) => {
   return d.toISOString().slice(0, 16);
 };
 
+// Hai khuyến mãi có giao nhau về thời gian không
 export const overlaps = (a, b) => new Date(a.startDate) < new Date(b.endDate) && new Date(a.endDate) > new Date(b.startDate);
 
+// Lý do không sửa được khuyến mãi
 export const editBlockedMessage = (p) =>
   p.schedule === 'ENDED' ? 'Khuyến mãi đã kết thúc nên không thể chỉnh sửa.' : 'Khuyến mãi này hiện không thể chỉnh sửa.';
 
+// Lý do không bật / tắt được khuyến mãi
 export const toggleBlockedMessage = (p) => {
   if (p.schedule === 'ENDED') return 'Khuyến mãi đã kết thúc nên không thể bật hoặc tắt.';
   if (isActive(p)) return 'Khuyến mãi đang diễn ra nên không thể tắt. Dùng "Kết thúc sớm" nếu cần dừng ngay.';
   return 'Không thể thay đổi trạng thái khuyến mãi này.';
 };
 
+// Khuyến mãi đã lưu -> giá trị form sửa
 export const toForm = (p, productIds) => ({
   name: p.name || '',
   description: p.description || '',
@@ -86,6 +107,7 @@ export const toForm = (p, productIds) => ({
   productIds
 });
 
+// Giá trị form -> dữ liệu gửi lên server
 export const toRequest = (form, kind, openedAt) => {
   const voucher = kind === 'ORDER';
   const percent = form.discountType === 'PERCENT';
@@ -105,8 +127,10 @@ export const toRequest = (form, kind, openedAt) => {
   };
 };
 
+// Giá trị form -> dữ liệu gia hạn khuyến mãi đang chạy
 export const toAdjustRequest = (form) => ({ endDate: form.endDate, usageLimit: form.usageLimit ? Number(form.usageLimit) : null });
 
+// Giới hạn lượt dùng bắt buộc và không nhỏ hơn số lượt đã dùng
 function checkUsage(form, errors) {
   if (!form.usageLimit) errors.usageLimit = 'Vui lòng nhập giới hạn lượt dùng.';
   else if (Number(form.usageLimit) < Math.max(1, form.usedCount))
@@ -114,6 +138,7 @@ function checkUsage(form, errors) {
       form.usedCount > 0 ? `Không được nhỏ hơn số lượt đã dùng (${form.usedCount}).` : 'Giới hạn lượt dùng phải từ 1 trở lên.';
 }
 
+// Kiểm tra form gia hạn
 export function validateAdjust(form, kind, initial) {
   const errors = {};
   if (!form.endDate) errors.endDate = 'Vui lòng chọn thời gian kết thúc.';
@@ -122,6 +147,7 @@ export function validateAdjust(form, kind, initial) {
   return errors;
 }
 
+// Kiểm tra form khuyến mãi, trả về lỗi theo từng ô (giống kiểm tra ở server)
 export function validatePromotion(form, kind, minStart, initialStart) {
   const errors = {};
   const value = Number(form.discountValue);
@@ -148,6 +174,7 @@ export function validatePromotion(form, kind, minStart, initialStart) {
   return errors;
 }
 
+// Sản phẩm đang thuộc khuyến mãi khác trùng thời gian: id sản phẩm -> khuyến mãi đó
 export function busyProducts(others, form) {
   if (!form.startDate || !form.endDate) return {};
   return others
@@ -160,4 +187,5 @@ export function busyProducts(others, form) {
     }, {});
 }
 
+// Mô tả khuyến mãi đang chiếm sản phẩm
 export const busyLabel = (p) => `“${p.name}” (${formatDateTime(p.startDate)} – ${formatDateTime(p.endDate)})`;

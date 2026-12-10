@@ -80,6 +80,7 @@ public class Promotion {
     protected Promotion() {
     }
 
+    // Tạo khuyến mãi; loại mã giảm giá thì áp cho cả đơn, còn lại áp cho sản phẩm
     public Promotion(Integer promotionId, String type, String name, String description, String discountType,
                      BigDecimal discountValue, BigDecimal minOrderValue, BigDecimal maxDiscountAmount, Integer usageLimit,
                      Integer usedCount, List<Integer> productIds, LocalDateTime startDate,
@@ -100,6 +101,7 @@ public class Promotion {
         this.status = status;
     }
 
+    // Các hàm đọc thông tin khuyến mãi
     public Integer promotionId() {
         return promotionId;
     }
@@ -160,14 +162,17 @@ public class Promotion {
         return status;
     }
 
+    // Người tạo
     public void setCreatedBy(int userId) {
         this.createdBy = userId;
     }
 
+    // Bật / tắt
     public void setStatus(String status) {
         this.status = status;
     }
 
+    // Sửa toàn bộ nội dung theo bản đã kiểm tra
     public void edit(Promotion draft) {
         name = draft.name;
         description = draft.description;
@@ -182,37 +187,45 @@ public class Promotion {
         productIds.addAll(draft.productIds);
     }
 
+    // Gia hạn và đổi lượt dùng khi đang chạy
     public void adjust(LocalDateTime endDate, Integer usageLimit) {
         this.endDate = endDate;
         this.usageLimit = usageLimit;
     }
 
+    // Đặt lại thời gian kết thúc (kết thúc sớm)
     public void endAt(LocalDateTime endDate) {
         this.endDate = endDate;
     }
 
+    // Có phải mã giảm giá cho đơn hàng không
     public boolean isOrderVoucher() {
         return SCOPE_ORDER.equals(applyScope);
     }
 
+    // Đang bật không
     public boolean isActive() {
         return ACTIVE.equals(status);
     }
 
+    // Đã hết lượt dùng chưa
     public boolean isExhausted() {
         return usageLimit != null && usedCount >= usageLimit;
     }
 
+    // Số lượt còn lại (không giới hạn thì null)
     public Integer remaining() {
         return usageLimit == null ? null : Math.max(0, usageLimit - usedCount);
     }
 
+    // Sắp diễn ra / đang diễn ra / đã kết thúc tại thời điểm now
     public Schedule schedule(LocalDateTime now) {
         if (now.isBefore(startDate)) return Schedule.UPCOMING;
         if (!now.isBefore(endDate)) return Schedule.ENDED;
         return Schedule.ONGOING;
     }
 
+    // Các thao tác được phép tại thời điểm now
     public boolean canEdit(LocalDateTime now) {
         return schedule(now) == Schedule.UPCOMING;
     }
@@ -237,15 +250,18 @@ public class Promotion {
         return schedule(now) == Schedule.UPCOMING;
     }
 
+    // Số tiền giảm cho một khoản tiền, không vượt mức giảm tối đa
     public BigDecimal discountOf(BigDecimal amount) {
         BigDecimal discount = discountOf(amount, discountType, discountValue);
         return maxDiscountAmount == null ? discount : discount.min(maxDiscountAmount);
     }
 
+    // Giá sau giảm
     public BigDecimal priceAfter(BigDecimal price) {
         return price.subtract(discountOf(price));
     }
 
+    // Số tiền giảm theo % hoặc số tiền cố định, không vượt số tiền gốc
     public static BigDecimal discountOf(BigDecimal amount, String type, BigDecimal value) {
         BigDecimal discount = "PERCENT".equals(type)
                 ? amount.multiply(value).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)

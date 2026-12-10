@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Box, Button, Dialog, Typography } from '@mui/material';
 import { C, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
 
+// Popup hỏi tiếp tục giữ hàng khi hóa đơn quá 15 phút không thao tác
 export default function HoldExpiryDialog({ order, onCancelOrder, onKeep }) {
   const [working, setWorking] = useState(false);
 
+  // Chạy thao tác của nút, khóa nút trong lúc chạy
   const run = async (action) => {
     setWorking(true);
     try {

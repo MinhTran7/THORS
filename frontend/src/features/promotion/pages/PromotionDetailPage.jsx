@@ -10,6 +10,7 @@ import { usePromotion, usePromotionActions } from '../hooks';
 import { C, primaryButtonSx, secondaryButtonSx } from '../theme';
 import { KIND } from '../constants';
 
+// Trang chi tiết khuyến mãi kèm báo cáo
 export default function PromotionDetailPage({ kind = 'PRODUCT' }) {
   const navigate = useNavigate();
   const { promotionId } = useParams();

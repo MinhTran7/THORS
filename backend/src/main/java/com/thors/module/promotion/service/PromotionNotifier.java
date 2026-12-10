@@ -23,6 +23,7 @@ public class PromotionNotifier {
         this.notifications = notifications;
     }
 
+    // Sau khi lưu thành công thì báo cho khách có khuyến mãi mới
     public void created(int id, Promotion p) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -32,6 +33,7 @@ public class PromotionNotifier {
         });
     }
 
+    // Gửi thông báo: đang diễn ra hay sắp diễn ra, giảm bao nhiêu, áp dụng cho gì
     private void send(int id, Promotion p) {
         boolean startsNow = !p.startDate().isAfter(ShopTime.now());
         String title = p.isOrderVoucher()
@@ -45,17 +47,20 @@ public class PromotionNotifier {
         notifications.toRole("CUSTOMER", NotificationTypes.PROMOTION, title, message, startsNow ? entity : null, startsNow ? id : null);
     }
 
+    // Mô tả mức giảm: giảm 10% (tối đa 50.000đ) / giảm 20.000đ
     private static String discount(Promotion p) {
         if (!"PERCENT".equals(p.discountType())) return "giảm " + money(p.discountValue());
         String text = "giảm " + p.discountValue().stripTrailingZeros().toPlainString() + "%";
         return p.maxDiscountAmount() == null ? text : text + " (tối đa " + money(p.maxDiscountAmount()) + ")";
     }
 
+    // Mô tả đối tượng áp dụng: đơn từ bao nhiêu / bao nhiêu sản phẩm
     private static String target(Promotion p) {
         if (p.isOrderVoucher()) return "cho đơn từ " + money(p.minOrderValue());
         return "cho " + p.productIds().size() + " sản phẩm";
     }
 
+    // Định dạng tiền: 50.000đ
     private static String money(BigDecimal value) {
         return String.format(Locale.forLanguageTag("vi-VN"), "%,d", value.longValue()) + "đ";
     }

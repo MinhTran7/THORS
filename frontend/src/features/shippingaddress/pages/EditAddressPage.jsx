@@ -1,11 +1,11 @@
 import { useParams } from 'react-router-dom';
 import { useCrumbs } from 'layouts/crumbs';
-import { shippingAddressApi } from '../api';
 import AddressForm from '../components/AddressForm';
 import { PageStatus } from '../components/AddressDisplay';
-import { useAddress } from '../hooks';
+import { saveAddress, useAddress } from '../hooks';
 import { toForm } from '../utils';
 
+// Trang sửa địa chỉ; địa chỉ đang mặc định thì không bỏ mặc định được
 export default function EditAddressPage() {
   useCrumbs(['Tài khoản', 'Địa chỉ của tôi', 'Sửa địa chỉ']);
   const { id } = useParams();
@@ -19,7 +19,7 @@ export default function EditAddressPage() {
       submitLabel="Lưu thay đổi"
       initial={toForm(address)}
       lockDefault={address.isDefault}
-      onSubmit={(body) => shippingAddressApi.update(id, body)}
+      onSubmit={saveAddress(id)}
     />
   );
 }

@@ -14,6 +14,7 @@ import { KIND, NO_FILTER, PAGE_SIZE, SCHEDULE_FILTERS, STATUS_FILTERS } from '..
 import { isRunning } from '../utils';
 import VoucherWalletPage from './VoucherWalletPage';
 
+// Ô lọc có nhãn
 function Filter({ label, children }) {
   return (
     <Box sx={{ minWidth: 0 }}>
@@ -23,6 +24,7 @@ function Filter({ label, children }) {
   );
 }
 
+// Ô chọn để lọc
 function FilterSelect({ label, value, options, onChange }) {
   return (
     <Filter label={label}>
@@ -37,11 +39,13 @@ function FilterSelect({ label, value, options, onChange }) {
   );
 }
 
+// Khuyến mãi khớp từ khóa, trạng thái thời gian và trạng thái bật/tắt
 const matches = (p, { search, schedule, status }) =>
   p.name.toLocaleLowerCase('vi-VN').includes(search.trim().toLocaleLowerCase('vi-VN')) &&
   (schedule === 'ALL' || p.schedule === schedule) &&
   (status === 'ALL' || (status === 'ACTIVE') === isRunning(p));
 
+// Danh sách khuyến mãi của chủ cửa hàng: lọc, phân trang, thao tác
 function OwnerPromotionList({ kind }) {
   const { base, title, name } = KIND[kind];
   useCrumbs([title]);
@@ -54,6 +58,7 @@ function OwnerPromotionList({ kind }) {
   const filtered = useMemo(() => promotions.filter((p) => matches(p, filter)), [promotions, filter]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(page, pageCount);
+  // Đổi bộ lọc thì quay về trang đầu
   const changeFilter = (patch) => {
     setFilter((f) => ({ ...f, ...patch }));
     setPage(1);
@@ -147,6 +152,7 @@ function OwnerPromotionList({ kind }) {
   );
 }
 
+// Trang khuyến mãi
 export default function PromotionPage({ kind = 'PRODUCT' }) {
   const { account } = useAuth();
   if (account?.role === 'CUSTOMER') return <VoucherWalletPage />;

@@ -4,11 +4,12 @@ import { generateVietQrUrl } from 'utils/vietqr';
 import { C, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
 import { money, transferMemo } from '../utils';
 
+// Mã QR chuyển khoản; chưa tạo được thì hiện nút tạo lại
 function QrBox({ transfer, onRetry, working }) {
   if (!transfer.link)
     return (
       <Box sx={{ py: 4, textAlign: 'center' }}>
-        <Typography sx={{ fontSize: 13.5, color: C.error, mb: 1.5 }}>{transfer.error || 'Chưa tạo được mã QR.'}</Typography>
+        <Typography sx={{ fontSize: 13.5, color: C.error, mb: 1.5 }}>{transfer.error || 'Không tạo được mã QR.'}</Typography>
         <Button variant="contained" startIcon={<ReloadOutlined />} disabled={working} onClick={onRetry} sx={{ ...primaryButtonSx, px: 2 }}>
           Tạo mã QR
         </Button>
@@ -36,6 +37,7 @@ function QrBox({ transfer, onRetry, working }) {
   );
 }
 
+// Popup chờ khách chuyển khoản: nút - để thu nhỏ, nút hủy để hủy QR nhưng vẫn giữ hàng
 export default function TransferDialog({ order, working, onRetry, onCancel, onClose }) {
   const { transfer } = order;
 

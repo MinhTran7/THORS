@@ -1,6 +1,7 @@
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Snackbar, Typography } from '@mui/material';
 import { C, dialogPaper } from '../theme';
 
+// Kiểu nút trong popup
 const actionButtonSx = {
   bgcolor: C.cyan,
   color: C.text,
@@ -13,6 +14,7 @@ const actionButtonSx = {
   '&:hover': { bgcolor: C.cyanHover, boxShadow: 'none' }
 };
 
+// Popup thông báo
 function NoticeDialog({ message, onClose }) {
   return (
     <Dialog open={Boolean(message)} onClose={onClose} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -29,6 +31,7 @@ function NoticeDialog({ message, onClose }) {
   );
 }
 
+// Popup xác nhận thao tác
 function ConfirmDialog({ confirm, working, onCancel, onConfirm }) {
   return (
     <Dialog open={Boolean(confirm)} onClose={() => !working && onCancel()} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -55,6 +58,7 @@ function ConfirmDialog({ confirm, working, onCancel, onConfirm }) {
   );
 }
 
+// Các popup của thao tác trên khuyến mãi
 export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, onCloseNotice }) {
   return (
     <>
@@ -64,6 +68,7 @@ export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, o
   );
 }
 
+// Popup hỏi lại khi có sản phẩm bị giảm còn 0 đ
 export function ZeroPriceDialog({ open, onCancel, onSave }) {
   return (
     <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -84,6 +89,7 @@ export function ZeroPriceDialog({ open, onCancel, onSave }) {
   );
 }
 
+// Thông báo lỗi góc trên
 export function ErrorToast({ message, onClose }) {
   return (
     <Snackbar

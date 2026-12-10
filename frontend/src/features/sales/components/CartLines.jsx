@@ -4,18 +4,19 @@ import { CloseOutlined, MinusOutlined, PlusOutlined, ShoppingCartOutlined } from
 import { C } from '../theme';
 import { money } from '../utils';
 
+// Danh sách dòng hàng trong giỏ: sửa số lượng, xóa dòng, xem thông tin sản phẩm
 export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemove }) {
   const [qtyDraft, setQtyDraft] = useState({});
 
-  function commitQuantity(line) {
-    const raw = qtyDraft[line.key];
+  // Gõ số lượng xong (rời ô / Enter) thì cập nhật; giữ số vừa gõ trên ô cho đến khi server giữ hàng xong
+  async function commitQuantity(line) {
+    const qty = parseInt(qtyDraft[line.key], 10);
+    if (!isNaN(qty) && qty !== line.quantity) await onSetQuantity(line, qty);
     setQtyDraft((prev) => {
       const next = { ...prev };
       delete next[line.key];
       return next;
     });
-    const qty = parseInt(raw, 10);
-    if (!isNaN(qty)) onSetQuantity(line, qty);
   }
 
   return (
@@ -112,9 +113,11 @@ export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemov
                 </Typography>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.25, flexWrap: 'wrap' }}>
                   {(line.size || line.color) && (
-                    <Typography sx={{ fontSize: 11.5, color: C.muted }}>{[line.size, line.color].filter(Boolean).join(' · ')}</Typography>
+                    <>
+                      <Typography sx={{ fontSize: 11.5, color: C.muted }}>{[line.size, line.color].filter(Boolean).join(' · ')}</Typography>
+                      <Typography sx={{ fontSize: 11.5, color: C.faint }}>•</Typography>
+                    </>
                   )}
-                  {(line.size || line.color) && <Typography sx={{ fontSize: 11.5, color: C.faint }}>•</Typography>}
                   {line.originalPrice > line.price && (
                     <Typography sx={{ fontSize: 11.5, color: C.subtle, textDecoration: 'line-through' }}>
                       {money(line.originalPrice)}

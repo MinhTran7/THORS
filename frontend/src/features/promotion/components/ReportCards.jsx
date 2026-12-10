@@ -6,9 +6,11 @@ import { C, cardSx, tableSx } from '../theme';
 import { formatDateTime, money } from '../utils';
 import OrderDialog, { ChannelPill, StatusPill } from './OrderDialog';
 
+// Kiểu chữ số tiền giảm và chữ đậm
 const discountSx = { color: `${C.discount} !important`, fontWeight: '700 !important' };
 const boldSx = { fontWeight: '700 !important' };
 
+// Ô số liệu
 function Stat({ label, value, highlight }) {
   return (
     <Box sx={{ flex: '1 1 160px', p: 2, borderRadius: 2.5, border: `1px solid ${C.borderLight}`, bgcolor: C.bg }}>
@@ -18,6 +20,7 @@ function Stat({ label, value, highlight }) {
   );
 }
 
+// Khung báo cáo: số liệu tổng và bảng đơn, bấm đơn để xem chi tiết
 function ReportCard({ promotionId, title, action, report, stats, empty, columns, renderRow }) {
   const [openOrderId, setOpenOrderId] = useState(null);
   return (
@@ -83,6 +86,7 @@ function ReportCard({ promotionId, title, action, report, stats, empty, columns,
   );
 }
 
+// Báo cáo các đơn đã dùng mã giảm giá
 export function OrdersReport({ promotionId }) {
   const report = useVoucherReport(promotionId);
   return (
@@ -129,6 +133,7 @@ export function OrdersReport({ promotionId }) {
   );
 }
 
+// Lọc theo kênh bán
 function ChannelFilter({ value, onChange }) {
   return (
     <Box sx={{ display: 'inline-flex', p: 0.5, borderRadius: 2.5, bgcolor: C.borderLight }}>
@@ -159,6 +164,7 @@ function ChannelFilter({ value, onChange }) {
   );
 }
 
+// Báo cáo hiệu quả giảm giá sản phẩm
 export function SalesReport({ promotionId }) {
   const [channel, setChannel] = useState('');
   const report = useProductDiscountReport(promotionId, channel);

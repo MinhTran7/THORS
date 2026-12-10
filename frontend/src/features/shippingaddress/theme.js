@@ -1,5 +1,6 @@
 import { C as STORE, focusRing } from 'features/shop/storeTheme';
 
+// Bảng màu
 export const C = {
   cyan: '#A8F1F8',
   teal: '#1BA3B3',
@@ -20,6 +21,7 @@ export const C = {
   hover: '#F8FAFC'
 };
 
+// Kiểu nút chính
 export const primaryButtonSx = {
   bgcolor: STORE.accent,
   color: '#FFFFFF',
@@ -35,6 +37,7 @@ export const primaryButtonSx = {
   '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
 };
 
+// Kiểu nút viền
 export const outlineButtonSx = {
   textTransform: 'none',
   fontWeight: 700,
@@ -48,6 +51,7 @@ export const outlineButtonSx = {
   '&:hover': { bgcolor: C.surface, borderColor: STORE.ink, color: '#374151' }
 };
 
+// Kiểu khung thẻ
 export const cardSx = {
   bgcolor: C.surface,
   borderRadius: '24px',
@@ -55,6 +59,7 @@ export const cardSx = {
   boxShadow: '0 24px 50px -30px rgba(31, 41, 55, 0.25), 0 0 0 1px #F2EBD3'
 };
 
+// Màu vàng cho địa chỉ mặc định
 export const YELLOW = {
   bg: '#FEF9C3',
   border: '#FDE68A',
@@ -65,8 +70,10 @@ export const YELLOW = {
   starStrong: '#EAB308'
 };
 
+// Màu đỏ cho lỗi và nút xóa
 export const RED = { bg: '#FEF2F2', border: '#FECACA', borderStrong: '#F2A3A3', text: '#B91C1C', strong: '#DC2626' };
 
+// Kiểu nút thêm / chỉnh sửa ở đầu trang
 export const addButtonSx = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -86,6 +93,7 @@ export const addButtonSx = {
   ...focusRing
 };
 
+// Kiểu ô nhập, viền đỏ khi có lỗi
 export const inputSx = (hasError) => ({
   '& .MuiOutlinedInput-root': {
     borderRadius: '14px',
@@ -96,4 +104,5 @@ export const inputSx = (hasError) => ({
   }
 });
 
+// Kiểu khung popup
 export const dialogPaper = { paper: { sx: { borderRadius: '24px', p: 1 } } };

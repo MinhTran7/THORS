@@ -7,8 +7,10 @@ import { C, cardSx, tableSx } from '../theme';
 import { capText, discountText, formatDate, formatTime, money, priceRange, productNameOf } from '../utils';
 import { ScheduleBadge } from './PromotionTable';
 
+// Kiểu nhãn
 const labelSx = { fontSize: 12, color: C.muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 };
 
+// Một cột nhãn - nội dung
 function Column({ label, children }) {
   return (
     <Box sx={{ minWidth: 0 }}>
@@ -18,6 +20,7 @@ function Column({ label, children }) {
   );
 }
 
+// Thẻ tổng quan: tên, mức giảm, thời gian, trạng thái
 export function OverviewCard({ promotion: p }) {
   return (
     <Card sx={cardSx}>
@@ -69,6 +72,7 @@ export function OverviewCard({ promotion: p }) {
   );
 }
 
+// Thẻ điều kiện của mã giảm giá
 export function ConditionCard({ promotion: p }) {
   const items = [
     ['Loại giảm giá', p.discountType === 'PERCENT' ? 'Theo phần trăm (%)' : 'Số tiền cố định (VNĐ)'],
@@ -91,6 +95,7 @@ export function ConditionCard({ promotion: p }) {
   );
 }
 
+// Bảng sản phẩm áp dụng: tên, danh mục, giá bán
 function ProductTable({ products, categoryName }) {
   return (
     <TableContainer sx={{ border: `1px solid ${C.borderLight}`, borderRadius: 2.5, overflow: 'hidden' }}>
@@ -156,11 +161,13 @@ function ProductTable({ products, categoryName }) {
   );
 }
 
+// Thẻ sản phẩm áp dụng
 export function ProductScopeCard({ promotion: p }) {
   const { products, loading } = useProducts(true);
   const categories = useCategories();
   const ids = new Set((p.productIds || []).map(String));
   const selected = products.filter((product) => ids.has(String(product.productId)));
+  // Tên danh mục của sản phẩm
   const categoryName = (product) => {
     const found = categories.find((c) => String(c.categoryId) === String(product.categoryId));
     return found ? categoryFullName(found) : product.categoryName || 'Chưa phân loại';

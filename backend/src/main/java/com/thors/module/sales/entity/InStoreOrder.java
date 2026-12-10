@@ -85,6 +85,7 @@ public class InStoreOrder {
     protected InStoreOrder() {
     }
 
+    // Đơn mới tại quầy: chờ thanh toán, chưa có tiền hàng
     public InStoreOrder(String orderNumber, int sellerId, String paymentMethod, String requestKey, LocalDateTime orderDate) {
         this.orderNumber = orderNumber;
         this.orderType = IN_STORE;
@@ -100,6 +101,7 @@ public class InStoreOrder {
         this.requestKey = requestKey;
     }
 
+    // Các hàm đọc thông tin đơn
     public Integer orderId() {
         return orderId;
     }
@@ -128,26 +130,31 @@ public class InStoreOrder {
         return items;
     }
 
+    // Đơn còn chờ thanh toán không
     public boolean isAwaitingPayment() {
         return AWAITING_PAYMENT.equals(orderStatus);
     }
 
+    // Đơn đã bị hủy chưa
     public boolean isCancelled() {
         return CANCELLED.equals(orderStatus);
     }
 
+    // Số lượng bán theo từng biến thể
     public Map<Integer, Integer> quantities() {
         Map<Integer, Integer> result = new HashMap<>();
         items.forEach(item -> result.merge(item.detailId(), item.quantity(), Integer::sum));
         return result;
     }
 
+    // Số lượng đang giữ trong kho theo từng biến thể
     public Map<Integer, Integer> heldQuantities() {
         Map<Integer, Integer> result = new HashMap<>();
         items.forEach(item -> result.merge(item.detailId(), item.reservedQuantity(), Integer::sum));
         return result;
     }
 
+    // Thay toàn bộ dòng hàng và tính lại tiền hàng, giảm giá, tổng tiền
     public void fill(List<InStoreOrderItem> lines, BigDecimal discount) {
         items.clear();
         lines.forEach(line -> {
@@ -159,14 +166,17 @@ public class InStoreOrder {
         totalAmount = itemsAmount.subtract(discount);
     }
 
+    // Ghi lại lần thao tác cuối (để biết giỏ bị bỏ quên bao lâu)
     public void touch(LocalDateTime at) {
         orderDate = at;
     }
 
+    // Hạn giữ hàng khi chờ chuyển khoản
     public void holdUntil(LocalDateTime until) {
         paymentExpiresAt = until;
     }
 
+    // Chốt đơn đã thanh toán: bỏ giữ hàng (kho đã trừ thật)
     public void complete(String method, LocalDateTime at) {
         items.forEach(InStoreOrderItem::release);
         orderStatus = COMPLETED;
@@ -175,6 +185,7 @@ public class InStoreOrder {
         stockDeductedAt = at;
     }
 
+    // Hủy đơn và trả lại hàng đang giữ
     public void cancel(String reason, LocalDateTime at) {
         items.forEach(InStoreOrderItem::release);
         orderStatus = CANCELLED;
@@ -182,6 +193,7 @@ public class InStoreOrder {
         cancelledAt = at;
     }
 
+    // Khách chuyển tiền sau khi đơn đã hủy: chờ hoàn tiền
     public void markRefundPending() {
         paymentStatus = "REFUND_PENDING";
     }

@@ -11,6 +11,7 @@ import { CONFIRMS, DEFAULT_NOTICE, LIMIT_NOTICE, MAX_ADDRESSES } from '../consta
 import { useAddresses } from '../hooks';
 import { C, addButtonSx } from '../theme';
 
+// Trang danh sách địa chỉ của khách
 export default function CustomerAddressPage() {
   useCrumbs(['Tài khoản', 'Địa chỉ của tôi']);
   const navigate = useNavigate();
@@ -20,22 +21,26 @@ export default function CustomerAddressPage() {
   const [busy, setBusy] = useState(false);
   const [pendingError, setPendingError] = useState('');
 
+  // Thêm địa chỉ; đủ 5 địa chỉ thì báo
   function handleAdd() {
     if (addresses.length >= MAX_ADDRESSES) setNotice(LIMIT_NOTICE);
     else navigate('/addresses/new');
   }
 
+  // Xóa địa chỉ; địa chỉ mặc định thì báo không xóa được
   function handleDelete(address) {
     if (address.isDefault) setNotice(DEFAULT_NOTICE);
     else setPending({ action: 'delete', address });
   }
 
+  // Đóng popup xác nhận (không cho đóng khi đang xử lý)
   function closeConfirm() {
     if (busy) return;
     setPending(null);
     setPendingError('');
   }
 
+  // Bấm xác nhận: đặt mặc định hoặc xóa
   async function confirm() {
     setBusy(true);
     setPendingError('');
@@ -49,6 +54,7 @@ export default function CustomerAddressPage() {
     }
   }
 
+  // Giữ nội dung popup trong lúc popup đang đóng để chữ không bị mất giữa chừng
   const lastPending = useRef(null);
   if (pending) lastPending.current = pending;
   const shown = lastPending.current;

@@ -1,5 +1,6 @@
 import { api } from 'services/http';
 
+// Ghép tham số thành chuỗi ?a=1&b=2, bỏ các giá trị rỗng
 const query = (params = {}) => {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -9,6 +10,7 @@ const query = (params = {}) => {
   return text ? `?${text}` : '';
 };
 
+// Các API của bán hàng tại quầy (và vài API kho dùng chung)
 export const salesApi = {
   create: (body) => api('/sales/in-store', { method: 'POST', body }),
   detail: (orderId) => api(`/sales/in-store/${orderId}`),

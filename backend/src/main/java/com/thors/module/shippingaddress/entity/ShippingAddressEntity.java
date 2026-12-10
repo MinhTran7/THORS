@@ -52,10 +52,12 @@ public class ShippingAddressEntity {
     protected ShippingAddressEntity() {
     }
 
+    // Địa chỉ mới của một khách
     public ShippingAddressEntity(int userId) {
         this.userId = userId;
     }
 
+    // Các hàm đọc thông tin địa chỉ
     public Integer addressId() {
         return addressId;
     }
@@ -96,10 +98,22 @@ public class ShippingAddressEntity {
         return defaultFlag == 1;
     }
 
+    // Đặt / bỏ địa chỉ mặc định
     public void setDefault(boolean value) {
         defaultFlag = value ? 1 : 0;
     }
 
+    // Xóa mềm: ẩn địa chỉ nhưng vẫn giữ cho các đơn cũ
+    // Địa chỉ đã bị xóa mềm chưa
+    public boolean isDeleted() {
+        return deletedFlag == 1;
+    }
+
+    public void markDeleted() {
+        deletedFlag = 1;
+    }
+
+    // Sửa nội dung địa chỉ
     public void edit(String recipientName, String phone, String provinceCode, String provinceName,
                      String wardCode, String wardName, String addressDetail) {
         this.recipientName = recipientName;

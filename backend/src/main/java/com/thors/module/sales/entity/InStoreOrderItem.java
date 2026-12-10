@@ -49,6 +49,7 @@ public class InStoreOrderItem {
     protected InStoreOrderItem() {
     }
 
+    // Dòng hàng mới, giữ đủ số lượng bán trong kho
     public InStoreOrderItem(int detailId, int quantity, BigDecimal unitPrice, BigDecimal originalPrice, Integer promotionId,
                          String productName, String size, String color) {
         this.detailId = detailId;
@@ -62,6 +63,7 @@ public class InStoreOrderItem {
         this.reservedQuantity = quantity;
     }
 
+    // Các hàm đọc thông tin dòng hàng
     public Integer orderItemId() {
         return orderItemId;
     }
@@ -78,14 +80,17 @@ public class InStoreOrderItem {
         return reservedQuantity;
     }
 
+    // Thành tiền của dòng
     public BigDecimal total() {
         return unitPrice.multiply(BigDecimal.valueOf(quantity));
     }
 
+    // Gắn dòng vào đơn
     void attach(InStoreOrder order) {
         this.order = order;
     }
 
+    // Bỏ giữ hàng của dòng
     void release() {
         reservedQuantity = 0;
     }

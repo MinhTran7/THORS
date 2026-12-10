@@ -435,30 +435,33 @@ class ShippingAddressUnitTest {
     @Test
     @DisplayName("UTC037 delete: non-default address -> soft deleted")
     void utc037_deleteNonDefault() {
-        when(repo.findActive(CUSTOMER, 12)).thenReturn(Optional.of(stored(12, CUSTOMER, false)));
+        ShippingAddressEntity address = stored(12, CUSTOMER, false);
+        when(repo.findActive(CUSTOMER, 12)).thenReturn(Optional.of(address));
         service.delete(CUSTOMER, 12);
-        verify(repo).softDelete(CUSTOMER, 12);
+        assertTrue(address.isDeleted());
     }
 
     @Test
     @DisplayName("UTC038 delete: default address -> 409 DEFAULT_ADDRESS_CANNOT_DELETE, nothing deleted")
     void utc038_deleteDefault() {
-        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(stored(11, CUSTOMER, true)));
+        ShippingAddressEntity address = stored(11, CUSTOMER, true);
+        when(repo.findActive(CUSTOMER, 11)).thenReturn(Optional.of(address));
         ApiException e = assertThrows(ApiException.class, () -> service.delete(CUSTOMER, 11));
         assertError(e, 409, "DEFAULT_ADDRESS_CANNOT_DELETE",
                 "Không thể xóa địa chỉ mặc định. Vui lòng chọn địa chỉ khác làm mặc định trước.");
-        verify(repo, never()).softDelete(anyInt(), anyInt());
+        assertFalse(address.isDeleted());
     }
 
     @Test
     @DisplayName("UTC039 delete: address belongs to another customer -> 404 ADDRESS_NOT_FOUND, nothing deleted")
     void utc039_deleteOtherCustomer() {
         // Địa chỉ 20 thuộc khách 6: truy vấn theo (user 5, id 20) không trả về dòng nào
-        when(repo.findActive(OTHER_CUSTOMER, 20)).thenReturn(Optional.of(stored(20, OTHER_CUSTOMER, false)));
+        ShippingAddressEntity other = stored(20, OTHER_CUSTOMER, false);
+        when(repo.findActive(OTHER_CUSTOMER, 20)).thenReturn(Optional.of(other));
         when(repo.findActive(CUSTOMER, 20)).thenReturn(Optional.empty());
         ApiException e = assertThrows(ApiException.class, () -> service.delete(CUSTOMER, 20));
         assertError(e, 404, "ADDRESS_NOT_FOUND", "Không tìm thấy địa chỉ giao hàng.");
-        verify(repo, never()).softDelete(anyInt(), anyInt());
+        assertFalse(other.isDeleted());
     }
 
     // ================= list / detail =================

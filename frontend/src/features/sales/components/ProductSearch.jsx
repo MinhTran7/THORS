@@ -5,16 +5,19 @@ import { C } from '../theme';
 import { BARCODE_PATTERN, SEARCH_MAX_RESULTS, SEARCH_MIN_CHARS, TYPING_CODE_PATTERN } from '../constants';
 import { normalizeCode, searchText } from '../utils';
 
+// Tách chữ (đã bỏ dấu) thành các từ
 const wordsOf = (value) =>
   searchText(value)
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 
+// Sản phẩm khớp khi mọi từ khóa là đầu của một từ trong tên, màu hoặc size
 function matches(entry, keywords) {
   const words = wordsOf(`${entry.productName} ${entry.color} ${entry.size}`);
   return keywords.every((key) => words.some((word) => word.startsWith(key)));
 }
 
+// Tìm theo mã vạch đúng hoặc theo tên; còn hàng xếp trước
 function findCodes(codes, search) {
   const code = normalizeCode(search);
   const exact = codes.find((entry) => entry.code === code);
@@ -28,7 +31,8 @@ function findCodes(codes, search) {
     .slice(0, SEARCH_MAX_RESULTS);
 }
 
-export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera }) {
+// Ô tìm kiếm / quét mã sản phẩm, chọn bằng chuột hoặc phím mũi tên
+export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera, onInfo }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -45,6 +49,7 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
     if (current) onPrefetch(current.code, current.productId);
   }, [current, onPrefetch]);
 
+  // Thêm sản phẩm, thành công thì xóa ô tìm kiếm
   async function add(code) {
     const result = await onScan(code);
     if (result.ok) {
@@ -53,6 +58,7 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
     }
   }
 
+  // Phím lên/xuống để chọn, Enter để thêm, Esc để đóng danh sách
   function onKeyDown(e) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -142,6 +148,7 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
                   selected={index === active}
                   onHover={() => setActive(index)}
                   onClick={() => add(entry.code)}
+                  onInfo={() => onInfo(entry)}
                 />
               ))}
             </Box>
@@ -152,7 +159,8 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera 
   );
 }
 
-function CodeOption({ entry, selected, onHover, onClick }) {
+// Một dòng kết quả tìm kiếm; bấm vào ảnh để xem thông tin sản phẩm, bấm chỗ khác để thêm vào hóa đơn
+function CodeOption({ entry, selected, onHover, onClick, onInfo }) {
   const isOut = entry.stock <= 0;
 
   return (
@@ -171,7 +179,13 @@ function CodeOption({ entry, selected, onHover, onClick }) {
       }}
     >
       <Box
+        title="Xem thông tin sản phẩm"
+        onClick={(e) => {
+          e.stopPropagation();
+          onInfo();
+        }}
         sx={{
+          cursor: 'zoom-in',
           width: 40,
           height: 40,
           borderRadius: 1.5,

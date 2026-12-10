@@ -14,7 +14,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
@@ -44,6 +43,7 @@ public class AddressCatalog {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private final Map<String, Province> cache = new ConcurrentHashMap<>();
 
+    // Thông tin một tỉnh và các phường của nó (nhớ tạm 24 giờ); lỗi mạng thì dùng bản đã nhớ nếu có
     public Result province(String code) {
         Province cached = cache.get(code);
         if (cached != null && cached.loadedAt().plus(KEEP).isAfter(Instant.now())) {
@@ -57,7 +57,7 @@ public class AddressCatalog {
             }
             if (response.statusCode() != 200) {
                 log.warn("Danh mục địa chỉ trả về mã {}", response.statusCode());
-                return Optional.ofNullable(cached).<Result>map(Found::new).orElseGet(Unavailable::new);
+                return fallback(cached);
             }
             JsonNode body = JSON.readTree(response.body());
             Map<String, String> wards = new HashMap<>();
@@ -67,10 +67,15 @@ public class AddressCatalog {
             return new Found(province);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return Optional.ofNullable(cached).<Result>map(Found::new).orElseGet(Unavailable::new);
+            return fallback(cached);
         } catch (Exception ex) {
             log.warn("Không kết nối được danh mục địa chỉ: {}", ex.toString());
-            return Optional.ofNullable(cached).<Result>map(Found::new).orElseGet(Unavailable::new);
+            return fallback(cached);
         }
+    }
+
+    // Khi không gọi được API: dùng bản đã nhớ, không có thì báo không kiểm tra được
+    private static Result fallback(Province cached) {
+        return cached == null ? new Unavailable() : new Found(cached);
     }
 }

@@ -27,8 +27,10 @@ public class PromotionReportRepository {
         this.jdbc = jdbc;
     }
 
+    // Đơn tại quầy chỉ tính khi đã thanh toán xong
     private static final String PAID_IN_STORE = "(o.order_type <> 'In-Store' OR o.order_status = 'COMPLETED')";
 
+    // Các đơn đã dùng mã giảm giá, mới nhất trước
     public List<VoucherReport.Order> findOrders(int promotionId) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_date, COALESCE(u.full_name, o.delivery_name) AS customer_name,
@@ -44,6 +46,7 @@ public class PromotionReportRepository {
                 promotionId);
     }
 
+    // Các đơn có sản phẩm được giảm bởi khuyến mãi này (lọc theo kênh bán nếu có)
     public List<ProductDiscountReport.Order> findSaleOrders(int promotionId, String channel) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_type, o.order_date,
@@ -64,6 +67,7 @@ public class PromotionReportRepository {
                 promotionId, channel, channel);
     }
 
+    // Chi tiết một đơn dùng khuyến mãi
     public Optional<PromotionOrderDetail> findOrderDetail(int promotionId, int orderId) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_type, o.order_date, o.order_status, o.items_amount,
@@ -85,6 +89,7 @@ public class PromotionReportRepository {
                 orderId, promotionId, promotionId).stream().findFirst();
     }
 
+    // Các dòng hàng của đơn, kèm ảnh đúng màu đã bán
     private List<PromotionOrderDetail.Line> findOrderLines(int promotionId, int orderId) {
         Map<Integer, List<String>> images = new HashMap<>();
         jdbc.query("""
@@ -112,6 +117,7 @@ public class PromotionReportRepository {
                 promotionId, orderId);
     }
 
+    // Khoảng giá nhập (thấp nhất - cao nhất) của từng sản phẩm, theo lần nhập kho gần nhất của mỗi biến thể
     public List<ProductCost> findProductCosts() {
         return jdbc.query("""
                 SELECT pd.product_id, MIN(c.unit_price) AS min_cost, MAX(c.unit_price) AS max_cost

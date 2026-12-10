@@ -6,6 +6,7 @@ import { useCategories } from '../hooks';
 import { C, fieldSx } from '../theme';
 import { busyLabel, priceRange, productIdOf, productNameOf, salePrice } from '../utils';
 
+// Độ rộng cột và kiểu bảng chọn sản phẩm
 const columns = {
   xs: '28px 44px minmax(0, 1fr) 120px',
   md: '28px 44px minmax(0, 2fr) minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)'
@@ -13,8 +14,10 @@ const columns = {
 const headSx = { fontSize: 11.5, fontWeight: 700, color: C.subtle, textTransform: 'uppercase', letterSpacing: 0.4 };
 const desktop = { display: { xs: 'none', md: 'block' } };
 const checkSx = { p: 0.5, '&:hover': { bgcolor: 'transparent' }, '&.Mui-checked': { color: C.yellowCheck } };
+// Chữ thường tiếng Việt để tìm kiếm
 const vi = (text) => String(text || '').toLocaleLowerCase('vi-VN');
 
+// Một dòng sản phẩm: giá nhập, giá bán, giá sau giảm (đỏ khi thấp hơn giá nhập hoặc bằng 0)
 function ProductRow({ product, checked, busy, discount, categoryName, onToggle }) {
   const blocked = busy && !checked;
   const discounted = Number(discount.value) > 0 && product.minPrice != null;
@@ -72,6 +75,7 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
   );
 }
 
+// Bảng chọn sản phẩm áp dụng, có tìm kiếm và lọc theo danh mục
 export default function ProductPicker({ products, loading, selected, busy, discount, onChange }) {
   const categories = useCategories();
   const [search, setSearch] = useState('');
@@ -92,6 +96,7 @@ export default function ProductPicker({ products, loading, selected, busy, disco
 
   const visibleIds = visible.map(productIdOf).filter((id) => !busy[id]);
   const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
+  // Chọn / bỏ chọn sản phẩm
   const pick = (productIds) => onChange({ productIds });
   const toggle = (id) => pick(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const toggleVisible = () =>

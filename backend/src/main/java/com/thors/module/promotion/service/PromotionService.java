@@ -28,6 +28,7 @@ public class PromotionService {
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999");
     private static final int NAME_MAX = 100;
     private static final int DESCRIPTION_MAX = 255;
+    private static final String PERCENT = "PERCENT";
 
     private final PromotionRepository repository;
     private final PromotionNotifier notifier;
@@ -38,6 +39,7 @@ public class PromotionService {
     }
 
     @Transactional(readOnly = true)
+    // Danh sách khuyến mãi: chủ cửa hàng thấy tất cả, người khác chỉ thấy mã còn dùng được
     public List<PromotionView> list(Account actor) {
         LocalDateTime now = ShopTime.now();
         List<Promotion> promotions = "OWNER".equals(actor.role())
@@ -47,16 +49,19 @@ public class PromotionService {
     }
 
     @Transactional(readOnly = true)
+    // Chi tiết một khuyến mãi
     public PromotionView detail(int id) {
         return PromotionMapper.toView(find(id), ShopTime.now());
     }
 
     @Transactional(readOnly = true)
+    // Các mã giảm giá khách còn dùng được (chưa hết lượt, khách chưa dùng)
     public List<VoucherView> getVouchers(Integer customerId) {
         return availableVouchers(ShopTime.now(), customerId).stream().map(PromotionMapper::toVoucher).toList();
     }
 
     @Transactional
+    // Tạo khuyến mãi; giảm giá sản phẩm thì không được trùng sản phẩm và thời gian với khuyến mãi khác
     public void create(Account actor, PromotionRequest request) {
         Promotion promotion = PromotionMapper.toEntity(validate(request));
         if (!promotion.isOrderVoucher()) {
@@ -68,6 +73,7 @@ public class PromotionService {
     }
 
     @Transactional
+    // Sửa khuyến mãi (chỉ khi chưa bắt đầu, không đổi được loại)
     public void update(int id, PromotionRequest request) {
         Promotion existing = find(id);
         if (!existing.canEdit(ShopTime.now())) {
@@ -84,6 +90,7 @@ public class PromotionService {
     }
 
     @Transactional
+    // Khuyến mãi đang chạy: chỉ được gia hạn và tăng lượt dùng
     public void adjust(int id, PromotionAdjustRequest request) {
         if (!find(id).isOrderVoucher()) repository.lockForWrite();
         Promotion p = repository.lockById(id).orElseThrow(PromotionService::notFound);
@@ -99,6 +106,7 @@ public class PromotionService {
     }
 
     @Transactional
+    // Bật / tắt khuyến mãi; đang chạy thì không tắt được mà phải kết thúc sớm
     public void changeStatus(int id, String status) {
         String next = status(status);
         Promotion p = find(id);
@@ -122,6 +130,7 @@ public class PromotionService {
     }
 
     @Transactional
+    // Kết thúc sớm khuyến mãi đang chạy
     public void endEarly(int id) {
         Promotion p = find(id);
         LocalDateTime now = ShopTime.now().truncatedTo(ChronoUnit.SECONDS);
@@ -132,6 +141,7 @@ public class PromotionService {
     }
 
     @Transactional
+    // Xóa khuyến mãi chưa bắt đầu và chưa có đơn nào dùng
     public void delete(int id) {
         Promotion p = find(id);
         if (!p.canDelete(ShopTime.now()) || repository.hasOrders(id)) {
@@ -140,10 +150,12 @@ public class PromotionService {
         repository.delete(p);
     }
 
+    // Lấy khuyến mãi, không có thì báo 404
     Promotion find(int id) {
         return repository.findById(id).orElseThrow(PromotionService::notFound);
     }
 
+    // Khóa bảng khuyến mãi rồi kiểm tra sản phẩm có đang thuộc khuyến mãi khác cùng thời gian không
     private void checkOverlap(int id, List<Integer> productIds, LocalDateTime start, LocalDateTime end) {
         repository.lockForWrite();
         repository.findOverlappingProductPromotion(id, productIds, start, end).ifPresent(other -> {
@@ -152,6 +164,7 @@ public class PromotionService {
         });
     }
 
+    // Mã giảm giá đang bật, chưa kết thúc, chưa hết lượt và khách chưa dùng
     private List<Promotion> availableVouchers(LocalDateTime now, Integer customerId) {
         Set<Integer> used = customerId == null ? Set.of() : new HashSet<>(repository.findUsedPromotionIds(customerId));
         return repository.findAvailableVouchers(now).stream()
@@ -159,28 +172,63 @@ public class PromotionService {
                 .toList();
     }
 
+    // Kiểm tra và chuẩn hóa dữ liệu khuyến mãi gửi lên (kiểm tra lần lượt, gặp lỗi đầu tiên thì dừng)
     private PromotionRequest validate(PromotionRequest r) {
-        String type = upper(r.type());
+        String type = kind(r.type());
+        boolean voucher = Promotion.ORDER_VOUCHER.equals(type);
+        String name = name(r.name());
+        String description = description(r.description());
+        String discountType = discountType(r.discountType());
+        boolean percent = PERCENT.equals(discountType);
+        BigDecimal value = discountValue(percent, r.discountValue());
+        BigDecimal minimum = voucher ? minimum(percent, value, r.minOrderValue()) : BigDecimal.ZERO;
+        BigDecimal maxDiscount = voucher && percent ? maxDiscount(r.maxDiscountAmount()) : null;
+        Integer usageLimit = voucher ? newUsageLimit(r.usageLimit()) : null;
+        LocalDateTime opened = openedAt(r.openedAt());
+        checkDates(r.startDate(), r.endDate(), opened);
+        List<Integer> productIds = voucher ? List.of() : products(r.productIds());
+        return new PromotionRequest(type, name, description, discountType, value, minimum, maxDiscount, r.startDate(),
+                r.endDate(), usageLimit, productIds, opened);
+    }
+
+    // Loại khuyến mãi: giảm giá sản phẩm hoặc mã giảm giá đơn hàng
+    private static String kind(String value) {
+        String type = upper(value);
         if (!Promotion.PRODUCT_DISCOUNT.equals(type) && !Promotion.ORDER_VOUCHER.equals(type)) {
             throw badRequest("PROMOTION_KIND_INVALID", "Loại khuyến mãi không hợp lệ.");
         }
-        boolean voucher = Promotion.ORDER_VOUCHER.equals(type);
+        return type;
+    }
 
-        String name = r.name() == null ? "" : r.name().trim();
+    // Tên bắt buộc, tối đa 100 ký tự
+    private static String name(String value) {
+        String name = value == null ? "" : value.trim();
         if (name.isEmpty() || name.length() > NAME_MAX) {
             throw badRequest("PROMOTION_NAME_INVALID", "Tên khuyến mãi không được để trống và tối đa 100 ký tự.");
         }
-        String description = r.description() == null || r.description().isBlank() ? null : r.description().trim();
+        return name;
+    }
+
+    // Mô tả không bắt buộc, tối đa 255 ký tự; để trống thì lưu null
+    private static String description(String value) {
+        String description = value == null || value.isBlank() ? null : value.trim();
         if (description != null && description.length() > DESCRIPTION_MAX) {
             throw badRequest("PROMOTION_DESCRIPTION_INVALID", "Mô tả tối đa 255 ký tự.");
         }
+        return description;
+    }
 
-        String discountType = upper(r.discountType());
-        boolean percent = "PERCENT".equals(discountType);
-        BigDecimal value = r.discountValue();
-        if (!percent && !"FIXED".equals(discountType)) {
+    // Kiểu giảm: theo phần trăm hoặc số tiền cố định
+    private static String discountType(String value) {
+        String discountType = upper(value);
+        if (!PERCENT.equals(discountType) && !"FIXED".equals(discountType)) {
             throw badRequest("PROMOTION_TYPE_INVALID", "Loại giảm giá không hợp lệ.");
         }
+        return discountType;
+    }
+
+    // Mức giảm > 0; phần trăm tối đa 100% (2 số lẻ), số tiền phải là số nguyên VNĐ
+    private static BigDecimal discountValue(boolean percent, BigDecimal value) {
         if (value == null || value.signum() <= 0) {
             throw badRequest("PROMOTION_VALUE_INVALID", "Giá trị giảm giá phải lớn hơn 0.");
         }
@@ -190,37 +238,48 @@ public class PromotionService {
         if (!percent && !isAmount(value)) {
             throw badRequest("PROMOTION_FIXED_INVALID", "Số tiền giảm cố định phải là số nguyên VNĐ, tối đa 9.999.999.999.");
         }
+        return value;
+    }
 
-        BigDecimal minimum = BigDecimal.ZERO;
-        BigDecimal maxDiscount = null;
-        Integer usageLimit = null;
-        if (voucher) {
-            minimum = r.minOrderValue();
-            if (minimum == null || minimum.signum() <= 0 || !isAmount(minimum)) {
-                throw badRequest("PROMOTION_MINIMUM_INVALID", "Giá trị đơn tối thiểu phải là số nguyên VNĐ từ 1 đến 9.999.999.999.");
-            }
-            if (!percent && value.compareTo(minimum) >= 0) {
-                throw badRequest("PROMOTION_VALUE_INVALID", "Số tiền giảm phải nhỏ hơn giá trị đơn tối thiểu.");
-            }
-            if (percent && r.maxDiscountAmount() != null) {
-                maxDiscount = r.maxDiscountAmount();
-                if (maxDiscount.signum() <= 0 || !isAmount(maxDiscount)) {
-                    throw badRequest("PROMOTION_MAX_DISCOUNT_INVALID", "Mức giảm tối đa phải là số nguyên VNĐ từ 1 đến 9.999.999.999.");
-                }
-            }
-            usageLimit = r.usageLimit();
-            if (usageLimit == null || usageLimit < 1) {
-                throw badRequest("PROMOTION_USAGE_LIMIT_INVALID", "Vui lòng nhập giới hạn lượt dùng từ 1 trở lên.");
-            }
+    // Mã giảm giá: giá trị đơn tối thiểu bắt buộc; giảm theo số tiền thì phải nhỏ hơn mức tối thiểu
+    private static BigDecimal minimum(boolean percent, BigDecimal value, BigDecimal minimum) {
+        if (minimum == null || minimum.signum() <= 0 || !isAmount(minimum)) {
+            throw badRequest("PROMOTION_MINIMUM_INVALID", "Giá trị đơn tối thiểu phải là số nguyên VNĐ từ 1 đến 9.999.999.999.");
         }
+        if (!percent && value.compareTo(minimum) >= 0) {
+            throw badRequest("PROMOTION_VALUE_INVALID", "Số tiền giảm phải nhỏ hơn giá trị đơn tối thiểu.");
+        }
+        return minimum;
+    }
 
-        LocalDateTime start = r.startDate();
-        LocalDateTime end = r.endDate();
+    // Mã giảm theo %: mức giảm tối đa không bắt buộc, có nhập thì phải là số tiền hợp lệ
+    private static BigDecimal maxDiscount(BigDecimal maxDiscount) {
+        if (maxDiscount != null && (maxDiscount.signum() <= 0 || !isAmount(maxDiscount))) {
+            throw badRequest("PROMOTION_MAX_DISCOUNT_INVALID", "Mức giảm tối đa phải là số nguyên VNĐ từ 1 đến 9.999.999.999.");
+        }
+        return maxDiscount;
+    }
+
+    // Mã giảm giá: giới hạn lượt dùng bắt buộc, từ 1 trở lên
+    private static Integer newUsageLimit(Integer usageLimit) {
+        if (usageLimit == null || usageLimit < 1) {
+            throw badRequest("PROMOTION_USAGE_LIMIT_INVALID", "Vui lòng nhập giới hạn lượt dùng từ 1 trở lên.");
+        }
+        return usageLimit;
+    }
+
+    // Thời điểm mở form; giờ máy người dùng lệch quá nhiều hoặc form mở quá 1 ngày thì bắt tải lại
+    private static LocalDateTime openedAt(LocalDateTime openedAt) {
         LocalDateTime now = ShopTime.now();
-        LocalDateTime opened = r.openedAt() == null ? now.minusMinutes(15) : r.openedAt();
+        LocalDateTime opened = openedAt == null ? now.minusMinutes(15) : openedAt;
         if (opened.isAfter(now.plusMinutes(5)) || opened.isBefore(now.minusDays(1))) {
             throw badRequest("PROMOTION_FORM_EXPIRED", "Form đã mở quá lâu hoặc giờ trên máy không đúng. Vui lòng tải lại trang rồi thử lại.");
         }
+        return opened;
+    }
+
+    // Bắt đầu không trước lúc mở form, kết thúc sau bắt đầu và chưa qua
+    private static void checkDates(LocalDateTime start, LocalDateTime end, LocalDateTime opened) {
         if (start == null || end == null) {
             throw badRequest("PROMOTION_DATES_INVALID", "Vui lòng chọn thời gian bắt đầu và kết thúc.");
         }
@@ -230,15 +289,12 @@ public class PromotionService {
         if (!end.isAfter(start)) {
             throw badRequest("PROMOTION_DATES_INVALID", "Thời gian kết thúc phải sau thời gian bắt đầu.");
         }
-        if (!end.isAfter(now)) {
+        if (!end.isAfter(ShopTime.now())) {
             throw badRequest("PROMOTION_DATES_INVALID", "Thời gian kết thúc đã qua, vui lòng chọn lại.");
         }
-
-        List<Integer> productIds = voucher ? List.of() : products(r.productIds());
-        return new PromotionRequest(type, name, description, discountType, value, minimum, maxDiscount, start, end,
-                usageLimit, productIds, opened);
     }
 
+    // Danh sách sản phẩm áp dụng: bắt buộc, không trùng, sản phẩm phải còn bán
     private List<Integer> products(List<Integer> ids) {
         if (ids == null || ids.isEmpty()) {
             throw badRequest("PROMOTION_PRODUCTS_REQUIRED", "Vui lòng chọn ít nhất một sản phẩm áp dụng.");
@@ -250,6 +306,7 @@ public class PromotionService {
         return unique;
     }
 
+    // Thời gian kết thúc mới chỉ được bằng hoặc sau thời gian cũ
     private LocalDateTime extendedEnd(Promotion p, LocalDateTime requested) {
         LocalDateTime end = requested == null ? p.endDate() : requested;
         if (end.isBefore(p.endDate())) {
@@ -258,6 +315,7 @@ public class PromotionService {
         return end;
     }
 
+    // Lượt dùng mới không nhỏ hơn số lượt đã dùng
     private Integer usageLimit(Promotion p, Integer requested) {
         if (!p.isOrderVoucher() || requested == null) return p.usageLimit();
         int used = repository.countUsage(p.promotionId());
@@ -268,6 +326,7 @@ public class PromotionService {
         return requested;
     }
 
+    // Trạng thái chỉ được là ACTIVE hoặc INACTIVE
     private static String status(String status) {
         String next = upper(status);
         if (!Promotion.ACTIVE.equals(next) && !Promotion.INACTIVE.equals(next)) {
@@ -276,18 +335,22 @@ public class PromotionService {
         return next;
     }
 
+    // Số tiền nguyên VNĐ và không vượt giới hạn
     private static boolean isAmount(BigDecimal value) {
         return value.stripTrailingZeros().scale() <= 0 && value.compareTo(MAX_AMOUNT) <= 0;
     }
 
+    // Bỏ khoảng trắng, viết hoa
     private static String upper(String value) {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
     }
 
+    // Lỗi 404 khi không thấy khuyến mãi
     private static ApiException notFound() {
         return new ApiException(404, "PROMOTION_NOT_FOUND", "Không tìm thấy khuyến mãi.");
     }
 
+    // Lỗi 400 với mã lỗi và thông báo
     static ApiException badRequest(String code, String message) {
         return new ApiException(400, code, message);
     }

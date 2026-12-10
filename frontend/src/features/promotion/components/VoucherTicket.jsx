@@ -3,21 +3,26 @@ import { CloseOutlined } from '@ant-design/icons';
 import { C, RADIUS, SANS } from 'features/shop/storeTheme';
 import { capText, formatDate, formatDateTime, money } from '../utils';
 
+// Hằng số thời gian và màu cảnh báo
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const WARN = '#8A5A00';
 export const STUB_BG = '#FFF9DB';
 
+// Mã giảm theo %
 const isPercent = (p) => p.discountType === 'PERCENT';
 
+// Thời gian còn lại đến khi hết hạn
 export const timeLeft = (end) => {
   const ms = new Date(end) - Date.now();
   if (!(ms > 0) || ms > 3 * DAY) return null;
   return ms >= DAY ? `Còn ${Math.floor(ms / DAY)} ngày` : `Còn ${Math.max(1, Math.floor(ms / HOUR))} giờ`;
 };
 
+// Mã chưa đến thời gian dùng
 export const isUpcoming = (p) => new Date(p.startDate) > new Date();
 
+// Tách mức giảm thành số và đơn vị để hiển thị
 const discountParts = (p) => {
   const v = Number(p.discountValue) || 0;
   if (isPercent(p)) return [v, '%'];
@@ -28,11 +33,13 @@ const CYAN_HOVER = C.accent;
 
 const noClickFx = { '&::after': { display: 'none !important' } };
 
+// Các lớp mask tạo hình vé (khuyết tròn, răng cưa)
 const notch = (x, y) => `radial-gradient(circle at ${x} ${y}, #0000 10px, #000 10.5px) ${x} ${y} / 20px 51% no-repeat`;
 const teeth = (x) => `radial-gradient(circle at ${x} 50%, #0000 5px, #000 5.5px) ${x} 0 / 8px 14px repeat-y`;
 const solid = (x, w) => `linear-gradient(#000 0 0) ${x} 0 / calc(100% - ${w}px) 100% no-repeat`;
 const maskSx = (...layers) => ({ WebkitMask: layers.join(','), mask: layers.join(',') });
 
+// Một mã giảm giá dạng vé
 export function VoucherTicket({ promotion, onViewCondition }) {
   const [value, unit] = discountParts(promotion);
   const left = timeLeft(promotion.endDate);
@@ -112,6 +119,7 @@ export function VoucherTicket({ promotion, onViewCondition }) {
   );
 }
 
+// Popup điều kiện dùng mã
 export function ConditionDialog({ promotion, onClose }) {
   const [value, unit] = discountParts(promotion);
   const rows = [

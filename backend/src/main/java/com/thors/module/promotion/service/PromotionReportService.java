@@ -8,6 +8,7 @@ import com.thors.module.promotion.dto.VoucherReport;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionReportRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -27,6 +28,8 @@ public class PromotionReportService {
         this.repository = repository;
     }
 
+    @Transactional(readOnly = true)
+    // Báo cáo mã giảm giá: các đơn đã dùng mã, tổng tiền giảm và doanh thu
     public VoucherReport getOrders(int id) {
         Promotion p = promotions.find(id);
         if (!p.isOrderVoucher()) {
@@ -38,6 +41,8 @@ public class PromotionReportService {
                 sum(counted.stream().map(VoucherReport.Order::totalAmount).toList()), p.remaining(), orders);
     }
 
+    @Transactional(readOnly = true)
+    // Báo cáo giảm giá sản phẩm: các đơn có sản phẩm được giảm, lọc theo kênh bán
     public ProductDiscountReport getSales(int id, String channel) {
         if (promotions.find(id).isOrderVoucher()) {
             throw PromotionService.badRequest("PROMOTION_KIND_INVALID", "Mã giảm giá online xem ở danh sách đơn đã dùng mã.");
@@ -51,16 +56,21 @@ public class PromotionReportService {
                 sum(orders.stream().map(ProductDiscountReport.Order::revenue).toList()), orders);
     }
 
+    @Transactional(readOnly = true)
+    // Chi tiết một đơn trong báo cáo khuyến mãi
     public PromotionOrderDetail getOrderDetail(int id, int orderId) {
         promotions.find(id);
         return repository.findOrderDetail(id, orderId)
                 .orElseThrow(() -> new ApiException(404, "PROMOTION_ORDER_NOT_FOUND", "Không tìm thấy đơn dùng khuyến mãi này."));
     }
 
+    @Transactional(readOnly = true)
+    // Giá nhập các sản phẩm (để cảnh báo giá sau giảm thấp hơn giá nhập)
     public List<ProductCost> getProductCosts() {
         return repository.findProductCosts();
     }
 
+    // Cộng tổng một danh sách số tiền
     private static BigDecimal sum(List<BigDecimal> values) {
         return values.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
     }

@@ -20,8 +20,10 @@ import {
 import { ErrorToast, ZeroPriceDialog } from './PromotionDialogs';
 import ProductPicker from './ProductPicker';
 
+// Các mức % chọn nhanh
 const PERCENT_PRESETS = [10, 20, 30, 40, 50];
 
+// Một phần của form có tiêu đề
 function Section({ title, description, children }) {
   return (
     <Box sx={{ '& + &': { borderTop: `1px solid ${C.border}`, pt: 3, mt: 3 } }}>
@@ -32,6 +34,7 @@ function Section({ title, description, children }) {
   );
 }
 
+// Nút chọn nhanh
 function Pill({ active, children, onClick }) {
   return (
     <Box
@@ -56,6 +59,7 @@ function Pill({ active, children, onClick }) {
   );
 }
 
+// Nút chọn một trong nhiều
 function Segmented({ value, options, onChange, disabled }) {
   return (
     <Box sx={{ display: 'inline-flex', p: 0.5, borderRadius: 2.5, bgcolor: C.borderLight, opacity: disabled ? 0.6 : 1 }}>
@@ -87,6 +91,7 @@ function Segmented({ value, options, onChange, disabled }) {
   );
 }
 
+// Ô nhập số tiền / số lượng
 function NumberField({ label, value, onChange, error, hint, disabled, suffix = 'đ' }) {
   return (
     <TextField
@@ -103,6 +108,7 @@ function NumberField({ label, value, onChange, error, hint, disabled, suffix = '
   );
 }
 
+// Form thêm / sửa khuyến mãi
 export default function PromotionForm({
   kind,
   title,
@@ -125,10 +131,12 @@ export default function PromotionForm({
   const others = useOtherProductPromotions(promotionId, !voucher);
   const formRef = useRef(null);
 
+  // Đổi giá trị form
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
   const percent = form.discountType === 'PERCENT';
   const busy = voucher ? {} : busyProducts(others, form);
 
+  // Kiểm tra form, hiện lỗi
   const check = () => {
     const errors = adjustOnly ? validateAdjust(form, kind, initial) : validatePromotion(form, kind, minStart, initial.startDate);
     const conflicts = form.productIds.filter((id) => busy[id]);
@@ -141,6 +149,7 @@ export default function PromotionForm({
   };
   const errors = submitted ? check() : {};
 
+  // Bấm lưu: kiểm tra; có sản phẩm giảm còn 0 đ thì hỏi lại trước
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitted(true);
@@ -160,6 +169,7 @@ export default function PromotionForm({
     save();
   };
 
+  // Gửi dữ liệu lên server
   const save = async () => {
     setFree([]);
     setSaving(true);
