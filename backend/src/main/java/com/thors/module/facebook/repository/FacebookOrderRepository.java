@@ -132,4 +132,119 @@ public class FacebookOrderRepository {
                 """,
                 orderId, detailId, productName, size, color, qty, unitPrice, qty);
     }
+
+    /**
+     * Thông tin giao hàng của đơn Facebook gần nhất của khách (theo psid), để lần sau chọn khách là tự điền lại
+     * tên / SĐT / địa chỉ. Rỗng nếu khách chưa từng có đơn.
+     */
+    public Optional<Map<String, Object>> lastDelivery(String psid) {
+        return jdbc.queryForList("""
+                SELECT order_number, delivery_name, delivery_phone, delivery_address
+                FROM orders
+                WHERE facebook_psid = ? AND order_type = 'Online'
+                  AND delivery_address IS NOT NULL AND delivery_address <> ''
+                ORDER BY order_id DESC
+                LIMIT 1
+                """, psid).stream().findFirst();
+    }
+
+    // ==========================================
+    // HÓA ĐƠN ĐANG SOẠN (NHÁP) - GIỮ HÀNG TRƯỚC KHI CHỐT
+    // ==========================================
+    // Mỗi khách Facebook (psid) có tối đa 1 đơn nháp: orders.request_key = 'fb-draft:<psid>', loại In-Store,
+    // AWAITING_PAYMENT, giống hóa đơn chờ 'pos-draft:' của bán tại quầy (không hiện ở danh sách đơn / doanh thu,
+    // không bị tác vụ hủy đơn online quá hạn đụng vào). Dòng hàng giữ bằng order_item.reserved_quantity.
+    // orders.order_date = lần sửa cuối, dùng để tự nhả nháp bị bỏ quên (deleteExpiredDrafts).
+
+    /** Tiền tố request_key của đơn nháp Facebook. */
+    public static final String DRAFT_KEY = "fb-draft:";
+
+    /** Đơn nháp của khách, KHÓA dòng tới hết transaction (hai lần lưu cùng lúc không giữ chồng hàng). */
+    public Optional<Integer> lockDraft(String key) {
+        return jdbc.queryForList("SELECT order_id FROM orders WHERE request_key = ? FOR UPDATE", Integer.class, key)
+                .stream().findFirst();
+    }
+
+    /** Tạo đơn nháp rỗng (tiền = 0, chưa có dòng hàng), trả order_id. */
+    public int insertDraft(int actorId, String orderNumber, String key) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement("""
+                    INSERT INTO orders (user_id, order_number, order_type, order_date, order_status,
+                                        payment_method, payment_status, items_amount, discount_amount,
+                                        shipping_fee, total_amount, request_key)
+                    VALUES (?, ?, 'In-Store', NOW(), 'AWAITING_PAYMENT', 'CASH', 'UNPAID', 0, 0, 0, 0, ?)
+                    """, Statement.RETURN_GENERATED_KEYS);
+            ps.setInt(1, actorId);
+            ps.setString(2, orderNumber);
+            ps.setString(3, key);
+            return ps;
+        }, keyHolder);
+        return Objects.requireNonNull(keyHolder.getKey(), "Không lấy được mã đơn nháp vừa tạo.").intValue();
+    }
+
+    /** Vừa sửa nháp: tính lại hạn giữ từ bây giờ. */
+    public void touchDraft(int orderId) {
+        jdbc.update("UPDATE orders SET order_date = NOW() WHERE order_id = ?", orderId);
+    }
+
+    /**
+     * Ghi thông tin đang soạn vào nháp (dùng sẵn các cột giao hàng / thanh toán của orders): cắt theo độ dài cột;
+     * mã giảm giá không tồn tại thì để trống (khỏi lỗi khóa ngoại); tổng tiền nháp = phí ship (chưa tính món).
+     */
+    public void updateDraftInfo(int orderId, String name, String phone, String address, String paymentMethod,
+                                Integer promotionId, long shippingFee) {
+        jdbc.update("""
+                UPDATE orders
+                SET delivery_name = LEFT(?, 100), delivery_phone = LEFT(?, 15), delivery_address = LEFT(?, 255),
+                    payment_method = ?, shipping_fee = ?, total_amount = ?,
+                    promotion_id = (SELECT p.promotion_id FROM promotion p WHERE p.promotion_id = ?)
+                WHERE order_id = ?
+                """, name, phone, address, paymentMethod, shippingFee, shippingFee, promotionId, orderId);
+    }
+
+    /** Thông tin đang soạn đã lưu trong nháp của khách (rỗng nếu không có nháp). */
+    public Optional<Map<String, Object>> draftInfo(String key) {
+        return jdbc.queryForList("""
+                SELECT delivery_name, delivery_phone, delivery_address, payment_method, promotion_id, shipping_fee
+                FROM orders WHERE request_key = ?
+                """, key).stream().findFirst();
+    }
+
+    /** Bỏ mọi dòng hàng của nháp (nhả hàng đang giữ) để ghi lại từ đầu. */
+    public void clearDraftItems(int orderId) {
+        jdbc.update("DELETE FROM order_item WHERE order_id = ?", orderId);
+    }
+
+    /** Xóa hẳn đơn nháp cùng các dòng hàng (nhả toàn bộ hàng đang giữ). */
+    public void deleteDraft(int orderId) {
+        clearDraftItems(orderId);
+        jdbc.update("DELETE FROM orders WHERE order_id = ? AND request_key LIKE 'fb-draft:%'", orderId);
+    }
+
+    /** Các dòng hàng đang giữ trong nháp của khách (không khóa). */
+    public List<Map<String, Object>> draftItems(String key) {
+        return jdbc.queryForList("""
+                SELECT oi.detail_id, pd.product_id, oi.product_name_snapshot AS product_name,
+                       oi.size_snapshot AS size, oi.color_snapshot AS color, oi.unit_price, oi.quantity
+                FROM order_item oi
+                JOIN orders o ON o.order_id = oi.order_id
+                JOIN product_detail pd ON pd.detail_id = oi.detail_id
+                WHERE o.request_key = ?
+                ORDER BY oi.order_item_id
+                """, key);
+    }
+
+    /** Tồn kho hiện tại của biến thể (không khóa); rỗng nếu không có biến thể. */
+    public Optional<Integer> stockOf(int detailId) {
+        return jdbc.queryForList("SELECT stock_quantity FROM product_detail WHERE detail_id = ?", Integer.class, detailId)
+                .stream().findFirst();
+    }
+
+    /** Nhả các đơn nháp không ai sửa quá {@code minutes} phút. Trả số nháp đã xóa. */
+    public int deleteExpiredDrafts(int minutes) {
+        String expired = "o.request_key LIKE 'fb-draft:%' AND o.order_date < NOW() - INTERVAL ? MINUTE";
+        jdbc.update("DELETE oi FROM order_item oi JOIN orders o ON o.order_id = oi.order_id WHERE " + expired, minutes);
+        return jdbc.update("DELETE o FROM orders o WHERE " + expired, minutes);
+    }
 }

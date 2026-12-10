@@ -6,7 +6,8 @@ import { C, money } from '../constants';
 export default function PayosQrDialog({
   qrModal,
   setQrModal,
-  handleManualPayCheck
+  handleManualPayCheck,
+  handleConfirmPaid
 }) {
   return (
     <Dialog
@@ -64,7 +65,8 @@ export default function PayosQrDialog({
 
         <Alert severity={qrModal.paid ? 'success' : 'info'} icon={qrModal.paid ? <CheckCircleOutlined /> : undefined} sx={{ mt: 1.5, textAlign: 'left', fontSize: 12.5 }}>
           {qrModal.paid
-            ? 'Khách đã thanh toán thành công! Đơn hàng đã được cập nhật Đã thanh toán và tính vào doanh thu Dashboard.'
+            ? qrModal.checkNotice ||
+              'Khách đã thanh toán thành công! Đơn hàng đã được cập nhật Đã thanh toán và tính vào doanh thu Dashboard.'
             : 'Ảnh mã QR này đã được gửi trực tiếp vào Messenger cho khách. Hệ thống đang tự động kiểm tra thanh toán PayOS...'}
         </Alert>
         {qrModal.checkNotice && !qrModal.paid && (
@@ -124,6 +126,20 @@ export default function PayosQrDialog({
               sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12.5 }}
             >
               {qrModal.checking ? 'Đang kiểm tra...' : 'Kiểm tra thanh toán'}
+            </Button>
+          )}
+          {/* Tiền đã về tài khoản mà hệ thống chưa tự đóng: Owner xác nhận tay */}
+          {qrModal.orderId && !qrModal.paid && handleConfirmPaid && (
+            <Button
+              variant="outlined"
+              size="small"
+              color="success"
+              disabled={qrModal.checking}
+              startIcon={<CheckCircleOutlined />}
+              onClick={handleConfirmPaid}
+              sx={{ textTransform: 'none', borderRadius: '8px', fontSize: 12.5 }}
+            >
+              Đã nhận tiền
             </Button>
           )}
         </Stack>

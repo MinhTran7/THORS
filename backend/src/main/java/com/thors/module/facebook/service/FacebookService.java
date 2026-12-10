@@ -20,6 +20,7 @@ import com.thors.module.promotion.service.PricingService;
 import com.thors.security.SessionAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.thors.module.facebook.dto.AddressCheckResponse;
+import com.thors.module.facebook.dto.FacebookDraftRequest;
 import com.thors.module.facebook.dto.FacebookOrderRequest;
 import com.thors.module.facebook.dto.FacebookOrderResponse;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
@@ -69,6 +70,14 @@ public class FacebookService {
     private final Settings settings;
     private final PricingService pricing;
     private final PromotionRepository promotionRepository;
+
+    // Khóa kho dùng chung (xem createOrderFromFacebook: đơn COD xác nhận ngay khi chốt); null trong unit test
+    private com.thors.module.warehouse.repository.WarehouseStore warehouse;
+
+    @Autowired(required = false)
+    void setWarehouse(com.thors.module.warehouse.repository.WarehouseStore warehouse) {
+        this.warehouse = warehouse;
+    }
 
     public FacebookService(
             FacebookOrderRepository orders,
@@ -773,6 +782,14 @@ public class FacebookService {
             throw new ApiException(400, "PAYMENT_METHOD", "Hình thức thanh toán chỉ hỗ trợ ONLINE hoặc COD.");
         }
         String psid = req.psid() != null ? req.psid() : "";
+        // Đơn COD được xác nhận (trừ kho) ngay trong lần chốt này: khóa kho TRƯỚC khi khóa các biến thể, cùng thứ tự
+        // với bán tại quầy / xác nhận đơn (khóa kho rồi mới tới biến thể), tránh hai bên chờ nhau (deadlock)
+        if ("COD".equals(paymentMethod) && warehouse != null) warehouse.lock();
+        // Hóa đơn đang soạn của khách đã giữ hàng (đơn nháp): bỏ nháp trước để phần giữ đó không bị tính là
+        // "đang giữ cho đơn khác" khi kiểm tra tồn bên dưới. Chốt lỗi thì transaction quay lại, nháp vẫn còn.
+        if (DRAFT_PSID.matcher(psid.trim()).matches()) {
+            orders.lockDraft(FacebookOrderRepository.DRAFT_KEY + psid.trim()).ifPresent(orders::deleteDraft);
+        }
 
         if (customerName.isBlank()) {
             customerName = "Khách Facebook"
@@ -806,6 +823,10 @@ public class FacebookService {
         }
 
         long shippingFee = parseShippingFee(req.shippingFee());
+        // Phí ship cộng vào tổng đơn (COD shipper thu cả ship, chuyển khoản khách chuyển cả ship); shop chịu ship thì 0
+        if ("SHOP".equalsIgnoreCase(req.shippingPayer()) && shippingFee > 0) {
+            throw new ApiException(400, "SHIPPING_FEE", "Shop chịu ship thì phí ship trên hóa đơn phải là 0 ₫.");
+        }
         Integer requestedPromotionId = parsePositiveInt(req.promotionId(), "PROMOTION_ID",
                 "Mã giảm giá không hợp lệ.");
 
@@ -938,10 +959,196 @@ public class FacebookService {
 
         if (orderService != null) orderService.notifyFacebookOrderCreated(actor, orderId, orderNumber);
 
+        // COD: người bán vừa kiểm tra và chốt đơn với khách nên XÁC NHẬN LUÔN bằng đúng hàm xác nhận của module Order
+        // (trừ kho theo phần đã giữ, ghi thẻ kho "Xuất bán", nhắn Messenger "đã xác nhận"), khỏi vào Quản lý đơn bấm lại.
+        // Chuyển khoản (ONLINE) để "Chờ xác nhận" tới khi khách trả tiền: Facebook POS tự xác nhận khi thấy đã thanh toán.
+        String resultStatus = initialStatus;
+        if ("COD".equals(paymentMethod) && orderService != null) {
+            orderService.changeStatus(actor, orderId, "AWAITING_PICKUP", null, null, null, null, null);
+            resultStatus = "AWAITING_PICKUP";
+        }
+
         // promotionName = null khi không áp mã (không đưa vào JSON)
         return new FacebookOrderResponse(orderId, orderNumber, itemsAmount, promotionDiscount, promotionName,
                 shippingFee, shippingPayer, totalAmount, customerName, customerPhone, customerAddress,
-                initialStatus, paymentMethod);
+                resultStatus, paymentMethod);
+    }
+
+    // ==========================================
+    // HÓA ĐƠN ĐANG SOẠN: GIỮ HÀNG NGAY KHI THÊM MÓN
+    // ==========================================
+
+    /** Hóa đơn đang soạn không ai sửa quá 30 phút thì tự nhả hàng (FacebookDraftCleaner). */
+    public static final int DRAFT_HOLD_MINUTES = 30;
+    private static final java.util.regex.Pattern DRAFT_PSID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private static final int DRAFT_MAX_LINES = 50;
+    private static final int DRAFT_MAX_QTY = 999;
+
+    /**
+     * Lưu hóa đơn đang soạn của một khách và GIỮ hàng cho nó (như hóa đơn chờ ở bán tại quầy): ghi lại toàn bộ
+     * danh sách món, mỗi món giữ tối đa số còn bán (tồn − hàng đang giữ cho đơn khác). Danh sách rỗng = bỏ nháp.
+     * Trả về: held (detailId -> số đã giữ được), available (detailId -> số tối đa hóa đơn này được có).
+     */
+    @Transactional
+    public Map<String, Object> saveDraft(FacebookDraftRequest req) {
+        requireSeller();
+        String key = draftKey(req == null ? null : req.psid());
+        int actorId = sessionAccess.current().id();
+
+        // Gộp các dòng trùng biến thể; xếp theo detailId để mọi lần lưu khóa biến thể cùng thứ tự (tránh deadlock)
+        Map<Integer, Integer> wanted = new TreeMap<>();
+        if (req.items() != null) {
+            for (FacebookOrderRequest.Item it : req.items()) {
+                if (it == null || it.detailId() == null || it.quantity() == null || it.quantity() <= 0) continue;
+                wanted.merge(it.detailId(), it.quantity(), Integer::sum);
+            }
+        }
+        if (wanted.size() > DRAFT_MAX_LINES) {
+            throw new ApiException(400, "DRAFT_TOO_LARGE", "Hóa đơn tối đa " + DRAFT_MAX_LINES + " món khác nhau.");
+        }
+
+        Optional<Integer> existing = orders.lockDraft(key);
+        existing.ifPresent(orders::clearDraftItems);
+        Map<String, Integer> held = new LinkedHashMap<>();
+        Map<String, Integer> available = new LinkedHashMap<>();
+        if (wanted.isEmpty()) {
+            existing.ifPresent(orders::deleteDraft);
+            return Map.of("held", held, "available", available);
+        }
+
+        int draftId;
+        if (existing.isPresent()) {
+            draftId = existing.get();
+            orders.touchDraft(draftId);
+        } else {
+            String dateStr = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.BASIC_ISO_DATE);
+            String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+            try {
+                draftId = orders.insertDraft(actorId, "FBD-" + dateStr + "-" + suffix, key);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // Hai lần lưu đầu tiên cho cùng khách chạy song song: lần sau gửi lại là được
+                throw new ApiException(409, "DRAFT_BUSY", "Hóa đơn đang được cập nhật, vui lòng thử lại.");
+            }
+        }
+
+        // Thông tin đang gõ (chỉ lưu nháp, chốt đơn mới kiểm tra hợp lệ)
+        String draftPayment = req.paymentMethod() != null && "COD".equalsIgnoreCase(req.paymentMethod().trim()) ? "COD" : "ONLINE";
+        long draftFee = req.shippingFee() == null ? 0L : Math.max(0L, Math.min(req.shippingFee(), 10_000_000L));
+        Integer draftPromotion = req.promotionId() != null && req.promotionId() > 0 ? req.promotionId() : null;
+        orders.updateDraftInfo(draftId, blankToNull(req.customerName()), blankToNull(req.customerPhone()),
+                blankToNull(req.customerAddress()), draftPayment, draftPromotion, draftFee);
+
+        var quoter = pricing != null ? pricing.quoter() : null;
+        int lines = 0;
+        for (Map.Entry<Integer, Integer> e : wanted.entrySet()) {
+            int detailId = e.getKey();
+            int qty = Math.min(e.getValue(), DRAFT_MAX_QTY);
+            Map<String, Object> row = orders.lockVariant(detailId).orElse(null);
+            boolean sellableVariant = row != null && row.get("price") != null
+                    && "ACTIVE".equals(row.get("variant_status")) && "ACTIVE".equals(row.get("product_status"));
+            int sellable = 0;
+            if (sellableVariant) {
+                int stock = ((Number) row.get("stock_quantity")).intValue();
+                // Phần giữ cũ của chính nháp này đã bỏ ở trên, nên heldQuantity chỉ còn hàng giữ cho đơn khác
+                sellable = Math.max(0, stock - orders.heldQuantity(detailId));
+            }
+            int hold = Math.min(qty, sellable);
+            if (hold > 0) {
+                int productId = ((Number) row.get("product_id")).intValue();
+                BigDecimal basePrice = row.get("price") instanceof BigDecimal bd
+                        ? bd : new BigDecimal(String.valueOf(row.get("price")));
+                long price = quoter != null ? quoter.apply(productId, basePrice).price().longValue() : basePrice.longValue();
+                orders.insertItem(draftId, detailId, row.get("product_name"), row.get("size"), row.get("color"), hold, price);
+                lines++;
+            }
+            held.put(String.valueOf(detailId), hold);
+            available.put(String.valueOf(detailId), sellable);
+        }
+        // Không giữ được món nào (hết hàng cả) thì không để lại nháp rỗng
+        if (lines == 0) orders.deleteDraft(draftId);
+        return Map.of("held", held, "available", available);
+    }
+
+    /**
+     * Hóa đơn đang soạn của khách (để mở lại sau khi tải lại trang) và số tối đa hóa đơn này được có của các món
+     * {@code detailIds} (tồn − hàng giữ cho đơn khác, đã cộng lại phần chính nháp này đang giữ). Không gia hạn giữ.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getDraft(String psid, List<Integer> detailIds) {
+        requireSeller();
+        String key = draftKey(psid);
+        List<Map<String, Object>> items = orders.draftItems(key);
+        Map<Integer, Integer> own = new HashMap<>();
+        for (Map<String, Object> it : items) {
+            own.merge(((Number) it.get("detail_id")).intValue(), ((Number) it.get("quantity")).intValue(), Integer::sum);
+        }
+        Set<Integer> ids = new TreeSet<>(own.keySet());
+        if (detailIds != null) detailIds.stream().filter(Objects::nonNull).limit(DRAFT_MAX_LINES).forEach(ids::add);
+
+        Map<String, Integer> available = new LinkedHashMap<>();
+        for (int detailId : ids) {
+            Optional<Integer> stock = orders.stockOf(detailId);
+            if (stock.isEmpty()) continue;
+            int mine = own.getOrDefault(detailId, 0);
+            available.put(String.valueOf(detailId), Math.max(0, stock.get() - orders.heldQuantity(detailId) + mine));
+        }
+        // Thông tin đang soạn đã lưu (người nhận, cách trả tiền, mã giảm giá, phí ship); {} nếu chưa có nháp
+        Map<String, Object> info = new LinkedHashMap<>();
+        orders.draftInfo(key).ifPresent(row -> {
+            info.put("customerName", row.get("delivery_name"));
+            info.put("customerPhone", row.get("delivery_phone"));
+            info.put("customerAddress", row.get("delivery_address"));
+            info.put("paymentMethod", row.get("payment_method"));
+            info.put("promotionId", row.get("promotion_id"));
+            info.put("shippingFee", row.get("shipping_fee"));
+        });
+        return Map.of("items", items, "available", available, "info", info);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /**
+     * Tên / SĐT / địa chỉ giao hàng của đơn Facebook gần nhất của khách (rỗng nếu chưa từng mua), để Facebook POS
+     * tự điền khi chọn khách. Khóa: orderNumber, name, phone, address.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getLastDelivery(String psid) {
+        requireSeller();
+        String key = draftKey(psid); // dùng chung bước kiểm tra psid hợp lệ
+        return orders.lastDelivery(key.substring(FacebookOrderRepository.DRAFT_KEY.length()))
+                .<Map<String, Object>>map(row -> {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("orderNumber", row.get("order_number"));
+                    out.put("name", row.get("delivery_name"));
+                    out.put("phone", row.get("delivery_phone"));
+                    out.put("address", row.get("delivery_address"));
+                    return out;
+                })
+                .orElseGet(Map::of);
+    }
+
+    /** Chỉ người bán (OWNER / FAMILY_MEMBER) đã đăng nhập được giữ hàng cho khách Facebook. */
+    private void requireSeller() {
+        if (orders == null) {
+            throw new ApiException(500, "DB_ERROR", "Dịch vụ cơ sở dữ liệu chưa sẵn sàng.");
+        }
+        if (sessionAccess == null) {
+            throw new ApiException(401, "UNAUTHENTICATED", "Vui lòng đăng nhập.");
+        }
+        Account actor = sessionAccess.current();
+        if (!"OWNER".equals(actor.role()) && !"FAMILY_MEMBER".equals(actor.role())) {
+            throw new ApiException(403, "FORBIDDEN", "Chỉ OWNER hoặc FAMILY_MEMBER được soạn đơn Facebook.");
+        }
+    }
+
+    private static String draftKey(String psid) {
+        String p = psid == null ? "" : psid.trim();
+        if (!DRAFT_PSID.matcher(p).matches()) {
+            throw new ApiException(400, "PSID", "Chưa chọn khách Facebook hợp lệ.");
+        }
+        return FacebookOrderRepository.DRAFT_KEY + p;
     }
 
     // Phí ship: thiếu thì 0; giá trị không phải số đã bị Jackson chặn khi đọc body

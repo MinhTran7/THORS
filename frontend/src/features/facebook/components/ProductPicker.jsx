@@ -1,5 +1,5 @@
 import { Avatar, Box, Button, Chip, CircularProgress, IconButton, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { BulbOutlined, CheckOutlined, CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, ScanOutlined, SearchOutlined, ShoppingOutlined, SwapOutlined } from '@ant-design/icons';
+import { BulbOutlined, CheckOutlined, CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, ScanOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { C, getId, getPrice, getStock, money, variantArrowSx } from '../constants';
 
 /** Cột 3 - mục 2: gợi ý sản phẩm từ chat, tìm / quét sản phẩm, chọn biến thể. */
@@ -125,7 +125,7 @@ export default function ProductPicker({
                     <IconButton
                       size="small"
                       aria-label="Quét mã bằng camera"
-                      title="Có máy quét: cứ bóp cò là thêm vào giỏ. Không có máy quét: bấm để quét bằng camera."
+                      title="Có máy quét: cứ bóp cò là thêm vào hóa đơn. Không có máy quét: bấm để quét bằng camera."
                       onClick={() => setCameraOpen(true)}
                       sx={{ p: 0.25, ml: 0.25 }}
                     >
@@ -394,7 +394,10 @@ export default function ProductPicker({
                       role="button"
                       aria-pressed={Boolean(isSelected)}
                       onClick={() => {
-                        if (!outOfStock) setSelectedVariant(v);
+                        // Bấm chọn màu/size là thêm luôn 1 chiếc vào hóa đơn (bấm tiếp = thêm 1 chiếc nữa)
+                        if (outOfStock) return;
+                        setSelectedVariant(v);
+                        addToCart(undefined, v);
                       }}
                       sx={{
                         position: 'relative',
@@ -457,7 +460,7 @@ export default function ProductPicker({
                         </Box>
                         {inCart > 0 && (
                           <Box component="span" sx={{ fontSize: 11.5, fontWeight: 600, color: '#0E7490' }}>
-                            · Trong giỏ {inCart}
+                            · Trong đơn {inCart}
                           </Box>
                         )}
                       </Box>
@@ -466,28 +469,6 @@ export default function ProductPicker({
                 })}
               </Box>
               </Box>
-
-              <Button
-                fullWidth
-                variant="contained"
-                onClick={() => addToCart()}
-                disabled={!selectedVariant || getStock(selectedVariant) <= 0}
-                startIcon={<ShoppingOutlined />}
-                sx={{
-                  height: 40,
-                  bgcolor: '#8EECF5',
-                  color: '#0F172A',
-                  borderRadius: '10px',
-                  textTransform: 'none',
-                  fontWeight: 700,
-                  fontSize: 13,
-                  boxShadow: 'none',
-                  '&:hover': { bgcolor: '#76E5EF', boxShadow: '0 2px 8px rgba(142, 236, 245, 0.4)' },
-                  '&.Mui-disabled': { bgcolor: '#E2E8F0', color: '#94A3B8' }
-                }}
-              >
-                {selectedVariant ? 'Thêm vào giỏ hàng' : 'Chọn size / màu để thêm vào giỏ'}
-              </Button>
             </Box>
           )}
         </Box>
