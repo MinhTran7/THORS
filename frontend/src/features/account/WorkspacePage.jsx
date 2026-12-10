@@ -13,6 +13,7 @@ import {
   Grid,
   LinearProgress,
   MenuItem,
+  Pagination,
   Stack,
   Table,
   TableBody,
@@ -321,6 +322,9 @@ function TaxCard({ tax }) {
 // DASHBOARD (OWNER = toàn cửa hàng, FAMILY_MEMBER = doanh số của mình)
 // ==========================================
 
+// Số sản phẩm mỗi trang trong bảng "Sản phẩm đã bán"
+const SOLD_PAGE_SIZE = 5;
+
 function StoreDashboard({ account }) {
   const owner = account?.role === 'OWNER';
   const [range, setRange] = useState(() => presetRange('7d'));
@@ -341,6 +345,9 @@ function StoreDashboard({ account }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // Trang đang xem của bảng "Sản phẩm đã bán" (5 sản phẩm / trang); đổi khoảng lọc thì về trang 1
+  const [soldPage, setSoldPage] = useState(1);
+  useEffect(() => setSoldPage(1), [range.from, range.to, monthly]);
 
   // silent = tải lại nền (định kỳ / quay lại tab): không hiện thanh tải, lỗi mạng thoáng qua thì bỏ qua
   const load = useCallback(async (dates, isActive = () => true, silent = false) => {
@@ -390,6 +397,13 @@ function StoreDashboard({ account }) {
     : range.from === range.to
       ? `ngày ${viDate(range.from)}`
       : `khoảng ${viDate(range.from)} – ${viDate(range.to)}`;
+
+  const soldProducts = data?.topProducts ?? [];
+  const soldPages = Math.max(1, Math.ceil(soldProducts.length / SOLD_PAGE_SIZE));
+  // Tải lại nền có thể làm danh sách ngắn đi: không để trang hiện tại vượt quá số trang
+  const soldPageNow = Math.min(soldPage, soldPages);
+  const soldOffset = (soldPageNow - 1) * SOLD_PAGE_SIZE;
+  const soldRows = soldProducts.slice(soldOffset, soldOffset + SOLD_PAGE_SIZE);
 
   const sales = data?.sales;
   const stock = data?.stock;
@@ -759,8 +773,14 @@ function StoreDashboard({ account }) {
       <Grid container spacing={2.5} sx={{ mt: 2.5 }}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <Stack spacing={2.5}>
-            <DashboardCard title="Sản phẩm bán chạy" subtitle={`Top 5 theo số lượng bán trên đơn đã thu tiền trong ${rangeLabel}`}>
+            <DashboardCard
+              title="Sản phẩm đã bán"
+              subtitle={`Tất cả sản phẩm bán được trên đơn đã thu tiền trong ${rangeLabel}, xếp từ bán nhiều nhất đến bán ít nhất${
+                data?.topProducts?.length ? ` (${count(data.topProducts.length)} sản phẩm)` : ''
+              }`}
+            >
               {data?.topProducts?.length ? (
+                <>
                 <Box sx={{ border: `1px solid ${C.border}`, borderRadius: 3, overflow: 'hidden' }}>
                   <Table size="small">
                     <TableHead>
@@ -785,10 +805,13 @@ function StoreDashboard({ account }) {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {data.topProducts.map((p, index) => (
+                      {soldRows.map((p, index) => (
                         <TableRow key={p.productId} hover sx={{ '&:hover': { bgcolor: '#FAFCFE' } }}>
-                          <TableCell align="center" sx={{ py: 1.75, width: 56, fontWeight: 800, color: index === 0 ? T.cyanText : C.muted }}>
-                            {index + 1}
+                          <TableCell
+                            align="center"
+                            sx={{ py: 1.75, width: 56, fontWeight: 800, color: soldOffset + index === 0 ? T.cyanText : C.muted }}
+                          >
+                            {soldOffset + index + 1}
                           </TableCell>
                           <TableCell sx={{ py: 1.25, fontSize: 13.5, fontWeight: 600, color: C.text }}>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -812,6 +835,21 @@ function StoreDashboard({ account }) {
                     </TableBody>
                   </Table>
                 </Box>
+                {soldPages > 1 && (
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 1.5, gap: 1, flexWrap: 'wrap' }}>
+                    <Typography sx={{ fontSize: 12.5, color: C.muted }}>
+                      {`Hiển thị ${soldOffset + 1}–${soldOffset + soldRows.length} / ${count(soldProducts.length)} sản phẩm`}
+                    </Typography>
+                    <Pagination
+                      size="small"
+                      shape="rounded"
+                      count={soldPages}
+                      page={soldPageNow}
+                      onChange={(_, value) => setSoldPage(value)}
+                    />
+                  </Box>
+                )}
+                </>
               ) : (
                 <EmptyState message={loading ? 'Đang tải...' : `Chưa có sản phẩm nào được bán trong ${rangeLabel}.`} />
               )}

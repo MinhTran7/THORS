@@ -43,7 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class DashboardService {
 
     static final int MAX_RANGE_DAYS = 366;
-    private static final int TOP_PRODUCTS = 5;
     private static final int STOCK_ALERTS = 6;
 
     private static final String CHANNEL_SQL =
@@ -416,7 +415,8 @@ public class DashboardService {
     }
 
     // ------------------------------------------------------------------
-    // Sản phẩm bán chạy (theo số lượng trên đơn đã thu tiền)
+    // Sản phẩm đã bán: TẤT CẢ sản phẩm bán được trong khoảng lọc (theo số lượng trên đơn đã thu tiền),
+    // xếp từ bán nhiều nhất đến bán ít nhất. Trước đây chỉ lấy top 5.
     // ------------------------------------------------------------------
 
     private List<Map<String, Object>> topProducts(LocalDateTime from, LocalDateTime to, Integer onlyCreator) {
@@ -436,8 +436,7 @@ public class DashboardService {
                         + " AND o.order_date >= ? AND o.order_date < ?"
                         + creatorFilter(onlyCreator, args)
                         + " GROUP BY pd.product_id, p.product_name"
-                        + " ORDER BY quantity DESC, itemsAmount DESC"
-                        + " LIMIT " + TOP_PRODUCTS;
+                        + " ORDER BY quantity DESC, itemsAmount DESC, p.product_name ASC";
         return canonical(jdbc.queryForList(sql, args.toArray()), TOP_PRODUCT_KEYS);
     }
 
