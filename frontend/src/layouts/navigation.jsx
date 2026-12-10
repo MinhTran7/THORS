@@ -109,8 +109,8 @@ const without = (menu, hidden) =>
 export const NAVIGATION = {
   // Admin và thành viên gia đình không có mục "Tổng quan" trong menu.
   ADMIN: [
-    { to: '/accounts', label: 'Accounts', icon: <IdcardOutlined /> },
-    { to: '/system-log', label: 'System Log', icon: <HistoryOutlined /> },
+    { to: '/accounts', label: 'Quản lý tài khoản', icon: <IdcardOutlined /> },
+    { to: '/system-log', label: 'Nhật ký hệ thống', icon: <HistoryOutlined /> },
     profile
   ],
   OWNER: OWNER_MENU,
