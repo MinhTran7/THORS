@@ -46,6 +46,7 @@ class WarehouseLayoutUnitTest {
   private JdbcTemplate db;
   private TransactionTemplate tx;
   private WarehouseLayout layout;
+  private WarehouseStore store;
   private int rackA;
   private int rackB;
   private int tierA1;
@@ -79,7 +80,7 @@ class WarehouseLayoutUnitTest {
     db.update("UPDATE product_detail SET stock_quantity=10 WHERE detail_id=1");
     db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,?,4)", tierA1);
     placeA1 = db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
-    var store = new WarehouseStore(db);
+    store = new WarehouseStore(db);
     layout = new WarehouseLayout(store, new WarehousePolicy(), new WarehousePhotos(photosDir.toString()));
   }
 
@@ -694,6 +695,139 @@ class WarehouseLayoutUnitTest {
     void utc050() {
       assertFalse(run(() -> layout.createDefaultRacks()));
       assertEquals(2, rackCount());
+    }
+  }
+  @Nested
+  @DisplayName("createTemporaryArea(Account a, String name)")
+  class TemporaryArea {
+    @Test
+    @DisplayName("UTC053 - N - Owner tạo Khu tạm không đặt tên: khu \"Khu tạm\" (Kho tạm) có 3 ô còn chỗ, không đè kệ khác")
+    void utc053() {
+      var result = run(() -> layout.createTemporaryArea(OWNER, null));
+      int id = (int) result.get("rack_id");
+      assertEquals("Khu tạm", result.get("rack_code"));
+      assertEquals("Kho tạm", db.queryForObject("SELECT zone FROM rack WHERE rack_id=?", String.class, id));
+      assertEquals(List.of("Khu tạm · 1", "Khu tạm · 2", "Khu tạm · 3"), db.queryForList(
+          "SELECT level_name FROM shelf_level WHERE rack_id=? AND status='AVAILABLE' ORDER BY level_number", String.class, id));
+      assertEquals(3, rackCount());
+      assertEquals(3, ((List<?>) run(() -> layout.snapshot(OWNER)).get("racks")).size());
+    }
+
+    @Test
+    @DisplayName("UTC054 - N - Tạo nhiều Khu tạm: lần 2 không tên → \"Khu tạm 2\"; đặt tên \"Sàn kho\" → ô \"Sàn kho · 1\"")
+    void utc054() {
+      run(() -> layout.createTemporaryArea(OWNER, null));
+      assertEquals("Khu tạm 2", run(() -> layout.createTemporaryArea(OWNER, " ")).get("rack_code"));
+      int id = (int) run(() -> layout.createTemporaryArea(OWNER, "  Sàn   kho ")).get("rack_id");
+      assertEquals("Sàn kho", db.queryForObject("SELECT rack_code FROM rack WHERE rack_id=?", String.class, id));
+      assertEquals("Sàn kho · 1", db.queryForObject(
+          "SELECT level_name FROM shelf_level WHERE rack_id=? AND level_number=1", String.class, id));
+      assertEquals(5, rackCount());
+    }
+
+    @Test
+    @DisplayName("UTC055 - A - Tên trùng kệ/khu có sẵn (\"a\") → 409; ô Khu tạm đặt là Đầy → 409; người nhà tạo → 403")
+    void utc055() {
+      conflict(fails(() -> layout.createTemporaryArea(OWNER, "a")), "Đã có kệ hoặc khu tên \"a\".");
+      assertEquals(2, rackCount());
+      int id = (int) run(() -> layout.createTemporaryArea(OWNER, null)).get("rack_id");
+      int spot = db.queryForObject("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND level_number=1", Integer.class, id);
+      conflict(fails(() -> layout.saveTier(OWNER, id, spot, new Tier(1, "FULL", true, null))),
+          "Khu tạm luôn nhận hàng nên không đặt là Đầy được.");
+      assertEquals(403, fails(() -> layout.createTemporaryArea(FAMILY, null)).status);
+    }
+
+    @Test
+    @DisplayName("UTC056 - N - Thêm ô số 4 cho Khu tạm không đặt tên → tự đặt tên \"Khu tạm · 4\"")
+    void utc056() {
+      int id = (int) run(() -> layout.createTemporaryArea(OWNER, null)).get("rack_id");
+      var row = run(() -> layout.saveTier(OWNER, id, null, new Tier(4, "AVAILABLE", true, null)));
+      assertEquals("Khu tạm · 4", row.get("level_name"));
+    }
+
+    @Test
+    @DisplayName("UTC057 - A - Khu tạm còn hàng: xóa ô hoặc xóa cả khu → 409; chuyển hết hàng đi thì xóa được")
+    void utc057() {
+      int id = (int) run(() -> layout.createTemporaryArea(OWNER, "Sàn kho")).get("rack_id");
+      int spot = db.queryForObject("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND level_number=1", Integer.class, id);
+      run(() -> layout.move(OWNER, move(placeA1, spot, 4)));
+
+      conflict(fails(() -> layout.deleteTier(OWNER, id, spot)), "còn 4 chiếc hàng nên chưa xóa được.");
+      conflict(fails(() -> layout.deleteRack(OWNER, id)), "Kệ Sàn kho còn 4 chiếc hàng nên chưa xóa được.");
+      assertEquals(4, at(spot));
+
+      int back = db.queryForObject("SELECT product_location_id FROM product_location WHERE shelf_level_id=?", Integer.class, spot);
+      run(() -> layout.move(OWNER, move(back, tierA1, 4)));
+      run(() -> layout.deleteRack(OWNER, id));
+      // Khu đã từng chứa hàng: ẩn đi để giữ lịch sử, không còn trên sơ đồ
+      assertEquals(0, db.queryForObject("SELECT is_active FROM rack WHERE rack_id=?", Integer.class, id));
+      assertEquals(2, ((List<?>) run(() -> layout.snapshot(OWNER)).get("racks")).size());
+    }
+  }
+
+  @Nested
+  @DisplayName("Cửa hàng: hàng đang bày bán, mỗi kho một khu, bán tại quầy lấy ở đây trước")
+  class StoreArea {
+    private int storeSpot(int rack) {
+      return db.queryForObject("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND level_number=1", Integer.class, rack);
+    }
+
+    @Test
+    @DisplayName("UTC058 - N - Owner tạo khu Cửa hàng: khu vực \"Cửa hàng\", 1 chỗ tên \"Cửa hàng\", có trên sơ đồ")
+    void utc058() {
+      var result = run(() -> layout.createStoreArea(OWNER));
+      int id = (int) result.get("rack_id");
+      assertEquals("Cửa hàng", result.get("rack_code"));
+      assertEquals("Cửa hàng", db.queryForObject("SELECT zone FROM rack WHERE rack_id=?", String.class, id));
+      assertEquals(List.of("Cửa hàng"), db.queryForList(
+          "SELECT level_name FROM shelf_level WHERE rack_id=? AND status='AVAILABLE'", String.class, id));
+      assertEquals(3, ((List<?>) run(() -> layout.snapshot(OWNER)).get("racks")).size());
+    }
+
+    @Test
+    @DisplayName("UTC059 - A - Tạo khu Cửa hàng lần 2 → 409; đặt Cửa hàng là Đầy → 409; người nhà tạo → 403")
+    void utc059() {
+      int id = (int) run(() -> layout.createStoreArea(OWNER)).get("rack_id");
+      conflict(fails(() -> layout.createStoreArea(OWNER)), "Sơ đồ kho đã có khu Cửa hàng rồi.");
+      conflict(fails(() -> layout.saveTier(OWNER, id, storeSpot(id), new Tier(1, "FULL", true, null))),
+          "Cửa hàng luôn nhận hàng nên không đặt là Đầy được.");
+      assertEquals(403, fails(() -> layout.createStoreArea(FAMILY)).status);
+      assertEquals(3, rackCount());
+    }
+
+    @Test
+    @DisplayName("UTC060 - N - A1 có 2, Cửa hàng có 2: bán tại quầy 3 chiếc lấy hết 2 ở Cửa hàng rồi 1 ở A1;"
+        + " xuất khác vẫn lấy kệ nhiều hàng trước")
+    void utc060() {
+      int id = (int) run(() -> layout.createStoreArea(OWNER)).get("rack_id");
+      int spot = storeSpot(id);
+      run(() -> layout.move(OWNER, move(placeA1, spot, 2)));
+      assertEquals(2, at(spot));
+
+      run(() -> store.takeShelves(1, 3, 10, true));
+      assertEquals(0, at(spot));
+      assertEquals(1, at(tierA1));
+
+      // Xuất không phải bán tại quầy: kệ nhiều hàng nhất trước (A1 có 3, Cửa hàng có 1 → lấy ở A1)
+      int back = db.queryForObject("SELECT product_location_id FROM product_location WHERE shelf_level_id=?", Integer.class, spot);
+      db.update("UPDATE product_location SET quantity=1 WHERE product_location_id=?", back);
+      db.update("UPDATE product_location SET quantity=3 WHERE product_location_id=?", placeA1);
+      run(() -> store.takeShelves(1, 1, 7, false));
+      assertEquals(1, at(spot));
+      assertEquals(2, at(tierA1));
+    }
+
+    @Test
+    @DisplayName("UTC061 - A - Cửa hàng còn hàng thì không xóa được; chuyển hết hàng về kho thì xóa được")
+    void utc061() {
+      int id = (int) run(() -> layout.createStoreArea(OWNER)).get("rack_id");
+      int spot = storeSpot(id);
+      run(() -> layout.move(OWNER, move(placeA1, spot, 4)));
+      conflict(fails(() -> layout.deleteRack(OWNER, id)), "còn 4 chiếc hàng nên chưa xóa được.");
+      int back = db.queryForObject("SELECT product_location_id FROM product_location WHERE shelf_level_id=?", Integer.class, spot);
+      run(() -> layout.move(OWNER, move(back, tierA1, 4)));
+      run(() -> layout.deleteRack(OWNER, id));
+      assertEquals(2, ((List<?>) run(() -> layout.snapshot(OWNER)).get("racks")).size());
     }
   }
 }

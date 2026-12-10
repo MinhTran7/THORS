@@ -404,7 +404,13 @@ ORDER BY p.product_name,d.color,d.size
         s.lock();
         normalizeStored(a);
 
-        String code = liveRack(rack).rackCode;
+        var rackEntity = liveRack(rack);
+        String code = rackEntity.rackCode;
+        // Khu tạm là chỗ dự phòng khi kho đầy nên luôn nhận hàng; Cửa hàng cũng vậy
+        if (TEMP_ZONE.equals(rackEntity.zone) && "FULL".equals(r.status()))
+            throw invalid("Khu tạm luôn nhận hàng nên không đặt là Đầy được. Muốn thêm chỗ thì bấm \"Thêm tầng\" hoặc tạo thêm Khu tạm.");
+        if (SHOP_ZONE.equals(rackEntity.zone) && "FULL".equals(r.status()))
+            throw invalid("Cửa hàng luôn nhận hàng nên không đặt là Đầy được. Muốn thêm chỗ bày hàng thì bấm \"Thêm tầng\".");
         var current = id == null
                 ? null
                 : s.jpa().tiers().findByShelfLevelIdAndRackId(id, rack)
@@ -444,6 +450,9 @@ ORDER BY p.product_name,d.color,d.size
         RackGeometry.requireFree(rack(rack).row(), rackRows(live(s.jpa().racks().findAll())), tierRows());
 
         String name = r.name() == null || r.name().isBlank() ? null : r.name().trim().replaceAll("\\s+", " ");
+        // Ô Khu tạm chưa đặt tên: lấy tên khu + số ô (vd "Sàn kho · 4") để không trùng giữa các khu
+        if (name == null && (TEMP_ZONE.equals(rackEntity.zone) || SHOP_ZONE.equals(rackEntity.zone)))
+            name = tempSpot(code, r.number());
         s.jpa().tiers().rename(id, name);
 
         s.audit(a.id(), "TIER_SAVE", id, r.status());
@@ -574,6 +583,108 @@ ORDER BY p.product_name,d.color,d.size
 
         s.jdbc().update("INSERT INTO website_setting(setting_key,setting_value) VALUES(?,?)", DEFAULT_RACKS_KEY, "created");
         return true;
+    }
+
+    // ===== Khu tạm: chỗ để hàng ngoài kệ (hàng để dưới sàn, phòng sau, thùng chờ), luôn nhận hàng =====
+
+    /** Khu vực (rack.zone) của mọi Khu tạm. */
+    public static final String TEMP_ZONE = "Kho tạm";
+    static final String TEMP_CODE = "Khu tạm";
+    static final int TEMP_SPOTS = 3;
+    static final String STORE_CODE = "Cửa hàng";
+
+    /** Tên một ô của Khu tạm, vd "Sàn kho · 2" (tên tầng tối đa 50 ký tự). */
+    static String tempSpot(String area, int n) {
+        String suffix = " · " + n;
+        String base = area.length() + suffix.length() > 50 ? area.substring(0, 50 - suffix.length()).trim() : area;
+        return base + suffix;
+    }
+
+    /**
+     * Tạo một Khu tạm trên sơ đồ (được tạo nhiều khu, vd "Sàn kho", "Phòng sau"): một "kệ" mang khu vực "Kho tạm"
+     * với 3 ô, đặt vào chỗ trống đầu tiên trên sơ đồ. Không đặt tên thì lấy "Khu tạm", "Khu tạm 2"... Hàng để ở đây
+     * vẫn biết nằm đâu; các ô Khu tạm không bao giờ bị đặt là Đầy.
+     */
+    public Map<String, Object> createTemporaryArea(Account a, String requestedName) {
+        policy.owner(a);
+        s.lock();
+        normalizeStored(a);
+        var racks = live(s.jpa().racks().findAll());
+        String name = areaName(racks, requestedName, TEMP_CODE);
+        int id = placeArea(racks, name, TEMP_ZONE, TEMP_SPOTS, "Khu tạm");
+        for (int n = 1; n <= TEMP_SPOTS; n++) addSpot(id, n, tempSpot(name, n));
+        s.audit(a.id(), "RACK_SAVE", id, name);
+        return Map.of("rack_id", id, "rack_code", name,
+                "message", "Đã tạo " + name + " với " + TEMP_SPOTS + " ô. Hàng để ở đây vẫn bán được.");
+    }
+
+    // ===== Cửa hàng: hàng đang bày bán ngoài cửa hàng (chỉ một khu), bán tại quầy lấy ở đây trước =====
+
+    /**
+     * Tạo khu "Cửa hàng" trên sơ đồ: một "kệ" mang khu vực "Cửa hàng" với một chỗ để, luôn nhận hàng. Mỗi kho chỉ có
+     * một khu Cửa hàng; số thực tế = Cửa hàng + kệ chính + Khu tạm (+ hàng chưa xếp kệ cũ). Chuyển hàng từ kho ra
+     * cửa hàng bằng "Chuyển kệ" như các kệ khác.
+     */
+    public Map<String, Object> createStoreArea(Account a) {
+        policy.owner(a);
+        s.lock();
+        normalizeStored(a);
+        var racks = live(s.jpa().racks().findAll());
+        if (racks.stream().anyMatch(r -> SHOP_ZONE.equals(r.zone)))
+            throw invalid("Sơ đồ kho đã có khu Cửa hàng rồi. Muốn thêm chỗ bày hàng thì bấm \"Thêm tầng\" ở khu đó.");
+        String name = areaName(racks, null, STORE_CODE);
+        int id = placeArea(racks, name, SHOP_ZONE, 1, "khu Cửa hàng");
+        addSpot(id, 1, name);
+        s.audit(a.id(), "RACK_SAVE", id, name);
+        return Map.of("rack_id", id, "rack_code", name,
+                "message", "Đã tạo khu " + name + ". Chuyển hàng đang bày bán ra đây để biết cửa hàng đang có bao nhiêu.");
+    }
+
+    /** Tên khu: tên đã chọn (không được trùng kệ/khu khác), để trống thì lấy tên mặc định, "… 2", "… 3"... */
+    private static String areaName(List<RackEntity> racks, String requested, String fallback) {
+        var used = new HashSet<String>();
+        racks.forEach(r -> used.add(r.rackCode.trim().toLowerCase(Locale.ROOT)));
+        String name = requested == null ? "" : requested.trim().replaceAll("\s+", " ");
+        if (name.isEmpty()) {
+            name = fallback;
+            for (int n = 2; used.contains(name.toLowerCase(Locale.ROOT)); n++) name = fallback + " " + n;
+        } else if (used.contains(name.toLowerCase(Locale.ROOT))) {
+            throw invalid("Đã có kệ hoặc khu tên \"" + name + "\". Hãy đặt tên khác.");
+        }
+        return name;
+    }
+
+    /** Đặt một khu (Khu tạm / Cửa hàng) vào chỗ trống đầu tiên trên sơ đồ; trả rack_id. */
+    private int placeArea(List<RackEntity> racks, String name, String zone, int spots, String what) {
+        var tiers = tierRows();
+        var occupied = rackRows(racks).stream().map(v -> RackGeometry.box(v, tiers)).toList();
+        double height = RackGeometry.height(spots);
+        RackGeometry.Box spot = null;
+        for (double y = 40; spot == null && y + height <= RackGeometry.MAX; y += 20)
+            for (double x = 40; x + RackGeometry.WIDTH <= RackGeometry.MAX; x += RackGeometry.WIDTH + RackGeometry.GAP) {
+                var candidate = new RackGeometry.Box(-1, x, y, height);
+                if (RackGeometry.collision(candidate, occupied).isEmpty()) {
+                    spot = candidate;
+                    break;
+                }
+            }
+        if (spot == null) throw invalid("Sơ đồ kho hết chỗ để đặt " + what + ". Hãy bấm \"Xếp gọn\" hoặc xóa bớt kệ trống.");
+
+        var rack = new RackEntity();
+        rack.rackCode = name;
+        rack.zone = zone;
+        rack.coordinateX = BigDecimal.valueOf(spot.x());
+        rack.coordinateY = BigDecimal.valueOf(spot.y());
+        rack.isActive = 1;
+        return s.jpa().racks().save(rack).rackId;
+    }
+
+    private void addSpot(int rack, int number, String name) {
+        var tier = new ShelfLevelEntity();
+        tier.rackId = rack;
+        tier.levelNumber = number;
+        tier.status = "AVAILABLE";
+        s.jpa().tiers().rename(s.jpa().tiers().save(tier).shelfLevelId, name);
     }
 
     private void normalizeStored(Account a) {
