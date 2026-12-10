@@ -202,6 +202,13 @@ export default function InStoreSalesPage() {
     }
   }
 
+  // Bấm "Giả lập thanh toán thành công": chốt đơn như khi khách đã chuyển khoản rồi hiện hóa đơn
+  const simulateQr = () =>
+    runTransfer(async (tabId, transfer) => {
+      const sale = await pos.simulatePaid(transfer.orderId);
+      if (isPaid(sale)) finishOrder(tabId, sale);
+    });
+
   // Bấm "Hủy thanh toán chuyển khoản": hủy QR nhưng vẫn giữ hàng để đổi sang tiền mặt
   const cancelQr = () =>
     runTransfer(async (tabId, transfer) => {
@@ -364,6 +371,7 @@ export default function InStoreSalesPage() {
           working={transferWorking}
           onRetry={() => runTransfer((tabId, transfer) => createQr(tabId, transfer))}
           onCancel={cancelQr}
+          onSimulate={simulateQr}
           onClose={() => setTransferOpen(false)}
         />
       )}

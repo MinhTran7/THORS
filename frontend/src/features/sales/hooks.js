@@ -265,6 +265,9 @@ export function usePosOrders(accountId, codes, onError) {
   // Tạo link payOS, lấy tài khoản nhận tiền để vẽ QR
   const transferAccount = (orderId) => ordersApi.createPayOSLink(orderId);
 
+  // Giả lập khách đã chuyển khoản thành công, trả về đơn sau khi chốt
+  const simulatePaid = (orderId) => salesApi.simulatePaid(orderId);
+
   // Đánh dấu tab đã thanh toán để hiện hóa đơn
   const markPaid = (id, sale, received = Number(sale.totalAmount)) => updateOrder(id, { transfer: null, paid: { sale, received } });
 
@@ -334,6 +337,7 @@ export function usePosOrders(accountId, codes, onError) {
     checkout,
     cancelTransfer,
     transferAccount,
+    simulatePaid,
     markPaid,
     removeLine,
     setLineQuantity,

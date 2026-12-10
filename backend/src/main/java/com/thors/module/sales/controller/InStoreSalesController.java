@@ -43,6 +43,12 @@ public class InStoreSalesController {
         return service.cancel(sessions.current(), orderId, body == null ? null : body.get("draftKey"));
     }
 
+    // Giả lập khách đã chuyển khoản thành công (dùng để chạy thử, không cần chuyển tiền thật)
+    @PostMapping("/{orderId}/simulate-paid")
+    public InStoreSaleDetailResponse simulatePaid(@PathVariable int orderId) {
+        return service.simulateTransferPaid(sessions.current(), orderId);
+    }
+
     // Gia hạn giữ hàng cho đơn chờ chuyển khoản
     @PutMapping("/{orderId}/hold")
     public InStoreSaleDetailResponse keepTransfer(@PathVariable int orderId) {

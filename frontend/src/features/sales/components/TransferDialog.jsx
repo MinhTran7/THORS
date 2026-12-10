@@ -37,8 +37,8 @@ function QrBox({ transfer, onRetry, working }) {
   );
 }
 
-// Popup chờ khách chuyển khoản: nút - để thu nhỏ, nút hủy để hủy QR nhưng vẫn giữ hàng
-export default function TransferDialog({ order, working, onRetry, onCancel, onClose }) {
+// Popup chờ khách chuyển khoản: nút - để thu nhỏ, nút hủy để hủy QR nhưng vẫn giữ hàng, nút giả lập để chạy thử
+export default function TransferDialog({ order, working, onRetry, onCancel, onSimulate, onClose }) {
   const { transfer } = order;
 
   return (
@@ -67,6 +67,17 @@ export default function TransferDialog({ order, working, onRetry, onCancel, onCl
           </Box>
         </Box>
 
+        {onSimulate && (
+          <Button
+            fullWidth
+            disabled={working}
+            onClick={onSimulate}
+            title="Dùng để chạy thử: chốt đơn như khi khách đã chuyển khoản, không có tiền thật"
+            sx={{ ...outlineButtonSx, height: 38, borderRadius: 2.5, mb: 1, color: C.green, borderColor: C.green }}
+          >
+            Giả lập thanh toán thành công
+          </Button>
+        )}
         <Button fullWidth disabled={working} onClick={onCancel} sx={{ ...outlineButtonSx, height: 38, borderRadius: 2.5 }}>
           Hủy thanh toán chuyển khoản
         </Button>

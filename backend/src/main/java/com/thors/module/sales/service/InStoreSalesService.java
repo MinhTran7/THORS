@@ -2,6 +2,8 @@ package com.thors.module.sales.service;
 
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.order.repository.OrderRepository;
+import com.thors.module.order.service.OrderService;
 import com.thors.module.payment.service.PayOSService;
 import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.promotion.service.PricingService;
@@ -64,15 +66,20 @@ public class InStoreSalesService {
     private final PricingService pricing;
     private final PayOSService payOS;
     private final WarehouseStore warehouse;
+    private final OrderRepository orderRecords;
+    private final OrderService orderService;
 
     public InStoreSalesService(InStoreOrderRepository orders, InStoreSalesRepository sales, InStoreSaleCompleter completer,
-                               PricingService pricing, PayOSService payOS, WarehouseStore warehouse) {
+                               PricingService pricing, PayOSService payOS, WarehouseStore warehouse,
+                               OrderRepository orderRecords, OrderService orderService) {
         this.orders = orders;
         this.sales = sales;
         this.completer = completer;
         this.pricing = pricing;
         this.payOS = payOS;
         this.warehouse = warehouse;
+        this.orderRecords = orderRecords;
+        this.orderService = orderService;
     }
 
     // Giữ hàng cho giỏ đang soạn của một tab (tạo hoặc cập nhật hóa đơn chờ); giỏ rỗng thì bỏ hóa đơn chờ
@@ -171,6 +178,19 @@ public class InStoreSalesService {
     @Transactional
     public InStoreSaleDetailResponse cancel(Account seller, int orderId, String draftKey) {
         cancelTransfer(seller, orderId, CANCEL_REASON, draftKey(draftKey));
+        return getSale(orderId);
+    }
+
+    // Giả lập khách đã chuyển khoản (cho đồ án, người bán nào cũng bấm được): dùng lại cách "Xác nhận đã thu tiền" của phần thanh toán
+    // (ghi thanh toán MANUAL rồi chạy luồng đã trả tiền như webhook payOS), luồng đó tự chốt đơn tại quầy
+    @Transactional
+    public InStoreSaleDetailResponse simulateTransferPaid(Account seller, int orderId) {
+        // Hủy link payOS để khách không trả thật nữa; nếu payOS báo khách đã trả thật thì đơn đã được chốt
+        if (orders.isAwaitingTransfer(orderId) && !payOS.cancelPaymentLink(seller, orderId)) {
+            warehouse.lock();
+            orderRecords.recordManualPayment(orderId);
+            orderService.onOnlinePaymentPaid(orderId);
+        }
         return getSale(orderId);
     }
 
