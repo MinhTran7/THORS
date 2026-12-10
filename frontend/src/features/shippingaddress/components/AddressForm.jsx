@@ -90,7 +90,7 @@ function SelectField({ label, options, code, onChange, placeholder, error, ...pr
 }
 
 // Nút ngôi sao đặt làm địa chỉ mặc định
-function DefaultToggle({ checked, locked, onToggle }) {
+function DefaultToggle({ checked, locked, hint, onToggle }) {
   return (
     <Box
       sx={{
@@ -111,15 +111,18 @@ function DefaultToggle({ checked, locked, onToggle }) {
           <StarOutlined style={{ fontSize: 24, color: C.iconOff }} />
         )}
       </IconButton>
-      <Typography sx={{ fontWeight: 700, fontSize: 13.5, color: checked ? YELLOW.textStrong : 'inherit' }}>
-        Đặt làm địa chỉ mặc định
-      </Typography>
+      <Box>
+        <Typography sx={{ fontWeight: 700, fontSize: 13.5, color: checked ? YELLOW.textStrong : 'inherit' }}>
+          Đặt làm địa chỉ mặc định
+        </Typography>
+        {hint && <Typography sx={{ fontSize: 12.5, color: C.muted, mt: 0.25 }}>{hint}</Typography>}
+      </Box>
     </Box>
   );
 }
 
 // Form thêm / sửa địa chỉ
-export default function AddressForm({ title, submitLabel, initial, lockDefault = false, onSubmit }) {
+export default function AddressForm({ title, submitLabel, initial, lockDefault = false, defaultHint, onSubmit }) {
   const navigate = useNavigate();
   const [form, setForm] = useState({ ...EMPTY_ADDRESS, ...initial });
   const [errors, setErrors] = useState({});
@@ -234,7 +237,12 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
           </Box>
         )}
 
-        <DefaultToggle checked={form.isDefault} locked={lockDefault} onToggle={() => change({ isDefault: !form.isDefault })} />
+        <DefaultToggle
+          checked={form.isDefault}
+          locked={lockDefault}
+          hint={defaultHint}
+          onToggle={() => change({ isDefault: !form.isDefault })}
+        />
 
         <Box
           sx={{
