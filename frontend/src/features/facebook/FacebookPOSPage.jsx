@@ -70,6 +70,8 @@ export default function FacebookPOSPage() {
   const [loadingVariants, setLoadingVariants] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [cart, setCart] = useState([]);
+  // Khách đang sở hữu `cart` ở lần render này (đổi khách thì cart cập nhật trễ 1 nhịp so với selectedPsid)
+  const [cartPsid, setCartPsid] = useState(null);
 
   // Thông tin khách hàng chốt đơn & Validate
   const [customerName, setCustomerName] = useState('');
@@ -81,7 +83,7 @@ export default function FacebookPOSPage() {
   const [addressCheck, setAddressCheck] = useState(null);
   const [vouchers, setVouchers] = useState([]);
   const [selectedPromotionId, setSelectedPromotionId] = useState('');
-  const [shippingFeeInput, setShippingFeeInput] = useState('0');
+  const [shippingFeeInput, setShippingFeeInput] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('ONLINE');
   // Ai chịu phí ship (thỏa thuận qua tin nhắn): khách trả cho bên giao hàng hoặc shop chịu. Không cộng vào tổng đơn,
   // chỉ ghi vào tin nhắn chốt + lưu vào đơn (orders.shipping_payer) để xem lại khi cần.
@@ -92,7 +94,7 @@ export default function FacebookPOSPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   // Dialog hiển thị Mã QR VietQR PayOS, tự kiểm tra thanh toán mỗi 4 giây (hooks/usePayosQrModal)
-  const { qrModal, setQrModal, handleManualPayCheck } = usePayosQrModal(globalMutate);
+  const { qrModal, setQrModal, handleManualPayCheck, handleConfirmPaid } = usePayosQrModal(globalMutate);
 
   const chatBoxRef = useRef(null);
 
@@ -439,6 +441,21 @@ export default function FacebookPOSPage() {
     phoneManualRef.current = true;
   };
 
+  // Thông tin giao hàng của đơn Facebook gần nhất của khách (tên / SĐT / địa chỉ): chọn khách là tự điền phần
+  // tin nhắn chưa có; tin nhắn có SĐT / địa chỉ mới thì ưu tiên tin nhắn, còn nút "Dùng thông tin đơn trước".
+  const [lastDelivery, setLastDelivery] = useState(null);
+  // psid -> đã điền lại thông tin đang soạn từ nháp trên server (khi đó không tự điền đè bằng đơn trước nữa)
+  const draftInfoAppliedRef = useRef({});
+  const applyLastDelivery = () => {
+    if (!lastDelivery) return;
+    if (lastDelivery.name) setCustomerName(lastDelivery.name);
+    if (lastDelivery.phone) {
+      setCustomerPhone(lastDelivery.phone);
+      phoneManualRef.current = true;
+    }
+    applyAddressText(lastDelivery.address);
+  };
+
   // Giỏ đang soạn của từng khách (psid -> giỏ, mã giảm giá, phí ship...): đổi khách thì cất giỏ khách cũ,
   // lấy lại giỏ của khách mới, tránh chốt nhầm hàng của khách A cho khách B khi chat song song nhiều khách
   const cartDraftsRef = useRef({});
@@ -454,8 +471,9 @@ export default function FacebookPOSPage() {
     draftPsidRef.current = selectedPsid;
     const draft = (selectedPsid && cartDraftsRef.current[selectedPsid]) || {};
     setCart(draft.cart ?? []);
+    setCartPsid(selectedPsid);
     setSelectedPromotionId(draft.selectedPromotionId ?? '');
-    setShippingFeeInput(draft.shippingFeeInput ?? '0');
+    setShippingFeeInput(draft.shippingFeeInput ?? '');
     setShippingPayer(draft.shippingPayer ?? 'CUSTOMER');
     setPaymentMethod(draft.paymentMethod ?? 'ONLINE');
     setSubmitAttempted(false);
@@ -481,6 +499,29 @@ export default function FacebookPOSPage() {
     setAddressManual(false);
     setNewAddressInChat(false);
     if (detectedAddress) applyAddressText(detectedAddress, selectedPsid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPsid]);
+
+  // Chọn khách: tải thông tin giao hàng đơn trước, điền vào những ô tin nhắn chưa điền được
+  useEffect(() => {
+    setLastDelivery(null);
+    if (!selectedPsid) return undefined;
+    const psid = selectedPsid;
+    draftInfoAppliedRef.current[psid] = false;
+    let alive = true;
+    api(`/facebook/webhook/last-delivery?psid=${encodeURIComponent(psid)}`)
+      .then((last) => {
+        if (!alive || selectedPsidRef.current !== psid || !last?.address) return;
+        setLastDelivery(last);
+        if (draftInfoAppliedRef.current[psid]) return;
+        if (last.name) setCustomerName(last.name);
+        if (!detectedPhone && !phoneManualRef.current && last.phone) setCustomerPhone(last.phone);
+        if (!detectedAddress && addressSourceRef.current === null) applyAddressText(last.address, psid);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPsid]);
 
@@ -544,7 +585,10 @@ export default function FacebookPOSPage() {
     const vId = selectedVariant.detailId ?? selectedVariant.variantId ?? selectedVariant.id;
     const stock = getStock(selectedVariant);
 
-    if (stock <= 0) {
+    // Món đã có trong hóa đơn: hóa đơn đang giữ hàng nên "Còn bán" ở danh sách đã trừ phần của chính mình,
+    // giới hạn đúng là item.stock (server trả: tồn − hàng giữ cho đơn khác)
+    const inCart = cart.find((item) => item.variantId === vId);
+    if (!inCart && stock <= 0) {
       setErrorMsg('Biến thể này hiện đã hết hàng trong kho!');
       return;
     }
@@ -552,7 +596,7 @@ export default function FacebookPOSPage() {
     setCart((prev) => {
       const idx = prev.findIndex((item) => item.variantId === vId);
       if (idx >= 0) {
-        if (prev[idx].quantity >= stock) {
+        if (prev[idx].quantity >= (prev[idx].stock ?? stock)) {
           setErrorMsg('Số lượng vượt quá tồn kho thực tế!');
           return prev;
         }
@@ -643,10 +687,160 @@ export default function FacebookPOSPage() {
     setCart((prev) => prev.filter((item) => item.variantId !== variantId));
   };
 
-  // Giỏ chưa giữ hàng (chỉ giữ khi chốt đơn) nên trong lúc soạn đơn, quầy / web / đơn khác có thể mua mất:
-  // cứ vài giây tải lại "Còn bán" của các món trong giỏ để báo đỏ ngay, nhân viên kịp báo khách trước khi chốt.
+  // Cập nhật "số tối đa hóa đơn được có" (item.stock) của các món theo bảng detailId -> số do server trả
+  const applyAvailable = useCallback((available) => {
+    if (!available) return;
+    setCart((prev) =>
+      prev.map((item) => {
+        const a = available[item.variantId];
+        return a != null && Number(a) !== item.stock ? { ...item, stock: Number(a) } : item;
+      })
+    );
+  }, []);
+
+  // Hóa đơn đang soạn GIỮ HÀNG ở server (đơn nháp theo từng khách, như hóa đơn chờ ở bán tại quầy; không sửa gì
+  // quá 30 phút thì server tự nhả). Mỗi lần thêm / bớt món: chờ 0,4 giây rồi gửi lại cả hóa đơn của khách đó.
+  // Các lần gửi xếp hàng nối tiếp nhau để lần gửi sau luôn tới server sau (không bị bản cũ ghi đè).
+  const cartHoldKey = useMemo(
+    () =>
+      cart
+        .map((c) => `${c.variantId}:${c.quantity}`)
+        .sort()
+        .join(','),
+    [cart]
+  );
+  const [draftReady, setDraftReady] = useState(null); // khách đã kiểm tra nháp trên server
+  const draftChainRef = useRef(Promise.resolve());
+  const draftPendingRef = useRef(null);
+  const draftTimerRef = useRef(null);
+  const draftSentRef = useRef({}); // psid -> cartHoldKey đã gửi gần nhất
+
+  const flushDraft = useCallback(() => {
+    clearTimeout(draftTimerRef.current);
+    const p = draftPendingRef.current;
+    draftPendingRef.current = null;
+    if (!p) return;
+    draftSentRef.current[p.psid] = p.key;
+    draftChainRef.current = draftChainRef.current
+      .then(() => api('/facebook/webhook/draft', { method: 'PUT', body: { psid: p.psid, items: p.items, ...p.info } }))
+      .then((res) => {
+        if (p.psid === draftPsidRef.current) applyAvailable(res?.available);
+      })
+      .catch((e) => {
+        delete draftSentRef.current[p.psid];
+        if (p.psid === draftPsidRef.current) setErrorMsg(e?.message || 'Không giữ được hàng cho hóa đơn, vui lòng thử lại.');
+      });
+  }, [applyAvailable]);
+
+  // Thông tin đang gõ đã lưu trong nháp trên server: điền lại (ưu tiên hơn thông tin đơn trước / tin nhắn cũ).
+  // SĐT / địa chỉ coi như nhân viên đã sửa tay => khách nhắn SĐT / địa chỉ mới thì chỉ hiện nút gợi ý, không ghi đè.
+  const restoreDraftInfo = (info, psid) => {
+    draftInfoAppliedRef.current[psid] = true;
+    if (info.customerName) setCustomerName(info.customerName);
+    if (info.customerPhone) {
+      setCustomerPhone(info.customerPhone);
+      phoneManualRef.current = true;
+    }
+    if (info.customerAddress) {
+      parseAddressText(info.customerAddress).then((parsed) => {
+        if (selectedPsidRef.current !== psid) return;
+        setAddressParts(parsed);
+        addressSourceRef.current = 'MANUAL';
+        setAddressManual(true);
+      });
+    }
+    if (info.paymentMethod === 'COD' || info.paymentMethod === 'ONLINE') setPaymentMethod(info.paymentMethod);
+    if (info.promotionId) setSelectedPromotionId(String(info.promotionId));
+    const fee = Number(info.shippingFee || 0);
+    if (fee > 0) {
+      setShippingPayer('CUSTOMER');
+      setShippingFeeInput(String(fee));
+    }
+  };
+
+  // Chọn khách: mở lại bản đang soạn của khách đó trên server (vd. vừa tải lại trang / đổi máy): các món (khi hóa đơn
+  // trên trang đang trống) và thông tin đã gõ (người nhận, cách trả tiền, mã giảm giá, phí ship)
+  useEffect(() => {
+    if (!selectedPsid || cartPsid !== selectedPsid || draftReady === selectedPsid) return undefined;
+    const psid = selectedPsid;
+    let alive = true;
+    api(`/facebook/webhook/draft?psid=${encodeURIComponent(psid)}`)
+      .then((res) => {
+        const items = res?.items || [];
+        if (!alive || items.length === 0) return;
+        restoreDraftInfo(res?.info || {}, psid);
+        setCart((prev) =>
+          prev.length > 0
+            ? prev
+            : items.map((it) => ({
+                productId: it.product_id,
+                productName: it.product_name,
+                image: '',
+                variantId: it.detail_id,
+                size: it.size,
+                color: it.color,
+                originalPrice: Number(it.unit_price),
+                price: Number(it.unit_price),
+                stock: Number(res.available?.[it.detail_id] ?? it.quantity),
+                quantity: Number(it.quantity)
+              }))
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setDraftReady(psid);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPsid, cartPsid, draftReady]);
+
+  // Hóa đơn / thông tin đang gõ đổi -> hẹn gửi lên server; đổi sang khách khác thì gửi ngay phần còn hẹn của khách cũ.
+  // Chỉ lưu khi hóa đơn có món (không tạo nháp cho khách chỉ mới bấm xem); hóa đơn trống = bỏ nháp.
+  const draftInfo = useMemo(
+    () => ({
+      customerName,
+      customerPhone,
+      customerAddress,
+      paymentMethod,
+      promotionId: selectedPromotionId ? Number(selectedPromotionId) : null,
+      shippingFee: Number(String(shippingFeeInput || '').replace(/[^0-9]/g, '')) || 0
+    }),
+    [customerName, customerPhone, customerAddress, paymentMethod, selectedPromotionId, shippingFeeInput]
+  );
+  const draftSyncKey = cart.length > 0 ? `${cartHoldKey}|${JSON.stringify(draftInfo)}` : '';
+  useEffect(() => {
+    if (!selectedPsid || cartPsid !== selectedPsid || draftReady !== selectedPsid) return;
+    if (draftPendingRef.current && draftPendingRef.current.psid !== selectedPsid) flushDraft();
+    const sent = draftSentRef.current[selectedPsid];
+    // Đã gửi đúng bản này rồi, hoặc khách mới mở mà hóa đơn trống (không có gì để lưu / bỏ)
+    if (sent === draftSyncKey || (sent === undefined && draftSyncKey === '')) return;
+    draftPendingRef.current = {
+      psid: selectedPsid,
+      key: draftSyncKey,
+      items: cart.map((c) => ({ detailId: c.variantId, quantity: c.quantity })),
+      info: draftInfo
+    };
+    clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = setTimeout(flushDraft, 400);
+  }, [selectedPsid, cartPsid, draftReady, cart, draftInfo, draftSyncKey, flushDraft]);
+
+  // Rời trang: gửi nốt phần còn hẹn
+  useEffect(() => flushDraft, [flushDraft]);
+
+  // Trong lúc soạn đơn, quầy / web / đơn khác vẫn có thể mua phần hàng chưa giữ được: cứ vài giây tải lại số tối đa
+  // hóa đơn được có của các món (đã cộng phần chính hóa đơn này đang giữ) để báo đỏ ngay, kịp báo khách trước khi chốt.
   const cartProductKey = useMemo(() => [...new Set(cart.map((c) => c.productId))].sort().join(','), [cart]);
+  const cartVariantKey = useMemo(() => [...new Set(cart.map((c) => c.variantId))].sort().join(','), [cart]);
   const refreshCartStock = useCallback(async () => {
+    const psid = draftPsidRef.current;
+    if (psid && cartVariantKey) {
+      const res = await api(`/facebook/webhook/draft?psid=${encodeURIComponent(psid)}&ids=${cartVariantKey}`).catch(() => null);
+      if (psid === draftPsidRef.current) applyAvailable(res?.available);
+      return;
+    }
+    // Chưa chọn khách (không giữ hàng): đọc "Còn bán" như cũ
     const ids = cartProductKey ? cartProductKey.split(',') : [];
     if (ids.length === 0) return;
     const maps = await Promise.all(ids.map((pid) => api(`/in-store-sales/prices/${pid}`).catch(() => null)));
@@ -656,12 +850,8 @@ export default function FacebookPOSPage() {
         if (info?.available != null) available[detailId] = Number(info.available);
       });
     });
-    setCart((prev) =>
-      prev.map((item) =>
-        available[item.variantId] != null && available[item.variantId] !== item.stock ? { ...item, stock: available[item.variantId] } : item
-      )
-    );
-  }, [cartProductKey]);
+    applyAvailable(available);
+  }, [cartProductKey, cartVariantKey, applyAvailable]);
 
   useEffect(() => {
     if (!cartProductKey) return undefined;
@@ -677,7 +867,7 @@ export default function FacebookPOSPage() {
   // Món trong giỏ nhiều hơn số còn bán (bị mua mất trong lúc soạn đơn)
   const cartShortages = cart.filter((item) => item.quantity > Number(item.stock ?? 0));
   const shortageText = (item) =>
-    Number(item.stock) > 0 ? `chỉ còn ${item.stock}, giỏ đang có ${item.quantity}` : 'đã hết hàng';
+    Number(item.stock) > 0 ? `chỉ còn ${item.stock}, hóa đơn đang có ${item.quantity}` : 'đã hết hàng';
 
   // Tổng số món (cộng số lượng từng dòng)
   const cartQty = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -915,6 +1105,11 @@ export default function FacebookPOSPage() {
       setErrorMsg('Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!');
       return;
     }
+    // Khách trả ship: phí ship cộng vào tổng hóa đơn (COD shipper thu cả ship, chuyển khoản khách chuyển cả ship)
+    if (shippingPayer === 'CUSTOMER' && shippingFee <= 0) {
+      setErrorMsg('Khách trả ship: vui lòng nhập phí ship để cộng vào hóa đơn (hoặc chọn "Shop chịu ship").');
+      return;
+    }
     if (cartShortages.length > 0) {
       setErrorMsg(
         'Không đủ hàng: ' +
@@ -1026,7 +1221,7 @@ export default function FacebookPOSPage() {
           ? `\n🎁 Giảm giá (${promoNameApplied}): -${money(promoDiscountApplied)}`
           : '') +
         (shippingApplied > 0
-          ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)}`
+          ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)} (đã cộng vào tổng)`
           : // Phí ship không tính vào đơn: ghi rõ thỏa thuận để khách không bất ngờ khi nhận hàng
             shippingPayer === 'SHOP'
             ? '\n🚛 Miễn phí vận chuyển (shop chịu phí ship)'
@@ -1102,26 +1297,27 @@ export default function FacebookPOSPage() {
         : payosFailed
           ? 'gửi xác nhận đơn cho khách'
           : 'gửi link + mã QR cho khách';
+      // COD: server đã xác nhận luôn (trừ kho, chờ lấy hàng). Chuyển khoản: tự xác nhận khi khách trả tiền.
+      const stateNote =
+        orderResult?.status === 'AWAITING_PICKUP'
+          ? 'Đơn đã được xác nhận và trừ kho, đang chờ lấy hàng ở mục "Đơn hàng Facebook".'
+          : 'Đơn sẽ tự xác nhận (trừ kho) khi khách thanh toán xong; nếu khách trả mà đơn chưa tự đóng thì bấm "Đã nhận tiền".';
       if (sendSuccess) {
-        setOrderSuccessMsg(
-          `Tạo đơn ${orderNumber} thành công, đã giữ hàng và ${channelNote}. Đơn đang chờ xử lý ở mục "Đơn hàng Facebook" (xác nhận mới trừ kho).`
-        );
+        setOrderSuccessMsg(`Tạo đơn ${orderNumber} thành công và ${channelNote}. ${stateNote}`);
         if (payosFailed) {
           setErrorMsg(
             `Không tạo được link thanh toán PayOS cho đơn ${orderNumber}. Hãy nhắn số tài khoản cho khách thủ công, hoặc hủy đơn rồi chốt lại bằng COD.`
           );
         }
       } else {
-        setOrderSuccessMsg(
-          `Tạo đơn ${orderNumber} thành công, đã giữ hàng. Đơn đang chờ xử lý ở mục "Đơn hàng Facebook" (xác nhận mới trừ kho).`
-        );
+        setOrderSuccessMsg(`Tạo đơn ${orderNumber} thành công. ${stateNote}`);
         setErrorMsg(
           `Chưa gửi được tin nhắn Messenger: ${sendWarningMsg || 'Khách đã quá 24h chưa nhắn tin cho Page, vui lòng bảo khách gửi 1 tin vào Page để nhận tin nhắn!'}`
         );
       }
       setCart([]);
       setSelectedPromotionId('');
-      setShippingFeeInput('0');
+      setShippingFeeInput('');
       setSubmitAttempted(false);
       getVouchers()
         .then((res) => setVouchers(Array.isArray(res) ? res : []))
@@ -1131,7 +1327,7 @@ export default function FacebookPOSPage() {
       if (e?.code === 'OUT_OF_STOCK' || /chỉ còn/.test(e?.message || '')) {
         // Giữ nguyên giỏ, cập nhật số còn bán để món thiếu hiện đỏ; nhân viên sửa rồi chốt lại
         refreshCartStock();
-        setErrorMsg('Không đủ hàng: ' + (e.message || '') + ' Giỏ đã cập nhật số còn bán, sửa số lượng rồi chốt lại.');
+        setErrorMsg('Không đủ hàng: ' + (e.message || '') + ' Hóa đơn đã cập nhật số còn bán, sửa số lượng rồi chốt lại.');
       } else {
         setErrorMsg('Lỗi tạo đơn: ' + (e.message || 'Vui lòng thử lại'));
       }
@@ -1264,7 +1460,7 @@ export default function FacebookPOSPage() {
           <Box sx={{ px: 1.5, py: 1, flexShrink: 0, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <ShoppingOutlined style={{ fontSize: 16, color: '#087F8C' }} />
-              <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>Tạo đơn nhanh</Typography>
+              <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>Tạo đơn</Typography>
             </Stack>
           </Box>
 
@@ -1290,6 +1486,8 @@ export default function FacebookPOSPage() {
               addressSourceRef={addressSourceRef}
               newAddressInChat={newAddressInChat}
               applyAddressText={applyAddressText}
+              lastDelivery={lastDelivery}
+              applyLastDelivery={applyLastDelivery}
               editAddressManually={editAddressManually}
               addressCheck={addressCheck}
             />
@@ -1333,6 +1531,7 @@ export default function FacebookPOSPage() {
               removeFromCart={removeFromCart}
               updateQuantity={updateQuantity}
               shortageText={shortageText}
+              holding={Boolean(selectedPsid)}
             />
           </Box>
 
@@ -1344,6 +1543,8 @@ export default function FacebookPOSPage() {
             shippingPayer={shippingPayer}
             finalTotal={finalTotal}
             setShippingPayer={setShippingPayer}
+            setShippingFeeInput={setShippingFeeInput}
+            submitAttempted={submitAttempted}
             paymentMethod={paymentMethod}
             setPaymentMethod={setPaymentMethod}
             errorMsg={errorMsg}
@@ -1360,10 +1561,11 @@ export default function FacebookPOSPage() {
         qrModal={qrModal}
         setQrModal={setQrModal}
         handleManualPayCheck={handleManualPayCheck}
+        handleConfirmPaid={account?.role === 'OWNER' ? handleConfirmPaid : undefined}
       />
 
       {/* Quét mã bằng camera (không có máy quét): mỗi mã quét được thêm vào giỏ, camera vẫn bật cho món tiếp theo */}
-      {cameraOpen && <CameraScanDialog title="Quét mã thêm vào giỏ" onDetected={addScannedCode} onClose={() => setCameraOpen(false)} />}
+      {cameraOpen && <CameraScanDialog title="Quét mã thêm vào hóa đơn" onDetected={addScannedCode} onClose={() => setCameraOpen(false)} />}
     </Box>
   );
 }

@@ -18,7 +18,7 @@ import com.thors.module.account.entity.Account;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
 import com.thors.module.facebook.repository.FacebookOrderRepository.NewOrder;
 import com.thors.module.facebook.service.FacebookService;
-import com.thors.module.order.delivery.GeoClient;
+import com.thors.module.order.client.GeoClient;
 import com.thors.module.order.service.OrderService;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionRepository;
@@ -58,7 +58,6 @@ class FacebookOrderPricingTest {
         when(sessionAccess.current()).thenReturn(owner);
         when(geo.geocode(any())).thenReturn(Optional.empty());
         when(promotionRepository.findRunningProductPromotions(any())).thenReturn(List.of());
-        when(promotionRepository.withProductIds(anyList())).thenAnswer(inv -> inv.getArgument(0));
         when(orders.heldQuantity(anyInt())).thenReturn(0);
         when(orders.insertOrder(any())).thenReturn(101);
 
@@ -88,15 +87,14 @@ class FacebookOrderPricingTest {
         Promotion productPromo = new Promotion(
                 1, Promotion.PRODUCT_DISCOUNT, "Giảm 10%", null,
                 "PERCENT", BigDecimal.TEN, BigDecimal.ZERO, null,
-                null, 0, "SPECIFIC", List.of(5),
+                null, 0, List.of(5),
                 now.minusDays(1), now.plusDays(1), "ACTIVE");
         when(promotionRepository.findRunningProductPromotions(any())).thenReturn(List.of(productPromo));
-        when(promotionRepository.withProductIds(anyList())).thenReturn(List.of(productPromo));
 
         Promotion voucher = new Promotion(
                 7, Promotion.ORDER_VOUCHER, "Giảm 30K đơn từ 300K", null,
                 "FIXED", BigDecimal.valueOf(30_000), BigDecimal.valueOf(300_000), null,
-                50, 5, "ALL", List.of(),
+                50, 5, List.of(),
                 now.minusDays(1), now.plusDays(1), "ACTIVE");
         when(promotionRepository.lockById(7)).thenReturn(Optional.of(voucher));
         when(promotionRepository.countUsage(7)).thenReturn(5);
@@ -159,7 +157,7 @@ class FacebookOrderPricingTest {
         Promotion voucher = new Promotion(
                 8, Promotion.ORDER_VOUCHER, "Giảm 50K đơn từ 500K", null,
                 "FIXED", BigDecimal.valueOf(50_000), BigDecimal.valueOf(500_000), null,
-                null, 0, "ALL", List.of(),
+                null, 0, List.of(),
                 now.minusDays(1), now.plusDays(1), "ACTIVE");
         when(promotionRepository.lockById(8)).thenReturn(Optional.of(voucher));
 

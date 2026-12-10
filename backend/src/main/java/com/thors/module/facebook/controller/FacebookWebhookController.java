@@ -182,4 +182,27 @@ public class FacebookWebhookController {
         FacebookOrderResponse order = facebookService.createOrderFromFacebook(payload);
         return ResponseEntity.status(HttpStatus.CREATED).body(order);
     }
+
+    /**
+     * Lưu hóa đơn đang soạn của khách và giữ hàng cho nó (gửi lại toàn bộ hóa đơn mỗi lần thêm / bớt món).
+     * Trả held (số đã giữ được) và available (số tối đa hóa đơn được có) theo từng detailId.
+     */
+    @PutMapping("/draft")
+    public ResponseEntity<Map<String, Object>> saveDraft(@RequestBody com.thors.module.facebook.dto.FacebookDraftRequest payload) {
+        return ResponseEntity.ok(facebookService.saveDraft(payload));
+    }
+
+    /** Tên / SĐT / địa chỉ giao hàng của đơn Facebook gần nhất của khách ({} nếu chưa từng mua). */
+    @GetMapping("/last-delivery")
+    public ResponseEntity<Map<String, Object>> lastDelivery(@RequestParam("psid") String psid) {
+        return ResponseEntity.ok(facebookService.getLastDelivery(psid));
+    }
+
+    /** Hóa đơn đang soạn của khách (mở lại sau khi tải trang) + số tối đa được có của các món ids. */
+    @GetMapping("/draft")
+    public ResponseEntity<Map<String, Object>> getDraft(
+            @RequestParam("psid") String psid,
+            @RequestParam(name = "ids", required = false) List<Integer> ids) {
+        return ResponseEntity.ok(facebookService.getDraft(psid, ids));
+    }
 }

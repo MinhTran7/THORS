@@ -25,6 +25,8 @@ export default function ReceiverSection({
   addressSourceRef,
   newAddressInChat,
   applyAddressText,
+  lastDelivery,
+  applyLastDelivery,
   editAddressManually,
   addressCheck
 }) {
@@ -119,8 +121,22 @@ export default function ReceiverSection({
 
         {/* Địa chỉ 3 phần + kiểm tra bản đồ */}
         <Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.75 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.75 }}>
             <Typography sx={{ ...formLabelSx, mb: 0 }}>Địa chỉ giao hàng</Typography>
+            {/* Khách từng mua: điền lại tên / SĐT / địa chỉ của đơn gần nhất */}
+            {lastDelivery?.address &&
+              (addressSourceRef.current !== lastDelivery.address ||
+                normalizePhone(customerPhone) !== normalizePhone(lastDelivery.phone || '') ||
+                customerName.trim() !== (lastDelivery.name || '').trim()) && (
+                <Tooltip title={`${lastDelivery.name} · ${lastDelivery.phone} · ${lastDelivery.address}`}>
+                  <Chip
+                    size="small"
+                    label={`Dùng thông tin đơn trước (${lastDelivery.orderNumber})`}
+                    onClick={applyLastDelivery}
+                    sx={{ fontSize: 12, cursor: 'pointer', bgcolor: '#E0F2FE', color: '#0E7490', fontWeight: 600 }}
+                  />
+                </Tooltip>
+              )}
             {detectedAddress && (addressManual || addressSourceRef.current !== detectedAddress) && (
               <Tooltip title={`Tách địa chỉ khách nhắn: "${detectedAddress}"`}>
                 <Chip
