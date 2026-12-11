@@ -9,6 +9,7 @@ import {
   Button,
   Chip,
   Dialog,
+  IconButton,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -19,7 +20,7 @@ import {
 } from '@mui/material';
 import FlashAlert, { TimedAlert } from 'components/FlashAlert';
 
-import { AppstoreOutlined, DatabaseOutlined, EditOutlined, InboxOutlined, StopOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, InboxOutlined, ShopOutlined } from '@ant-design/icons';
 import StatusCard from 'components/StatusCard';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
@@ -51,9 +52,9 @@ import {
   RACK_TIER_GAP,
   MAX_COORDINATE
 } from './rackLayout';
-import ReceivePlacement, { canHold, receiveLines } from './ReceivePlacement';
+import ReceivePlacement, { canHold, isShopRack, isTempRack, receiveLines } from './ReceivePlacement';
 
-function RackForm({ rack, tier, rackId, onClose }) {
+function RackForm({ rack, tier, rackId, startDelete = false, onClose }) {
   const { data, run } = useWarehouse();
   const [error, setError] = useState('');
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
@@ -63,7 +64,8 @@ function RackForm({ rack, tier, rackId, onClose }) {
     tier && data.locations.some((l) => l.shelf_level_id === tier.shelf_level_id && l.quantity > 0)
   );
   // Xóa kệ / tầng: chỉ khi không còn hàng (máy chủ kiểm tra lại)
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // startDelete: mở từ nút xóa cạnh tầng trên sơ đồ → hiện luôn bước xác nhận xóa
+  const [confirmDelete, setConfirmDelete] = useState(startDelete);
   const [deleting, setDeleting] = useState(false);
   const deleteTarget = isTier ? tier : rack;
   const rackTierIds = rack ? data.tiers.filter((t) => t.rack_id === rack.rack_id).map((t) => t.shelf_level_id) : [];
@@ -886,7 +888,7 @@ const LOCATION_CARD_STYLE = [
   { Icon: DatabaseOutlined, tint: '#EEF2F6', color: '#0F172A', bar: null },
   { Icon: AppstoreOutlined, tint: '#ECFEFF', color: '#0E7490', bar: null },
   { Icon: InboxOutlined, tint: '#FFF7ED', color: '#B45309', bar: null },
-  { Icon: StopOutlined, tint: '#FEF2F2', color: '#DC2626', bar: null }
+  { Icon: ShopOutlined, tint: '#F0FDF4', color: '#15803D', bar: null }
 ];
 
 export default function LocationsPage() {
@@ -1155,6 +1157,41 @@ export default function LocationsPage() {
     setRackForm({});
   };
 
+  // Khu tạm: chỗ để hàng ngoài kệ (hàng để dưới sàn, phòng sau…) khi kệ đã đầy; tạo được nhiều khu, mỗi khu một tên
+  const [tempName, setTempName] = useState(null); // null = hộp tạo Khu tạm đang đóng
+  const addTempArea = () => {
+    const name = tempName.trim();
+    setLayoutError('');
+    run(() => api('/warehouse/racks/temporary', { method: 'POST', body: { name: name || null } }))
+      .then(() => setTempName(null))
+      .catch(() => {
+        // WarehouseContext hiển thị lỗi từ backend; hộp vẫn mở để sửa tên.
+      });
+  };
+
+  // Cửa hàng: hàng đang bày bán; mỗi kho một khu
+  const shopRack = data.racks.find((r) => active(r.is_active) && isShopRack(r));
+  const addShopArea = () => {
+    setLayoutError('');
+    run(() => api('/warehouse/racks/store', { method: 'POST' }));
+  };
+
+  // Hàng đã vào kho nhưng chưa lên kệ nào (hàng cũ, hàng trả về…): xếp lên kệ khi có chỗ
+  const waiting = data.variants.filter((v) => Number(v.unassigned_quantity) > 0);
+
+  // Số lượng thực tế = Cửa hàng + kệ chính + Khu tạm (+ hàng chờ xếp kệ còn sót), để đối chiếu khi kiểm kê
+  const rackOfTier = new Map(data.tiers.map((t) => [t.shelf_level_id, t.rack_id]));
+  const rackById = new Map(data.racks.map((r) => [r.rack_id, r]));
+  const totals = { shop: 0, shelf: 0, temp: 0 };
+  for (const l of data.locations) {
+    const q = Number(l.quantity || 0);
+    if (q <= 0) continue;
+    const r = rackById.get(rackOfTier.get(l.shelf_level_id));
+    if (!r || !active(r.is_active)) continue;
+    totals[isShopRack(r) ? 'shop' : isTempRack(r) ? 'temp' : 'shelf'] += q;
+  }
+  const waitingTotal = waiting.reduce((sum, v) => sum + Number(v.unassigned_quantity), 0);
+
   return (
     <>
       <Title
@@ -1189,6 +1226,28 @@ export default function LocationsPage() {
               >
                 Thêm kệ
               </Button>
+
+              <Button
+                variant="outlined"
+                color="warning"
+                onClick={() => setTempName('')}
+                disabled={busy}
+                title="Chỗ để hàng ngoài kệ (hàng để dưới sàn, phòng sau…) khi các kệ đã đầy"
+              >
+                Tạo Khu tạm
+              </Button>
+
+              {!shopRack && (
+                <Button
+                  variant="outlined"
+                  color="success"
+                  onClick={addShopArea}
+                  disabled={busy}
+                  title="Chỗ để hàng đang bày bán ngoài cửa hàng, để biết cửa hàng đang có bao nhiêu sản phẩm"
+                >
+                  Tạo khu Cửa hàng
+                </Button>
+              )}
 
               <Button
                 variant="contained"
@@ -1248,6 +1307,13 @@ export default function LocationsPage() {
                   ['FULL', 'MAINTENANCE'].includes(t.status)
               ).length,
               'Không nhận thêm hàng'
+            ],
+            [
+              'Số lượng thực tế',
+              totals.shop + totals.shelf + totals.temp + waitingTotal,
+              `Cửa hàng ${number(totals.shop)} · Trên kệ ${number(totals.shelf)} · Khu tạm ${number(totals.temp)}` +
+                (waitingTotal > 0 ? ` · Chờ xếp kệ ${number(waitingTotal)}` : '') +
+                (shopRack ? '' : ' (chưa có khu Cửa hàng)')
             ]
         ].map(([label, value, hint], i) => (
           <StatusCard
@@ -1259,8 +1325,8 @@ export default function LocationsPage() {
         ))}
       </Box>
 
-      {/* Bước cất hàng khi xác nhận nhập kho: chọn tầng trên sơ đồ bên dưới */}
-      {receiveId && !editLayout && (
+      {/* Phiếu không còn ở bước nhập kho / đang tải: chỉ hiện thông báo phía trên */}
+      {receiveId && !editLayout && !receiving && (
         <ReceivePlacement
           doc={receiveDoc}
           places={receivePlaces}
@@ -1271,17 +1337,79 @@ export default function LocationsPage() {
         />
       )}
 
+      {!receiving && !editLayout && waiting.length > 0 && (
+        <Alert severity="warning" sx={{ mb: 2.5 }}>
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>
+            Hàng chờ xếp kệ: {number(waitingTotal)} chiếc đã vào kho, vẫn bán
+            được nhưng chưa nằm trên kệ nào.{owner ? ' Khi có chỗ, bấm vào từng dòng để xếp lên kệ.' : ''}
+          </Typography>
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
+            {waiting.map((v) => (
+              <Chip
+                key={v.detail_id}
+                variant="outlined"
+                color="warning"
+                label={`${variantLabel(v)}: ${number(v.unassigned_quantity)} chiếc`}
+                onClick={owner ? () => setMove({ variant: v, mode: 'place' }) : undefined}
+                sx={{ bgcolor: 'background.paper' }}
+              />
+            ))}
+          </Stack>
+        </Alert>
+      )}
+
+      {/* Đang cất hàng: danh sách màu/size cột trái (đứng yên khi cuộn), sơ đồ kho bên phải để bấm tầng ngay cạnh */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: receiving ? { xs: '1fr', lg: '380px minmax(0,1fr)' } : '1fr',
+          gap: 2.5,
+          alignItems: 'start'
+        }}
+      >
+      {receiving && (
+        <Box
+          sx={{
+            position: { lg: 'sticky' },
+            top: { lg: 64 },
+            maxHeight: { lg: 'calc(100vh - 80px)' },
+            display: 'flex',
+            minHeight: 0
+          }}
+        >
+          <ReceivePlacement
+            doc={receiveDoc}
+            places={receivePlaces}
+            setPlaces={setReceivePlaces}
+            current={receiveCurrent}
+            setCurrent={setReceiveCurrent}
+            hint={receiveHint}
+          />
+        </Box>
+      )}
       <Box
         sx={{
           display: 'grid',
           gridTemplateColumns: {
             xs: '1fr',
-            xl: 'minmax(0,1fr) 310px'
+            xl: receiving ? '1fr' : 'minmax(0,1fr) 310px'
           },
-          gap: 2.5
+          gap: 2.5,
+          minWidth: 0
         }}
       >
         <MainCard title="Sơ đồ kho 2D">
+          {/* Nhắc màu/size đang xếp ngay trên sơ đồ, khỏi phải nhìn sang cột trái */}
+          {receiving && (() => {
+            const line = receiveLines(receiveDoc).find((i) => i.detail_id === receiveCurrent);
+            return (
+              <Alert severity={line ? 'info' : 'success'} sx={{ mb: 2 }}>
+                {line
+                  ? <>Đang xếp: <b>{variantLabel(line)}</b> ({number(line.need)} chiếc). Bấm vào tầng để cất vào đó, bấm lại để bỏ.</>
+                  : 'Chọn một màu/size ở cột bên trái rồi bấm vào tầng để cất hàng.'}
+              </Alert>
+            );
+          })()}
           {/* Đang cất hàng khi nhập kho: ẩn ô tìm kiếm, chỉ tập trung vào các màu/size của phiếu */}
           {!receiving && (
           <>
@@ -1345,7 +1473,7 @@ export default function LocationsPage() {
               {variantLabel(variant)}
               {' '}· Tổng tồn {number(variant.stock_quantity)}
               {Number(variant.unassigned_quantity) > 0 &&
-                ` · Hàng trả về chờ xếp kệ ${number(variant.unassigned_quantity)} chiếc`}
+                ` · Chờ xếp kệ ${number(variant.unassigned_quantity)} chiếc`}
 
               {owner && Number(variant.unassigned_quantity) > 0 && (
                 <Button
@@ -1483,8 +1611,9 @@ export default function LocationsPage() {
                     left: positions[r.rack_id]?.x ?? r.x,
                     top: positions[r.rack_id]?.y ?? r.y,
                     bgcolor: 'background.paper',
-                    border: '1px solid',
-                    borderColor: 'grey.300',
+                    // Khu tạm: viền nét đứt màu cam; Cửa hàng: viền xanh lá, để phân biệt với kệ thật
+                    border: isTempRack(r) ? '2px dashed' : isShopRack(r) ? '2px solid' : '1px solid',
+                    borderColor: isTempRack(r) ? 'warning.main' : isShopRack(r) ? 'success.main' : 'grey.300',
                     borderRadius: 1,
                     boxShadow: 1,
                     opacity: active(r.is_active) ? 1 : 0.5
@@ -1516,7 +1645,7 @@ export default function LocationsPage() {
                       flexShrink: 0,
                       overflow: 'hidden',
                       userSelect: 'none',
-                      bgcolor: 'grey.100',
+                      bgcolor: isTempRack(r) ? 'warning.lighter' : isShopRack(r) ? 'success.lighter' : 'grey.100',
                       cursor:
                         owner && editLayout
                           ? 'grab'
@@ -1530,9 +1659,9 @@ export default function LocationsPage() {
                     <Typography
                       variant="h5"
                       noWrap
-                      title={`Kệ ${r.rack_code}`}
+                      title={isTempRack(r) || isShopRack(r) ? r.rack_code : `Kệ ${r.rack_code}`}
                     >
-                      Kệ {r.rack_code}
+                      {isTempRack(r) || isShopRack(r) ? r.rack_code : `Kệ ${r.rack_code}`}
                     </Typography>
 
                     <Typography
@@ -1589,7 +1718,9 @@ export default function LocationsPage() {
                           !chosenHere &&
                           locations.some((l) => l.detail_id === receiveCurrent && l.quantity > 0);
 
-                        return (
+                        // Đang sửa bố cục: nút xóa cạnh từng tầng; tầng còn hàng thì không xóa được
+                        const tierStock = locations.reduce((sum, l) => sum + Number(l.quantity || 0), 0);
+                        const tierButton = (
                           <Button
                             key={t.shelf_level_id}
                             onClick={() => {
@@ -1667,6 +1798,35 @@ export default function LocationsPage() {
                               {statusLabel[t.status]}
                             </Typography>
                           </Button>
+                        );
+                        if (!(editLayout && owner)) return tierButton;
+                        return (
+                          <Stack
+                            key={t.shelf_level_id}
+                            direction="row"
+                            spacing={0.5}
+                            sx={{ height: RACK_TIER, flexShrink: 0, alignItems: 'center', '& > .MuiButton-root': { flex: 1, minWidth: 0 } }}
+                          >
+                            {tierButton}
+                            <Box
+                              component="span"
+                              title={
+                                tierStock > 0
+                                  ? `${tierName(r, t)} còn ${number(tierStock)} chiếc hàng nên chưa xóa được. Hãy chuyển hết hàng đi trước.`
+                                  : `Xóa ${tierName(r, t)}`
+                              }
+                            >
+                              <IconButton
+                                size="small"
+                                color="error"
+                                disabled={tierStock > 0}
+                                aria-label={`Xóa ${tierName(r, t)}`}
+                                onClick={() => setRackForm({ tier: t, rackId: t.rack_id, startDelete: true })}
+                              >
+                                <DeleteOutlined style={{ fontSize: 14 }} />
+                              </IconButton>
+                            </Box>
+                          </Stack>
                         );
                       })}
                   </Stack>
@@ -1882,6 +2042,38 @@ export default function LocationsPage() {
           </Stack>
         </MainCard>
       </Box>
+      </Box>
+
+      {tempName !== null && owner && (
+        <Dialog open fullWidth maxWidth="xs" onClose={() => !busy && setTempName(null)}>
+          <DialogTitle>Tạo Khu tạm</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Khu tạm là chỗ để hàng ngoài kệ, ví dụ hàng để dưới sàn hoặc ở phòng sau. Khu tạm luôn nhận hàng, có sẵn 3 ô, muốn
+              thêm ô thì bấm &quot;Thêm tầng&quot;.
+            </Typography>
+            <TextField
+              autoFocus
+              fullWidth
+              label="Tên khu tạm"
+              placeholder="Ví dụ: Sàn kho, Phòng sau"
+              helperText="Để trống thì app tự đặt tên Khu tạm, Khu tạm 2…"
+              value={tempName}
+              onChange={(e) => setTempName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && !busy && addTempArea()}
+              slotProps={{ htmlInput: { maxLength: 40 } }}
+            />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setTempName(null)} disabled={busy}>
+              Hủy
+            </Button>
+            <Button variant="contained" onClick={addTempArea} disabled={busy}>
+              Tạo
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
 
       {rackForm && owner && (
         <RackForm

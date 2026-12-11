@@ -917,5 +917,47 @@ class WarehouseDocumentsUnitTest {
       assertEquals(0, stock(1));
       assertEquals(0, onShelf(1));
     }
+
+    @Test
+    @DisplayName("UTC060 - N - Kệ hết chỗ: xếp 2 lên A1 và 1 vào Khu tạm → tồn 3, mọi chiếc đều có chỗ, không còn hàng chưa xếp kệ")
+    void utc060() {
+      var service = receiving();
+      int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
+      db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
+      // Khu tạm (khu vực "Kho tạm") có ô số 90
+      db.update("INSERT INTO rack(rack_id,rack_code,zone,coordinate_x) VALUES(90,'Khu tạm','Kho tạm',300)");
+      db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(90,90,1)");
+      int spot = 90;
+      var doc = run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1, 2), new Place(1, spot, 1))));
+      assertEquals("CONFIRMED", doc.get("status"));
+      assertEquals(3, stock(1));
+      assertEquals(2, onShelf(1));
+      assertEquals(1, onShelf(spot));
+    }
+
+    @Test
+    @DisplayName("UTC061 - A - Không chọn kệ hay Khu tạm nào → 409, phiếu chưa nhập kho, tồn không tăng")
+    void utc061() {
+      var service = receiving();
+      int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
+      db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
+      var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of()));
+      assertEquals(409, e.status);
+      assertTrue(e.getMessage().contains("chưa chọn chỗ để"), e.getMessage());
+      assertEquals("APPROVED", status(r));
+      assertEquals(0, stock(1));
+    }
+
+    @Test
+    @DisplayName("UTC062 - A - Xếp lên kệ 4 chiếc > 3 chiếc nhập → 409, tồn không đổi")
+    void utc062() {
+      var service = receiving();
+      int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
+      db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
+      var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1, 4))));
+      assertEquals(409, e.status);
+      assertTrue(e.getMessage().contains("không được nhiều hơn số nhập kho"), e.getMessage());
+      assertEquals(0, stock(1));
+    }
   }
 }

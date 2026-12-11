@@ -161,6 +161,9 @@ public class WarehouseStore {
         jpa.movements().save(m);
     }
 
+    /** Khu vực (rack.zone) của khu "Cửa hàng": hàng đang bày bán ngoài cửa hàng. */
+    public static final String SHOP_ZONE = "Cửa hàng";
+
     /**
      * Quantity held for customer orders. A hold is order_item.reserved_quantity: set when an online
      * order is placed, set back to 0 in the same transaction that ships (deducts) or releases it.
@@ -221,10 +224,26 @@ public class WarehouseStore {
      * tổng tồn. {@code stockBefore} = tổng tồn trước khi lấy.
      */
     public List<Taken> takeShelves(int detail, int qty, int stockBefore) {
+        return takeShelves(detail, qty, stockBefore, false);
+    }
+
+    /**
+     * Như {@link #takeShelves(int, int, int)}; {@code storeFirst} (bán tại quầy) thì lấy ở khu "Cửa hàng" trước rồi
+     * mới tới các kệ trong kho.
+     */
+    public List<Taken> takeShelves(int detail, int qty, int stockBefore, boolean storeFirst) {
         var taken = new ArrayList<Taken>();
         int left = qty;
         long onShelves = 0;
-        var shelves = jpa.locations().lockStocked(detail);
+        var shelves = new ArrayList<>(jpa.locations().lockStocked(detail));
+        if (storeFirst) {
+            var store = new HashSet<Integer>(db.queryForList(
+                    "SELECT l.product_location_id FROM product_location l JOIN shelf_level t ON t.shelf_level_id=l.shelf_level_id"
+                            + " JOIN rack r ON r.rack_id=t.rack_id WHERE l.detail_id=? AND r.zone=?",
+                    Integer.class, detail, SHOP_ZONE));
+            // sort ổn định: giữ thứ tự "nhiều hàng trước" trong từng nhóm
+            shelves.sort(Comparator.comparing((Object[] row) -> !store.contains(((Number) row[0]).intValue())));
+        }
         for (var row : shelves) onShelves += ((Number) row[1]).longValue();
         for (var row : shelves) {
             if (left == 0) break;
@@ -251,7 +270,8 @@ public class WarehouseStore {
     private List<Map<String, Object>> take(
             int actor, int detail, int qty, int stock, int orderItem, String key, String reason) {
         var rows = new ArrayList<Map<String, Object>>();
-        for (var t : takeShelves(detail, qty, stock)) {
+        // Bán tại quầy (POS_OUT) thì khách lấy hàng đang bày ở cửa hàng
+        for (var t : takeShelves(detail, qty, stock, key.startsWith("POS_OUT:"))) {
             saleRow(actor, detail, -t.quantity(), orderItem, t.locationId(),
                     key + ":" + (t.locationId() == null ? "unplaced" : t.locationId()), reason);
             rows.add(Map.of("location_id", t.locationId() == null ? 0 : t.locationId(), "quantity", t.quantity()));

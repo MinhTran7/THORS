@@ -287,7 +287,7 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
                       )
                     }
                   >
-                    Hàng trả về chờ xếp kệ: {number(v.unassigned_quantity)} chiếc chưa lên kệ nào.
+                    Hàng chờ xếp kệ: {number(v.unassigned_quantity)} chiếc chưa lên kệ nào.
                   </Alert>
                 )}
                 {v.hold_shortage > 0 && <Alert severity="error">Đơn đang giữ nhiều hơn tồn {number(v.hold_shortage)} sản phẩm.</Alert>}

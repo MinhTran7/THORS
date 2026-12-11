@@ -14,8 +14,9 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * "Xác nhận nhập kho" kèm xếp kệ bắt buộc: mỗi màu/size vào kho phải được chọn kệ/tầng và số lượng cất ở từng
- * kệ (tổng bằng số vào kho).
+ * "Xác nhận nhập kho" kèm xếp kệ: mỗi màu/size vào kho được chọn kệ/tầng và số lượng cất ở từng kệ (tổng bằng số
+ * vào kho). Phải xếp đủ lên kệ hoặc Khu tạm (kho hết chỗ thì tạo Khu tạm) thì mới nhập kho được, tồn chỉ tăng
+ * khi mọi chiếc đã có chỗ để.
  *
  * <p>Chủ cửa hàng: nhập kho và xếp kệ chạy trong cùng một transaction (xếp kệ lỗi thì nhập kho cũng không được
  * ghi), hàng lên kệ và tồn tăng ngay.
@@ -64,7 +65,7 @@ public class WarehouseReceiving {
 
     /**
      * Kệ/tầng và số lượng cất ở từng kệ cho mỗi màu/size đã quét (gộp tầng trùng). Tổng số ở các kệ của một màu/size
-     * phải đúng bằng số vào kho của màu/size đó.
+     * phải bằng số vào kho của màu/size đó (kệ chính, Khu tạm hay Cửa hàng đều được).
      */
     private LinkedHashMap<Integer, LinkedHashMap<Integer, Integer>> plan(int id, List<Place> places) {
         // Số sẽ vào kho của từng màu/size = số đã quét (kể cả phần NCC tặng)
@@ -83,12 +84,16 @@ public class WarehouseReceiving {
         }
         for (var e : scanned.entrySet()) {
             var shelves = plan.getOrDefault(e.getKey(), new LinkedHashMap<>());
-            if (shelves.isEmpty())
-                throw invalid(label(e.getKey()) + ": chưa chọn kệ. Chọn kệ/tầng và số lượng để cất hàng.");
             long placed = shelves.values().stream().mapToLong(Integer::longValue).sum();
+            if (placed > e.getValue())
+                throw invalid(label(e.getKey()) + ": nhập kho " + e.getValue() + " chiếc nhưng đã xếp lên kệ " + placed
+                        + " chiếc. Số xếp lên các kệ không được nhiều hơn số nhập kho.");
+            if (shelves.isEmpty())
+                throw invalid(label(e.getKey()) + ": chưa chọn chỗ để. Hãy chọn kệ/tầng hoặc Khu tạm để cất hàng;"
+                        + " kho hết chỗ thì tạo Khu tạm.");
             if (placed != e.getValue())
                 throw invalid(label(e.getKey()) + ": nhập kho " + e.getValue() + " chiếc nhưng đã xếp lên kệ " + placed
-                        + " chiếc. Số xếp lên các kệ phải bằng số nhập kho.");
+                        + " chiếc. Hãy xếp đủ lên kệ hoặc Khu tạm; kho hết chỗ thì tạo Khu tạm.");
         }
         return plan;
     }
