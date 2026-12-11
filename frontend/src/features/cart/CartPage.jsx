@@ -247,29 +247,48 @@ export default function CartPage({ onCheckout }) {
   // Ảnh theo đúng màu khách chọn: API giỏ chỉ trả ảnh đại diện của sản phẩm (thường là màu đầu tiên), nên
   // lấy ảnh đã được chủ shop gắn với màu đó (giống trang chi tiết). Màu chưa có ảnh riêng thì giữ ảnh đại diện.
   const [colorImages, setColorImages] = useState(() => new Map());
+  // Các cặp sản phẩm|màu đã gửi yêu cầu (ref, không theo vòng đời effect: trước đây effect chạy lại khi tìm xong
+  // mã sản phẩm của món khác thì hủy kết quả đang tải, mà cặp đó đã bị đánh dấu nên không tải lại -> vẫn ảnh cũ)
+  const requestedColors = useRef(new Set());
   const colorKey = (productId, color) => `${productId}|${String(color || '').trim().toLowerCase()}`;
   useEffect(() => {
-    let alive = true;
     items.forEach((item) => {
       const productId = productIdFor(item);
       if (!productId || !item.color) return;
       const key = colorKey(productId, item.color);
-      if (colorImages.has(key)) return;
-      setColorImages((prev) => new Map(prev).set(key, null)); // đang tải, khỏi gọi lại
+      if (requestedColors.current.has(key)) return;
+      requestedColors.current.add(key);
       loadProductDetail(productId)
         .then((d) => {
           const imageColors = getImageColors(d?.product?.description);
           // Chỉ đổi ảnh khi thật sự có ảnh gắn đúng màu này (ảnh đầu tiên của màu, như trang chi tiết)
           const match = (d?.images || []).find((url) => sameColor(imageColors[url], item.color)) || null;
-          if (alive && match) setColorImages((prev) => new Map(prev).set(key, match));
+          if (match) setColorImages((prev) => new Map(prev).set(key, match));
         })
-        .catch(() => {});
+        .catch(() => requestedColors.current.delete(key)); // lỗi mạng: lần sau thử lại
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, productIds]);
+  // Kiểu khuyến mãi của từng sản phẩm (giảm % hay giảm số tiền) để ghi đúng "Giảm 10%" / "Giảm 50.000 ₫"
+  const [promoByProduct, setPromoByProduct] = useState(() => new Map());
+  useEffect(() => {
+    let alive = true;
+    api('/shop/promotions')
+      .then((d) => {
+        if (!alive) return;
+        setPromoByProduct(new Map((d?.items || []).map((p) => [Number(p.productId), p])));
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, productIds]);
+  }, []);
+  const discountLabel = (item) => {
+    const promo = promoByProduct.get(Number(productIdFor(item)));
+    if (promo?.discountType === 'PERCENT') return `Giảm ${Number(promo.discountValue)}%`;
+    // Giảm theo số tiền (hoặc chưa biết kiểu): ghi số tiền giảm trên mỗi sản phẩm
+    return `Giảm ${money(item.price - item.salePrice)}`;
+  };
   const imageFor = (item) => {
     const productId = productIdFor(item);
     return (productId && colorImages.get(colorKey(productId, item.color))) || item.imageUrl;
@@ -463,9 +482,9 @@ export default function CartPage({ onCheckout }) {
                   <div className="thc-c thc-sub" data-label="Thành tiền">
                     <span className="thc-subval">
                       {money(item.salePrice * item.qty)}
-                      {/* Đang có khuyến mãi: dòng nhỏ "Giảm xx%" dưới thành tiền */}
+                      {/* Đang có khuyến mãi: dòng nhỏ dưới thành tiền, "Giảm xx%" hoặc "Giảm 50.000 ₫" theo kiểu khuyến mãi */}
                       {item.salePrice < item.price && item.price > 0 && (
-                        <span className="thc-off">Giảm {Math.round((1 - item.salePrice / item.price) * 100)}%</span>
+                        <span className="thc-off">{discountLabel(item)}</span>
                       )}
                     </span>
                   </div>

@@ -73,6 +73,8 @@ export default function ShopProductPage() {
     setColor('');
     setQty(1);
     setImageIndex(0);
+    setNotice('');
+    setError('');
     setNeedLogin('');
     setPromos([]);
     setRelated([]);
@@ -144,6 +146,8 @@ export default function ShopProductPage() {
     setter(current === value ? '' : value);
     setQty(1);
     setError('');
+    // Đổi size / màu: bỏ dòng "Đã thêm vào giỏ hàng." của phân loại trước
+    setNotice('');
     setNeedLogin('');
   };
 
