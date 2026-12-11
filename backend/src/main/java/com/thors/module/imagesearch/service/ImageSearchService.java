@@ -41,8 +41,10 @@ import java.util.stream.Collectors;
  *  - 0,808 (match-threshold) .. 0,85: "có sản phẩm khá giống" (SIMILAR), không khẳng định cùng mẫu.
  *    Lý do: dép xám trơn (shop không bán) được 0,834 với Dép Bánh Mì; nâng hẳn ngưỡng lên thì mất nhiều ảnh đúng.
  *  - < 0,808: chưa có mẫu này.
- *  - Luôn trả kèm các sản phẩm gần giống cùng danh mục gốc (Dép / Giày / Balo...) với sản phẩm hạng 1,
- *    vì kể cả ảnh mờ / lệch, hạng 1 vẫn đúng ~93%.
+ *  - < 0,808 và loại hàng AI đoán trong ảnh (mũ, giày, balo...) không phải danh mục gốc nào của shop: NOT_SOLD
+ *    "Shop chưa bán loại sản phẩm này", không gợi ý gì (trước đây lấy danh mục của sản phẩm hạng 1, nên ảnh mũ
+ *    bị gợi ý toàn áo. Thử nghiệm 11/12/2026, accessory_test.py: 24/24 ảnh đồ không bán trên shop thors_v4).
+ *  - Còn lại trả kèm các sản phẩm gần giống cùng danh mục gốc (Áo / Quần...) với loại hàng trong ảnh.
  *  - Chỉ nói "không có màu này" khi AI chắc về màu (>= 60%) và mọi màu trong DB đều quy đổi được.
  */
 @Service
@@ -143,6 +145,17 @@ public class ImageSearchService {
 
         ProductScore best = visible.isEmpty() ? null : visible.get(0);
         boolean matched = best != null && best.score() >= props.getMatchThreshold();
+        // Không khớp mẫu nào và loại hàng trong ảnh không phải danh mục shop bán (shop chỉ bán áo, quần mà ảnh là mũ):
+        // nói rõ là shop chưa bán loại này, không gợi ý sản phẩm khác loại
+        if (!matched && typeGuess != null && !roots.isEmpty() && !shopSells(typeGuess.type(), roots)) {
+            String sold = roots.values().stream().map(ProductRoot::rootCategoryName)
+                    .filter(n -> n != null && !n.isBlank()).distinct()
+                    .sorted(java.text.Collator.getInstance(java.util.Locale.forLanguageTag("vi")))
+                    .collect(Collectors.joining(", "));
+            return new ImageSearchResult("NOT_SOLD",
+                    sold.isEmpty() ? "Shop chưa bán loại sản phẩm này." : "Hiện shop bán: " + sold + ".",
+                    null, null, List.of(), null);
+        }
         // Gợi ý chỉ lấy sản phẩm cùng danh mục gốc (chụp dép thì gợi ý dép, không gợi ý áo).
         ProductRoot root = suggestionRoot(best, matched, roots, typeGuess);
         List<ProductScore> picked = visible.stream()
@@ -190,10 +203,17 @@ public class ImageSearchService {
         return new ImageSearchResult(d.status(), d.message(), card(bestCard, best.score(), colorStocks), detected, suggestions, category);
     }
 
+    /** Shop có danh mục gốc trùng tên loại hàng AI đoán (so không phân biệt hoa thường / dấu như ProductGroup.fold). */
+    private static boolean shopSells(String type, Map<Integer, ProductRoot> roots) {
+        String guessed = ProductGroup.fold(type);
+        return roots.values().stream().anyMatch(r -> ProductGroup.fold(r.rootCategoryName()).equals(guessed));
+    }
+
     /**
      * Danh mục gốc để lấy gợi ý. Đã tìm thấy (>= match-threshold): danh mục của sản phẩm đó.
-     * Chưa có mẫu này: danh mục theo loại hàng AI đoán trong ảnh (nếu shop có danh mục đó), vì sản phẩm hạng 1 có thể
-     * khác loại - giày da trắng (giay1.jpg) giống ảnh balo da trắng của p55 hơn giày của shop.
+     * Chưa có mẫu này: danh mục theo loại hàng AI đoán trong ảnh, vì sản phẩm hạng 1 có thể khác loại - giày da trắng
+     * (giay1.jpg) giống ảnh balo da trắng của p55 hơn giày của shop. Loại shop không bán đã trả NOT_SOLD trước khi
+     * tới đây; chỉ khi không đoán được loại mới lấy danh mục của sản phẩm hạng 1.
      */
     private ProductRoot suggestionRoot(ProductScore best, boolean matched, Map<Integer, ProductRoot> roots,
                                        TypeClassifier.Guess typeGuess) {

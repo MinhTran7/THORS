@@ -22,6 +22,8 @@ const STATUS = {
   // Giống nhưng AI chưa chắc là cùng mẫu (điểm 0,808 - 0,85): không khẳng định "shop có mẫu này"
   SIMILAR: { title: 'Có sản phẩm khá giống', bg: '#EEF1F5', fg: '#2B3A4F' },
   NOT_FOUND: { title: 'Shop chưa có mẫu này', bg: C.sand, fg: C.ink },
+  // Loại hàng trong ảnh shop không bán (chụp mũ mà shop chỉ bán áo, quần): không gợi ý sản phẩm khác loại
+  NOT_SOLD: { title: 'Shop chưa bán loại sản phẩm này', bg: C.sand, fg: C.ink },
   // Ảnh nhân vật hoạt hình, logo...: không hiện sản phẩm nào (danh sách gợi ý rỗng)
   NOT_PRODUCT: { title: 'Không nhận ra sản phẩm trong ảnh', bg: C.sand, fg: C.ink }
 };
