@@ -5,7 +5,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,7 +49,10 @@ public class ShopPromotionRepository {
     }
 
     public List<Map<String, Object>> findPromotedProducts() {
-        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+        // Truyền LocalDateTime (không dùng java.sql.Timestamp): kết nối MySQL đặt connectionTimeZone=UTC nên driver
+        // đổi Timestamp từ giờ Việt Nam sang UTC (lệch 7 tiếng), trong khi start_date / end_date của khuyến mãi được
+        // lưu nguyên giờ Việt Nam -> khuyến mãi chỉ hiện sau 7 tiếng. LocalDateTime được gửi nguyên giá trị.
+        LocalDateTime now = LocalDateTime.now();
         Map<Object, Map<String, Object>> items = new LinkedHashMap<>();
         for (Map<String, Object> row : jdbcTemplate.queryForList(SQL, now, now)) {
             if (items.containsKey(row.get("productId"))) continue;
