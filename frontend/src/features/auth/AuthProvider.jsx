@@ -8,7 +8,15 @@ import { api, post, clearCsrf } from 'services/http';
 const Context = createContext();
 export function AuthProvider({ children }) {
   // account: tài khoản đang đăng nhập (null = chưa đăng nhập)
-  const [account, setAccount] = useState(null);
+  const [account, setAccountState] = useState(null);
+  // signedOut: vừa bấm "Đăng xuất" (khác với hết phiên). Trang cần đăng nhập thấy cờ này thì về trang chủ,
+  // không mở trang đăng nhập kèm returnTo = trang đang xem -> đăng nhập lại sẽ vào trang chủ, không quay lại trang cũ.
+  const [signedOut, setSignedOut] = useState(false);
+  const setAccount = (value) => {
+    // Đăng nhập lại (có tài khoản mới) thì bỏ cờ vừa đăng xuất
+    if (value && typeof value !== 'function') setSignedOut(false);
+    setAccountState(value);
+  };
   // loading: đang hỏi server lúc mở app; failure: câu lỗi nếu không hỏi được (không tính 401)
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState('');
@@ -40,10 +48,14 @@ export function AuthProvider({ children }) {
   // Đăng xuất: POST /api/auth/logout, xóa tài khoản và CSRF token đang giữ
   async function logout() {
     await post('/auth/logout');
-    setAccount(null);
+    setSignedOut(true);
+    setAccountState(null);
     clearCsrf();
+    // Cờ chỉ dùng cho lần chuyển trang ngay sau khi đăng xuất; sau đó khách mở trang cần đăng nhập thì vẫn
+    // được đưa tới trang đăng nhập (và quay lại đúng trang đó) như bình thường
+    setTimeout(() => setSignedOut(false), 1500);
   }
-  return <Context.Provider value={{ account, setAccount, loading, failure, reload, logout }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ account, setAccount, loading, failure, reload, logout, signedOut }}>{children}</Context.Provider>;
 }
 // Màn hình gọi useAuth() để lấy { account, setAccount, loading, failure, reload, logout }
 export const useAuth = () => useContext(Context);

@@ -56,7 +56,7 @@ public final class WarehouseRequests {
      * surplus: với dòng quét nhiều hơn phiếu, receipt_item_id -> BUY (mua thêm), GIFT (NCC tặng), RETURN (trả lại NCC).
      */
     // lost=true: nhập kho số đã đếm, phần thiếu là hàng mất trong cửa hàng (phiếu nhập và công nợ giữ nguyên)
-    // places: kệ/tầng cho hàng vào kho (bắt buộc đủ số đã quét của từng màu/size)
+    // places: kệ/tầng cho hàng vào kho (đủ số đã quét của từng màu/size)
     public record Receive(
             @Size(max = 255) String reason,
             java.util.Map<Integer, String> surplus,
@@ -155,6 +155,12 @@ public final class WarehouseRequests {
             @NotNull @DecimalMin("0") @DecimalMax("1800")
             BigDecimal y,
             @NotNull Boolean active) {}
+
+    /** Tạo Khu tạm: tên khu (không bắt buộc; để trống = "Khu tạm", "Khu tạm 2"...). */
+    public record TempArea(
+            @Size(max = 40, message = "Tên khu tạm tối đa 40 ký tự.")
+            @Pattern(regexp = "|" + RACK_CODE, message = RACK_CODE_MESSAGE)
+            String name) {}
 
     public record RelativeRack(
             @NotBlank
