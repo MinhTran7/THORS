@@ -33,6 +33,9 @@ import org.springframework.web.client.RestTemplate;
 @Component
 public class GhnClient {
     private static final Logger log = LoggerFactory.getLogger(GhnClient.class);
+    private static final java.util.regex.Pattern VIETNAMESE = java.util.regex.Pattern.compile(
+            "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
 
     /** Một dòng hàng gửi kèm vận đơn. */
     public record Item(String name, String code, int quantity, long price, int weightG) {}
@@ -343,8 +346,10 @@ public class GhnClient {
         }
         if (root.path("code").asInt() != 200) {
             String msg = root.path("code_message_value").asText("");
-            if (msg.isBlank()) msg = root.path("message").asText("Lỗi không rõ");
             log.warn("GHN {} lỗi: {} ({})", path, root.path("message").asText(""), root.path("code_message").asText(""));
+            // code_message_value của GHN là tiếng Việt; "message" thường là tiếng Anh (vd "Bad request") nên
+            // chỉ hiện cho người dùng khi có dấu tiếng Việt, còn lại dùng câu chung (bản gốc đã ghi log ở trên).
+            if (msg.isBlank() || !VIETNAMESE.matcher(msg).find()) msg = "GHN từ chối yêu cầu, vui lòng kiểm tra lại thông tin đơn và địa chỉ.";
             throw new ApiException(502, "GHN", "GHN: " + msg);
         }
         return root.path("data");

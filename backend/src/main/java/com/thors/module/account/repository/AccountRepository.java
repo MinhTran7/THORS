@@ -253,7 +253,7 @@ public class AccountRepository {
         lock(id);
         if (pending) users.setPasswordPending(id, hash);
         else users.setPassword(id, hash);
-        audit(null, "PASSWORD_INVALIDATE", id, "Existing sessions and reset grants revoked");
+        audit(null, "PASSWORD_INVALIDATE", id, "Thu hồi các phiên đăng nhập và quyền đặt lại mật khẩu cũ");
     }
 
     @Transactional
