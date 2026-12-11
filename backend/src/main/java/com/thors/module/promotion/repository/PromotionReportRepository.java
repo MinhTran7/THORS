@@ -9,9 +9,11 @@ import com.thors.module.sales.repository.InStoreSalesRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -117,10 +119,13 @@ public class PromotionReportRepository {
                 promotionId, orderId);
     }
 
-    // Khoảng giá nhập (thấp nhất - cao nhất) của từng sản phẩm, theo lần nhập kho gần nhất của mỗi biến thể
+    // Giá nhập của từng sản phẩm theo lần nhập kho gần nhất của mỗi biến thể:
+    // khoảng giá nhập (thấp nhất - cao nhất) và cặp giá bán / giá nhập của từng biến thể đang bán
     public List<ProductCost> findProductCosts() {
-        return jdbc.query("""
-                SELECT pd.product_id, MIN(c.unit_price) AS min_cost, MAX(c.unit_price) AS max_cost
+        Map<Integer, List<BigDecimal>> costs = new LinkedHashMap<>();
+        Map<Integer, List<ProductCost.VariantCost>> variants = new HashMap<>();
+        jdbc.query("""
+                SELECT pd.product_id, pd.status, pd.price, c.unit_price AS cost
                 FROM (SELECT i.detail_id, i.unit_price,
                              ROW_NUMBER() OVER (PARTITION BY i.detail_id
                                                 ORDER BY r.confirmed_at DESC, r.receipt_id DESC, i.receipt_item_id DESC) AS rn
@@ -129,7 +134,21 @@ public class PromotionReportRepository {
                       WHERE r.receipt_type = 'RECEIPT' AND r.status = 'CONFIRMED') c
                 JOIN product_detail pd ON pd.detail_id = c.detail_id
                 WHERE c.rn = 1
-                GROUP BY pd.product_id
-                """, (rs, i) -> new ProductCost(rs.getInt("product_id"), rs.getBigDecimal("min_cost"), rs.getBigDecimal("max_cost")));
+                ORDER BY pd.product_id, pd.detail_id
+                """, rs -> {
+            int productId = rs.getInt("product_id");
+            BigDecimal price = rs.getBigDecimal("price");
+            BigDecimal cost = rs.getBigDecimal("cost");
+            costs.computeIfAbsent(productId, k -> new ArrayList<>()).add(cost);
+            if ("ACTIVE".equals(rs.getString("status")) && price != null) {
+                variants.computeIfAbsent(productId, k -> new ArrayList<>()).add(new ProductCost.VariantCost(price, cost));
+            }
+        });
+        return costs.entrySet().stream()
+                .map(e -> new ProductCost(e.getKey(),
+                        e.getValue().stream().min(BigDecimal::compareTo).orElse(null),
+                        e.getValue().stream().max(BigDecimal::compareTo).orElse(null),
+                        variants.getOrDefault(e.getKey(), List.of())))
+                .toList();
     }
 }

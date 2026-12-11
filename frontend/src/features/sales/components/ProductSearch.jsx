@@ -3,7 +3,7 @@ import { Box, ClickAwayListener, IconButton, InputAdornment, TextField, Typograp
 import { ScanOutlined, SearchOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { C } from '../theme';
 import { BARCODE_PATTERN, SEARCH_MAX_RESULTS, SEARCH_MIN_CHARS, TYPING_CODE_PATTERN } from '../constants';
-import { normalizeCode, searchText } from '../utils';
+import { money, normalizeCode, searchText } from '../utils';
 
 // Tách chữ (đã bỏ dấu) thành các từ
 const wordsOf = (value) =>
@@ -162,6 +162,8 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera,
 // Một dòng kết quả tìm kiếm; bấm vào ảnh để xem thông tin sản phẩm, bấm chỗ khác để thêm vào hóa đơn
 function CodeOption({ entry, selected, onHover, onClick, onInfo }) {
   const isOut = entry.stock <= 0;
+  // Đang có khuyến mãi sản phẩm: hiện thêm giá gốc gạch ngang
+  const discounted = entry.price != null && Number(entry.originalPrice) > Number(entry.price);
 
   return (
     <Box
@@ -217,9 +219,18 @@ function CodeOption({ entry, selected, onHover, onClick, onInfo }) {
           {[entry.color, entry.size].filter(Boolean).map((part) => ` · ${part}`)}
         </Typography>
       </Box>
-      <Typography sx={{ fontSize: 11.5, color: isOut ? C.error : C.muted, flexShrink: 0 }}>
-        {isOut ? 'Hết hàng' : `Tồn: ${entry.stock}`}
-      </Typography>
+      <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+        {entry.price != null && (
+          <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }}>
+            {discounted && (
+              <Box component="span" sx={{ mr: 0.75, fontSize: 11.5, fontWeight: 400, color: C.subtle, textDecoration: 'line-through' }}>
+                {money(entry.originalPrice)}
+              </Box>
+            )}
+            {money(entry.price)}
+          </Typography>
+        )}{' '}
+      </Box>
     </Box>
   );
 }

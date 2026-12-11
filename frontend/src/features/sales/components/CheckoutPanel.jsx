@@ -27,6 +27,7 @@ export default function CheckoutPanel({
   discountType,
   discountNumber,
   discountValue,
+  discountError,
   onOpenDiscount,
   total,
   customerPaid,
@@ -183,10 +184,11 @@ export default function CheckoutPanel({
                 <EditOutlined style={{ fontSize: 12 }} />
               </IconButton>
             </Box>
-            <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: discountValue > 0 ? C.green : C.text }}>
+            <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: discountError ? C.error : discountValue > 0 ? C.green : C.text }}>
               {discountValue > 0 ? `-${money(discountValue)}` : '-0 đ'}
             </Typography>
           </Box>
+          {discountError && <Typography sx={{ fontSize: 12, color: C.error, mt: -0.25 }}>{discountError}</Typography>}
 
           <Box
             sx={{

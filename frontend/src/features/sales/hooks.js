@@ -12,6 +12,9 @@ import { isActive, isPaid, lineLabel, newRequestId, normalizeCode, saleTotals } 
 export const variantSalesOf = (productId) => salesApi.variantSales(productId).catch(() => ({}));
 
 // Tạo một tab hóa đơn trống
+// Giảm giá và tiền khách đưa của hóa đơn trống
+const EMPTY_PAYMENT = { discount: '', discountType: 'amount', customerPaid: '' };
+
 const blankOrder = (id, label) => ({
   id,
   label,
@@ -19,9 +22,7 @@ const blankOrder = (id, label) => ({
   requestId: newRequestId(),
   draftKey: newRequestId(),
   cart: [],
-  discount: '',
-  discountType: 'amount',
-  customerPaid: '',
+  ...EMPTY_PAYMENT,
   transfer: null,
   paid: null
 });
@@ -64,24 +65,29 @@ export function useSaleCodes() {
 
   const reload = useCallback(
     () =>
-      Promise.all([getProducts(), salesApi.variantBarcodes()]).then(([products, variants]) => {
-        const selling = new Map(products.filter(isActive).map((p) => [Number(p.productId), p]));
-        setCodes(
-          variants
-            .filter((v) => v.barcode && selling.has(Number(v.product_id)))
-            .map((v) => ({
-              code: normalizeCode(v.barcode),
-              variantId: Number(v.detail_id),
-              productId: Number(v.product_id),
-              productName: v.product_name,
-              color: v.color,
-              size: v.size,
-              // Tồn kho thật (chưa trừ hàng đang giữ); thiếu hàng thì báo khi thêm vào hóa đơn
-              stock: Math.max(0, Number(v.stock_quantity ?? 0)),
-              image: colorImageOf(selling.get(Number(v.product_id)), v.color)
-            }))
-        );
-      }),
+      Promise.all([getProducts(), salesApi.variantBarcodes(), salesApi.salePrices().catch(() => ({}))]).then(
+        ([products, variants, prices]) => {
+          const selling = new Map(products.filter(isActive).map((p) => [Number(p.productId), p]));
+          setCodes(
+            variants
+              .filter((v) => v.barcode && selling.has(Number(v.product_id)))
+              .map((v) => ({
+                code: normalizeCode(v.barcode),
+                variantId: Number(v.detail_id),
+                productId: Number(v.product_id),
+                productName: v.product_name,
+                color: v.color,
+                size: v.size,
+                // Tồn kho thật (chưa trừ hàng đang giữ); thiếu hàng thì báo khi thêm vào hóa đơn
+                stock: Math.max(0, Number(v.stock_quantity ?? 0)),
+                // Giá sau khuyến mãi đang chạy và giá gốc (để hiện trong ô tìm kiếm); giá chốt vẫn lấy lại khi thêm vào hóa đơn
+                price: prices[v.detail_id]?.price ?? v.price ?? null,
+                originalPrice: prices[v.detail_id]?.originalPrice ?? v.price ?? null,
+                image: colorImageOf(selling.get(Number(v.product_id)), v.color)
+              }))
+          );
+        }
+      ),
     []
   );
 
@@ -135,7 +141,8 @@ export function usePosOrders(accountId, codes, onError) {
         const { orderNumber, lines } = await salesApi.holdDraft(order.draftKey, toItems(next));
         const max = new Map(lines.map((l) => [l.detailId, l.max]));
         const cart = next.map((line) => (max.has(line.variantId) ? { ...line, stock: max.get(line.variantId) } : line));
-        const patch = { cart, draftNumber: orderNumber, heldAt: Date.now() };
+        // Giỏ trống thì bỏ luôn giảm giá và tiền khách đưa
+        const patch = { cart, draftNumber: orderNumber, heldAt: Date.now(), ...(cart.length ? {} : EMPTY_PAYMENT) };
         ordersRef.current = ordersRef.current.map((o) => (o.id === tabId ? { ...o, ...patch } : o));
         setOrders((prev) => prev.map((o) => (o.id === tabId ? { ...o, ...patch } : o)));
         return cart;
@@ -212,12 +219,8 @@ export function usePosOrders(accountId, codes, onError) {
     setActiveOrderId((cur) => (cur !== id ? cur : (rest[rest.length - 1]?.id ?? fresh.id)));
   }
 
-  // Xóa hết giỏ của tab đang mở
-  const clearActiveOrder = async () => {
-    const id = activeOrder.id;
-    await holdCart(id, () => []);
-    updateOrder(id, { discount: '', discountType: 'amount', customerPaid: '' });
-  };
+  // Xóa hết giỏ của tab đang mở (giảm giá và tiền khách đưa cũng được bỏ theo)
+  const clearActiveOrder = () => holdCart(activeOrder.id, () => []);
 
   // Gia hạn giữ hàng cho giỏ đang soạn
   const keepHolding = (id) =>

@@ -1,5 +1,6 @@
 package com.thors.module.sales.controller;
 
+import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
 import com.thors.module.sales.dto.HoldDraftRequest;
 import com.thors.module.sales.dto.HoldDraftResponse;
@@ -97,6 +98,12 @@ public class InStoreSalesController {
     @GetMapping("/sellers")
     public List<SellerOption> sellers() {
         return service.listSellers();
+    }
+
+    // Giá gốc và giá sau khuyến mãi của mọi biến thể
+    @GetMapping("/prices")
+    public Map<Integer, SalePrice> salePrices() {
+        return service.salePrices();
     }
 
     // Giá bán hiện tại và số còn bán được của các biến thể một sản phẩm

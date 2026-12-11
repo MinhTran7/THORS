@@ -9,10 +9,12 @@ import {
   busyLabel,
   busyProducts,
   freeProducts,
+  isFreeOrderVoucher,
   productIdOf,
   productNameOf,
   toAdjustRequest,
   toInputDateTime,
+  toPercentInput,
   toRequest,
   validateAdjust,
   validatePromotion
@@ -91,18 +93,35 @@ function Segmented({ value, options, onChange, disabled }) {
   );
 }
 
-// Ô nhập số tiền / số lượng
+// Câu hỏi lại trước khi lưu khi có thể bán 0 đ (rỗng nếu không cần hỏi)
+const zeroPriceMessage = (voucher, products, form) => {
+  if (voucher) return isFreeOrderVoucher(form) ? 'Mã giảm 100% có thể làm đơn hàng còn 0đ.' : '';
+  return freeProducts(products, form).length ? 'Hiện có sản phẩm giảm còn 0đ.' : '';
+};
+
+// Hiện giá trị trong ô nhập: tiền có dấu chấm ngăn cách, % hiện dấu phẩy thập phân
+const shownValue = (value, suffix) => {
+  if (value === '') return value;
+  if (suffix === '%') return value.replace('.', ',');
+  return suffix === 'đ' ? Number(value).toLocaleString('vi-VN') : value;
+};
+
+// Ô nhập số tiền / số lượng / phần trăm (% được nhập tối đa 2 chữ số thập phân)
 function NumberField({ label, value, onChange, error, hint, disabled, suffix = 'đ' }) {
+  const percent = suffix === '%';
   return (
     <TextField
       label={label}
       disabled={disabled}
       error={Boolean(error)}
       helperText={error || hint}
-      value={value === '' || suffix !== 'đ' ? value : Number(value).toLocaleString('vi-VN')}
-      onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 10))}
+      value={shownValue(value, suffix)}
+      onChange={(e) => onChange(percent ? toPercentInput(e.target.value) : e.target.value.replace(/\D/g, '').slice(0, 10))}
       fullWidth
-      slotProps={{ input: { endAdornment: <InputAdornment position="end">{suffix}</InputAdornment> }, htmlInput: { inputMode: 'numeric' } }}
+      slotProps={{
+        input: { endAdornment: <InputAdornment position="end">{suffix}</InputAdornment> },
+        htmlInput: { inputMode: percent ? 'decimal' : 'numeric' }
+      }}
       sx={fieldSx}
     />
   );
@@ -126,7 +145,7 @@ export default function PromotionForm({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [free, setFree] = useState([]);
+  const [zeroMessage, setZeroMessage] = useState('');
   const [minStart] = useState(() => toInputDateTime());
   const others = useOtherProductPromotions(promotionId, !voucher);
   const formRef = useRef(null);
@@ -149,7 +168,7 @@ export default function PromotionForm({
   };
   const errors = submitted ? check() : {};
 
-  // Bấm lưu: kiểm tra; có sản phẩm giảm còn 0 đ thì hỏi lại trước
+  // Bấm lưu: kiểm tra; có sản phẩm giảm còn 0 đ hoặc mã giảm 100% thì hỏi lại trước
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitted(true);
@@ -161,9 +180,9 @@ export default function PromotionForm({
       });
       return;
     }
-    const zero = voucher || adjustOnly ? [] : freeProducts(products, form);
-    if (zero.length) {
-      setFree(zero);
+    const message = adjustOnly ? '' : zeroPriceMessage(voucher, products, form);
+    if (message) {
+      setZeroMessage(message);
       return;
     }
     save();
@@ -171,7 +190,7 @@ export default function PromotionForm({
 
   // Gửi dữ liệu lên server
   const save = async () => {
-    setFree([]);
+    setZeroMessage('');
     setSaving(true);
     try {
       await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, minStart));
@@ -187,7 +206,7 @@ export default function PromotionForm({
         {title}
       </Typography>
       <ErrorToast message={error} onClose={() => setError('')} />
-      <ZeroPriceDialog open={free.length > 0} onCancel={() => setFree([])} onSave={save} />
+      <ZeroPriceDialog message={zeroMessage} onCancel={() => setZeroMessage('')} onSave={save} />
 
       <Box sx={{ bgcolor: C.surface, borderRadius: 3.5, border: `1px solid ${C.border}`, p: { xs: 2.5, sm: 3 } }}>
         <Section title="Thông tin chung" description="Tên, mô tả và thời gian diễn ra chương trình.">

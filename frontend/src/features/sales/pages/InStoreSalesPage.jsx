@@ -15,7 +15,7 @@ import HoldExpiryDialog from '../components/HoldExpiryDialog';
 import { useIdleOrder, usePosOrders, useSaleCodes, useTransferWatcher } from '../hooks';
 import { C, NO_EFFECTS, noEffectStyles, noticeSx } from '../theme';
 import { CONNECTION_ERROR, FAMILY_DISCOUNT_PERCENT } from '../constants';
-import { isPaid, saleTotals } from '../utils';
+import { discountError, isPaid, saleTotals } from '../utils';
 
 const LOCKED = 'Hóa đơn đang chờ chuyển khoản. Mở mã QR để hủy thanh toán chuyển khoản nếu cần sửa hóa đơn.';
 
@@ -33,6 +33,9 @@ export default function InStoreSalesPage() {
   const receipt = activeOrder.paid;
   const locked = Boolean(activeOrder.transfer || receipt);
   const { subtotal, discount, total, paid, change } = saleTotals(activeOrder);
+  const maxPercent = account?.role === 'FAMILY_MEMBER' ? FAMILY_DISCOUNT_PERCENT : null;
+  // Bớt hàng làm mức giảm đã nhập không còn hợp lệ: giữ nguyên số đã nhập, báo lỗi và chặn thanh toán
+  const discountProblem = cart.length ? discountError(activeOrder.discountType, activeOrder.discount, subtotal, maxPercent) : '';
 
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -223,6 +226,7 @@ export default function InStoreSalesPage() {
   async function completeSale(paymentMethod) {
     const cash = paymentMethod === 'CASH';
     if (!cart.length) return showError('Vui lòng thêm sản phẩm vào hóa đơn.');
+    if (discountProblem) return showError(discountProblem);
     if (!cash && total <= 0) return showError('Hóa đơn 0 đ chỉ thanh toán được bằng tiền mặt.');
     if (cash && activeOrder.customerPaid !== '' && paid < total) return showError('Tiền khách trả chưa đủ.');
     if (submittingRef.current) return;
@@ -233,6 +237,8 @@ export default function InStoreSalesPage() {
     const totals = saleTotals(order);
     try {
       if (!order.cart.length) return;
+      const lateProblem = discountError(order.discountType, order.discount, totals.subtotal, maxPercent);
+      if (lateProblem) return showError(lateProblem);
       const sale = await pos.checkout(order, paymentMethod);
       if (isPaid(sale)) {
         finishOrder(order.id, sale, cash && totals.paid > 0 ? totals.paid : undefined);
@@ -311,7 +317,8 @@ export default function InStoreSalesPage() {
           subtotal={subtotal}
           discountType={activeOrder.discountType}
           discountNumber={Number(activeOrder.discount) || 0}
-          discountValue={discount}
+          discountValue={discountProblem && activeOrder.discountType === 'amount' ? Number(activeOrder.discount) : discount}
+          discountError={discountProblem}
           onOpenDiscount={() => setDiscountOpen(true)}
           total={total}
           customerPaid={activeOrder.customerPaid}
@@ -330,7 +337,7 @@ export default function InStoreSalesPage() {
         type={activeOrder.discountType}
         value={activeOrder.discount}
         subtotal={subtotal}
-        maxPercent={account?.role === 'FAMILY_MEMBER' ? FAMILY_DISCOUNT_PERCENT : null}
+        maxPercent={maxPercent}
         onApply={(discountType, value) => {
           pos.updateActiveOrder({ discount: value, discountType });
           setDiscountOpen(false);

@@ -4,7 +4,7 @@ import { PictureOutlined, SearchOutlined } from '@ant-design/icons';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { useCategories } from '../hooks';
 import { C, fieldSx } from '../theme';
-import { busyLabel, priceRange, productIdOf, productNameOf, salePrice } from '../utils';
+import { busyLabel, priceRange, priceWarning, productIdOf, productNameOf, salePrice } from '../utils';
 
 // Độ rộng cột và kiểu bảng chọn sản phẩm
 const columns = {
@@ -17,7 +17,7 @@ const checkSx = { p: 0.5, '&:hover': { bgcolor: 'transparent' }, '&.Mui-checked'
 // Chữ thường tiếng Việt để tìm kiếm
 const vi = (text) => String(text || '').toLocaleLowerCase('vi-VN');
 
-// Một dòng sản phẩm: giá nhập, giá bán, giá sau giảm (đỏ khi thấp hơn giá nhập hoặc bằng 0)
+// Một dòng sản phẩm: giá nhập, giá bán, giá sau giảm (đỏ kèm cảnh báo khi về 0 đ, thấp hơn hoặc bằng giá nhập)
 function ProductRow({ product, checked, busy, discount, categoryName, onToggle }) {
   const blocked = busy && !checked;
   const discounted = Number(discount.value) > 0 && product.minPrice != null;
@@ -25,8 +25,7 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
   const saleMax = discounted ? salePrice(product.maxPrice ?? product.minPrice, discount.type, discount.value) : null;
   const sale = discounted ? priceRange({ minPrice: saleMin, maxPrice: saleMax }) : '—';
   const hasCost = product.minCost != null;
-  const belowCost = discounted && hasCost && (saleMin < Number(product.minCost) || saleMax < Number(product.maxCost ?? product.minCost));
-  const free = discounted && Number(product.minPrice) > 0 && saleMin <= 0;
+  const warning = priceWarning(product, discount.type, discount.value);
   return (
     <Box
       onClick={blocked ? undefined : onToggle}
@@ -57,7 +56,7 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
           {productNameOf(product)}
         </Typography>
         <Typography noWrap sx={{ fontSize: 12, color: busy ? C.yellowText : C.muted }}>
-          {busy ? `Đang thuộc KM ${busyLabel(busy)}` : [product.sku, categoryName].filter(Boolean).join(' · ') || '—'}
+          {busy ? `Đang thuộc KM ${busyLabel(busy)}` : categoryName || '—'}
         </Typography>
       </Box>
       <Typography sx={{ ...desktop, fontSize: 13, textAlign: 'center', color: Number(product.totalStock) > 0 ? C.text : C.error }}>
@@ -68,8 +67,8 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
       </Typography>
       <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text, textAlign: 'right' }}>{priceRange(product)}</Typography>
       <Box sx={{ ...desktop, textAlign: 'right' }}>
-        <Typography sx={{ fontSize: 13, fontWeight: 700, color: belowCost || free ? C.error : C.yellowText }}>{sale}</Typography>
-        {belowCost && <Typography sx={{ fontSize: 11, color: C.error }}>Thấp hơn giá nhập</Typography>}
+        <Typography sx={{ fontSize: 13, fontWeight: 700, color: warning ? C.error : C.yellowText }}>{sale}</Typography>
+        {warning && <Typography sx={{ fontSize: 11, color: C.error }}>{warning}</Typography>}
       </Box>
     </Box>
   );
@@ -90,7 +89,7 @@ export default function ProductPicker({ products, loading, selected, busy, disco
     };
     return products.filter((p) => {
       const inCategory = category === 'ALL' || inBranch(String(p.categoryId ?? ''));
-      return inCategory && [productNameOf(p), p.sku].some((v) => vi(v).includes(vi(search.trim())));
+      return inCategory && vi(productNameOf(p)).includes(vi(search.trim()));
     });
   }, [products, search, category, categoryById]);
 

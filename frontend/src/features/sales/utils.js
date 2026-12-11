@@ -58,6 +58,17 @@ export const discountAmount = (type, value, subtotal) => {
   return type === 'percent' ? Math.round((subtotal * Math.min(100, number)) / 100) : Math.min(subtotal, Math.round(number));
 };
 
+// Lỗi của mức giảm so với tổng tiền hàng (rỗng nếu hợp lệ); maxPercent là mức giảm tối đa của thành viên gia đình
+export const discountError = (type, value, subtotal, maxPercent = null) => {
+  const number = Math.max(0, Number(value) || 0);
+  if (!number) return '';
+  if ((type === 'percent' && number > 100) || (type === 'amount' && number > subtotal))
+    return 'Giảm giá lớn hơn tổng tiền hàng, vui lòng sửa lại.';
+  if (maxPercent != null && discountAmount(type, number, subtotal) * 100 > subtotal * maxPercent)
+    return `Thành viên gia đình chỉ được giảm tối đa ${maxPercent}% tổng tiền hàng.`;
+  return '';
+};
+
 // Tính tiền hàng, giảm giá, tổng phải trả, tiền khách đưa và tiền thối
 export function saleTotals(order) {
   const subtotal = order.cart.reduce((sum, line) => sum + line.price * line.quantity, 0);

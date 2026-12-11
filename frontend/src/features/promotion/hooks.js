@@ -48,16 +48,15 @@ export function usePromotion(promotionId, kind, suffix = '') {
   return { promotion: wrongKind ? null : data, error, reload };
 }
 
-// Gắn khoảng giá nhập vào từng sản phẩm
+// Gắn khoảng giá nhập và giá bán / giá nhập từng biến thể vào từng sản phẩm
 const withCosts = (products) =>
   promotionApi.productCosts().then(
     (costs) => {
       const byId = new Map(costs.map((c) => [String(c.productId), c]));
-      return products.map((p) => ({
-        ...p,
-        minCost: byId.get(String(productIdOf(p)))?.minCost,
-        maxCost: byId.get(String(productIdOf(p)))?.maxCost
-      }));
+      return products.map((p) => {
+        const cost = byId.get(String(productIdOf(p)));
+        return { ...p, minCost: cost?.minCost, maxCost: cost?.maxCost, variantCosts: cost?.variants || [] };
+      });
     },
     () => products
   );

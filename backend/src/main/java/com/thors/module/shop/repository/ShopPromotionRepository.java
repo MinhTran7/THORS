@@ -1,11 +1,11 @@
 package com.thors.module.shop.repository;
 
 import com.thors.module.promotion.entity.Promotion;
+import com.thors.module.promotion.service.ShopTime;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,7 +50,8 @@ public class ShopPromotionRepository {
     }
 
     public List<Map<String, Object>> findPromotedProducts() {
-        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+        // Ngày khuyến mãi lưu theo giờ Việt Nam: truyền thẳng LocalDateTime (Timestamp.valueOf bị đổi sang UTC, lệch 7 tiếng)
+        LocalDateTime now = ShopTime.now();
         Map<Object, Map<String, Object>> items = new LinkedHashMap<>();
         for (Map<String, Object> row : jdbcTemplate.queryForList(SQL, now, now)) {
             if (items.containsKey(row.get("productId"))) continue;

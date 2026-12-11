@@ -17,7 +17,8 @@ export const productNameOf = (product) => product.productName || 'Sản phẩm c
 export const money = (value) => `${Number(value || 0).toLocaleString('vi-VN')} đ`;
 
 // Mức giảm: 10% hoặc 20.000 đ
-export const discountText = (p) => (p.discountType === 'PERCENT' ? `${Number(p.discountValue)}%` : money(p.discountValue));
+export const discountText = (p) =>
+  p.discountType === 'PERCENT' ? `${Number(p.discountValue).toLocaleString('vi-VN')}%` : money(p.discountValue);
 
 // Mức giảm tối đa của mã giảm theo %
 export const capText = (p) => (p.discountType === 'PERCENT' && p.maxDiscountAmount ? `Tối đa ${money(p.maxDiscountAmount)}` : '');
@@ -34,6 +35,32 @@ export const salePrice = (price, discountType, discountValue) => {
   const value = Number(price);
   const discount = discountType === 'PERCENT' ? Math.round((value * Number(discountValue)) / 100) : Number(discountValue);
   return Math.max(0, value - discount);
+};
+
+// Cảnh báo giá sau giảm của một sản phẩm (so từng biến thể): 0 đ > thấp hơn giá nhập > bằng giá nhập
+export const priceWarning = (product, discountType, discountValue) => {
+  if (!(Number(discountValue) > 0) || product.minPrice == null) return '';
+  if (Number(product.minPrice) > 0 && salePrice(product.minPrice, discountType, discountValue) <= 0) return 'Giá bán 0đ';
+  const gaps = (product.variantCosts || [])
+    .filter((v) => v.price != null && v.cost != null)
+    .map((v) => salePrice(v.price, discountType, discountValue) - Number(v.cost));
+  if (gaps.some((gap) => gap < 0)) return 'Thấp hơn giá nhập';
+  if (gaps.some((gap) => gap === 0)) return 'Bằng giá nhập';
+  return '';
+};
+// Mã giảm giá 100% có thể làm đơn còn 0 đ: khi không có mức giảm tối đa hoặc mức giảm tối đa >= đơn tối thiểu
+export const isFreeOrderVoucher = (form) =>
+  form.discountType === 'PERCENT' &&
+  Number(form.discountValue) >= 100 &&
+  (!form.maxDiscountAmount || Number(form.maxDiscountAmount) >= Number(form.minOrderValue));
+
+// Ô nhập %: chỉ giữ số và tối đa 2 chữ số thập phân (gõ dấu , hoặc .): "12,5" -> "12.5"
+export const toPercentInput = (text) => {
+  const [whole, ...rest] = text
+    .replace(/,/g, '.')
+    .replace(/[^\d.]/g, '')
+    .split('.');
+  return rest.length ? `${whole.slice(0, 3)}.${rest.join('').slice(0, 2)}` : whole.slice(0, 3);
 };
 
 // Các sản phẩm đã chọn bị giảm còn 0 đ (để hỏi lại trước khi lưu)
@@ -97,7 +124,7 @@ export const toForm = (p, productIds) => ({
   name: p.name || '',
   description: p.description || '',
   discountType: p.discountType,
-  discountValue: String(Math.round(Number(p.discountValue))),
+  discountValue: String(p.discountType === 'PERCENT' ? Number(p.discountValue) : Math.round(Number(p.discountValue))),
   minOrderValue: Number(p.minOrderValue) > 0 ? String(Math.round(p.minOrderValue)) : '',
   maxDiscountAmount: p.maxDiscountAmount ? String(Math.round(p.maxDiscountAmount)) : '',
   usageLimit: p.usageLimit ? String(p.usageLimit) : '',

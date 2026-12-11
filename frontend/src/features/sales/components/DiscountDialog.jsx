@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Box, Button, Dialog, InputAdornment, TextField, Typography } from '@mui/material';
 import { C, choiceSx, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
 import { DISCOUNT_TYPES } from '../constants';
-import { cleanPercentInput, discountAmount, formatNumberInput, money, percentText } from '../utils';
+import { cleanPercentInput, discountAmount, discountError, formatNumberInput, money, percentText } from '../utils';
 
 // Popup nhập giảm giá cho hóa đơn
 export default function DiscountDialog({ open, type, value, subtotal, maxPercent, onApply, onClose }) {
@@ -20,12 +20,8 @@ export default function DiscountDialog({ open, type, value, subtotal, maxPercent
 
   // Kiểm tra mức giảm rồi áp dụng
   function apply() {
-    const number = Number(draftValue) || 0;
-    if ((draftType === 'percent' && number > 100) || (draftType === 'amount' && number > subtotal))
-      return setDraftError('Giảm giá không được vượt tổng tiền hàng.');
-    const amount = discountAmount(draftType, number, subtotal);
-    if (maxPercent != null && amount * 100 > subtotal * maxPercent)
-      return setDraftError(`Thành viên gia đình chỉ được giảm tối đa ${maxPercent}% tổng tiền hàng.`);
+    const error = discountError(draftType, draftValue, subtotal, maxPercent);
+    if (error) return setDraftError(error);
     onApply(draftType, draftValue);
   }
 

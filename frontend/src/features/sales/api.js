@@ -18,6 +18,7 @@ export const salesApi = {
   sellers: () => api('/sales/in-store/sellers'),
   paymentSummary: ({ from, to }) => api(`/sales/in-store/payment-summary${query({ from, to })}`),
   variantSales: (productId) => api(`/sales/in-store/prices/${productId}`),
+  salePrices: () => api('/sales/in-store/prices'),
   cancel: (orderId, draftKey) => api(`/sales/in-store/${orderId}/cancel`, { method: 'POST', body: { draftKey } }),
   keepTransfer: (orderId) => api(`/sales/in-store/${orderId}/hold`, { method: 'PUT' }),
   simulatePaid: (orderId) => api(`/sales/in-store/${orderId}/simulate-paid`, { method: 'POST' }),

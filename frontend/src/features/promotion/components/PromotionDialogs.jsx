@@ -68,14 +68,12 @@ export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, o
   );
 }
 
-// Popup hỏi lại khi có sản phẩm bị giảm còn 0 đ
-export function ZeroPriceDialog({ open, onCancel, onSave }) {
+// Popup hỏi lại khi có thể bán 0 đ (sản phẩm giảm còn 0 đ hoặc mã giảm 100%)
+export function ZeroPriceDialog({ message, onCancel, onSave }) {
   return (
-    <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth slotProps={dialogPaper}>
+    <Dialog open={Boolean(message)} onClose={onCancel} maxWidth="xs" fullWidth slotProps={dialogPaper}>
       <DialogContent sx={{ pt: 3 }}>
-        <Typography sx={{ fontSize: 14, color: C.text, lineHeight: 1.6 }}>
-          Hiện có sản phẩm giảm còn 0đ. Bạn có chắc chắn muốn lưu khuyến mãi không?
-        </Typography>
+        <Typography sx={{ fontSize: 14, color: C.text, lineHeight: 1.6 }}>{message} Bạn có chắc chắn muốn lưu khuyến mãi không?</Typography>
       </DialogContent>
       <DialogActions sx={{ p: 2, pt: 1 }}>
         <Button onClick={onCancel} sx={{ color: C.muted, textTransform: 'none', fontSize: 13.5, borderRadius: 2 }}>

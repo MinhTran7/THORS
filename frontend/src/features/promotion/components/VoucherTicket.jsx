@@ -25,7 +25,7 @@ export const isUpcoming = (p) => new Date(p.startDate) > new Date();
 // Tách mức giảm thành số và đơn vị để hiển thị
 const discountParts = (p) => {
   const v = Number(p.discountValue) || 0;
-  if (isPercent(p)) return [v, '%'];
+  if (isPercent(p)) return [v.toLocaleString('vi-VN'), '%'];
   return v >= 1000 ? [Math.round(v / 1000), 'K'] : [v, 'đ'];
 };
 

@@ -40,6 +40,9 @@ public class InStoreSalesRepository {
     public record VariantStock(BigDecimal price, int available) {
     }
 
+    public record VariantPrice(int productId, BigDecimal price) {
+    }
+
     public record Variant(int detailId, int productId, String productName, String size, String color, BigDecimal price,
                           int available, boolean active) {
         // Bản sao với số còn bán được mới
@@ -67,6 +70,15 @@ public class InStoreSalesRepository {
         jdbc.query(sql, rs -> {
             result.put(rs.getInt("detail_id"), new VariantStock(rs.getBigDecimal("price"), rs.getInt("available")));
         }, productId);
+        return result;
+    }
+
+    // Giá gốc của mọi biến thể đã có giá: mã biến thể -> (mã sản phẩm, giá)
+    public Map<Integer, VariantPrice> findVariantPrices() {
+        Map<Integer, VariantPrice> result = new LinkedHashMap<>();
+        jdbc.query("SELECT detail_id, product_id, price FROM product_detail WHERE price IS NOT NULL", rs -> {
+            result.put(rs.getInt("detail_id"), new VariantPrice(rs.getInt("product_id"), rs.getBigDecimal("price")));
+        });
         return result;
     }
 

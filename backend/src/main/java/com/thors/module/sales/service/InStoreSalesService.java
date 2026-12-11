@@ -283,6 +283,14 @@ public class InStoreSalesService {
         return result;
     }
 
+    // Giá gốc và giá sau khuyến mãi đang chạy của mọi biến thể (cho ô tìm kiếm sản phẩm)
+    public Map<Integer, SalePrice> salePrices() {
+        BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
+        Map<Integer, SalePrice> result = new LinkedHashMap<>();
+        sales.findVariantPrices().forEach((detailId, v) -> result.put(detailId, quoter.apply(v.productId(), v.price())));
+        return result;
+    }
+
     // Kiểm tra yêu cầu thanh toán, trả về bản đã chuẩn hóa (giảm giá, phương thức, draftKey)
     private static CreateInStoreSaleRequest validate(CreateInStoreSaleRequest request) {
         if (request == null) {
