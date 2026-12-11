@@ -6,13 +6,18 @@ import * as Yup from 'yup';
  * Backend kiểm tra lại lần nữa (ContactNormalizer.java), nên luật ở đây chỉ để báo lỗi sớm cho người dùng.
  */
 
-// Mật khẩu MỚI (đăng ký, đổi / đặt lại mật khẩu): 6–64 ký tự và tối đa 72 byte (giới hạn của BCrypt).
-// Màn hình ĐĂNG NHẬP không dùng luật này, chỉ yêu cầu không để trống.
+// Mật khẩu MỚI (đăng ký, đổi / đặt lại mật khẩu): 8–64 ký tự, có ít nhất 1 chữ cái và 1 chữ số, không có
+// khoảng trắng (trước đây "   123" - 3 dấu cách + 123 - vẫn đặt được), tối đa 72 byte (giới hạn của BCrypt).
+// Màn hình ĐĂNG NHẬP không dùng luật này, chỉ yêu cầu không để trống (mật khẩu cũ vẫn đăng nhập được).
 // features/account/validation.js dùng lại luật này (tên newPassword) cho đổi mật khẩu / tạo thành viên.
+// Backend kiểm tra lại y hệt, cùng thứ tự câu báo, ở ContactNormalizer.password.
+export const PASSWORD_HINT = 'Mật khẩu từ 8 ký tự, có cả chữ và số, không có khoảng trắng.';
 export const password = Yup.string()
   .required('Nhập mật khẩu.')
-  .min(6, 'Mật khẩu cần ít nhất 6 ký tự.')
+  .test('space', 'Mật khẩu không được có khoảng trắng.', (v) => !v || !/\s/.test(v))
+  .min(8, 'Mật khẩu cần ít nhất 8 ký tự.')
   .max(64, 'Mật khẩu tối đa 64 ký tự.')
+  .test('letter-digit', 'Mật khẩu phải có cả chữ và số.', (v) => !v || (/\p{L}/u.test(v) && /[0-9]/.test(v)))
   .test(
     'bytes',
     'Mật khẩu có nhiều chữ có dấu nên bị quá dài. Hãy bớt chữ có dấu hoặc rút ngắn mật khẩu.',

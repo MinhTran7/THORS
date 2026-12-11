@@ -8,7 +8,6 @@ import { CheckCircleFilled, SafetyCertificateOutlined, InfoCircleOutlined, UserO
 import { useAuth } from 'features/auth/AuthProvider';
 import { useCrumbs } from 'layouts/crumbs';
 import { clearCsrf } from 'services/http';
-import { isLowercaseChar, isNumber, isSpecialChar, isUppercaseChar } from 'utils/password-validation';
 import { accountsApi } from '../api';
 import { brand, cardSx, fs } from '../tokens';
 import { confirmPassword, newPassword } from '../validation';
@@ -24,12 +23,14 @@ const schema = Yup.object({
   confirmPassword
 });
 
+// Đúng các điều kiện của luật mật khẩu mới (features/auth/validation.js, ContactNormalizer.password).
+// Trước đây ghi cả "chữ hoa và chữ thường", "ký tự đặc biệt" dù hệ thống không bắt buộc.
 function requirementsFor(value) {
   return [
-    { label: 'Ít nhất 6 ký tự', ok: value.length >= 6 },
-    { label: 'Có chữ hoa và chữ thường', ok: isUppercaseChar(value) && isLowercaseChar(value) },
-    { label: 'Có một chữ số', ok: isNumber(value) },
-    { label: 'Có một ký tự đặc biệt', ok: isSpecialChar(value) }
+    { label: 'Ít nhất 8 ký tự', ok: value.length >= 8 },
+    { label: 'Có chữ cái', ok: /\p{L}/u.test(value) },
+    { label: 'Có chữ số', ok: /[0-9]/.test(value) },
+    { label: 'Không có khoảng trắng', ok: value.length > 0 && !/\s/.test(value) }
   ];
 }
 

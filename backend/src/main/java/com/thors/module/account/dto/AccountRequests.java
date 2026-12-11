@@ -3,15 +3,18 @@ package com.thors.module.account.dto;
 import jakarta.validation.constraints.*;
 
 public class AccountRequests {
+  // Câu báo tiếng Việt cho mọi ô bắt buộc (không có message thì Spring trả "must not be blank").
+  // Ô mật khẩu mới dùng @NotEmpty để mật khẩu toàn dấu cách nhận câu "không được có khoảng trắng" của
+  // ContactNormalizer.password.
   public record Create(
-          @NotBlank String role,
-          @NotBlank String fullName,
-          @NotBlank @Email String email,
+          @NotBlank(message = "Chọn vai trò.") String role,
+          @NotBlank(message = "Nhập họ và tên.") String fullName,
+          @NotBlank(message = "Nhập email.") @Email(message = "Email không hợp lệ.") String email,
           String phone,
-          @NotBlank String password,
-          @NotBlank String confirmPassword) {}
+          @NotEmpty(message = "Nhập mật khẩu.") String password,
+          @NotEmpty(message = "Xác nhận mật khẩu.") String confirmPassword) {}
 
-  public record Edit(@NotBlank String fullName, String status) {}
+  public record Edit(@NotBlank(message = "Nhập họ và tên.") String fullName, String status) {}
 
   /**
    * fullName bắt buộc; phone null / rỗng = giữ nguyên. Ảnh đại diện không đổi qua đây mà qua
@@ -19,15 +22,17 @@ public class AccountRequests {
    * lý ở sổ địa chỉ (shipping_address).
    */
   public record UpdateProfile(
-          @NotBlank @Size(max = 100) String fullName,
-          @Size(max = 15) String phone) {}
+          @NotBlank(message = "Nhập họ và tên.") @Size(max = 100, message = "Họ tên tối đa 100 ký tự.") String fullName,
+          @Size(max = 15, message = "Số điện thoại gồm 10 chữ số, bắt đầu bằng 0.") String phone) {}
 
-  public record StatusChange(@NotBlank String status) {}
+  public record StatusChange(@NotBlank(message = "Chọn trạng thái.") String status) {}
 
-  public record Password(@NotBlank String password, @NotBlank String confirmPassword) {}
+  public record Password(
+          @NotEmpty(message = "Nhập mật khẩu mới.") String password,
+          @NotEmpty(message = "Xác nhận mật khẩu.") String confirmPassword) {}
 
-  public record Phone(@NotBlank String phone) {}
+  public record Phone(@NotBlank(message = "Nhập số điện thoại.") String phone) {}
 
   /** Chủ cửa hàng quên mật khẩu gửi yêu cầu để Admin đặt lại. */
-  public record PasswordResetRequest(@NotBlank String identifier) {}
+  public record PasswordResetRequest(@NotBlank(message = "Nhập email.") String identifier) {}
 }

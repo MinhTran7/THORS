@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Divider } from '@mui/material';
 import { FieldsForm } from '../components/AuthForm';
 import { useCapabilities } from '../components/ChannelPicker';
-import { registerSchema, safeReturn, tidyEmail, tidyName } from '../validation';
+import { PASSWORD_HINT, registerSchema, safeReturn, tidyEmail, tidyName } from '../validation';
 import { post } from 'services/http';
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -64,7 +64,7 @@ export default function RegisterPage() {
               label="Mật khẩu"
               type="password"
               icon={<LockOutlined />}
-              hint="Mật khẩu từ 6 ký tự. Bạn sẽ nhận mã OTP để xác minh email."
+              hint={`${PASSWORD_HINT} Bạn sẽ nhận mã OTP để xác minh email.`}
               autoComplete="new-password"
             />
             <ShopField
