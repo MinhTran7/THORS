@@ -785,7 +785,7 @@ function StoreDashboard({ account }) {
                   <Table size="small">
                     <TableHead>
                       <TableRow>
-                        {['STT', 'Sản phẩm', 'Số lượng', 'Tiền hàng'].map((h, i) => (
+                        {['STT', 'Sản phẩm', 'Số lượng', 'Doanh thu'].map((h, i) => (
                           <TableCell
                             key={h}
                             align={i >= 2 ? 'right' : i === 0 ? 'center' : 'left'}
@@ -828,7 +828,7 @@ function StoreDashboard({ account }) {
                             {count(p.quantity)}
                           </TableCell>
                           <TableCell align="right" sx={{ py: 1.75, fontSize: 13.5, color: C.muted }}>
-                            {money(p.itemsAmount)}
+                            {money(p.revenue ?? p.itemsAmount)}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -854,7 +854,7 @@ function StoreDashboard({ account }) {
                 <EmptyState message={loading ? 'Đang tải...' : `Chưa có sản phẩm nào được bán trong ${rangeLabel}.`} />
               )}
               <Typography sx={{ fontSize: 12, color: T.subtle, mt: 1.25 }}>
-                Tiền hàng = số lượng × đơn giá trên đơn, chưa trừ giảm giá cấp đơn.
+                Doanh thu = tiền bán sản phẩm trong khoảng đã chọn, đã chia giảm giá cấp đơn theo tỷ lệ và trừ tiền hoàn khi khách trả hàng.
               </Typography>
             </DashboardCard>
 

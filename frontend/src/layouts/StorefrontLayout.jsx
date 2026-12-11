@@ -13,6 +13,7 @@ import StoreSearch from 'features/shop/StoreSearch';
 import StoreNotificationBell from 'features/notification/StoreNotificationBell';
 import { ThorsLogo } from 'features/auth/components/ShopAuthArt';
 import ImageSearchButton from 'features/imagesearch/ImageSearchButton';
+import PendingCartHandler from 'features/shop/PendingCartHandler';
 import { C, FONT_URL, LOGO_FONT, SANS, Icon, container, countBadgeSx, iconBtnSx, linkSx } from 'features/shop/storeTheme';
 
 /**
@@ -709,6 +710,7 @@ export function StoreFooter({ settings }) {
 
 export default function StorefrontLayout() {
   useStoreFonts();
+  const { account } = useAuth();
   const { pathname } = useLocation();
   const [categories, setCategories] = useState([]);
   // Thông tin chung của website (thanh thông báo, footer) — sửa ở Kênh bán hàng > Website
@@ -791,6 +793,11 @@ export default function StorefrontLayout() {
       </Box>
 
       <StoreFooter settings={website} />
+
+      {/* Chọn "Thêm vào giỏ hàng" khi chưa đăng nhập -> đăng nhập xong được đưa tới /cart: thêm sản phẩm đã chọn
+          ở đây (khung chung của mọi trang cửa hàng), vì trang giỏ hàng trước đây không gắn PendingCartHandler
+          nên sản phẩm bị bỏ quên. Giỏ hàng nghe sự kiện thors:cart-changed để tự tải lại. */}
+      {account?.role === 'CUSTOMER' && <PendingCartHandler />}
     </Box>
   );
 }

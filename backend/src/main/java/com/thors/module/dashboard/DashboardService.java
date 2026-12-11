@@ -425,24 +425,36 @@ public class DashboardService {
                 "SELECT pd.product_id AS productId, p.product_name AS productName,"
                         + " SUM(oi.quantity) AS quantity,"
                         + " SUM(oi.quantity * oi.unit_price) AS itemsAmount,"
-                        // Ảnh chính của sản phẩm (ảnh đánh dấu chính trước, chưa bị xóa)
-                        + " (SELECT pi.image_url FROM product_image pi WHERE pi.product_id = pd.product_id"
-                        + " AND pi.deleted_at IS NULL ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl"
+                        // Doanh thu của sản phẩm = tiền hàng − phần giảm giá cấp đơn chia theo tỷ lệ tiền hàng
+                        // − tiền đã hoàn cho dòng này qua phiếu trả hàng đã hoàn tất (không tính phí ship).
+                        + " ROUND(SUM(oi.quantity * oi.unit_price"
+                        + "   - CASE WHEN o.items_amount > 0"
+                        + "       THEN oi.quantity * oi.unit_price * COALESCE(o.discount_amount, 0) / o.items_amount ELSE 0 END"
+                        + "   - COALESCE(rt.refunded, 0)), 0) AS revenue,"
+                        // Ảnh chính của sản phẩm (ảnh đánh dấu chính trước, chưa bị xóa).
+                        // Schema v4: ảnh sản phẩm nằm ở bảng media (owner_type = 'PRODUCT'), không còn bảng product_image.
+                        + " (SELECT pi.url FROM media pi WHERE pi.owner_type = 'PRODUCT' AND pi.owner_id = pd.product_id"
+                        + " AND pi.deleted_at IS NULL ORDER BY pi.is_primary DESC, pi.media_id ASC LIMIT 1) AS imageUrl"
                         + " FROM order_item oi"
                         + " JOIN orders o ON o.order_id = oi.order_id"
                         + " JOIN product_detail pd ON pd.detail_id = oi.detail_id"
                         + " JOIN product p ON p.product_id = pd.product_id"
+                        + " LEFT JOIN (SELECT rri.order_item_id, SUM(rri.refund_amount) AS refunded"
+                        + "   FROM return_request_item rri"
+                        + "   JOIN return_request rr ON rr.return_request_id = rri.return_request_id"
+                        + "   WHERE rr.status = 'COMPLETED' GROUP BY rri.order_item_id) rt"
+                        + " ON rt.order_item_id = oi.order_item_id"
                         + " WHERE " + PAID_SQL
                         + " AND o.order_date >= ? AND o.order_date < ?"
                         + creatorFilter(onlyCreator, args)
                         + " GROUP BY pd.product_id, p.product_name"
-                        + " ORDER BY quantity DESC, itemsAmount DESC, p.product_name ASC";
+                        + " ORDER BY quantity DESC, revenue DESC, p.product_name ASC";
         return canonical(jdbc.queryForList(sql, args.toArray()), TOP_PRODUCT_KEYS);
     }
 
     // Khóa JSON cố định (H2 trả nhãn cột chữ thường, MySQL giữ nguyên chữ hoa/thường của alias)
     private static final List<String> TOP_PRODUCT_KEYS =
-            List.of("productId", "productName", "quantity", "itemsAmount", "imageUrl");
+            List.of("productId", "productName", "quantity", "itemsAmount", "revenue", "imageUrl");
     private static final List<String> ALERT_KEYS =
             List.of("detailId", "productName", "size", "color", "stockQuantity", "sellable", "minStock", "state");
 

@@ -4,6 +4,7 @@ import { checkoutFromCart } from './checkout';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { colorHex } from 'features/shop/ShopCommon';
 import { forgetProductDetail, loadProductDetail, productIdOf, productLink, resolveProductId } from './cartProduct';
+import { getImageColors, sameColor } from 'features/product/productDescription';
 /**
  * Giỏ hàng THORS (kiểu Shopee), nối API backend:
  *  GET  /api/cart                      xem giỏ
@@ -243,6 +244,37 @@ export default function CartPage({ onCheckout }) {
   }, [items, productIds]);
   const productIdFor = (item) => item.productId ?? productIds.get(item.name) ?? null;
 
+  // Ảnh theo đúng màu khách chọn: API giỏ chỉ trả ảnh đại diện của sản phẩm (thường là màu đầu tiên), nên
+  // lấy ảnh đã được chủ shop gắn với màu đó (giống trang chi tiết). Màu chưa có ảnh riêng thì giữ ảnh đại diện.
+  const [colorImages, setColorImages] = useState(() => new Map());
+  const colorKey = (productId, color) => `${productId}|${String(color || '').trim().toLowerCase()}`;
+  useEffect(() => {
+    let alive = true;
+    items.forEach((item) => {
+      const productId = productIdFor(item);
+      if (!productId || !item.color) return;
+      const key = colorKey(productId, item.color);
+      if (colorImages.has(key)) return;
+      setColorImages((prev) => new Map(prev).set(key, null)); // đang tải, khỏi gọi lại
+      loadProductDetail(productId)
+        .then((d) => {
+          const imageColors = getImageColors(d?.product?.description);
+          // Chỉ đổi ảnh khi thật sự có ảnh gắn đúng màu này (ảnh đầu tiên của màu, như trang chi tiết)
+          const match = (d?.images || []).find((url) => sameColor(imageColors[url], item.color)) || null;
+          if (alive && match) setColorImages((prev) => new Map(prev).set(key, match));
+        })
+        .catch(() => {});
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, productIds]);
+  const imageFor = (item) => {
+    const productId = productIdFor(item);
+    return (productId && colorImages.get(colorKey(productId, item.color))) || item.imageUrl;
+  };
+
   // Đổi màu / size: thêm phân loại mới với cùng số lượng (không vượt tồn kho) rồi xóa dòng cũ
   const changeVariant = async (item, variant) => {
     setError('');
@@ -374,11 +406,11 @@ export default function CartPage({ onCheckout }) {
                   <div className="thc-prod">
                     {href ? (
                       <Link to={href} className="thc-thumb" tabIndex={-1} aria-hidden="true">
-                        {item.imageUrl ? <img src={item.imageUrl} alt="" /> : item.name.charAt(0)}
+                        {imageFor(item) ? <img src={imageFor(item)} alt="" /> : item.name.charAt(0)}
                       </Link>
                     ) : (
                       <div className="thc-thumb" aria-hidden="true">
-                        {item.imageUrl ? <img src={item.imageUrl} alt="" /> : item.name.charAt(0)}
+                        {imageFor(item) ? <img src={imageFor(item)} alt="" /> : item.name.charAt(0)}
                       </div>
                     )}
                     <div className="thc-info">
