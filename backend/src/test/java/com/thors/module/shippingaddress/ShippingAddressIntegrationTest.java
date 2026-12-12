@@ -15,11 +15,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.thors.common.ApiErrors;
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
-import com.thors.module.address.repository.AddressRepository;
 import com.thors.module.shippingaddress.controller.ShippingAddressController;
 import com.thors.module.shippingaddress.repository.ShippingAddressRepository;
 import com.thors.module.shippingaddress.service.ShippingAddressService;
-import com.thors.module.shippingaddress.service.ShippingAddressValidator;
 import com.thors.security.SessionAccess;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -34,8 +32,12 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import jakarta.persistence.EntityManagerFactory;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
@@ -50,8 +52,8 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 /**
  * Integration test cho sheet "Shipping Address" (Report Integration Test). Mỗi test đi trọn luồng:
  * request HTTP (MockMvc) → ShippingAddressController → ShippingAddressService (@Transactional thật)
- * → ShippingAddressValidator + AddressRepository.knownPhones → ShippingAddressRepository → H2 (bảng user và
- * shipping_address theo database/SQL_v3.sql, gồm khóa duy nhất "một địa chỉ mặc định / khách"), rồi đọc thẳng DB.
+ * → ShippingAddressRepository (JPA/Hibernate thật) → H2 (bảng user và
+ * shipping_address theo database thors_v4, gồm khóa duy nhất "một địa chỉ mặc định / khách"), rồi đọc thẳng DB.
  * Chỉ SessionAccess (ai đang đăng nhập) được giả lập; lỗi đổi sang JSON bằng ApiErrors thật.
  */
 @SpringJUnitWebConfig(ShippingAddressIntegrationTest.Config.class)
@@ -71,6 +73,7 @@ class ShippingAddressIntegrationTest {
     @TestConfiguration
     @EnableWebMvc
     @EnableTransactionManagement
+    @EnableJpaRepositories(basePackageClasses = ShippingAddressRepository.class)
     static class Config {
         @Bean
         DataSource dataSource() {
@@ -78,7 +81,7 @@ class ShippingAddressIntegrationTest {
                     "jdbc:h2:mem:addr" + UUID.randomUUID().toString().replace("-", "")
                             + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER;DB_CLOSE_DELAY=-1", "sa", "");
             var jdbc = new JdbcTemplate(db);
-            // Cột theo database/SQL_v3.sql (bảng user rút gọn: chỉ cột cần cho module này)
+            // Cột theo database thors_v4 (bảng user rút gọn: chỉ cột cần cho module này)
             jdbc.execute("""
                     CREATE TABLE `user` (
                       user_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -95,12 +98,10 @@ class ShippingAddressIntegrationTest {
                       ward_code VARCHAR(20) NOT NULL,
                       ward_name VARCHAR(100) NOT NULL,
                       address_detail VARCHAR(255) NOT NULL,
-                      latitude DECIMAL(10,7) DEFAULT NULL,
-                      longitude DECIMAL(10,7) DEFAULT NULL,
-                      is_default TINYINT NOT NULL DEFAULT 0,
-                      is_deleted TINYINT NOT NULL DEFAULT 0,
-                      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                      is_default INT NOT NULL DEFAULT 0,
+                      is_deleted INT NOT NULL DEFAULT 0,
+                      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                       default_user_id INT GENERATED ALWAYS AS (CASE WHEN is_default = 1 AND is_deleted = 0 THEN user_id END),
                       CONSTRAINT uq_shipping_address_default UNIQUE (default_user_id),
                       CONSTRAINT fk_shipping_address_user FOREIGN KEY (user_id) REFERENCES `user` (user_id),
@@ -112,11 +113,20 @@ class ShippingAddressIntegrationTest {
         }
 
         @Bean JdbcTemplate jdbc(DataSource ds) { return new JdbcTemplate(ds); }
-        @Bean PlatformTransactionManager transactionManager(DataSource ds) { return new DataSourceTransactionManager(ds); }
-        @Bean ShippingAddressRepository shippingAddressRepository(JdbcTemplate db) { return new ShippingAddressRepository(db); }
-        @Bean AddressRepository addressRepository(JdbcTemplate db) { return new AddressRepository(db); }
-        @Bean ShippingAddressValidator validator(AddressRepository a) { return new ShippingAddressValidator(a); }
-        @Bean ShippingAddressService service(ShippingAddressRepository r, ShippingAddressValidator v) { return new ShippingAddressService(r, v); }
+
+        // JPA thật (Hibernate) trên H2, không tự tạo bảng: chạy đúng entity / JPQL như khi chạy ứng dụng
+        @Bean
+        LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource ds) {
+            var factory = new LocalContainerEntityManagerFactoryBean();
+            factory.setDataSource(ds);
+            factory.setPackagesToScan("com.thors.module.shippingaddress.entity");
+            factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+            factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "none"));
+            return factory;
+        }
+
+        @Bean PlatformTransactionManager transactionManager(EntityManagerFactory emf) { return new JpaTransactionManager(emf); }
+        @Bean ShippingAddressService service(ShippingAddressRepository r) { return new ShippingAddressService(r); }
 
         @Bean SessionAccess sessions() {
             var sessions = mock(SessionAccess.class);

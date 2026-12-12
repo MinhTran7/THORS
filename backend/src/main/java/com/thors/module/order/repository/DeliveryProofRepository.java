@@ -1,90 +1,82 @@
 package com.thors.module.order.repository;
 
-import java.sql.ResultSet;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * Minh chứng giao hàng (bảng order_delivery_proof, migration 2026-11-13_order_delivery_proof.sql).
- *
- * <p>Nhóm dùng chung một database và mỗi người tự chạy migration. Chưa có bảng thì {@link #ready()} trả
- * false và luồng giao hàng chạy như cũ (không bắt buộc ảnh). Chạy migration xong, tính năng tự bật trong
- * vòng {@link #RECHECK_MS} ms, không cần khởi động lại server.
+ * Minh chứng giao hàng của đơn cửa hàng tự giao: ảnh nằm trong bảng media (owner_type = 'DELIVERY_PROOF',
+ * owner_id = shipment_id của chuyến giao đi), ghi chú và người xác nhận nằm ở shipment.note /
+ * shipment.delivered_by, thời điểm là shipment.delivered_at.
  */
 @Repository
 public class DeliveryProofRepository {
-    private static final Logger log = LoggerFactory.getLogger(DeliveryProofRepository.class);
-    static final long RECHECK_MS = 60_000;
-
-    private static final String CHECK_SQL =
-            "SELECT COUNT(*) FROM information_schema.tables"
-                    + " WHERE table_schema = DATABASE() AND LOWER(table_name) = 'order_delivery_proof'";
 
     /** Ảnh, ghi chú, thời điểm và người xác nhận đã giao. */
     public record Proof(List<String> imageUrls, String note, LocalDateTime createdAt, String createdByName) {}
 
+    /** Ảnh đã đẩy lên Cloudinary: đường dẫn và public_id (để xóa / thay sau này). */
+    public record Image(String url, String publicId) {}
+
+    private record Shipment(int id, String note, LocalDateTime deliveredAt, String deliveredByName) {}
+
     private final JdbcTemplate db;
-    private volatile boolean ready;
-    private volatile long checkedAt;
 
     public DeliveryProofRepository(JdbcTemplate db) {
         this.db = db;
     }
 
-    /** true nếu DB đã có bảng order_delivery_proof. Có rồi thì nhớ luôn; chưa thì kiểm tra lại sau mỗi phút. */
-    public boolean ready() {
-        if (ready) return true;
-        long now = System.currentTimeMillis();
-        if (now - checkedAt < RECHECK_MS) return false;
-        synchronized (this) {
-            if (ready || now - checkedAt < RECHECK_MS) return ready;
-            checkedAt = now;
-            try {
-                Integer found = db.queryForObject(CHECK_SQL, Integer.class);
-                ready = found != null && found == 1;
-            } catch (RuntimeException e) {
-                ready = false;
-            }
-            if (!ready)
-                log.info("Minh chứng giao hàng đang tắt: database chưa chạy migration 2026-11-13_order_delivery_proof.sql");
-            return ready;
-        }
-    }
-
-    public void insert(int orderId, List<String> imageUrls, String note, int createdBy) {
-        db.update(
-                "INSERT INTO order_delivery_proof (order_id, image_urls, note, created_by) VALUES (?, ?, ?, ?)",
-                orderId,
-                String.join("\n", imageUrls),
-                note,
-                createdBy);
-    }
-
-    public Optional<Proof> find(int orderId) {
-        if (!ready()) return Optional.empty();
+    private Optional<Shipment> outbound(int orderId) {
         return db.query(
                         """
-                        SELECT p.image_urls, p.note, p.created_at, u.full_name
-                        FROM order_delivery_proof p
-                        LEFT JOIN `user` u ON u.user_id = p.created_by
-                        WHERE p.order_id = ?
+                        SELECT s.shipment_id, s.note, s.delivered_at, u.full_name
+                        FROM shipment s LEFT JOIN `user` u ON u.user_id = s.delivered_by
+                        WHERE s.order_id = ? AND s.direction = 'OUTBOUND'
                         """,
-                        (ResultSet rs, int i) ->
-                                new Proof(
-                                        Arrays.stream(rs.getString("image_urls").split("\n"))
-                                                .filter(s -> !s.isBlank())
-                                                .toList(),
+                        (rs, i) ->
+                                new Shipment(
+                                        rs.getInt("shipment_id"),
                                         rs.getString("note"),
-                                        rs.getObject("created_at", LocalDateTime.class),
+                                        rs.getObject("delivered_at", LocalDateTime.class),
                                         rs.getString("full_name")),
                         orderId)
                 .stream()
                 .findFirst();
+    }
+
+    /**
+     * Lưu minh chứng vào chuyến giao đi của đơn. Gọi sau khi đơn đã chuyển sang "Đã giao" (chuyến giao đi
+     * luôn có từ lúc đơn chuyển sang "Đang giao").
+     */
+    public void insert(int orderId, List<Image> images, String note, int deliveredBy) {
+        int shipmentId =
+                outbound(orderId)
+                        .orElseThrow(() -> new IllegalStateException("Đơn " + orderId + " chưa có chuyến giao đi"))
+                        .id();
+        db.update("UPDATE shipment SET note = ?, delivered_by = ? WHERE shipment_id = ?", note, deliveredBy, shipmentId);
+        for (Image image : images)
+            db.update(
+                    "INSERT INTO media (owner_type, owner_id, url, cloud_public_id, uploaded_by)"
+                            + " VALUES ('DELIVERY_PROOF', ?, ?, ?, ?)",
+                    shipmentId,
+                    image.url(),
+                    image.publicId(),
+                    deliveredBy);
+    }
+
+    /** Minh chứng của đơn; rỗng nếu đơn chưa có ảnh minh chứng (đơn GHN, đơn chưa giao...). */
+    public Optional<Proof> find(int orderId) {
+        Shipment s = outbound(orderId).orElse(null);
+        if (s == null) return Optional.empty();
+        List<String> urls =
+                db.queryForList(
+                        "SELECT url FROM media WHERE owner_type = 'DELIVERY_PROOF' AND owner_id = ? AND deleted_at IS NULL"
+                                + " ORDER BY media_id",
+                        String.class,
+                        s.id());
+        if (urls.isEmpty()) return Optional.empty();
+        return Optional.of(new Proof(urls, s.note(), s.deliveredAt(), s.deliveredByName()));
     }
 }

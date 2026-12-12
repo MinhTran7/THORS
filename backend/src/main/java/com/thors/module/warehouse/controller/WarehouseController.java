@@ -8,7 +8,6 @@ import com.thors.module.warehouse.service.WarehouseDocuments;
 import com.thors.module.warehouse.service.WarehouseReceiving;
 import com.thors.module.warehouse.service.WarehouseInventory;
 import com.thors.module.warehouse.service.WarehouseLayout;
-import com.thors.module.warehouse.service.WarehouseMoveRequests;
 import com.thors.module.warehouse.service.WarehouseOrders;
 import com.thors.module.warehouse.service.WarehousePhotos;
 import com.thors.module.warehouse.service.WarehousePolicy;
@@ -35,7 +34,6 @@ public class WarehouseController {
     private final WarehouseSettlements settlements;
     private final WarehouseInventory inventory;
     private final WarehouseCounts counts;
-    private final WarehouseMoveRequests moveRequests;
     private final WarehouseDefects defects;
     // Nhập kho kèm xếp kệ bắt buộc. null = cách cũ (chỉ dùng khi test tự dựng controller).
     private final WarehouseReceiving receiving;
@@ -53,7 +51,6 @@ public class WarehouseController {
             WarehouseSettlements settlements,
             WarehouseInventory inventory,
             WarehouseCounts counts,
-            WarehouseMoveRequests moveRequests,
             WarehouseDefects defects,
             WarehouseReceiving receiving) {
         this.sessions = sessions;
@@ -67,7 +64,6 @@ public class WarehouseController {
         this.settlements = settlements;
         this.inventory = inventory;
         this.counts = counts;
-        this.moveRequests = moveRequests;
         this.defects = defects;
         this.receiving = receiving;
     }
@@ -84,7 +80,6 @@ public class WarehouseController {
             WarehouseSettlements settlements,
             WarehouseInventory inventory,
             WarehouseCounts counts,
-            WarehouseMoveRequests moveRequests,
             WarehouseDefects defects) {
         this.sessions = sessions;
         this.docs = docs;
@@ -97,7 +92,6 @@ public class WarehouseController {
         this.settlements = settlements;
         this.inventory = inventory;
         this.counts = counts;
-        this.moveRequests = moveRequests;
         this.defects = defects;
         this.receiving = null;
     }
@@ -189,8 +183,8 @@ public class WarehouseController {
     }
 
     @PostMapping("/counts/{id}/cancel")
-    public Object cancelCount(@PathVariable int id, @Valid @RequestBody Reason r) {
-        return counts.end(sessions.current(), id, "cancel", r.reason());
+    public Object cancelCount(@PathVariable int id, @Valid @RequestBody(required = false) OptionalReason r) {
+        return counts.end(sessions.current(), id, "cancel", r == null ? null : r.reason());
     }
 
     @GetMapping("/orders")
@@ -324,11 +318,7 @@ public class WarehouseController {
     public Object confirm(
             @PathVariable int id,
             @Valid @RequestBody(required = false) Confirm r) {
-        return docs.confirm(
-                sessions.current(),
-                id,
-                r == null ? null : r.expectedRemaining(),
-                r == null ? null : r.picks());
+        return docs.confirm(sessions.current(), id, r == null ? null : r.expectedRemaining());
     }
 
     /** Goods check of a receipt waiting for it ("Chờ kiểm hàng"): one scanned label or a typed count. */
@@ -404,8 +394,8 @@ public class WarehouseController {
     @PostMapping("/documents/{id}/cancel")
     public Object cancel(
             @PathVariable int id,
-            @Valid @RequestBody Reason r) {
-        return docs.end(sessions.current(), id, "cancel", r.reason());
+            @Valid @RequestBody(required = false) OptionalReason r) {
+        return docs.end(sessions.current(), id, "cancel", r == null ? null : r.reason());
     }
 
     @PostMapping("/documents/{id}/close")
@@ -425,6 +415,20 @@ public class WarehouseController {
             @PathVariable int id,
             @Valid @RequestBody Rack r) {
         return layout.saveRack(sessions.current(), id, r);
+    }
+
+    /** Xóa kệ (chỉ chủ cửa hàng, kệ không còn hàng). */
+    @DeleteMapping("/racks/{id}")
+    public Object deleteRack(@PathVariable int id) {
+        return layout.deleteRack(sessions.current(), id);
+    }
+
+    /** Xóa tầng (chỉ chủ cửa hàng, tầng không còn hàng). */
+    @DeleteMapping("/racks/{rack}/tiers/{id}")
+    public Object deleteTier(
+            @PathVariable int rack,
+            @PathVariable int id) {
+        return layout.deleteTier(sessions.current(), rack, id);
     }
 
     @PostMapping("/racks/{rack}/tiers")
@@ -447,6 +451,12 @@ public class WarehouseController {
         return layout.saveRelativeRack(sessions.current(), id, r);
     }
 
+    /** Tạo Khu tạm (chỗ để hàng ngoài kệ khi kho đầy). */
+    @PostMapping("/racks/temporary")
+    public Object temporaryArea(@Valid @RequestBody(required = false) TempArea r) {
+        return layout.createTemporaryArea(sessions.current(), r == null ? null : r.name());
+    }
+
     @PostMapping("/racks/tidy")
     public Object tidyRacks() {
         return layout.tidyRacks(sessions.current());
@@ -465,30 +475,16 @@ public class WarehouseController {
         return layout.move(sessions.current(), r);
     }
 
-    /** Family: shelving/moving waits for the owner. Owner: applied at once (same as /moves). */
-    @PostMapping("/move-requests")
-    public Object requestMove(@Valid @RequestBody Move r) {
-        return moveRequests.submit(sessions.current(), r);
+    /** Chủ cửa hàng xác nhận yêu cầu xếp / chuyển / sửa mô tả - ảnh của Family. */
+    @PostMapping("/locations/{id}/request/approve")
+    public Object approveLocationRequest(@PathVariable int id) {
+        return layout.approveRequest(sessions.current(), id);
     }
 
-    @GetMapping("/move-requests")
-    public Object moveRequests(@RequestParam(required = false) String status) {
-        return moveRequests.list(sessions.current(), status);
-    }
-
-    @PostMapping("/move-requests/{id}/approve")
-    public Object approveMove(@PathVariable int id) {
-        return moveRequests.approve(sessions.current(), id);
-    }
-
-    @PostMapping("/move-requests/{id}/reject")
-    public Object rejectMove(@PathVariable int id, @Valid @RequestBody Reason r) {
-        return moveRequests.end(sessions.current(), id, "reject", r.reason());
-    }
-
-    @PostMapping("/move-requests/{id}/cancel")
-    public Object cancelMove(@PathVariable int id) {
-        return moveRequests.end(sessions.current(), id, "cancel", null);
+    /** Hủy yêu cầu (chủ cửa hàng hoặc người gửi), không cần lý do. */
+    @PostMapping("/locations/{id}/request/cancel")
+    public Object cancelLocationRequest(@PathVariable int id) {
+        return layout.cancelRequest(sessions.current(), id);
     }
 
     @PatchMapping("/locations/{id}")

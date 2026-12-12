@@ -8,7 +8,7 @@ import { ActionDialogs } from '../components/PromotionDialogs';
 import { OrdersReport, SalesReport } from '../components/ReportCards';
 import { usePromotion, usePromotionActions } from '../hooks';
 import { C, primaryButtonSx, secondaryButtonSx } from '../theme';
-import { KIND } from '../utils';
+import { KIND } from '../constants';
 
 export default function PromotionDetailPage({ kind = 'PRODUCT' }) {
   const navigate = useNavigate();
@@ -16,7 +16,6 @@ export default function PromotionDetailPage({ kind = 'PRODUCT' }) {
   const { base, title, name } = KIND[kind];
   useCrumbs([title, `Chi tiết ${name}`]);
   const { promotion, error, reload } = usePromotion(promotionId, kind);
-  // Xóa xong về danh sách; kết thúc sớm thì tải lại chi tiết
   const actions = usePromotionActions((done) => (done.deletes ? navigate(base, { replace: true }) : reload()));
 
   if (error)

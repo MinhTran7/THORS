@@ -4,8 +4,10 @@ import jakarta.persistence.*;
 import org.hibernate.annotations.DynamicInsert;
 
 /**
- * Bảng {@code product_unit}: sổ hàng lỗi (mỗi chiếc lỗi một dòng, xem ProductUnits). Các cột thời gian
- * (in_at, defect_at...) do câu UPDATE ghi bằng đồng hồ DB, nên không ánh xạ ở đây.
+ * Bảng {@code product_unit}: sổ hàng lỗi (mỗi chiếc lỗi một dòng, xem ProductUnits). SQL_v4.1 gộp các cột
+ * defect_* cũ vào một cột JSON {@code defect_info} ({"types","note","source","by","at","resolved_by",
+ * "resolved_at","resolve_note"}); ảnh lỗi ở bảng media (UNIT_DEFECT). Lúc nhập = {@code created_at} do DB điền.
+ * Các câu ghi lỗi viết SQL gốc (JSON_OBJECT / JSON_SET, giờ theo đồng hồ DB), nên không ánh xạ cột JSON ở đây.
  */
 @Entity
 @Table(name = "product_unit")
@@ -32,4 +34,8 @@ public class ProductUnitEntity {
 
     @Column(name = "note")
     public String note;
+
+    /** NULL / OPEN / FIXED / DISCARDED / RETURNED / SOLD. */
+    @Column(name = "defect_status")
+    public String defectStatus;
 }

@@ -111,6 +111,10 @@ public class WarehouseCatalog {
         var variants = checkVariants(r.variants());
         if (s.count("SELECT COUNT(*) FROM category WHERE category_id=? AND status='ACTIVE'", r.categoryId()) == 0)
             throw new ApiException(400, "CATALOG_INVALID", "Hãy chọn danh mục đang hoạt động.");
+        // Cùng luật với module Sản phẩm (requireLeafCategory): danh mục còn danh mục con thì không gắn sản phẩm
+        if (s.count("SELECT COUNT(*) FROM category WHERE parent_id=?", r.categoryId()) > 0)
+            throw new ApiException(
+                    400, "CATEGORY_HAS_CHILDREN", "Danh mục này còn danh mục con. Hãy chọn tiếp danh mục con ở ô bên cạnh.");
         if (!Boolean.TRUE.equals(r.allowSimilar())) {
             var same = similar(a, r.productName()).stream().filter(p -> Boolean.TRUE.equals(p.get("exact"))).toList();
             if (!same.isEmpty())

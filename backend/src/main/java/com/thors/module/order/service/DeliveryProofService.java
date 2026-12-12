@@ -4,9 +4,9 @@ import com.cloudinary.Cloudinary;
 import com.cloudinary.utils.ObjectUtils;
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
-import com.thors.module.order.delivery.GhnShippingService;
 import com.thors.module.order.dto.OrderViews.Detail;
 import com.thors.module.order.repository.DeliveryProofRepository;
+import com.thors.module.order.repository.DeliveryProofRepository.Image;
 import com.thors.module.order.repository.DeliveryProofRepository.Proof;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -28,9 +28,6 @@ import org.springframework.web.multipart.MultipartFile;
  * Minh chứng giao hàng: đơn cửa hàng tự giao chỉ được chuyển sang "Đã giao"
  * khi người giao tải lên 1–{@value #MAX_IMAGES} ảnh lúc giao, kèm ghi chú tùy chọn. Đơn GHN không qua đây
  * vì GHN tự báo đã giao.
- *
- * <p>Chỉ bắt buộc khi database đã chạy migration 2026-11-13_order_delivery_proof.sql; chưa chạy thì luồng
- * "Xác nhận đã giao" giữ như cũ để không chặn việc của cả nhóm trên database chung.
  */
 @Service
 public class DeliveryProofService {
@@ -51,9 +48,9 @@ public class DeliveryProofService {
         this.cloudinary = cloudinary;
     }
 
-    /** true nếu bấm "Xác nhận đã giao" phải kèm ảnh minh chứng (database đã có bảng). */
+    /** Bấm "Xác nhận đã giao" luôn phải kèm ảnh minh chứng (giữ để giao diện hỏi qua API như cũ). */
     public boolean required() {
-        return proofs.ready();
+        return true;
     }
 
     /**
@@ -74,11 +71,6 @@ public class DeliveryProofService {
     public Map<String, Object> confirmDelivered(Account actor, int orderId, List<MultipartFile> images, String note) {
         if (!Set.of("OWNER", "FAMILY_MEMBER").contains(actor.role()))
             throw new ApiException(403, "ROLE", "Chỉ chủ shop và người nhà được xử lý đơn hàng online.");
-        if (!required())
-            throw new ApiException(
-                    409,
-                    "DELIVERY_PROOF_UNAVAILABLE",
-                    "Database chưa chạy migration 2026-11-13_order_delivery_proof.sql nên chưa lưu được ảnh minh chứng.");
 
         // Kiểm tra đơn trước khi đẩy ảnh, để không tải ảnh lên vô ích
         Detail order = orders.detail(actor, orderId);
@@ -97,7 +89,7 @@ public class DeliveryProofService {
         try {
             for (byte[] bytes : files) urls.add(upload(orderId, bytes));
             Detail delivered = orders.changeStatus(actor, orderId, OrderStatus.DELIVERED, null, null, null, null, null);
-            proofs.insert(orderId, urls, safeNote, actor.id());
+            proofs.insert(orderId, urls.stream().map(u -> new Image(u, publicIdOf(u))).toList(), safeNote, actor.id());
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("order", delivered);
             result.put("proof", proofs.find(orderId).orElse(null));
@@ -184,12 +176,17 @@ public class DeliveryProofService {
         return url.toString();
     }
 
+    /** public_id Cloudinary của ảnh trong thư mục minh chứng (bỏ đuôi file); null nếu không thuộc thư mục đó. */
+    static String publicIdOf(String url) {
+        int at = url.indexOf("/" + FOLDER + "/");
+        return at < 0 ? null : url.substring(at + 1).replaceFirst("\\.[a-zA-Z0-9]+$", "");
+    }
+
     /** Xóa ảnh vừa đẩy lên khi thao tác thất bại; lỗi chỉ ghi log để không che lỗi gốc. */
     private void destroy(List<String> urls) {
         for (String url : urls) {
-            int at = url.indexOf("/" + FOLDER + "/");
-            if (at < 0) continue;
-            String publicId = url.substring(at + 1).replaceFirst("\\.[a-zA-Z0-9]+$", "");
+            String publicId = publicIdOf(url);
+            if (publicId == null) continue;
             try {
                 cloudinary.uploader().destroy(publicId, ObjectUtils.asMap("resource_type", "image", "invalidate", true));
             } catch (Exception e) {

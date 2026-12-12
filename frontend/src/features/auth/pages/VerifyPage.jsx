@@ -4,6 +4,7 @@ import { Alert, Button, Typography } from '@mui/material';
 import { SafetyOutlined } from '@ant-design/icons';
 import * as Yup from 'yup';
 import { FieldsForm } from '../components/AuthForm';
+import { useAutoClear } from '../components/useAutoClear';
 import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { api, post } from 'services/http';
 import { useAuth } from '../AuthProvider';
@@ -21,6 +22,7 @@ export default function VerifyPage() {
   const [seconds, setSeconds] = useState(passed ? (passed.resendIn ?? passed.resendSeconds) : 0);
   const [lockLeft, setLockLeft] = useState(passed?.lockSeconds || 0);
   const [error, setError] = useState('');
+  useAutoClear(error, () => setError('')); // lỗi hiện 5 giây rồi tự ẩn
   const [busy, setBusy] = useState(false);
   // Đổi formKey = vẽ lại form từ đầu → xóa lỗi cũ của nút "Xác minh" (chỉ hiện 1 thông báo mới nhất)
   const [formKey, setFormKey] = useState(0);

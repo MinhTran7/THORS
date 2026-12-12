@@ -64,25 +64,26 @@ public class WarehouseSettlements {
     }
 
     private BigDecimal value(int doc) {
-        return s.jdbc()
-                .queryForObject(
-                        "SELECT COALESCE(SUM(quantity*unit_price),0) FROM stock_receipt_item WHERE receipt_id=?",
-                        BigDecimal.class,
-                        doc);
+        return s.jpa().receiptItems().value(doc);
     }
 
-    private BigDecimal sum(String where, Object... args) {
-        return s.jdbc()
-                .queryForObject(
-                        "SELECT COALESCE(SUM(amount),0) FROM supplier_settlement WHERE voided_at IS NULL AND " + where,
-                        BigDecimal.class,
-                        args);
-    }
+    /**
+     * SQL_v4.1 bỏ cột supplier_settlement.supplier_name: tên nhà cung cấp của một khoản = nhà cung cấp của phiếu
+     * nó gắn vào (phiếu trả, không có thì phiếu nhập), lấy như {@link WarehouseStore#supplierName}: tên của phiếu,
+     * không có thì của phiếu nguồn, rồi phiếu nguồn của phiếu nguồn. {@code x} = bí danh bảng supplier_settlement.
+     */
+    private static final String SUPPLIER_NAME =
+            "COALESCE(TRIM(COALESCE(sr.manufacturer_name,sp.manufacturer_name,sg.manufacturer_name)),'')";
+
+    private static final String SUPPLIER_JOIN =
+            " LEFT JOIN stock_receipt sr ON sr.receipt_id=COALESCE(x.return_id,x.target_receipt_id)"
+                    + " LEFT JOIN stock_receipt sp ON sp.receipt_id=sr.source_receipt_id"
+                    + " LEFT JOIN stock_receipt sg ON sg.receipt_id=sp.source_receipt_id";
 
     /** Part of a dispatched return not yet refunded, offset, held as credit or exchanged. */
     private BigDecimal unsettled(int returnId) {
         return value(returnId)
-                .subtract(sum("return_id=? AND settlement_type IN ('REFUND','DEBT_OFFSET','CREDIT_HOLD','EXCHANGE')", returnId));
+                .subtract(s.jpa().settlements().sumForReturn(returnId, List.of("REFUND", "DEBT_OFFSET", "CREDIT_HOLD", "EXCHANGE")));
     }
 
     /** Credit held by a supplier (all its returns) minus what was already used. */
@@ -93,10 +94,11 @@ public class WarehouseSettlements {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT supplier_name,settlement_type,SUM(amount) AS amount FROM supplier_settlement
-                WHERE voided_at IS NULL AND settlement_type IN ('CREDIT_HOLD','CREDIT_USE')
-                GROUP BY supplier_name,settlement_type
-                """))
+                SELECT SUPPLIER_NAME AS supplier_name,x.settlement_type,SUM(x.amount) AS amount FROM supplier_settlement x
+                SUPPLIER_JOIN
+                WHERE x.voided_at IS NULL AND x.settlement_type IN ('CREDIT_HOLD','CREDIT_USE')
+                GROUP BY SUPPLIER_NAME,x.settlement_type
+                """.replace("SUPPLIER_NAME", SUPPLIER_NAME).replace("SUPPLIER_JOIN", SUPPLIER_JOIN)))
             if (WarehouseOrders.supplierKey(row.get("supplier_name")).equals(key))
                 balance =
                         "CREDIT_HOLD".equals(row.get("settlement_type"))
@@ -120,8 +122,8 @@ public class WarehouseSettlements {
         if (!is(doc, "source_type", "PURCHASE_ORDER"))
             throw invalid("Phiếu nhập hàng đổi không phát sinh công nợ.");
         var value = value(receipt);
-        var paid = sum("target_receipt_id=? AND settlement_type='PAYMENT'", receipt);
-        var offset = sum("target_receipt_id=? AND settlement_type IN ('DEBT_OFFSET','CREDIT_USE')", receipt);
+        var paid = s.jpa().settlements().sumForReceipt(receipt, List.of("PAYMENT"));
+        var offset = s.jpa().settlements().sumForReceipt(receipt, List.of("DEBT_OFFSET", "CREDIT_USE"));
         // Phiếu mới đang Chờ kiểm hàng: chưa trả gì trước khi theo dõi (giống lúc nhập kho xong)
         Object paidBefore = doc.get("paid_before_tracking");
         if (paidBefore == null && is(doc, "status", "APPROVED")) paidBefore = BigDecimal.ZERO;
@@ -154,8 +156,8 @@ public class WarehouseSettlements {
     public Map<String, Object> record(Account a, Settlement r) {
         policy.owner(a);
         s.lock();
-        var existing = s.jdbc().queryForList("SELECT * FROM supplier_settlement WHERE request_key=?", r.requestKey());
-        if (!existing.isEmpty()) return existing.get(0); // retried request
+        var existing = s.jpa().settlements().findByRequestKey(r.requestKey());
+        if (existing.isPresent()) return entry(existing.get().settlementId); // retried request
         String type = r.type(), supplier;
         Integer returnId = null, itemId = null, target = null, quantity = null;
         BigDecimal amount = r.amount();
@@ -171,11 +173,7 @@ public class WarehouseSettlements {
                     throw invalid("Chọn dòng hàng và số lượng nhà cung cấp sẽ đổi.");
                 var line = s.one("SELECT * FROM stock_receipt_item WHERE receipt_item_id=?", r.itemId());
                 if (num(line, "receipt_id") != returnId) throw invalid("Dòng hàng không thuộc phiếu trả này.");
-                long done =
-                        s.count(
-                                "SELECT COALESCE(SUM(quantity),0) FROM supplier_settlement WHERE return_item_id=?"
-                                        + " AND settlement_type='EXCHANGE' AND voided_at IS NULL",
-                                r.itemId());
+                long done = s.jpa().settlements().exchanged(r.itemId());
                 long left = num(line, "quantity") - done;
                 if (r.quantity() > left)
                     throw invalid(
@@ -211,7 +209,6 @@ public class WarehouseSettlements {
         if (money && r.method() == null) throw invalid("Chọn hình thức thanh toán.");
         var entry = new SupplierSettlementEntity();
         entry.settlementType = type;
-        entry.supplierName = supplier;
         entry.returnId = returnId;
         entry.returnItemId = itemId;
         entry.targetReceiptId = target;
@@ -229,7 +226,8 @@ public class WarehouseSettlements {
     }
 
     private Map<String, Object> entry(int id) {
-        return s.one("SELECT * FROM supplier_settlement WHERE settlement_id=?", id);
+        return s.one("SELECT x.*," + SUPPLIER_NAME + " AS supplier_name FROM supplier_settlement x" + SUPPLIER_JOIN
+                + " WHERE x.settlement_id=?", id);
     }
 
     public Map<String, Object> voidEntry(Account a, int id, String reason) {
@@ -242,11 +240,7 @@ public class WarehouseSettlements {
         if ("EXCHANGE".equals(type)) {
             // Replacement goods already received through confirmed receipts must stay covered.
             int item = num(row, "return_item_id");
-            long agreed =
-                    s.count(
-                            "SELECT COALESCE(SUM(quantity),0) FROM supplier_settlement WHERE return_item_id=? AND"
-                                    + " settlement_type='EXCHANGE' AND voided_at IS NULL",
-                            item);
+            long agreed = s.jpa().settlements().exchanged(item);
             long received =
                     s.count(
                             """
@@ -314,13 +308,14 @@ public class WarehouseSettlements {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT x.*,u.full_name AS creator_name,v.full_name AS voider_name,p.product_name,d.color,d.size
+                SELECT x.*,SUPPLIER_NAME AS supplier_name,u.full_name AS creator_name,v.full_name AS voider_name,
+                  p.product_name,d.color,d.size
                 FROM supplier_settlement x JOIN `user` u ON u.user_id=x.created_by
-                LEFT JOIN `user` v ON v.user_id=x.voided_by
+                LEFT JOIN `user` v ON v.user_id=x.voided_by SUPPLIER_JOIN
                 LEFT JOIN stock_receipt_item i ON i.receipt_item_id=x.return_item_id
                 LEFT JOIN product_detail d ON d.detail_id=i.detail_id LEFT JOIN product p ON p.product_id=d.product_id
                 WHERE x.return_id=? OR x.target_receipt_id=? ORDER BY x.transaction_date,x.settlement_id
-                """,
+                """.replace("SUPPLIER_NAME", SUPPLIER_NAME).replace("SUPPLIER_JOIN", SUPPLIER_JOIN),
                                 id,
                                 id);
         var result = new LinkedHashMap<String, Object>();
@@ -359,9 +354,10 @@ public class WarehouseSettlements {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT supplier_name,settlement_type,SUM(amount) AS amount FROM supplier_settlement
-                WHERE voided_at IS NULL GROUP BY supplier_name,settlement_type ORDER BY supplier_name
-                """)) {
+                SELECT SUPPLIER_NAME AS supplier_name,x.settlement_type,SUM(x.amount) AS amount FROM supplier_settlement x
+                SUPPLIER_JOIN
+                WHERE x.voided_at IS NULL GROUP BY SUPPLIER_NAME,x.settlement_type ORDER BY SUPPLIER_NAME
+                """.replace("SUPPLIER_NAME", SUPPLIER_NAME).replace("SUPPLIER_JOIN", SUPPLIER_JOIN))) {
             var m = of.apply(row.get("supplier_name"));
             String field = row.get("settlement_type").toString().toLowerCase(Locale.ROOT) + "_amount";
             m.put(field, ((BigDecimal) m.get(field)).add((BigDecimal) row.get("amount")));

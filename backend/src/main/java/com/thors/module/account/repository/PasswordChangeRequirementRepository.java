@@ -31,7 +31,7 @@ public class PasswordChangeRequirementRepository {
   /** Đánh dấu tài khoản phải đổi mật khẩu. */
   public void require(int userId) {
     if (!ready()) return;
-    users.setMustChangePassword(userId, true);
+    users.setMustChangePassword(userId, 1);
   }
 
   public boolean required(int userId) {
@@ -41,6 +41,6 @@ public class PasswordChangeRequirementRepository {
 
   public void clear(int userId) {
     if (!ready()) return;
-    users.setMustChangePassword(userId, false);
+    users.setMustChangePassword(userId, 0);
   }
 }

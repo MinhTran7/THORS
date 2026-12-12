@@ -30,7 +30,6 @@ import {
   UnorderedListOutlined,
   UserOutlined,
   ColumnHeightOutlined,
-  CameraOutlined,
   WarningOutlined
 } from '@ant-design/icons';
 
@@ -83,7 +82,7 @@ const OWNER_MENU = [
     icon: <ImportOutlined />,
     children: [
       { to: '/warehouse/suppliers', label: 'Nhà cung cấp', icon: <ContactsOutlined /> },
-      { to: '/warehouse/orders', label: 'Đơn đặt hàng nhập', icon: <FileAddOutlined /> },
+      { to: '/warehouse/orders', label: 'Đơn đặt hàng', icon: <FileAddOutlined /> },
       { to: '/warehouse/receipts', label: 'Phiếu nhập hàng', icon: <ReconciliationOutlined /> },
       { to: '/warehouse/returns', label: 'Trả hàng nhà cung cấp', icon: <RollbackOutlined /> }
     ]
@@ -124,7 +123,6 @@ export const NAVIGATION = {
     { to: '/orders', label: 'Đơn hàng', icon: <ShoppingOutlined /> },
     { to: '/addresses', label: 'Địa chỉ của tôi', icon: <EnvironmentOutlined /> },
     { to: '/body-profile', label: 'Số đo của tôi', icon: <ColumnHeightOutlined /> },
-    { to: '/try-on-history', label: 'Ảnh mặc thử', icon: <CameraOutlined /> },
     profile
   ]
 };

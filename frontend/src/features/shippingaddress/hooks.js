@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchProvinces, fetchWards } from 'features/cart/vnAddress';
-import { deleteShippingAddress, getShippingAddresses, setDefaultShippingAddress } from 'services/shippingAddressService';
+import { shippingAddressApi } from './api';
 
 export function useAddresses() {
   const [addresses, setAddresses] = useState([]);
@@ -8,9 +8,8 @@ export function useAddresses() {
   const [error, setError] = useState('');
 
   const reload = useCallback(async () => {
-    setLoading(true);
     try {
-      setAddresses(await getShippingAddresses());
+      setAddresses(await shippingAddressApi.list());
       setError('');
     } catch (err) {
       setError(err.message || 'Không thể tải danh sách địa chỉ giao hàng.');
@@ -23,7 +22,6 @@ export function useAddresses() {
     reload();
   }, [reload]);
 
-  // Gọi API rồi tải lại danh sách; lỗi ném ra để trang hiện trong hộp xác nhận
   const thenReload = (request) => async (address) => {
     await request(address.addressId);
     await reload();
@@ -34,35 +32,49 @@ export function useAddresses() {
     loading,
     error,
     clearError: () => setError(''),
-    makeDefault: thenReload(setDefaultShippingAddress),
-    remove: thenReload(deleteShippingAddress)
+    makeDefault: thenReload(shippingAddressApi.setDefault),
+    remove: thenReload(shippingAddressApi.remove)
   };
 }
 
-// Danh sách Tỉnh/Thành phố và Phường/Xã của tỉnh đang chọn
+export function useAddress(id) {
+  const [address, setAddress] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    shippingAddressApi
+      .detail(id)
+      .then(setAddress)
+      .catch((err) => setError(err.message || 'Không thể tải địa chỉ giao hàng.'));
+  }, [id]);
+
+  return { address, error };
+}
+
 export function useProvinces(provinceCode) {
   const [provinces, setProvinces] = useState([]);
   const [wards, setWards] = useState([]);
-  const [error, setError] = useState('');
+  const [provinceError, setProvinceError] = useState('');
+  const [wardError, setWardError] = useState('');
 
   useEffect(() => {
     fetchProvinces()
       .then(setProvinces)
-      .catch(() => setError('Không tải được danh sách Tỉnh/Thành phố.'));
+      .catch(() => setProvinceError('Không tải được danh sách Tỉnh/Thành phố.'));
   }, []);
 
   useEffect(() => {
     setWards([]);
+    setWardError('');
     if (!provinceCode) return undefined;
-    // Đổi tỉnh liên tục: bỏ kết quả của lần tải cũ về muộn
     let alive = true;
     fetchWards(provinceCode)
       .then((list) => alive && setWards(list))
-      .catch(() => alive && setError('Không tải được danh sách Phường/Xã.'));
+      .catch(() => alive && setWardError('Không tải được danh sách Phường/Xã.'));
     return () => {
       alive = false;
     };
   }, [provinceCode]);
 
-  return { provinces, wards, error };
+  return { provinces, wards, error: provinceError || wardError };
 }

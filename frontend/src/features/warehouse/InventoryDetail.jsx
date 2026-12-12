@@ -161,7 +161,7 @@ function StockCard({ id, kind, variant }) {
         // Tồn và các kệ đang có sản phẩm này
         <Alert severity="info" icon={false}>
           Hiện tại: tồn {number(variant.stock_quantity)} · Vị trí:{' '}
-          {variant.location_rows.filter((l) => l.quantity > 0).map((l) => l.label).join(', ') || 'chưa xếp vị trí nào'}
+          {variant.location_rows.map((l) => l.label).join(', ') || 'chưa xếp vị trí nào'}
         </Alert>
       )}
       {data?.ledger_gap ? (
@@ -227,158 +227,169 @@ export default function InventoryDetail({ id, onClose, onChanged }) {
   const backQs = `&back=${encodeURIComponent(here.pathname + here.search)}`;
   return (
     <>
-    <Dialog open onClose={onClose} fullWidth maxWidth="lg">
-      <DialogTitle>
-        {v ? `${v.product_name} · ${v.color} · ${v.size}` : 'Chi tiết biến thể'}
-        {v && (
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <Typography variant="body2" color="text.secondary">
-              {skuLabel(v)} · Mã vạch {v.barcode || 'chưa có'} · {v.category_name || 'Chưa có danh mục'}
-            </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={!v.barcode}
-              title={v.barcode ? undefined : 'Biến thể chưa có mã vạch. Mở Sửa sản phẩm và lưu lại để hệ thống tự gán mã.'}
-              onClick={() => setPrinting(true)}
-            >
-              In tem
-            </Button>
-          </Stack>
-        )}
-      </DialogTitle>
-      <DialogContent>
-        {error ? (
-          <Alert severity="error">{error.message}</Alert>
-        ) : !v ? (
-          <CircularProgress aria-label="Đang tải chi tiết" />
-        ) : (
-          <>
-            <Tabs value={tab} onChange={(_, t) => setTab(t)} variant="scrollable" sx={{ mb: 2 }}>
-              <Tab value={0} label="Tổng quan" />
-              {/* Không có đơn giữ / phiếu đặt nào thì làm mờ tab này, không bấm vào được */}
-              <Tab value={2} disabled={!hasOrders} label={`Đơn giữ & đang đặt (${v.holds.length + v.incoming.length})`} />
-              <Tab value={3} label="Lịch sử biến động tồn kho" />
-            </Tabs>
-            {tab === 0 && (
-              <Stack spacing={2}>
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
-                  <Figure label="Tổng tồn" value={number(v.stock_quantity)} />
-                </Box>
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                  <Chip color={stockStateColor[v.stock_state]} variant="outlined" label={stockStateLabel[v.stock_state]} />
-                  <Typography variant="body2" color="text.secondary">
-                    {v.stock_state === 'OUT'
-                      ? 'Căn cứ: tổng tồn = 0.'
-                      : v.min_stock_quantity == null
-                        ? 'Chưa thiết lập ngưỡng — không đánh giá sắp hết.'
-                        : `Căn cứ: có thể bán ${number(v.available_quantity)} so với ngưỡng ${number(v.min_stock_quantity)}.`}
-                  </Typography>
-                </Stack>
-                <Threshold variant={v} onSaved={() => (mutate(), onChanged())} />
-                {v.unassigned_quantity > 0 && (
-                  <Alert
-                    severity="warning"
-                    action={
-                      owner && (
-                        <Button color="inherit" size="small" component={Link} to={`/warehouse/locations?variant=${v.detail_id}&place=1${backQs}`}>
-                          Xếp lên kệ
-                        </Button>
-                      )
-                    }
+      <Dialog open onClose={onClose} fullWidth maxWidth="lg">
+        <DialogTitle>
+          {v ? `${v.product_name} · ${v.color} · ${v.size}` : 'Chi tiết biến thể'}
+          {v && (
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <Typography variant="body2" color="text.secondary">
+                {skuLabel(v)} · Mã vạch {v.barcode || 'chưa có'} · {v.category_name || 'Chưa có danh mục'}
+              </Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!v.barcode}
+                title={v.barcode ? undefined : 'Biến thể chưa có mã vạch. Mở Sửa sản phẩm và lưu lại để hệ thống tự gán mã.'}
+                onClick={() => setPrinting(true)}
+              >
+                In tem
+              </Button>
+            </Stack>
+          )}
+        </DialogTitle>
+        <DialogContent>
+          {error ? (
+            <Alert severity="error">{error.message}</Alert>
+          ) : !v ? (
+            <CircularProgress aria-label="Đang tải chi tiết" />
+          ) : (
+            <>
+              <Tabs value={tab} onChange={(_, t) => setTab(t)} variant="scrollable" sx={{ mb: 2 }}>
+                <Tab value={0} label="Tổng quan" />
+                {/* Không có đơn giữ / phiếu đặt nào thì làm mờ tab này, không bấm vào được */}
+                <Tab value={2} disabled={!hasOrders} label={`Đơn giữ & đang đặt (${v.holds.length + v.incoming.length})`} />
+                <Tab value={3} label="Lịch sử biến động tồn kho" />
+              </Tabs>
+              {tab === 0 && (
+                <Stack spacing={2}>
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' },
+                      gap: 1
+                    }}
                   >
-                    Sản phẩm này chưa được xếp lên kệ nào.
-                  </Alert>
-                )}
-                {v.hold_shortage > 0 && <Alert severity="error">Đơn đang giữ nhiều hơn tồn {number(v.hold_shortage)} sản phẩm.</Alert>}
-                {/* Vị trí đang chứa hàng (gộp từ tab Vị trí cũ); không ghi số lượng tại từng vị trí */}
-                <Typography variant="subtitle1">Vị trí</Typography>
-                <DataTable
-                  rows={v.location_rows.filter((l) => l.quantity > 0).map((l) => ({ ...l, _key: l.product_location_id }))}
-                  columns={[
-                    { key: 'label', label: 'Vị trí' },
-                    { key: 'description', label: 'Mô tả tại vị trí', render: (l) => l.description || '—' },
-                    { key: 'updated_at', label: 'Cập nhật', render: (l) => (l.updated_at ? when(l.updated_at) : '—') }
-                  ]}
-                />
-                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
-                  {owner && (
-                    <Button variant="contained" component={Link} to={`/warehouse/locations?variant=${v.detail_id}&move=1${backQs}`}>
-                      Xếp / chuyển vị trí
-                    </Button>
+                    <Figure label="Tổng tồn" value={number(v.stock_quantity)} />
+                  </Box>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <Chip color={stockStateColor[v.stock_state]} variant="outlined" label={stockStateLabel[v.stock_state]} />
+                    <Typography variant="body2" color="text.secondary">
+                      {v.stock_state === 'OUT'
+                        ? 'Căn cứ: tổng tồn = 0.'
+                        : v.min_stock_quantity == null
+                          ? 'Chưa thiết lập ngưỡng — không đánh giá sắp hết.'
+                          : `Căn cứ: có thể bán ${number(v.available_quantity)} so với ngưỡng ${number(v.min_stock_quantity)}.`}
+                    </Typography>
+                  </Stack>
+                  <Threshold variant={v} onSaved={() => (mutate(), onChanged())} />
+                  {v.unassigned_quantity > 0 && (
+                    <Alert
+                      severity="warning"
+                      action={
+                        owner && (
+                          <Button
+                            color="inherit"
+                            size="small"
+                            component={Link}
+                            to={`/warehouse/locations?variant=${v.detail_id}&place=1${backQs}`}
+                          >
+                            Xếp lên kệ
+                          </Button>
+                        )
+                      }
+                    >
+                      Hàng chờ xếp kệ: {number(v.unassigned_quantity)} chiếc chưa có vị trí nào.
+                    </Alert>
                   )}
-                  <Button variant="outlined" component={Link} to={`/warehouse/locations?variant=${v.detail_id}${backQs}`}>
-                    Xem trên sơ đồ kho
-                  </Button>
-                  <Button variant="outlined" component={Link} to={`/warehouse/counts?variant=${v.detail_id}&new=1`}>
-                    Lập phiếu kiểm kê
-                  </Button>
+                  {v.hold_shortage > 0 && <Alert severity="error">Đơn đang giữ nhiều hơn tồn {number(v.hold_shortage)} sản phẩm.</Alert>}
+                  {/* Các vị trí đang có màu/size này (kho không đếm số theo kệ) */}
+                  <Typography variant="subtitle1">Vị trí</Typography>
+                  <DataTable
+                    rows={v.location_rows.map((l) => ({ ...l, _key: l.product_location_id }))}
+                    columns={[
+                      { key: 'label', label: 'Vị trí' },
+                      { key: 'description', label: 'Mô tả tại vị trí', render: (l) => l.description || '—' },
+                      { key: 'updated_at', label: 'Cập nhật', render: (l) => (l.updated_at ? when(l.updated_at) : '—') }
+                    ]}
+                  />
+                  <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+                    {owner && (
+                      <Button variant="contained" component={Link} to={`/warehouse/locations?variant=${v.detail_id}&move=1${backQs}`}>
+                        Xếp / chuyển vị trí
+                      </Button>
+                    )}
+                    <Button variant="outlined" component={Link} to={`/warehouse/locations?variant=${v.detail_id}${backQs}`}>
+                      Xem trên sơ đồ kho
+                    </Button>
+                    <Button variant="outlined" component={Link} to={`/warehouse/counts?variant=${v.detail_id}&new=1${backQs}`}>
+                      Lập phiếu kiểm kê
+                    </Button>
+                  </Stack>
                 </Stack>
-              </Stack>
-            )}
-            {tab === 2 && (
-              <Stack spacing={2}>
-                <Typography variant="subtitle1">Đơn đang giữ hàng</Typography>
-                <DataTable
-                  rows={v.holds.map((h) => ({ ...h, _key: h.order_item_id }))}
-                  empty="Không có đơn nào đang giữ biến thể này."
-                  columns={[
-                    {
-                      key: 'order_number',
-                      label: 'Đơn',
-                      render: (h) => (
-                        <Button
-                          component={Link}
-                          to={h.order_type === 'Online' ? `/orders/${h.order_id}` : `/in-store-sales/history/${h.order_id}`}
-                          size="small"
-                        >
-                          {h.order_number}
-                        </Button>
-                      )
-                    },
-                    { key: 'order_status', label: 'Trạng thái đơn' },
-                    { key: 'reserved_quantity', label: 'Đang giữ', align: 'right', render: (h) => number(h.reserved_quantity) },
-                    { key: 'since', label: 'Giữ từ', render: (h) => when(h.stock_hold_created_at || h.order_date) }
-                  ]}
-                />
-                {v.unheld_pending.length > 0 && (
-                  <Alert severity="info">
-                    Đơn online chờ xác nhận nhưng chưa giữ hàng: {v.unheld_pending.map((o) => o.order_number).join(', ')}.
-                  </Alert>
-                )}
-                <Typography variant="subtitle1">Đang đặt chưa nhận</Typography>
-                <DataTable
-                  rows={v.incoming.map((o) => ({ ...o, _key: `${o.order_id}-${o.ordered}` }))}
-                  empty="Không có phiếu đặt đã xác nhận nào còn chờ nhận."
-                  columns={[
-                    {
-                      key: 'order_code',
-                      label: 'Phiếu đặt',
-                      render: (o) => (
-                        <Button component={Link} to={`/warehouse/orders?id=${o.order_id}`} size="small">
-                          {orderCode(o.order_id)}
-                        </Button>
-                      )
-                    },
-                    { key: 'supplier', label: 'Nhà cung cấp' },
-                    { key: 'order_date', label: 'Ngày đặt', render: (o) => when(o.order_date) },
-                    { key: 'ordered', label: 'Đặt', align: 'right', render: (o) => number(o.ordered) },
-                    { key: 'received', label: 'Đã nhận', align: 'right', render: (o) => number(o.received) },
-                    { key: 'remaining', label: 'Còn chờ', align: 'right', render: (o) => number(o.remaining) }
-                  ]}
-                />
-              </Stack>
-            )}
-            {tab === 3 && <StockCard id={id} kind="stock" variant={v} />}
-          </>
-        )}
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
-      </DialogActions>
-    </Dialog>
-    {/* Rendered after the detail dialog so it opens on top of it. */}
-    {printing && v && <BarcodePrintDialog variants={[v]} onClose={() => setPrinting(false)} />}
+              )}
+              {tab === 2 && (
+                <Stack spacing={2}>
+                  <Typography variant="subtitle1">Đơn đang giữ hàng</Typography>
+                  <DataTable
+                    rows={v.holds.map((h) => ({ ...h, _key: h.order_item_id }))}
+                    empty="Không có đơn nào đang giữ biến thể này."
+                    columns={[
+                      {
+                        key: 'order_number',
+                        label: 'Đơn',
+                        render: (h) => (
+                          <Button
+                            component={Link}
+                            to={h.order_type === 'Online' ? `/orders/${h.order_id}` : `/in-store-sales/history/${h.order_id}`}
+                            size="small"
+                          >
+                            {h.order_number}
+                          </Button>
+                        )
+                      },
+                      { key: 'order_status', label: 'Trạng thái đơn' },
+                      { key: 'reserved_quantity', label: 'Đang giữ', align: 'right', render: (h) => number(h.reserved_quantity) },
+                      { key: 'since', label: 'Giữ từ', render: (h) => when(h.stock_hold_created_at || h.order_date) }
+                    ]}
+                  />
+                  {v.unheld_pending.length > 0 && (
+                    <Alert severity="info">
+                      Đơn online chờ xác nhận nhưng chưa giữ hàng: {v.unheld_pending.map((o) => o.order_number).join(', ')}.
+                    </Alert>
+                  )}
+                  <Typography variant="subtitle1">Đang đặt chưa nhận</Typography>
+                  <DataTable
+                    rows={v.incoming.map((o) => ({ ...o, _key: `${o.order_id}-${o.ordered}` }))}
+                    empty="Không có phiếu đặt đã xác nhận nào còn chờ nhận."
+                    columns={[
+                      {
+                        key: 'order_code',
+                        label: 'Phiếu đặt',
+                        render: (o) => (
+                          <Button component={Link} to={`/warehouse/orders?id=${o.order_id}`} size="small">
+                            {orderCode(o.order_id)}
+                          </Button>
+                        )
+                      },
+                      { key: 'supplier', label: 'Nhà cung cấp' },
+                      { key: 'order_date', label: 'Ngày đặt', render: (o) => when(o.order_date) },
+                      { key: 'ordered', label: 'Đặt', align: 'right', render: (o) => number(o.ordered) },
+                      { key: 'received', label: 'Đã nhận', align: 'right', render: (o) => number(o.received) },
+                      { key: 'remaining', label: 'Còn chờ', align: 'right', render: (o) => number(o.remaining) }
+                    ]}
+                  />
+                </Stack>
+              )}
+              {tab === 3 && <StockCard id={id} kind="stock" variant={v} />}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onClose}>Đóng</Button>
+        </DialogActions>
+      </Dialog>
+      {/* Rendered after the detail dialog so it opens on top of it. */}
+      {printing && v && <BarcodePrintDialog variants={[v]} onClose={() => setPrinting(false)} />}
     </>
   );
 }

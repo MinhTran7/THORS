@@ -1,20 +1,18 @@
 package com.thors.module.promotion.service;
 
 import com.thors.common.ApiException;
-import com.thors.module.promotion.dto.PromotionOrder;
+import com.thors.module.promotion.dto.ProductCost;
+import com.thors.module.promotion.dto.ProductDiscountReport;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
-import com.thors.module.promotion.dto.PromotionOrdersReport;
-import com.thors.module.promotion.dto.PromotionSaleOrder;
-import com.thors.module.promotion.dto.PromotionSalesReport;
+import com.thors.module.promotion.dto.VoucherReport;
 import com.thors.module.promotion.entity.Promotion;
-import com.thors.module.promotion.repository.PromotionRepository;
+import com.thors.module.promotion.repository.PromotionReportRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 
-// Báo cáo hiệu quả: mã giảm giá online theo đơn, khuyến mãi sản phẩm theo đơn (cộng các dòng được giảm)
 @Service
 public class PromotionReportService {
 
@@ -22,43 +20,45 @@ public class PromotionReportService {
     private static final Set<String> NOT_COUNTED = Set.of("CANCELLED", "REJECTED", "EXPIRED");
 
     private final PromotionService promotions;
-    private final PromotionRepository repository;
+    private final PromotionReportRepository repository;
 
-    public PromotionReportService(PromotionService promotions, PromotionRepository repository) {
+    public PromotionReportService(PromotionService promotions, PromotionReportRepository repository) {
         this.promotions = promotions;
         this.repository = repository;
     }
 
-    public PromotionOrdersReport getOrders(int id) {
+    public VoucherReport getOrders(int id) {
         Promotion p = promotions.find(id);
         if (!p.isOrderVoucher()) {
             throw PromotionService.badRequest("PROMOTION_KIND_INVALID", "Khuyến mãi sản phẩm xem ở báo cáo hiệu quả khuyến mãi.");
         }
-        List<PromotionOrder> orders = repository.findOrders(id);
-        List<PromotionOrder> counted = orders.stream().filter(o -> !NOT_COUNTED.contains(o.orderStatus())).toList();
-        return new PromotionOrdersReport(counted.size(), sum(counted.stream().map(PromotionOrder::discountAmount).toList()),
-                sum(counted.stream().map(PromotionOrder::totalAmount).toList()), p.remaining(), orders);
+        List<VoucherReport.Order> orders = repository.findOrders(id);
+        List<VoucherReport.Order> counted = orders.stream().filter(o -> !NOT_COUNTED.contains(o.orderStatus())).toList();
+        return new VoucherReport(counted.size(), sum(counted.stream().map(VoucherReport.Order::discountAmount).toList()),
+                sum(counted.stream().map(VoucherReport.Order::totalAmount).toList()), p.remaining(), orders);
     }
 
-    // channel: Online, In-Store hoặc null (tất cả)
-    public PromotionSalesReport getSales(int id, String channel) {
+    public ProductDiscountReport getSales(int id, String channel) {
         if (promotions.find(id).isOrderVoucher()) {
             throw PromotionService.badRequest("PROMOTION_KIND_INVALID", "Mã giảm giá online xem ở danh sách đơn đã dùng mã.");
         }
         if (channel != null && !CHANNELS.contains(channel)) {
             throw PromotionService.badRequest("PROMOTION_CHANNEL_INVALID", "Kênh bán chỉ được là Online hoặc In-Store.");
         }
-        List<PromotionSaleOrder> orders = repository.findSaleOrders(id, channel);
-        return new PromotionSalesReport(orders.size(), orders.stream().mapToInt(PromotionSaleOrder::quantity).sum(),
-                sum(orders.stream().map(PromotionSaleOrder::discountAmount).toList()),
-                sum(orders.stream().map(PromotionSaleOrder::revenue).toList()), orders);
+        List<ProductDiscountReport.Order> orders = repository.findSaleOrders(id, channel);
+        return new ProductDiscountReport(orders.size(), orders.stream().mapToInt(ProductDiscountReport.Order::quantity).sum(),
+                sum(orders.stream().map(ProductDiscountReport.Order::discountAmount).toList()),
+                sum(orders.stream().map(ProductDiscountReport.Order::revenue).toList()), orders);
     }
 
-    // Popup một đơn trong báo cáo; đơn không dùng khuyến mãi này thì coi như không tìm thấy
     public PromotionOrderDetail getOrderDetail(int id, int orderId) {
         promotions.find(id);
         return repository.findOrderDetail(id, orderId)
                 .orElseThrow(() -> new ApiException(404, "PROMOTION_ORDER_NOT_FOUND", "Không tìm thấy đơn dùng khuyến mãi này."));
+    }
+
+    public List<ProductCost> getProductCosts() {
+        return repository.findProductCosts();
     }
 
     private static BigDecimal sum(List<BigDecimal> values) {

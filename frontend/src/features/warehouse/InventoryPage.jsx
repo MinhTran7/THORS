@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -163,7 +163,10 @@ export default function InventoryPage() {
   const shelves = snapshot.tiers
     .map((t) => ({
       id: t.shelf_level_id,
-      label: tierName(snapshot.racks.find((r) => r.rack_id === t.rack_id), t)
+      label: tierName(
+        snapshot.racks.find((r) => r.rack_id === t.rack_id),
+        t
+      )
     }))
     .sort((a, b) => a.label.localeCompare(b.label, 'vi'));
 
@@ -238,6 +241,9 @@ export default function InventoryPage() {
     }
   };
 
+  // Kiểm kê / Báo cáo quay về đúng danh sách này (bộ lọc, trang đang xem nằm trên URL)
+  const here = useLocation();
+  const backHere = encodeURIComponent(here.pathname + here.search);
   const allOnPage = rows.length > 0 && rows.every((r) => selected[r.detail_id]);
   return (
     <>
@@ -246,10 +252,10 @@ export default function InventoryPage() {
         subtitle="Số lượng hàng đang có trong kho cửa hàng."
         action={
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
-            <Button component={Link} to="/warehouse/counts">
+            <Button component={Link} to={`/warehouse/counts?back=${backHere}`}>
               Kiểm kê
             </Button>
-            <Button component={Link} to="/warehouse/report">
+            <Button component={Link} to={`/warehouse/report?back=${backHere}`}>
               Báo cáo tồn kho
             </Button>
           </Stack>
@@ -258,7 +264,12 @@ export default function InventoryPage() {
       {/* Thẻ số liệu (giữ nguyên nội dung cũ, đổi sang kiểu thẻ của trang Sản phẩm / Danh mục):
           Tổng tồn thực tế (bấm = bỏ lọc trạng thái), Còn hàng (bấm để lọc / bấm lại để bỏ), Tổng tiền hàng (chỉ chủ cửa hàng, chỉ để xem) */}
       <Box
-        sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${owner ? 3 : 2}, minmax(0, 1fr))` }, gap: 1.5, mb: 3 }}
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${owner ? 3 : 2}, minmax(0, 1fr))` },
+          gap: 1.5,
+          mb: 3
+        }}
       >
         <StatusCard
           tab={METRIC_CARDS.stock}
@@ -316,12 +327,7 @@ export default function InventoryPage() {
           }}
         >
           {stateOptions.map(([v, l]) => (
-            <Tab
-              key={v || 'ALL'}
-              value={v || 'ALL'}
-              label={l}
-              sx={{ flex: 1, minWidth: { xs: 100, sm: 110 } }}
-            />
+            <Tab key={v || 'ALL'} value={v || 'ALL'} label={l} sx={{ flex: 1, minWidth: { xs: 100, sm: 110 } }} />
           ))}
         </Tabs>
       </Box>
@@ -577,7 +583,7 @@ export default function InventoryPage() {
               {
                 key: 'locations',
                 label: 'Vị trí',
-                // Chỉ ghi tên vị trí (không ghi số lượng). Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
+                // Ghi tên vị trí (kho không đếm số theo kệ). Hiện 2 vị trí đầu; còn nữa thì ghi "và N vị trí khác", di chuột vào để xem đủ.
                 render: (r) => {
                   if (!r.locations.length) return '—';
                   const text = (l) => l.label;

@@ -89,11 +89,11 @@ public class ProductRepository {
                 p.status,
 
                 (
-                    SELECT pi.image_url
-                    FROM product_image pi
-                    WHERE pi.product_id = p.product_id
-                      AND pi.deleted_at IS NULL
-                    ORDER BY pi.is_primary DESC, pi.image_id ASC
+                    SELECT m.url
+                    FROM media m
+                    WHERE m.owner_type = 'PRODUCT' AND m.owner_id = p.product_id
+                      AND m.deleted_at IS NULL
+                    ORDER BY m.is_primary DESC, m.media_id ASC
                     LIMIT 1
                 ) AS primary_image_url,
 
@@ -312,11 +312,11 @@ public class ProductRepository {
                 p.status,
 
                 (
-                    SELECT pi.image_url
-                    FROM product_image pi
-                    WHERE pi.product_id = p.product_id
-                      AND pi.deleted_at IS NULL
-                    ORDER BY pi.is_primary DESC, pi.image_id ASC
+                    SELECT m.url
+                    FROM media m
+                    WHERE m.owner_type = 'PRODUCT' AND m.owner_id = p.product_id
+                      AND m.deleted_at IS NULL
+                    ORDER BY m.is_primary DESC, m.media_id ASC
                     LIMIT 1
                 ) AS primary_image_url,
 
@@ -439,13 +439,13 @@ public class ProductRepository {
 
         String sql = """
             SELECT
-                image_id AS imageId,
-                image_url AS imageUrl,
+                media_id AS imageId,
+                url AS imageUrl,
                 is_primary AS isPrimary
-            FROM product_image
-            WHERE product_id = ?
+            FROM media
+            WHERE owner_type = 'PRODUCT' AND owner_id = ?
               AND deleted_at IS NULL
-            ORDER BY is_primary DESC, image_id ASC
+            ORDER BY is_primary DESC, media_id ASC
             """;
 
         return jdbcTemplate.queryForList(
@@ -736,8 +736,8 @@ public class ProductRepository {
     public List<String> findCloudinaryPublicIds(int productId) {
         String sql = """
             SELECT cloud_public_id 
-            FROM product_image 
-            WHERE product_id = ? AND cloud_public_id IS NOT NULL AND cloud_public_id != ''
+            FROM media 
+            WHERE owner_type = 'PRODUCT' AND owner_id = ? AND cloud_public_id IS NOT NULL AND cloud_public_id != ''
             """;
         return jdbcTemplate.queryForList(sql, String.class, productId);
     }
@@ -749,15 +749,10 @@ public class ProductRepository {
             WHERE detail_id IN (SELECT detail_id FROM product_detail WHERE product_id = ?)
             """, productId);
 
-        // 2. Unlink image_search
-        jdbcTemplate.update("""
-            UPDATE image_search 
-            SET selected_product_id = NULL 
-            WHERE selected_product_id = ?
-            """, productId);
+        // 2. Unlink image_search: schema v4 bỏ bảng image_search (chat_message.product_id tự SET NULL khi xóa)
 
-        // 3. Delete product_image
-        jdbcTemplate.update("DELETE FROM product_image WHERE product_id = ?", productId);
+        // 3. Delete product_image (v4: ảnh sản phẩm ở bảng media)
+        jdbcTemplate.update("DELETE FROM media WHERE owner_type = 'PRODUCT' AND owner_id = ?", productId);
 
         // 4. Delete product_detail
         jdbcTemplate.update("DELETE FROM product_detail WHERE product_id = ?", productId);

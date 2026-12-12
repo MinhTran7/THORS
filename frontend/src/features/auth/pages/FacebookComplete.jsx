@@ -5,6 +5,7 @@ import FlashAlert from 'components/FlashAlert';
 import { MailOutlined, SafetyOutlined } from '@ant-design/icons';
 import * as Yup from 'yup';
 import { FieldsForm } from '../components/AuthForm';
+import { useAutoClear } from '../components/useAutoClear';
 import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { useAuth } from '../AuthProvider';
 import { landingAfterLogin, newEmail } from '../validation';
@@ -13,6 +14,7 @@ import { api, post, clearCsrf } from 'services/http';
 export default function FacebookComplete() {
   const [context, setContext] = useState(null);
   const [error, setError] = useState('');
+  useAutoClear(error, () => setError('')); // lỗi hiện 5 giây rồi tự ẩn
   const [seconds, setSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
   const { setAccount } = useAuth();

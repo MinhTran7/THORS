@@ -1,4 +1,3 @@
-// Màu và kiểu dùng chung cho các trang khuyến mãi (Owner)
 import { PAGE_TYPE } from 'themes/pageType';
 
 export const C = {
@@ -13,7 +12,6 @@ export const C = {
   cyanHover: '#76E5EF',
   cream: '#FFF7AE',
   creamText: '#713F12',
-  // Form tạo/sửa dùng tông vàng
   yellow: '#FDE68A',
   yellowCheck: '#FCD34D',
   yellowText: '#92400E',
@@ -50,7 +48,6 @@ export const tableSx = {
     py: 1.5,
     borderBottom: `1px solid ${C.borderLight}`
   },
-  // Cỡ chữ bảng chung cho mọi trang quản trị (themes/pageType)
   '& td': { borderColor: C.borderLight, py: 1.75, fontSize: PAGE_TYPE.td, color: C.text }
 };
 
@@ -79,7 +76,6 @@ export const secondaryButtonSx = {
   '&:hover': { bgcolor: C.bg }
 };
 
-// Ô nhập trong form tạo/sửa: viền không đổi màu khi focus hoặc lỗi (lỗi hiện bằng chữ đỏ)
 export const fieldSx = {
   '& .MuiOutlinedInput-root': {
     bgcolor: C.surface,
@@ -94,7 +90,6 @@ export const fieldSx = {
   '& .MuiInputLabel-root.Mui-focused, & .MuiInputLabel-root.Mui-error': { color: C.muted }
 };
 
-// Ô lọc trên trang danh sách: viền cyan khi hover/focus
 export const filterInputSx = {
   bgcolor: C.surface,
   borderRadius: 2.5,

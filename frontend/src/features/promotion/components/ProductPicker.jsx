@@ -6,7 +6,10 @@ import { useCategories } from '../hooks';
 import { C, fieldSx } from '../theme';
 import { busyLabel, priceRange, productIdOf, productNameOf, salePrice } from '../utils';
 
-const columns = { xs: '28px 44px minmax(0, 1fr) 120px', md: '28px 44px minmax(0, 2fr) minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr)' };
+const columns = {
+  xs: '28px 44px minmax(0, 1fr) 120px',
+  md: '28px 44px minmax(0, 2fr) minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)'
+};
 const headSx = { fontSize: 11.5, fontWeight: 700, color: C.subtle, textTransform: 'uppercase', letterSpacing: 0.4 };
 const desktop = { display: { xs: 'none', md: 'block' } };
 const checkSx = { p: 0.5, '&:hover': { bgcolor: 'transparent' }, '&.Mui-checked': { color: C.yellowCheck } };
@@ -14,13 +17,12 @@ const vi = (text) => String(text || '').toLocaleLowerCase('vi-VN');
 
 function ProductRow({ product, checked, busy, discount, categoryName, onToggle }) {
   const blocked = busy && !checked;
-  const sale =
-    Number(discount.value) > 0 && product.minPrice != null
-      ? priceRange({
-          minPrice: salePrice(product.minPrice, discount.type, discount.value),
-          maxPrice: salePrice(product.maxPrice ?? product.minPrice, discount.type, discount.value)
-        })
-      : '—';
+  const discounted = Number(discount.value) > 0 && product.minPrice != null;
+  const saleMin = discounted ? salePrice(product.minPrice, discount.type, discount.value) : null;
+  const saleMax = discounted ? salePrice(product.maxPrice ?? product.minPrice, discount.type, discount.value) : null;
+  const sale = discounted ? priceRange({ minPrice: saleMin, maxPrice: saleMax }) : '—';
+  const hasCost = product.minCost != null;
+  const belowCost = discounted && hasCost && (saleMin < Number(product.minCost) || saleMax < Number(product.maxCost ?? product.minCost));
   return (
     <Box
       onClick={blocked ? undefined : onToggle}
@@ -57,20 +59,24 @@ function ProductRow({ product, checked, busy, discount, categoryName, onToggle }
       <Typography sx={{ ...desktop, fontSize: 13, textAlign: 'center', color: Number(product.totalStock) > 0 ? C.text : C.error }}>
         {Number(product.totalStock || 0).toLocaleString('vi-VN')}
       </Typography>
+      <Typography sx={{ ...desktop, fontSize: 13, color: hasCost ? C.muted : C.subtle, textAlign: 'right' }}>
+        {hasCost ? priceRange({ minPrice: product.minCost, maxPrice: product.maxCost }) : '—'}
+      </Typography>
       <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text, textAlign: 'right' }}>{priceRange(product)}</Typography>
-      <Typography sx={{ ...desktop, fontSize: 13, fontWeight: 700, color: C.yellowText, textAlign: 'right' }}>{sale}</Typography>
+      <Box sx={{ ...desktop, textAlign: 'right' }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 700, color: belowCost ? C.error : C.yellowText }}>{sale}</Typography>
+        {belowCost && <Typography sx={{ fontSize: 11, color: C.error }}>Thấp hơn giá nhập</Typography>}
+      </Box>
     </Box>
   );
 }
 
-// Bảng chọn sản phẩm cho khuyến mãi sản phẩm. busy: sản phẩm đã thuộc khuyến mãi khác trùng thời gian (không chọn được)
-export default function ProductPicker({ products, loading, all, selected, busy, discount, onChange }) {
+export default function ProductPicker({ products, loading, selected, busy, discount, onChange }) {
   const categories = useCategories();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
 
   const categoryById = useMemo(() => new Map(categories.map((c) => [String(c.categoryId), c])), [categories]);
-  // Sản phẩm thuộc danh mục đang lọc hoặc bất kỳ danh mục con, cháu nào của nó
   const visible = useMemo(() => {
     const inBranch = (id) => {
       for (let cur = id, depth = 0; cur && depth < 50; cur = String(categoryById.get(cur)?.parentId ?? ''), depth++)
@@ -83,13 +89,12 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
     });
   }, [products, search, category, categoryById]);
 
-  const current = all ? products.map(productIdOf) : selected;
   const visibleIds = visible.map(productIdOf).filter((id) => !busy[id]);
-  const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => current.includes(id));
-  const pick = (productIds) => onChange({ allProducts: false, productIds });
-  const toggle = (id) => pick(current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
+  const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
+  const pick = (productIds) => onChange({ productIds });
+  const toggle = (id) => pick(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const toggleVisible = () =>
-    pick(allVisibleChecked ? current.filter((id) => !visibleIds.includes(id)) : [...new Set([...current, ...visibleIds])]);
+    pick(allVisibleChecked ? selected.filter((id) => !visibleIds.includes(id)) : [...new Set([...selected, ...visibleIds])]);
 
   return (
     <Box>
@@ -110,7 +115,6 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
           }}
           sx={fieldSx}
         />
-        {/* Cây danh mục giống ô danh mục ở trang khách: bấm tên để lọc, bấm mũi tên để xem danh mục con */}
         <CategoryTreeSelect
           categories={categories}
           value={category === 'ALL' ? '' : category}
@@ -124,10 +128,10 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
           <Checkbox readOnly disableRipple size="small" checked={allVisibleChecked} sx={checkSx} />
           <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.muted }}>Chọn tất cả</Typography>
         </Box>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: current.length ? C.yellowText : C.subtle }}>
-          {products.length > 0 && current.length === products.length
+        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: selected.length ? C.yellowText : C.subtle }}>
+          {products.length > 0 && selected.length === products.length
             ? `Tất cả ${products.length} sản phẩm`
-            : `Đã chọn ${current.length} sản phẩm`}
+            : `Đã chọn ${selected.length} sản phẩm`}
         </Typography>
       </Box>
 
@@ -151,6 +155,7 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
           <Box />
           <Typography sx={headSx}>Sản phẩm</Typography>
           <Typography sx={{ ...headSx, ...desktop, textAlign: 'center' }}>Tồn kho</Typography>
+          <Typography sx={{ ...headSx, ...desktop, textAlign: 'right' }}>Giá nhập</Typography>
           <Typography sx={{ ...headSx, textAlign: 'right' }}>Giá bán</Typography>
           <Typography sx={{ ...headSx, ...desktop, textAlign: 'right' }}>Giá sau giảm</Typography>
         </Box>
@@ -167,7 +172,7 @@ export default function ProductPicker({ products, loading, all, selected, busy, 
               <ProductRow
                 key={id}
                 product={product}
-                checked={current.includes(id)}
+                checked={selected.includes(id)}
                 busy={busy[id]}
                 discount={discount}
                 categoryName={categoryById.get(String(product.categoryId))?.categoryName ?? product.categoryName}

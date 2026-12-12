@@ -21,7 +21,7 @@ import {
 } from '@mui/material';
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
-import { getCategories } from 'services/categoryService';
+import { createCategory, getCategories } from 'services/categoryService';
 import { useWarehouse } from './WarehouseContext';
 import { Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
 import { docCode, money, number, supplierKey, variantLabel } from './model';
@@ -72,6 +72,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
   const [error, setError] = useState('');
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [saving, setSaving] = useState(false);
+  const [checked, setChecked] = useState(false); // đã bấm lưu/gửi: tô đỏ ngay ô số lượng / giá còn sai
   const savingRef = useRef(false);
 
   useEffect(() => {
@@ -99,7 +100,40 @@ export default function PurchaseOrderForm({ document, onClose }) {
    *  - tên mới → tạo sản phẩm mới trong danh mục đã chọn.
    * Giá bán (nếu có) chỉ ghi cho hàng mới tạo. Hàng mới: tồn 0, chưa bán online.
    */
-  const createFromExcel = async (newItems) => {
+  const createFromExcel = async (rawItems) => {
+    // Tạo trước các danh mục còn thiếu (từ danh mục lớn tới danh mục con); các dòng chung nhánh dùng chung danh mục vừa tạo
+    const madeCategories = new Map(); // "parentId>tên" -> categoryId
+    const newItems = [];
+    const addedPaths = []; // danh mục vừa tạo, để báo lại cho chủ cửa hàng
+    let addedCategories = 0;
+    try {
+      for (const item of rawItems) {
+        if (!item.newCategory) {
+          newItems.push(item);
+          continue;
+        }
+        let parentId = item.newCategory.parentId ?? null;
+        const { names, path } = item.newCategory;
+        const existing = path.split(' > ').slice(0, path.split(' > ').length - names.length); // phần đường dẫn đã có
+        for (let j = 0; j < names.length; j++) {
+          const name = names[j];
+          const key = `${parentId ?? ''}>${matchText(name)}`;
+          if (!madeCategories.has(key)) {
+            const made = await createCategory({ categoryName: name, parentId });
+            madeCategories.set(key, made.categoryId);
+            addedCategories++;
+            addedPaths.push([...existing, ...names.slice(0, j + 1)].join(' › '));
+          }
+          parentId = madeCategories.get(key);
+        }
+        newItems.push({ ...item, categoryId: parentId, newCategory: null });
+      }
+    } finally {
+      if (addedCategories)
+        getCategories()
+          .then((list) => setCategories(list || []))
+          .catch(() => {});
+    }
     const groups = new Map();
     for (const item of newItems) {
       const key = item.productId ? `p${item.productId}` : `n${matchText(item.productName)}\u0000${item.categoryId}`;
@@ -128,14 +162,20 @@ export default function PurchaseOrderForm({ document, onClose }) {
       }
     } finally {
       reload().catch(() => {});
-      if (made.length)
-        setMessage(
-          `Đã tạo trong catalog ${made.length} màu/size mới (tồn 0, chưa bán online): ${made
-            .map((r) => `${r.product_name} · ${r.color} · ${r.size}`)
-            .join('; ')}.`
-        );
+      // Sản phẩm mới và danh mục app đã xếp vào, để chủ cửa hàng biết hàng nằm ở đâu
+      const placed = [...groups.values()]
+        .filter((g) => !g.productId && g.categoryPath)
+        .map((g) => `${g.productName} → ${g.categoryPath.replace(/ > /g, ' › ')}`);
+      createdNote.current =
+        made.length || addedPaths.length
+          ? (addedPaths.length ? `Đã tạo ${addedPaths.length} danh mục mới: ${addedPaths.join('; ')}. ` : '') +
+            `Đã tạo trong catalog ${made.length} màu/size mới (tồn 0, chưa bán online)` +
+            (placed.length ? `, xếp vào danh mục: ${placed.join('; ')}. ` : '. ')
+          : '';
+      if (createdNote.current) setMessage(createdNote.current);
     }
   };
+  const createdNote = useRef('');
   const existingIds = useMemo(() => new Set(items.map((i) => i.detailId)), [items]);
 
   // Returns an error message, or '' when the rows were added.
@@ -166,25 +206,20 @@ export default function PurchaseOrderForm({ document, onClose }) {
   };
 
   const update = (idx, patch) => setItems(items.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
+  // Ô số lượng / đơn giá sai thì tô đỏ ngay tại ô (không báo chung ở cuối form)
+  const qtyBad = (i) => !/^\d+$/.test(String(i.quantity)) || Number(i.quantity) < 1 || Number(i.quantity) > 1000000;
+  const priceBad = (i) => !/^\d{1,12}$/.test(String(i.unitPrice));
   const amount = items.reduce((n, i) => n + Number(i.quantity || 0) * Number(i.unitPrice || 0), 0);
 
   // confirmNow: chủ cửa hàng lưu rồi xác nhận đặt hàng luôn (không cần mở lại phiếu nháp).
-  const save = async (confirmNow = false) => {
+  // sendNow: người nhà lưu rồi gửi chủ cửa hàng luôn (phiếu thành "Nháp - đã gửi", chủ cửa hàng nhận thông báo).
+  const save = async (confirmNow = false, sendNow = false) => {
     if (savingRef.current) return; // double-click guard
     setError('');
     if (!supplier.trim()) return setError('Chọn nhà cung cấp trước.');
     if (!items.length) return setError('Phiếu chưa có hàng.');
-    const bad = items.find(
-      (i) =>
-        !/^\d+$/.test(String(i.quantity)) ||
-        Number(i.quantity) < 1 ||
-        Number(i.quantity) > 1000000 ||
-        !/^\d{1,12}$/.test(String(i.unitPrice))
-    );
-    if (bad) {
-      const v = variantById.get(bad.detailId) || bad.info;
-      return setError(`Kiểm tra dòng ${v ? variantLabel(v) : 'chưa rõ sản phẩm'}: số lượng 1–1.000.000, đơn giá nhập là số nguyên VNĐ.`);
-    }
+    setChecked(true);
+    if (items.some((i) => qtyBad(i) || priceBad(i))) return; // ô sai đã tô đỏ kèm chữ hướng dẫn
     savingRef.current = true;
     setSaving(true);
     try {
@@ -209,11 +244,20 @@ export default function PurchaseOrderForm({ document, onClose }) {
               throw new Error(`Đã lưu phiếu nháp nhưng chưa xác nhận được: ${e.message} Mở phiếu trong danh sách để xác nhận lại.`);
             }
           }
+          if (sendNow) {
+            try {
+              await api(`/warehouse/documents/${saved?.receipt_id ?? document.receipt_id}/submit`, { method: 'POST' });
+            } catch (e) {
+              throw new Error(`Đã lưu phiếu nháp nhưng chưa gửi được cho chủ cửa hàng: ${e.message} Mở phiếu trong danh sách để gửi lại.`);
+            }
+          }
           return saved;
         },
         confirmNow
           ? 'Đã lưu và xác nhận phiếu đặt hàng. Khi hàng về, lập phiếu nhập từ phiếu đặt này.'
-          : reviewing
+          : sendNow
+            ? 'Đã gửi phiếu đặt hàng cho chủ cửa hàng xác nhận.'
+            : reviewing
             ? 'Đã lưu thay đổi. Phiếu vẫn chờ xác nhận.'
             : 'Đã lưu phiếu đặt nháp.'
       );
@@ -266,7 +310,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
   return (
     <>
       <Dialog open onClose={tryClose} fullWidth maxWidth="xl">
-        <DialogTitle>{document ? `Sửa ${docCode(document)}` : 'Tạo phiếu đặt hàng nhập'}</DialogTitle>
+        <DialogTitle>{document ? `Sửa ${docCode(document)}` : 'Tạo phiếu đặt hàng'}</DialogTitle>
         <DialogClose onClick={tryClose} disabled={saving} />
         <DialogContent>
           <Stack spacing={2.5} sx={{ pt: 1 }}>
@@ -337,7 +381,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                     onClick={async () => {
                       setExcelBusy(true);
                       try {
-                        await downloadImportTemplate({ type: 'PURCHASE_ORDER', variants, sourceItems: [], manufacturer: supplier, categories: leafCategories });
+                        await downloadImportTemplate({ type: 'PURCHASE_ORDER', variants, sourceItems: [], categories: leafCategories });
                       } catch (e) {
                         setError(e.message || 'Không tạo được file mẫu Excel.');
                       } finally {
@@ -402,6 +446,8 @@ export default function PurchaseOrderForm({ document, onClose }) {
                             size="small"
                             sx={{ width: 110 }}
                             value={item.quantity}
+                            error={checked && qtyBad(item)}
+                            helperText={checked && qtyBad(item) ? 'Nhập số lượng' : ''}
                             onChange={(e) => update(idx, { quantity: e.target.value.replace(/[^\d]/g, '') })}
                             slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': `Số lượng ${label}` } }}
                           />
@@ -412,6 +458,8 @@ export default function PurchaseOrderForm({ document, onClose }) {
                             sx={{ width: 150 }}
                             value={item.unitPrice}
                             placeholder="Nhập giá"
+                            error={checked && priceBad(item)}
+                            helperText={checked && priceBad(item) ? 'Nhập giá nhập' : ''}
                             onChange={(v) => update(idx, { unitPrice: v })}
                             slotProps={{
                               htmlInput: {
@@ -461,7 +509,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
         </DialogContent>
         <DialogActions>
           <Button
-            variant={owner ? 'outlined' : 'contained'}
+            variant={owner || !reviewing ? 'outlined' : 'contained'}
             onClick={() => save(false)}
             disabled={saving || !supplier || !items.length}
           >
@@ -470,6 +518,11 @@ export default function PurchaseOrderForm({ document, onClose }) {
           {owner && (
             <Button variant="contained" onClick={() => save(true)} disabled={saving || !supplier || !items.length}>
               {saving ? 'Đang lưu…' : 'Lưu và xác nhận đặt hàng'}
+            </Button>
+          )}
+          {!owner && !reviewing && (
+            <Button variant="contained" onClick={() => save(false, true)} disabled={saving || !supplier || !items.length}>
+              {saving ? 'Đang gửi…' : 'Gửi chủ cửa hàng'}
             </Button>
           )}
         </DialogActions>
@@ -557,14 +610,15 @@ export default function PurchaseOrderForm({ document, onClose }) {
           variants={variants}
           sourceItems={[]}
           currentItems={items}
-          manufacturer={supplier}
           onClose={() => setExcelOpen(false)}
           onQuickCreate={owner ? (initial, assign) => setQuick({ initial, assign }) : undefined}
           leafCategories={leafCategories}
+          allCategories={categories}
           onCreateNew={owner ? createFromExcel : undefined}
           onApply={(report) => {
             setItems(report.items.map((i) => ({ ...i, info: i.info || variantById.get(i.detailId) })));
-            setMessage(`Đã điền ${report.imports.length} biến thể từ Excel. Kiểm tra rồi lưu phiếu nháp.`);
+            setMessage(`${createdNote.current}Đã điền ${report.imports.length} biến thể từ Excel. Kiểm tra rồi lưu phiếu nháp.`);
+            createdNote.current = '';
             setExcelOpen(false);
           }}
         />

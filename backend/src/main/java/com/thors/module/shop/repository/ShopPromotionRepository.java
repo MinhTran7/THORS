@@ -18,9 +18,9 @@ public class ShopPromotionRepository {
         SELECT p.product_id AS productId,
                p.product_name AS productName,
                c.category_name AS categoryName,
-               (SELECT pi.image_url FROM product_image pi
-                 WHERE pi.product_id = p.product_id AND pi.deleted_at IS NULL
-                 ORDER BY pi.is_primary DESC, pi.image_id ASC LIMIT 1) AS imageUrl,
+               (SELECT pi.url FROM media pi
+                 WHERE pi.owner_type = 'PRODUCT' AND pi.owner_id = p.product_id AND pi.deleted_at IS NULL
+                 ORDER BY pi.is_primary DESC, pi.media_id ASC LIMIT 1) AS imageUrl,
                MIN(pd.price) AS minPrice,
                MAX(pd.price) AS maxPrice,
                pr.name AS promotionName,
@@ -35,7 +35,7 @@ public class ShopPromotionRepository {
         INNER JOIN product_detail pd
             ON pd.product_id = p.product_id AND pd.status = 'ACTIVE' AND pd.online_sales_enabled = 1
         WHERE pr.status = 'ACTIVE'
-          AND pr.promotion_type = 'PRODUCT_DISCOUNT'
+          AND pr.apply_scope <> 'ORDER'
           AND pr.start_date <= ?
           AND pr.end_date > ?
         GROUP BY p.product_id, p.product_name, c.category_name,

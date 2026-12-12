@@ -87,10 +87,10 @@ public class CheckoutRepository {
             PreparedStatement ps = con.prepareStatement("""
                 INSERT INTO orders
                     (order_number, order_type, user_id, delivery_name, delivery_phone, delivery_address,
-                     order_status, total_amount, created_by, payment_method, payment_status,
-                     items_amount, shipping_fee, promotion_id, promotion_name_snapshot, promotion_discount_amount)
+                     order_status, total_amount, payment_method, payment_status,
+                     items_amount, shipping_fee, promotion_id, promotion_name_snapshot, discount_amount)
                 VALUES (?, 'Online', ?, ?, ?, ?,
-                        ?, ?, ?, ?, 'UNPAID',
+                        ?, ?, ?, 'UNPAID',
                         ?, ?, ?, ?, ?)
                 """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, orderNumber);
@@ -100,17 +100,16 @@ public class CheckoutRepository {
             ps.setString(5, deliveryAddress);
             ps.setString(6, status);
             ps.setBigDecimal(7, totalAmount);
-            ps.setInt(8, userId);
-            ps.setString(9, method);
-            ps.setBigDecimal(10, itemsAmount);
-            ps.setBigDecimal(11, shippingFee);
+            ps.setString(8, method);
+            ps.setBigDecimal(9, itemsAmount);
+            ps.setBigDecimal(10, shippingFee);
             if (promotionId != null) {
-                ps.setInt(12, promotionId);
+                ps.setInt(11, promotionId);
             } else {
-                ps.setNull(12, java.sql.Types.INTEGER);
+                ps.setNull(11, java.sql.Types.INTEGER);
             }
-            ps.setString(13, promotionName);
-            ps.setBigDecimal(14, promotionDiscount != null ? promotionDiscount : BigDecimal.ZERO);
+            ps.setString(12, promotionName);
+            ps.setBigDecimal(13, promotionDiscount != null ? promotionDiscount : BigDecimal.ZERO);
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();

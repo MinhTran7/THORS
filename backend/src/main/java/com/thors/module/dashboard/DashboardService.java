@@ -48,7 +48,7 @@ public class DashboardService {
 
     private static final String CHANNEL_SQL =
             "CASE WHEN o.order_type = 'In-Store' THEN 'IN_STORE'"
-                    + " WHEN cr.role_name = 'CUSTOMER' THEN 'WEB' ELSE 'FACEBOOK' END";
+                    + " WHEN cu.role = 'CUSTOMER' THEN 'WEB' ELSE 'FACEBOOK' END";
 
     // Đơn đã thu tiền VÀ không bị hủy / từ chối / hết hạn. Đơn đã chuyển khoản rồi bị hủy (Chờ hoàn tiền -> Đã hoàn tiền)
     // chỉ đổi trạng thái, không ghi số tiền hoàn, nên trước đây vẫn bị tính đủ doanh thu; đơn hủy không bán được hàng
@@ -164,8 +164,7 @@ public class DashboardService {
                         + " COALESCE(SUM(CASE WHEN " + PAID_SQL + " THEN o.total_amount ELSE 0 END), 0) AS gross,"
                         + " COALESCE(SUM(CASE WHEN " + PAID_SQL + " THEN COALESCE(rf.refunded, 0) ELSE 0 END), 0) AS refunded"
                         + " FROM orders o"
-                        + " JOIN `user` cu ON cu.user_id = o.created_by"
-                        + " JOIN role cr ON cr.role_id = cu.role_id"
+                        + " JOIN `user` cu ON cu.user_id = o.user_id"
                         + REFUNDS_JOIN
                         + " WHERE o.order_date >= ? AND o.order_date < ?"
                         + creatorFilter(onlyCreator, args)
@@ -229,8 +228,7 @@ public class DashboardService {
                 "SELECT CAST(" + VN_DATE_SQL + " AS DATE) AS sale_day, " + CHANNEL_SQL + " AS channel,"
                         + " COALESCE(SUM(o.total_amount - COALESCE(rf.refunded, 0)), 0) AS net"
                         + " FROM orders o"
-                        + " JOIN `user` cu ON cu.user_id = o.created_by"
-                        + " JOIN role cr ON cr.role_id = cu.role_id"
+                        + " JOIN `user` cu ON cu.user_id = o.user_id"
                         + REFUNDS_JOIN
                         + " WHERE " + PAID_SQL
                         + " AND o.order_date >= ? AND o.order_date < ?"
@@ -556,8 +554,8 @@ public class DashboardService {
                 "SELECT COUNT(*) FROM product_detail d JOIN product p ON p.product_id = d.product_id"
                         + " WHERE p.status = 'ACTIVE' AND d.status = 'ACTIVE' AND d.online_sales_enabled = 1"));
         shop.put("activeMembers", count(
-                "SELECT COUNT(*) FROM `user` u JOIN role r ON r.role_id = u.role_id"
-                        + " WHERE r.role_name IN ('FAMILY_MEMBER','STAFF') AND u.account_status = 'ACTIVE'"));
+                "SELECT COUNT(*) FROM `user` u"
+                        + " WHERE u.role IN ('FAMILY_MEMBER','STAFF') AND u.account_status = 'ACTIVE'"));
         return shop;
     }
 
@@ -570,7 +568,7 @@ public class DashboardService {
             return "";
         }
         args.add(onlyCreator);
-        return " AND o.created_by = ?";
+        return " AND o.user_id = ?";
     }
 
     /** Các năm có doanh thu (đơn đã thu tiền), mới nhất trước — cho ô lọc "Năm". */

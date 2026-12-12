@@ -18,7 +18,8 @@ import {
 import { CheckCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, PauseCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { PAGE_TYPE } from 'themes/pageType';
 import { C, SCHEDULE_TONE } from '../theme';
-import { capText, discountText, formatDateTime, isActive, isRunning, money, SCHEDULE_LABEL } from '../utils';
+import { SCHEDULE_LABEL } from '../constants';
+import { capText, discountText, formatDateTime, isActive, isRunning, money } from '../utils';
 
 export function ScheduleBadge({ schedule, sx }) {
   const tone = SCHEDULE_TONE[schedule] || SCHEDULE_TONE.ENDED;
@@ -41,7 +42,6 @@ export function ScheduleBadge({ schedule, sx }) {
   );
 }
 
-// Cột Trạng thái chỉ để xem; bật / tắt nằm trong menu ⋯ của dòng (giống trang Sản phẩm, Danh mục)
 function StatusBadge({ promotion }) {
   const on = isRunning(promotion);
   return (
@@ -63,7 +63,6 @@ function StatusBadge({ promotion }) {
   );
 }
 
-// Menu ⋯ của một dòng: bật / tắt (hỏi xác nhận trong actions.toggle), kết thúc sớm, xóa
 function RowMenu({ promotion, actions }) {
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
@@ -155,7 +154,6 @@ const tableSx = {
 
 const small = { fontSize: PAGE_TYPE.tdSub, color: C.subtle };
 
-// Bảng danh sách khuyến mãi; mã giảm giá online có thêm cột Áp dụng và Lượt dùng
 export default function PromotionTable({ kind, rows, startIndex, actions, onView }) {
   const voucher = kind === 'ORDER';
   return (
@@ -186,7 +184,6 @@ export default function PromotionTable({ kind, rows, startIndex, actions, onView
             </TableRow>
           ) : (
             rows.map((p, index) => (
-              // Bấm vào dòng (hoặc Enter) là xem chi tiết, không cần icon mắt
               <TableRow
                 key={p.promotionId}
                 hover
@@ -244,7 +241,6 @@ export default function PromotionTable({ kind, rows, startIndex, actions, onView
                 <TableCell>
                   <StatusBadge promotion={p} />
                 </TableCell>
-                {/* Nút thao tác / menu ⋯ không làm mở chi tiết */}
                 <TableCell align="center" sx={{ pr: 3 }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                   <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'center' }}>
                     <Action title="Chỉnh sửa" onClick={() => actions.edit(p)}>

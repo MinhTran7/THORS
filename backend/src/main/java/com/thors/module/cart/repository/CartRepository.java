@@ -29,21 +29,20 @@ public class CartRepository {
             ) AS stock,
             ci.quantity AS quantity,
             (
-                SELECT pi.image_url
-                FROM product_image pi
-                WHERE pi.product_id = p.product_id
+                SELECT pi.url
+                FROM media pi
+                WHERE pi.owner_type = 'PRODUCT' AND pi.owner_id = p.product_id
                   AND pi.deleted_at IS NULL
-                ORDER BY pi.is_primary DESC, pi.image_id ASC
+                ORDER BY pi.is_primary DESC, pi.media_id ASC
                 LIMIT 1
             ) AS imageUrl,
             (p.status = 'ACTIVE'
              AND pd.status = 'ACTIVE'
              AND pd.online_sales_enabled = 1) AS available
-        FROM cart c
-        INNER JOIN cart_item ci ON ci.cart_id = c.cart_id
+        FROM cart_item ci
         INNER JOIN product_detail pd ON pd.detail_id = ci.detail_id
         INNER JOIN product p ON p.product_id = pd.product_id
-        WHERE c.user_id = ?
+        WHERE ci.user_id = ?
         """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -86,24 +85,22 @@ public class CartRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /** thors_v4 bỏ bảng cart: giỏ hàng của khách chính là các dòng cart_item có user_id của khách. */
     public int getOrCreateCartId(int userId) {
-        jdbcTemplate.update("INSERT IGNORE INTO cart (user_id) VALUES (?)", userId);
-        Integer id = jdbcTemplate.queryForObject(
-                "SELECT cart_id FROM cart WHERE user_id = ?", Integer.class, userId);
-        return id == null ? 0 : id;
+        return userId;
     }
 
     /** Số lượng hiện có của biến thể trong giỏ, 0 nếu chưa có. */
     public int findQuantity(int cartId, int detailId) {
         List<Integer> rows = jdbcTemplate.queryForList(
-                "SELECT quantity FROM cart_item WHERE cart_id = ? AND detail_id = ?",
+                "SELECT quantity FROM cart_item WHERE user_id = ? AND detail_id = ?",
                 Integer.class, cartId, detailId);
         return rows.isEmpty() ? 0 : rows.get(0);
     }
 
     public void upsertItem(int cartId, int detailId, int quantity) {
         jdbcTemplate.update("""
-            INSERT INTO cart_item (cart_id, detail_id, quantity)
+            INSERT INTO cart_item (user_id, detail_id, quantity)
             VALUES (?, ?, ?)
             ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
             """, cartId, detailId, quantity);
@@ -114,7 +111,7 @@ public class CartRepository {
             UPDATE cart_item
             SET quantity = ?
             WHERE cart_item_id = ?
-              AND cart_id = (SELECT cart_id FROM cart WHERE user_id = ?)
+              AND user_id = ?
             """, quantity, cartItemId, userId);
     }
 
@@ -122,7 +119,7 @@ public class CartRepository {
         return jdbcTemplate.update("""
             DELETE FROM cart_item
             WHERE cart_item_id = ?
-              AND cart_id = (SELECT cart_id FROM cart WHERE user_id = ?)
+              AND user_id = ?
             """, cartItemId, userId);
     }
 }

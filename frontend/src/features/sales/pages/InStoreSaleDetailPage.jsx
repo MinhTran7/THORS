@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import useSWR from 'swr';
 import {
   Box,
   Button,
@@ -17,7 +16,7 @@ import {
 } from '@mui/material';
 import { PictureOutlined, PrinterOutlined } from '@ant-design/icons';
 import { useCrumbs } from 'layouts/crumbs';
-import { getSale } from 'services/salesService';
+import { useSale } from '../hooks';
 import PaymentBadge from '../components/PaymentBadge';
 import ReceiptDialog from '../components/ReceiptDialog';
 import { C, cardSx, primaryButtonSx } from '../theme';
@@ -39,7 +38,7 @@ export default function InStoreSaleDetailPage() {
 
   useCrumbs(['Bán hàng tại quầy', 'Danh sách hóa đơn', 'Chi tiết hóa đơn']);
 
-  const { data, error, isLoading } = useSWR(orderId ? ['in-store-sale', orderId] : null, () => getSale(orderId));
+  const { data, error, isLoading } = useSale(orderId);
 
   const { date, time } = splitDateTime(data?.orderDate);
 
@@ -66,7 +65,6 @@ export default function InStoreSaleDetailPage() {
 
   return (
     <Box sx={{ color: C.text, pb: 6 }}>
-      {/* ─── TIÊU ĐỀ & NÚT IN HÓA ĐƠN SANG HẲN BÊN PHẢI ─── */}
       <Box
         sx={{
           display: 'flex',
@@ -90,7 +88,6 @@ export default function InStoreSaleDetailPage() {
         </Button>
       </Box>
 
-      {/* ─── CARD 1: THÔNG TIN TỔNG QUAN ─── */}
       <Card
         sx={{
           ...cardSx,
@@ -109,13 +106,11 @@ export default function InStoreSaleDetailPage() {
             gap: 3
           }}
         >
-          {/* Mã hóa đơn */}
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 500, color: C.muted, mb: 0.75 }}>Mã hóa đơn</Typography>
-            <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: C.text }}>{data.invoiceNumber || data.orderNumber}</Typography>
+            <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: C.text }}>{data.orderNumber}</Typography>
           </Box>
 
-          {/* Thời gian */}
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 500, color: C.muted, mb: 0.75 }}>Thời gian</Typography>
             <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: C.text }}>
@@ -123,13 +118,11 @@ export default function InStoreSaleDetailPage() {
             </Typography>
           </Box>
 
-          {/* Người bán */}
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 500, color: C.muted, mb: 0.75 }}>Người bán</Typography>
             <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: C.text }}>{data.sellerName || '—'}</Typography>
           </Box>
 
-          {/* Phương thức - Trả về màu cũ chuẩn */}
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 500, color: C.muted, mb: 0.75 }}>Phương thức</Typography>
             <PaymentBadge method={data.paymentMethod} />
@@ -137,7 +130,6 @@ export default function InStoreSaleDetailPage() {
         </Box>
       </Card>
 
-      {/* ─── CARD 2: SẢN PHẨM ĐÃ MUA ─── */}
       <Card
         sx={{
           ...cardSx,
@@ -185,7 +177,6 @@ export default function InStoreSaleDetailPage() {
                     <TableCell align="center" sx={{ pl: 3, color: C.muted, fontSize: PAGE_TYPE.td }}>
                       {index + 1}
                     </TableCell>
-                    {/* Sản phẩm */}
                     <TableCell>
                       <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
                         <Box
@@ -214,18 +205,18 @@ export default function InStoreSaleDetailPage() {
                           )}
                         </Box>
                         <Box>
-                          <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 700, color: C.text }}>{item.productName || 'Sản phẩm'}</Typography>
+                          <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 700, color: C.text }}>
+                            {item.productName || 'Sản phẩm'}
+                          </Typography>
                           <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: C.muted, mt: 0.25 }}>{variantText}</Typography>
                         </Box>
                       </Stack>
                     </TableCell>
 
-                    {/* Số lượng */}
                     <TableCell align="center">
                       <Typography sx={{ fontSize: PAGE_TYPE.td, color: C.text, fontWeight: 500 }}>{item.quantity}</Typography>
                     </TableCell>
 
-                    {/* Đơn giá */}
                     <TableCell align="right">
                       {item.originalPrice > item.unitPrice && (
                         <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: C.muted, textDecoration: 'line-through' }}>
@@ -235,7 +226,6 @@ export default function InStoreSaleDetailPage() {
                       <Typography sx={{ fontSize: PAGE_TYPE.td, color: C.text }}>{money(item.unitPrice)}</Typography>
                     </TableCell>
 
-                    {/* Thành tiền */}
                     <TableCell align="right" sx={{ pr: 3 }}>
                       <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: C.text }}>{money(item.totalPrice)}</Typography>
                     </TableCell>
@@ -247,7 +237,6 @@ export default function InStoreSaleDetailPage() {
         </Box>
       </Card>
 
-      {/* ─── CARD 3: TỔNG KẾT HÓA ĐƠN ─── */}
       <Card
         sx={{
           ...cardSx,
@@ -258,7 +247,7 @@ export default function InStoreSaleDetailPage() {
 
         <Stack spacing={1.5}>
           <SummaryRow label="Tổng tiền hàng" value={money(data.subtotal)} />
-          {data.manualDiscount > 0 && <SummaryRow label="Giảm giá thêm" value={`-${money(data.manualDiscount)}`} />}
+          {data.discountAmount > 0 && <SummaryRow label="Giảm giá thêm" value={`-${money(data.discountAmount)}`} />}
 
           <Divider sx={{ borderColor: C.borderLight, my: 1 }} />
 
@@ -271,7 +260,6 @@ export default function InStoreSaleDetailPage() {
         </Stack>
       </Card>
 
-      {/* Dialog in hóa đơn nhiệt chuẩn */}
       <ReceiptDialog open={receiptOpen} onClose={() => setReceiptOpen(false)} sale={data} closeText="Đóng" />
     </Box>
   );

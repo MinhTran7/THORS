@@ -1,13 +1,25 @@
 import { useState } from 'react';
-import { Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import {
+  Autocomplete,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Typography
+} from '@mui/material';
 import MainCard from 'components/MainCard';
 import { useWarehouse } from './WarehouseContext';
-import { DataTable, Status, Title } from './components';
-import { docCode, money, number, textMatches, totalQty, typeLabel, when } from './model';
+import { DataTable, Metrics, Status, Title } from './components';
+import { docCode, docStatusLabel, money, number, textMatches, totalQty, typeLabel, when } from './model';
 import { DocumentAction, DocumentDetail } from './DocumentsPage';
 import DocumentForm from './DocumentForm';
 export default function SuppliersPage() {
-  const { documents } = useWarehouse();
+  const { documents, owner } = useWarehouse();
   const [tab, setTab] = useState('receipts');
   const [search, setSearch] = useState('');
   const [supplier, setSupplier] = useState(null);
@@ -22,44 +34,52 @@ export default function SuppliersPage() {
   const sum = (list, f) => list.reduce((n, d) => n + Number(f(d) || 0), 0);
 
   // Nhập hàng: what the shop bought from the supplier and still owes them.
-  const receiptRows = names.map((name) => {
-    const docs = documents.filter((d) => d.manufacturer_name === name);
-    const receipts = docs.filter((d) => d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED');
-    // Exchange receipts (source = a return) are paid by the returned goods: no money owed.
-    const bought = receipts.filter((d) => d.source_type === 'PURCHASE_ORDER');
-    // Old receipts (e.g. imported from Excel) count as fully paid: the backend reports debt 0 for them.
-    const debtOf = (d) => Number(d.debt_amount || 0);
-    return {
-      _key: name,
-      name,
-      orders: docs.filter((d) => d.receipt_type === 'PURCHASE_ORDER').length,
-      receipts: receipts.length,
-      quantity: sum(receipts, totalQty),
-      amount: sum(bought, (d) => d.total_amount),
-      paid: sum(bought, (d) => Number(d.total_amount) - debtOf(d)),
-      debt: sum(bought, debtOf)
-    };
-  });
-
-  // Trả hàng: what went back to the supplier and what they still owe the shop.
-  const returnRows = names
-    .map((name) => {
-      const returns = documents.filter(
-        (d) => d.manufacturer_name === name && d.receipt_type === 'SUPPLIER_RETURN' && !['REJECTED', 'CANCELLED'].includes(d.status)
-      );
-      const dispatched = returns.filter((d) => d.status === 'CONFIRMED');
+  const receiptRowsFor = (list) =>
+    list.map((name) => {
+      const docs = documents.filter((d) => d.manufacturer_name === name);
+      const receipts = docs.filter((d) => d.receipt_type === 'RECEIPT' && d.status === 'CONFIRMED');
+      // Exchange receipts (source = a return) are paid by the returned goods: no money owed.
+      const bought = receipts.filter((d) => d.source_type === 'PURCHASE_ORDER');
+      // Old receipts (e.g. imported from Excel) count as fully paid: the backend reports debt 0 for them.
+      const debtOf = (d) => Number(d.debt_amount || 0);
       return {
         _key: name,
         name,
-        returns: returns.length,
-        waiting: returns.length - dispatched.length,
-        quantity: sum(dispatched, totalQty),
-        amount: sum(dispatched, (d) => d.total_amount),
-        paid: sum(dispatched, (d) => d.settled_amount),
-        owed: sum(dispatched, (d) => d.unsettled_amount)
+        orders: docs.filter((d) => d.receipt_type === 'PURCHASE_ORDER').length,
+        receipts: receipts.length,
+        quantity: sum(receipts, totalQty),
+        amount: sum(bought, (d) => d.total_amount),
+        paid: sum(bought, (d) => Number(d.total_amount) - debtOf(d)),
+        debt: sum(bought, debtOf)
       };
-    })
-    .filter((r) => r.returns > 0);
+    });
+
+  // Trả hàng: what went back to the supplier and what they still owe the shop.
+  const returnRowsFor = (list) =>
+    list
+      .map((name) => {
+        const returns = documents.filter(
+          (d) => d.manufacturer_name === name && d.receipt_type === 'SUPPLIER_RETURN' && !['REJECTED', 'CANCELLED'].includes(d.status)
+        );
+        const dispatched = returns.filter((d) => d.status === 'CONFIRMED');
+        return {
+          _key: name,
+          name,
+          returns: returns.length,
+          waiting: returns.length - dispatched.length,
+          quantity: sum(dispatched, totalQty),
+          amount: sum(dispatched, (d) => d.total_amount),
+          paid: sum(dispatched, (d) => d.settled_amount),
+          owed: sum(dispatched, (d) => d.unsettled_amount)
+        };
+      })
+      .filter((r) => r.returns > 0);
+
+  const receiptRows = receiptRowsFor(names);
+  const returnRows = returnRowsFor(names);
+  // Ô thống kê: tính trên mọi nhà cung cấp, không theo ô tìm
+  const allReceipts = receiptRowsFor(allNames);
+  const allReturns = returnRowsFor(allNames);
 
   const nameColumn = {
     key: 'name',
@@ -74,7 +94,18 @@ export default function SuppliersPage() {
 
   return (
     <>
-      <Title title="Nhà cung cấp" subtitle="Tổng hợp theo từng nhà cung cấp: hàng nhập và tiền mình còn nợ NCC, hàng trả và tiền NCC còn nợ mình." />
+      <Title
+        title="Nhà cung cấp"
+        subtitle="Tổng hợp theo từng nhà cung cấp: hàng nhập và tiền mình còn nợ NCC, hàng trả và tiền NCC còn nợ mình."
+      />
+      <Metrics
+        items={[
+          ['Tổng nhà cung cấp', allNames.length, 'Có phiếu đặt / nhập / trả'],
+          ['Tiền hàng nhập', 0, 'Tổng tiền hàng đã nhập', null, false, money(sum(allReceipts, (r) => r.amount))],
+          ['Mình còn nợ NCC', 0, 'Tiền hàng nhập chưa trả', null, false, money(sum(allReceipts, (r) => r.debt))],
+          ['NCC còn nợ mình', 0, 'Tiền hàng trả NCC chưa nhận lại', null, false, money(sum(allReturns, (r) => r.owed))]
+        ]}
+      />
       <MainCard>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
           <Tab value="receipts" label="Nhập hàng" />
@@ -159,17 +190,29 @@ export default function SuppliersPage() {
       </MainCard>
       {supplier && (
         <Dialog open fullWidth maxWidth="lg" onClose={() => setSupplier(null)}>
-          <DialogTitle>Lịch sử · {supplier}</DialogTitle>
+          <DialogTitle>
+            {tab === 'returns' ? 'Lịch sử trả hàng' : 'Lịch sử nhập hàng'} · {supplier}
+          </DialogTitle>
           <DialogContent>
             <DataTable
-              rows={documents.filter((d) => d.manufacturer_name === supplier)}
+              // Chỉ phiếu thuộc tab đang mở: tab Trả hàng = phiếu trả NCC; tab Nhập hàng = phiếu đặt + phiếu nhập
+              rows={documents.filter(
+                (d) =>
+                  d.manufacturer_name === supplier &&
+                  (tab === 'returns' ? d.receipt_type === 'SUPPLIER_RETURN' : ['PURCHASE_ORDER', 'RECEIPT'].includes(d.receipt_type))
+              )}
               onRow={(d) => setDetail(d.receipt_id)}
               columns={[
                 { key: 'code', label: 'Mã phiếu', render: docCode },
                 { key: 'type', label: 'Loại', render: (d) => typeLabel[d.receipt_type] },
                 { key: 'date', label: 'Ngày lập', render: (d) => when(d.receipt_date) },
                 { key: 'amount', label: 'Tổng tiền', align: 'right', render: (d) => money(d.total_amount) },
-                { key: 'status', label: 'Trạng thái', render: (d) => <Status value={d.status} /> }
+                // Tên trạng thái giống các trang Đặt hàng / Phiếu nhập / Trả hàng, theo người đang xem (chủ cửa hàng / người nhà)
+                {
+                  key: 'status',
+                  label: 'Trạng thái',
+                  render: (d) => <Status value={d.status} type={d.receipt_type} label={docStatusLabel(d, owner)} />
+                }
               ]}
             />
           </DialogContent>

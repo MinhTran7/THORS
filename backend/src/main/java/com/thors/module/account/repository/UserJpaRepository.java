@@ -84,9 +84,9 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   int setPhone(@Param("id") int id, @Param("phone") String phone);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
-  @Query("update UserEntity u set u.fullName = :name, u.phone = :phone, u.address = :address where u.userId = :id")
-  int setProfile(
-      @Param("id") int id, @Param("name") String name, @Param("phone") String phone, @Param("address") String address);
+  /** Họ tên + số điện thoại (SQL_v4.1 bỏ cột user.address). */
+  @Query("update UserEntity u set u.fullName = :name, u.phone = :phone where u.userId = :id")
+  int setProfile(@Param("id") int id, @Param("name") String name, @Param("phone") String phone);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.avatarUrl = :url where u.userId = :id")
@@ -99,9 +99,9 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   /** Cờ phải đổi mật khẩu ở lần đăng nhập tới (thay bảng user_password_change_required). */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.mustChangePassword = :required where u.userId = :id")
-  int setMustChangePassword(@Param("id") int id, @Param("required") boolean required);
+  int setMustChangePassword(@Param("id") int id, @Param("required") int required);
 
-  @Query("select count(u) from UserEntity u where u.userId = :id and u.mustChangePassword = true")
+  @Query("select count(u) from UserEntity u where u.userId = :id and u.mustChangePassword = 1")
   long countMustChangePassword(@Param("id") int id);
 
   long countByRole(String role);

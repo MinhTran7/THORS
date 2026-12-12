@@ -16,7 +16,6 @@ const PAYMENTS = [
   { transfer: true, label: 'Chuyển khoản', icon: <BankOutlined /> }
 ];
 
-// Cột phải: các hóa đơn chờ, tổng tiền, giảm giá, phương thức thanh toán
 export default function CheckoutPanel({
   orders,
   activeOrder,
@@ -57,11 +56,9 @@ export default function CheckoutPanel({
         '& > *': { flexShrink: 0 }
       }}
     >
-      {/* Thanh danh sách tab hóa đơn chờ kiểu Sapo */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.5, overflowX: 'auto', pb: 0.25 }}>
         {orders.map((ord) => {
           const isActiveTab = ord.id === activeOrder.id;
-          // Tab đã thanh toán nhưng chưa in hóa đơn: nền xanh lá để người bán dễ thấy
           const tone = isActiveTab
             ? { bg: C.yellow, border: C.yellowBorder, text: C.yellowText }
             : ord.paid
@@ -117,7 +114,6 @@ export default function CheckoutPanel({
           );
         })}
 
-        {/* Nút thêm tab hóa đơn mới (+) */}
         <Box
           component="button"
           type="button"
@@ -144,7 +140,6 @@ export default function CheckoutPanel({
         </Box>
       </Box>
 
-      {/* Header hóa đơn */}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1.5, mb: 0.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <FileTextOutlined style={{ fontSize: 18, color: C.text }} />
@@ -172,7 +167,6 @@ export default function CheckoutPanel({
           flexDirection: 'column'
         }}
       >
-        {/* Tổng tiền hàng & Giảm giá */}
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, py: 0.75, borderTop: `1px solid ${C.borderLight}` }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Typography sx={{ fontSize: 13, color: C.muted }}>Tổng tiền hàng</Typography>
@@ -193,7 +187,6 @@ export default function CheckoutPanel({
             </Typography>
           </Box>
 
-          {/* Tổng phải trả */}
           <Box
             sx={{
               display: 'flex',
@@ -209,7 +202,6 @@ export default function CheckoutPanel({
           </Box>
         </Box>
 
-        {/* Phương thức thanh toán */}
         <Box sx={{ mt: 0.75 }}>
           <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.label, mb: 0.5 }}>Phương thức thanh toán</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>

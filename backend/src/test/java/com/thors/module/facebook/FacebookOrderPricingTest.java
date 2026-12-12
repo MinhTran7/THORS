@@ -11,6 +11,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.thors.common.ApiException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.thors.module.facebook.dto.FacebookOrderRequest;
+import com.thors.module.facebook.dto.FacebookOrderResponse;
 import com.thors.module.account.entity.Account;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
 import com.thors.module.facebook.repository.FacebookOrderRepository.NewOrder;
@@ -108,14 +111,14 @@ class FacebookOrderPricingTest {
         req.put("shippingFee", 25_000);
         req.put("items", List.of(Map.of("detailId", 10, "quantity", 2)));
 
-        Map<String, Object> res = service.createOrderFromFacebook(req);
+        FacebookOrderResponse res = service.createOrderFromFacebook(toReq(req));
 
         // 200.000 - 10% = 180.000 x 2 = 360.000; voucher -30.000; ship +25.000 => 355.000
-        assertEquals(360_000L, res.get("itemsAmount"));
-        assertEquals(30_000L, res.get("promotionDiscountAmount"));
-        assertEquals("Giảm 30K đơn từ 300K", res.get("promotionName"));
-        assertEquals(25_000L, res.get("shippingFee"));
-        assertEquals(355_000L, res.get("totalAmount"));
+        assertEquals(360_000L, res.itemsAmount());
+        assertEquals(30_000L, res.promotionDiscountAmount());
+        assertEquals("Giảm 30K đơn từ 300K", res.promotionName());
+        assertEquals(25_000L, res.shippingFee());
+        assertEquals(355_000L, res.totalAmount());
 
         ArgumentCaptor<NewOrder> captor = ArgumentCaptor.forClass(NewOrder.class);
         verify(orders).insertOrder(captor.capture());
@@ -143,7 +146,7 @@ class FacebookOrderPricingTest {
         req.put("shippingFee", -5_000);
         req.put("items", List.of(Map.of("detailId", 10, "quantity", 1)));
 
-        ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(req));
+        ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(toReq(req)));
         assertEquals(400, ex.status);
         assertEquals("SHIPPING_FEE", ex.code);
     }
@@ -167,8 +170,15 @@ class FacebookOrderPricingTest {
         req.put("promotionId", 8);
         req.put("items", List.of(Map.of("detailId", 10, "quantity", 2)));
 
-        ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(req));
+        ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(toReq(req)));
         assertEquals(400, ex.status);
         assertEquals("PROMOTION_MIN_ORDER", ex.code);
+    }
+
+    // Body JSON -> DTO giống cách Spring đọc @RequestBody (Jackson)
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static FacebookOrderRequest toReq(Map<String, Object> body) {
+        return MAPPER.convertValue(body, FacebookOrderRequest.class);
     }
 }

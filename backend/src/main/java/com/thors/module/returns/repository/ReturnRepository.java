@@ -19,8 +19,108 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+/**
+ * Schema v4 (thors_v4): return_request chỉ còn order_id, reason, status, created_by, processed_by...;
+ * tên / SĐT / tài khoản khách lấy theo đơn: orders.delivery_name / delivery_phone, tài khoản nhận hoàn ở
+ * payment.refund_* (lần thanh toán thành công gần nhất, dùng chung với hủy đơn); vận chuyển hàng trả ở
+ * shipment (direction = 'RETURN'); ảnh bằng chứng / biên lai ở media (RETURN_EVIDENCE / RETURN_RECEIPT);
+ * vai trò ở user.role (bỏ bảng role); đơn tại quầy dùng mã đơn làm số hóa đơn (bỏ bảng invoice).
+ */
 @Repository
 public class ReturnRepository {
+
+    /**
+     * Mã ngắn ngân hàng (frontend Trả hàng dùng, vd "MB") <-> mã BIN (payment.refund_bank_bin, trang Đơn hàng dùng,
+     * vd "970422"). DB thống nhất lưu BIN; API Trả hàng vẫn trả mã ngắn như cũ. Cùng danh sách với VIETNAMESE_BANKS
+     * ở frontend/src/utils/vietqr.js (thêm ngân hàng thì thêm cả hai nơi).
+     */
+    private static final Map<String, String> BANK_CODE_TO_BIN = Map.ofEntries(
+            Map.entry("MB", "970422"), Map.entry("VCB", "970436"), Map.entry("TCB", "970407"),
+            Map.entry("ICB", "970415"), Map.entry("BIDV", "970418"), Map.entry("ACB", "970416"),
+            Map.entry("VPB", "970432"), Map.entry("TPB", "970423"), Map.entry("STB", "970403"),
+            Map.entry("VIB", "970441"), Map.entry("HDB", "970437"), Map.entry("OCB", "970448"),
+            Map.entry("VBA", "970405"), Map.entry("MSB", "970426"), Map.entry("SHB", "970443"),
+            Map.entry("LPB", "970449"));
+
+    /** Mã ngắn -> BIN để lưu; đã là BIN hoặc mã lạ thì giữ nguyên. */
+    static String toBankBin(String bankCode) {
+        if (bankCode == null) return null;
+        String code = bankCode.trim();
+        return BANK_CODE_TO_BIN.getOrDefault(code.toUpperCase(), code);
+    }
+
+    /** BIN đọc từ DB -> mã ngắn cho frontend Trả hàng; không có trong danh sách thì trả nguyên giá trị. */
+    static String toBankCode(String bankBin) {
+        if (bankBin == null) return null;
+        String bin = bankBin.trim();
+        return BANK_CODE_TO_BIN.entrySet().stream()
+                .filter(e -> e.getValue().equals(bin))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(bin);
+    }
+
+    /** Chuyến gửi hàng trả của phiếu (rs) và chuyến giao đi của đơn (os). */
+    private static final String SHIPMENT_JOINS = """
+            LEFT JOIN shipment rs ON rs.return_request_id = rr.return_request_id AND rs.direction = 'RETURN'
+            LEFT JOIN shipment os ON os.order_id = o.order_id AND os.direction = 'OUTBOUND'
+            """;
+
+    /** Lần thanh toán thành công gần nhất của đơn (rp): nơi lưu tài khoản nhận tiền hoàn. */
+    private static final String REFUND_PAYMENT_JOIN = """
+            LEFT JOIN payment rp ON rp.payment_id = (SELECT p.payment_id FROM payment p
+                WHERE p.order_id = o.order_id AND p.payment_status = 'SUCCESS' ORDER BY p.paid_at DESC, p.payment_id DESC LIMIT 1)
+            """;
+
+    /** Các cột của phiếu trả hàng lấy từ bảng khác (giữ nguyên tên cột cũ để phần đọc kết quả không đổi). */
+    private static final String RETURN_COLUMNS = """
+                rr.return_request_id,
+                rr.order_id,
+                o.order_number,
+                o.user_id,
+                o.delivery_name AS customer_name,
+                o.delivery_phone AS customer_phone,
+                rr.reason,
+                rr.status,
+                rr.request_type,
+                rr.requested_at,
+                rr.processed_at,
+                rr.created_by,
+                cu.full_name AS created_by_name,
+                rr.processed_by,
+                pu.full_name AS processed_by_name,
+                rp.refund_bank_bin AS bank_code,
+                rp.refund_account_number AS bank_account_number,
+                rp.refund_account_name AS bank_account_name,
+                -- Phí ship hàng trả shop hoàn cho khách: chỉ khi shop chịu phí (shipment chỉ có một cột fee)
+                CASE WHEN rs.fee_payer = 'SHOP' THEN COALESCE(rs.fee, 0) ELSE 0 END AS return_shipping_fee,
+                COALESCE(rs.fee_payer, 'CUSTOMER') AS return_shipping_payer,
+                rs.tracking_number AS return_tracking_code,
+                (SELECT GROUP_CONCAT(m.url ORDER BY m.media_id SEPARATOR ',') FROM media m
+                   WHERE m.owner_type = 'RETURN_EVIDENCE' AND m.owner_id = rr.return_request_id AND m.deleted_at IS NULL) AS evidence_urls,
+                rs.fee AS customer_shipping_fee,
+                (SELECT m.url FROM media m WHERE m.owner_type = 'RETURN_RECEIPT' AND m.owner_id = rr.return_request_id
+                   AND m.deleted_at IS NULL ORDER BY m.media_id DESC LIMIT 1) AS shipping_receipt_url,
+                (SELECT ou.user_id FROM `user` ou WHERE ou.user_id = o.user_id AND ou.role = 'CUSTOMER') AS order_user_id,
+                -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
+                (o.order_type <> 'In-Store' AND NOT EXISTS (
+                    SELECT 1 FROM `user` su WHERE su.user_id = o.user_id AND su.role = 'CUSTOMER')) AS facebook_order,
+                os.fee_payer AS order_shipping_payer,
+                (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
+                   AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
+                COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
+            """;
+
+    private static final String RETURN_FROM = """
+            FROM return_request rr
+            JOIN orders o ON rr.order_id = o.order_id
+            LEFT JOIN user cu ON rr.created_by = cu.user_id
+            LEFT JOIN user pu ON rr.processed_by = pu.user_id
+            """ + SHIPMENT_JOINS + REFUND_PAYMENT_JOIN;
+
+    /** Tìm theo mã đơn, tên / SĐT người nhận của đơn, hoặc số phiếu (5 tham số). */
+    private static final String SEARCH_SQL =
+            " AND (o.order_number LIKE ? OR o.delivery_name LIKE ? OR o.delivery_phone LIKE ? OR rr.return_request_id = ?) ";
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -42,30 +142,28 @@ public class ReturnRepository {
     public Optional<ReturnableOrderResponse> findOrderByNumber(String orderNumber) {
         String sql = """
             SELECT 
-                order_id,
-                user_id,
-                -- Đơn tại quầy hiện mã hóa đơn INV- (mã in cho khách); tạo phiếu bằng mã này vẫn tra lại được
-                CASE WHEN order_type = 'In-Store' THEN COALESCE((SELECT i.invoice_number FROM invoice i WHERE i.order_id = orders.order_id LIMIT 1), order_number)
-                     ELSE order_number END AS order_number,
-                order_status,
-                payment_status,
-                delivery_name,
-                delivery_phone,
-                delivery_address,
-                shipping_carrier,
-                tracking_number,
-                shipment_status,
-                order_date,
-                total_amount,
-                shipment_delivered_at,
+                o.order_id,
+                o.user_id,
+                -- Đơn tại quầy: v4 bỏ bảng invoice, mã đơn chính là số hóa đơn in cho khách
+                o.order_number,
+                o.order_status,
+                o.payment_status,
+                o.delivery_name,
+                o.delivery_phone,
+                o.delivery_address,
+                s.carrier AS shipping_carrier,
+                s.tracking_number,
+                s.status AS shipment_status,
+                o.order_date,
+                o.total_amount,
+                s.delivered_at AS shipment_delivered_at,
                 -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (giống bộ lọc nguồn ở trang Đơn hàng)
-                (order_type <> 'In-Store' AND NOT EXISTS (
-                    SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
-                    WHERE su.user_id = orders.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order
-            FROM orders
-            WHERE order_number = ?
-               -- Đơn bán tại quầy: nhân viên cầm hóa đơn nên nhập mã hóa đơn (INV-...), mã đơn POS-... không in cho khách
-               OR order_id = (SELECT i.order_id FROM invoice i WHERE i.invoice_number = ? LIMIT 1)
+                (o.order_type <> 'In-Store' AND NOT EXISTS (
+                    SELECT 1 FROM `user` su
+                    WHERE su.user_id = o.user_id AND su.role = 'CUSTOMER')) AS facebook_order
+            FROM orders o
+            LEFT JOIN shipment s ON s.order_id = o.order_id AND s.direction = 'OUTBOUND'
+            WHERE o.order_number = ?
             """;
 
         try {
@@ -93,7 +191,6 @@ public class ReturnRepository {
                     res.setFacebookOrder(rs.getBoolean("facebook_order"));
                     return res;
                 },
-                orderNumber,
                 orderNumber
             );
 
@@ -213,25 +310,16 @@ public class ReturnRepository {
         String returnTrackingCode,
         String evidenceUrls
     ) {
+        // v4: userId không lưu (khách = orders.user_id); các thông tin còn lại ghi sang đơn / payment / shipment / media
         String sql = """
             INSERT INTO return_request (
                 order_id,
-                user_id,
                 reason,
                 status,
                 requested_at,
                 created_by,
-                request_type,
-                customer_name,
-                customer_phone,
-                bank_code,
-                bank_account_number,
-                bank_account_name,
-                return_shipping_fee,
-                return_shipping_payer,
-                return_tracking_code,
-                evidence_urls
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                request_type
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """;
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -239,30 +327,73 @@ public class ReturnRepository {
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
             ps.setInt(1, orderId);
-            if (userId != null) {
-                ps.setInt(2, userId);
-            } else {
-                ps.setNull(2, java.sql.Types.INTEGER);
-            }
-            ps.setString(3, reason);
-            ps.setString(4, status);
-            ps.setTimestamp(5, Timestamp.valueOf(requestedAt != null ? requestedAt : LocalDateTime.now()));
-            ps.setInt(6, createdBy);
-            ps.setString(7, requestType != null ? requestType : "RETURN");
-            ps.setString(8, customerName);
-            ps.setString(9, customerPhone);
-            ps.setString(10, bankCode);
-            ps.setString(11, bankAccountNumber);
-            ps.setString(12, bankAccountName);
-            ps.setBigDecimal(13, returnShippingFee != null ? returnShippingFee : BigDecimal.ZERO);
-            ps.setString(14, returnShippingPayer != null ? returnShippingPayer : "CUSTOMER");
-            ps.setString(15, returnTrackingCode);
-            ps.setString(16, evidenceUrls);
+            ps.setString(2, reason);
+            ps.setString(3, status);
+            ps.setTimestamp(4, Timestamp.valueOf(requestedAt != null ? requestedAt : LocalDateTime.now()));
+            ps.setInt(5, createdBy);
+            ps.setString(6, requestType != null ? requestType : "RETURN");
             return ps;
         }, keyHolder);
 
         Number key = keyHolder.getKey();
-        return key != null ? key.intValue() : 0;
+        int returnRequestId = key != null ? key.intValue() : 0;
+        if (returnRequestId == 0) return 0;
+
+        // Tên / SĐT khách theo đơn; đơn tại quầy (khách vãng lai) chưa có thì ghi thông tin nhân viên nhập vào đơn
+        jdbcTemplate.update(
+                // LEFT(...): vừa độ dài cột của orders (delivery_name 100, delivery_phone 15 ký tự)
+                "UPDATE orders SET delivery_name = COALESCE(NULLIF(delivery_name, ''), LEFT(?, 100)),"
+                        + " delivery_phone = COALESCE(NULLIF(delivery_phone, ''), LEFT(?, 15)) WHERE order_id = ?",
+                customerName, customerPhone, orderId);
+        if (bankAccountNumber != null && !bankAccountNumber.isBlank()) {
+            saveRefundAccount(orderId, bankCode, bankAccountNumber, bankAccountName);
+        }
+        boolean shopPays = "SHOP".equalsIgnoreCase(returnShippingPayer);
+        boolean hasFee = returnShippingFee != null && returnShippingFee.signum() > 0;
+        if (shopPays || hasFee || (returnTrackingCode != null && !returnTrackingCode.isBlank())) {
+            updateReturnOnlineInfo(returnRequestId, hasFee ? returnShippingFee : null,
+                    returnShippingPayer, returnTrackingCode);
+        }
+        if (evidenceUrls != null) {
+            for (String url : evidenceUrls.split(",")) {
+                if (!url.isBlank()) insertMedia("RETURN_EVIDENCE", returnRequestId, url.trim());
+            }
+        }
+        return returnRequestId;
+    }
+
+    /** Thêm một ảnh vào bảng media (ảnh bằng chứng / biên lai của phiếu trả hàng). */
+    private void insertMedia(String ownerType, int ownerId, String url) {
+        jdbcTemplate.update("INSERT INTO media (owner_type, owner_id, url) VALUES (?, ?, ?)", ownerType, ownerId, url);
+    }
+
+    /** Tạo dòng shipment RETURN cho phiếu nếu chưa có (mỗi phiếu tối đa một chuyến gửi hàng trả). */
+    private void ensureReturnShipment(int returnRequestId) {
+        jdbcTemplate.update(
+                "INSERT INTO shipment (order_id, return_request_id, direction)"
+                        + " SELECT rr.order_id, rr.return_request_id, 'RETURN' FROM return_request rr WHERE rr.return_request_id = ?"
+                        + " AND NOT EXISTS (SELECT 1 FROM shipment s WHERE s.return_request_id = ? AND s.direction = 'RETURN')",
+                returnRequestId, returnRequestId);
+    }
+
+    /**
+     * Lưu tài khoản nhận tiền hoàn vào lần thanh toán thành công gần nhất của đơn (như OrderRepository.saveRefundAccount).
+     * Đơn COD đã thu tiền khi giao nhưng chưa có dòng payment thì ghi một lần thanh toán tiền mặt (provider NULL)
+     * bằng tổng đơn trước, để có chỗ lưu tài khoản và số tiền đã hoàn.
+     */
+    private void saveRefundAccount(int orderId, String bankCode, String accountNumber, String accountName) {
+        jdbcTemplate.update(
+                "INSERT INTO payment (order_id, payment_status, amount, paid_at)"
+                        + " SELECT order_id, 'SUCCESS', total_amount, NOW() FROM orders"
+                        + " WHERE order_id = ? AND total_amount > 0"
+                        + " AND payment_status IN ('PAID', 'REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED')"
+                        + " AND NOT EXISTS (SELECT 1 FROM payment WHERE order_id = ? AND payment_status = 'SUCCESS')",
+                orderId, orderId);
+        jdbcTemplate.update(
+                "UPDATE payment p JOIN (SELECT payment_id FROM payment WHERE order_id = ? AND payment_status = 'SUCCESS'"
+                        + " ORDER BY paid_at DESC, payment_id DESC LIMIT 1) x ON x.payment_id = p.payment_id"
+                        + " SET p.refund_bank_bin = ?, p.refund_account_number = ?, p.refund_account_name = ?",
+                orderId, toBankBin(bankCode), accountNumber, accountName);
     }
 
     public int insertReturnRequestItem(
@@ -317,47 +448,7 @@ public class ReturnRepository {
      */
     public List<ReturnRequestResponse> findReturnRequests(String status, String search, String channel,
                                                           LocalDate dateFrom, LocalDate dateTo, int offset, int limit) {
-        StringBuilder sql = new StringBuilder("""
-            SELECT 
-                rr.return_request_id,
-                rr.order_id,
-                CASE WHEN o.order_type = 'In-Store' THEN COALESCE((SELECT i.invoice_number FROM invoice i WHERE i.order_id = o.order_id LIMIT 1), o.order_number)
-                     ELSE o.order_number END AS order_number,
-                rr.user_id,
-                rr.customer_name,
-                rr.customer_phone,
-                rr.reason,
-                rr.status,
-                rr.request_type,
-                rr.requested_at,
-                rr.processed_at,
-                rr.created_by,
-                cu.full_name AS created_by_name,
-                rr.processed_by,
-                pu.full_name AS processed_by_name,
-                rr.bank_code,
-                rr.bank_account_number,
-                rr.bank_account_name,
-                rr.return_shipping_fee,
-                rr.return_shipping_payer,
-                rr.return_tracking_code,
-                rr.evidence_urls,
-                rr.customer_shipping_fee,
-                rr.shipping_receipt_url,
-                (SELECT ou.user_id FROM `user` ou JOIN `role` orl ON orl.role_id = ou.role_id
-                   WHERE ou.user_id = o.user_id AND orl.role_name = 'CUSTOMER') AS order_user_id,
-                -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
-                (o.order_type <> 'In-Store' AND NOT EXISTS (
-                    SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
-                    WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order,
-                o.shipping_payer AS order_shipping_payer,
-                (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
-                   AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
-                COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
-            FROM return_request rr
-            JOIN orders o ON rr.order_id = o.order_id
-            LEFT JOIN user cu ON rr.created_by = cu.user_id
-            LEFT JOIN user pu ON rr.processed_by = pu.user_id
+        StringBuilder sql = new StringBuilder("            SELECT \n" + RETURN_COLUMNS + RETURN_FROM + """
             WHERE 1=1
             """);
 
@@ -369,10 +460,9 @@ public class ReturnRepository {
         }
 
         if (search != null && !search.isBlank()) {
-            sql.append(" AND (o.order_number LIKE ? OR EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.order_id AND i.invoice_number LIKE ?) OR rr.customer_name LIKE ? OR rr.customer_phone LIKE ? OR rr.return_request_id = ?) ");
+            sql.append(SEARCH_SQL);
             String searchPattern = "%" + search.trim() + "%";
             params.add(searchPattern);
-            params.add(searchPattern); // mã hóa đơn INV-
             params.add(searchPattern);
             params.add(searchPattern);
             try {
@@ -414,7 +504,7 @@ public class ReturnRepository {
             res.setProcessedByName(rs.getString("processed_by_name"));
 
             res.setTotalRefundAmount(rs.getBigDecimal("total_refund_amount"));
-            res.setBankCode(rs.getString("bank_code"));
+            res.setBankCode(toBankCode(rs.getString("bank_code")));
             res.setBankAccountNumber(rs.getString("bank_account_number"));
             res.setBankAccountName(rs.getString("bank_account_name"));
             res.setReturnShippingFee(rs.getBigDecimal("return_shipping_fee"));
@@ -458,10 +548,9 @@ public class ReturnRepository {
         }
 
         if (search != null && !search.isBlank()) {
-            sql.append(" AND (o.order_number LIKE ? OR EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.order_id AND i.invoice_number LIKE ?) OR rr.customer_name LIKE ? OR rr.customer_phone LIKE ? OR rr.return_request_id = ?) ");
+            sql.append(SEARCH_SQL);
             String searchPattern = "%" + search.trim() + "%";
             params.add(searchPattern);
-            params.add(searchPattern); // mã hóa đơn INV-
             params.add(searchPattern);
             params.add(searchPattern);
             try {
@@ -490,8 +579,8 @@ public class ReturnRepository {
         } else if ("WEB".equalsIgnoreCase(channel) || "FACEBOOK".equalsIgnoreCase(channel)) {
             sql.append(" AND o.order_type <> 'In-Store' AND ")
                     .append("WEB".equalsIgnoreCase(channel) ? "EXISTS" : "NOT EXISTS")
-                    .append(" (SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id")
-                    .append(" WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER') ");
+                    .append(" (SELECT 1 FROM `user` su")
+                    .append(" WHERE su.user_id = o.user_id AND su.role = 'CUSTOMER') ");
         }
         if (dateFrom != null) {
             sql.append(" AND rr.requested_at >= ? ");
@@ -504,47 +593,7 @@ public class ReturnRepository {
     }
 
     public Optional<ReturnRequestResponse> findReturnRequestById(int returnRequestId) {
-        String sql = """
-            SELECT 
-                rr.return_request_id,
-                rr.order_id,
-                CASE WHEN o.order_type = 'In-Store' THEN COALESCE((SELECT i.invoice_number FROM invoice i WHERE i.order_id = o.order_id LIMIT 1), o.order_number)
-                     ELSE o.order_number END AS order_number,
-                rr.user_id,
-                rr.customer_name,
-                rr.customer_phone,
-                rr.reason,
-                rr.status,
-                rr.request_type,
-                rr.requested_at,
-                rr.processed_at,
-                rr.created_by,
-                cu.full_name AS created_by_name,
-                rr.processed_by,
-                pu.full_name AS processed_by_name,
-                rr.bank_code,
-                rr.bank_account_number,
-                rr.bank_account_name,
-                rr.return_shipping_fee,
-                rr.return_shipping_payer,
-                rr.return_tracking_code,
-                rr.evidence_urls,
-                rr.customer_shipping_fee,
-                rr.shipping_receipt_url,
-                (SELECT ou.user_id FROM `user` ou JOIN `role` orl ON orl.role_id = ou.role_id
-                   WHERE ou.user_id = o.user_id AND orl.role_name = 'CUSTOMER') AS order_user_id,
-                -- Đơn Facebook: đơn online không do tài khoản Khách hàng đặt (phí ship thỏa thuận qua Messenger)
-                (o.order_type <> 'In-Store' AND NOT EXISTS (
-                    SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id
-                    WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')) AS facebook_order,
-                o.shipping_payer AS order_shipping_payer,
-                (SELECT al.new_value FROM audit_log al WHERE al.entity_affected = 'return_request' AND al.entity_id = rr.return_request_id
-                   AND al.action_type = 'RETURN_REJECTED' ORDER BY al.performed_at DESC, al.log_id DESC LIMIT 1) AS reject_reason,
-                COALESCE((SELECT SUM(rri.refund_amount) FROM return_request_item rri WHERE rri.return_request_id = rr.return_request_id), 0) AS total_refund_amount
-            FROM return_request rr
-            JOIN orders o ON rr.order_id = o.order_id
-            LEFT JOIN user cu ON rr.created_by = cu.user_id
-            LEFT JOIN user pu ON rr.processed_by = pu.user_id
+        String sql = "            SELECT \n" + RETURN_COLUMNS + RETURN_FROM + """
             WHERE rr.return_request_id = ?
             """;
 
@@ -576,7 +625,7 @@ public class ReturnRepository {
                 r.setProcessedByName(rs.getString("processed_by_name"));
 
                 r.setTotalRefundAmount(rs.getBigDecimal("total_refund_amount"));
-                r.setBankCode(rs.getString("bank_code"));
+                r.setBankCode(toBankCode(rs.getString("bank_code")));
                 r.setBankAccountNumber(rs.getString("bank_account_number"));
                 r.setBankAccountName(rs.getString("bank_account_name"));
                 r.setReturnShippingFee(rs.getBigDecimal("return_shipping_fee"));
@@ -671,12 +720,14 @@ public class ReturnRepository {
         String returnShippingPayer,
         String returnTrackingCode
     ) {
+        // v4: phí / bên chịu phí / mã vận đơn hàng trả nằm ở shipment RETURN của phiếu
+        ensureReturnShipment(returnRequestId);
         String sql = """
-            UPDATE return_request
-            SET return_shipping_fee = COALESCE(?, return_shipping_fee),
-                return_shipping_payer = COALESCE(?, return_shipping_payer),
-                return_tracking_code = COALESCE(?, return_tracking_code)
-            WHERE return_request_id = ?
+            UPDATE shipment
+            SET fee = COALESCE(?, fee),
+                fee_payer = COALESCE(?, fee_payer),
+                tracking_number = COALESCE(?, tracking_number)
+            WHERE return_request_id = ? AND direction = 'RETURN'
             """;
         jdbcTemplate.update(
             sql,
@@ -733,7 +784,7 @@ public class ReturnRepository {
                 adjusted_by,
                 reason,
                 return_request_item_id,
-                idempotency_key
+                request_key
             ) VALUES (?, 'RESTOCK', ?, ?, NOW(), ?, ?, ?, ?)
             """;
 
@@ -780,17 +831,24 @@ public class ReturnRepository {
 
     /** Sửa thông tin nhận tiền hoàn của yêu cầu đổi trả (khách nhập sai, nhân viên sửa giúp). */
     public void updateRefundInfo(int returnRequestId, String bankCode, String accountNumber, String accountName) {
-        jdbcTemplate.update(
-                "UPDATE return_request SET bank_code = ?, bank_account_number = ?, bank_account_name = ? WHERE return_request_id = ?",
-                bankCode, accountNumber, accountName, returnRequestId);
+        // v4: tài khoản nhận hoàn lưu theo đơn (payment.refund_*)
+        jdbcTemplate.queryForList("SELECT order_id FROM return_request WHERE return_request_id = ?", Integer.class, returnRequestId)
+                .stream().findFirst()
+                .ifPresent(orderId -> saveRefundAccount(orderId, bankCode, accountNumber, accountName));
     }
 
     /** Ghi 1 dòng audit_log cho yêu cầu đổi trả (ai làm, làm gì, giá trị mới). */
     /** Khách báo đã gửi hàng trả về: mã vận đơn, tiền cước đã trả, ảnh biên lai (gửi lại thì ghi đè). */
     public void updateShippingReceipt(int returnRequestId, String trackingCode, BigDecimal shippingFee, String receiptUrl) {
+        // v4: mã vận đơn + cước ở shipment RETURN; ảnh biên lai ở media (RETURN_RECEIPT), gửi lại thì ẩn ảnh cũ
+        ensureReturnShipment(returnRequestId);
         jdbcTemplate.update(
-                "UPDATE return_request SET return_tracking_code = ?, customer_shipping_fee = ?, shipping_receipt_url = ? WHERE return_request_id = ?",
-                trackingCode, shippingFee, receiptUrl, returnRequestId);
+                "UPDATE shipment SET tracking_number = ?, fee = ? WHERE return_request_id = ? AND direction = 'RETURN'",
+                trackingCode, shippingFee, returnRequestId);
+        jdbcTemplate.update(
+                "UPDATE media SET deleted_at = NOW() WHERE owner_type = 'RETURN_RECEIPT' AND owner_id = ? AND deleted_at IS NULL",
+                returnRequestId);
+        if (receiptUrl != null && !receiptUrl.isBlank()) insertMedia("RETURN_RECEIPT", returnRequestId, receiptUrl);
     }
 
     /** Phiếu trả hàng mới nhất của đơn; rỗng nếu đơn chưa có phiếu. */
@@ -847,15 +905,15 @@ public class ReturnRepository {
     public Integer customerAccountId(int orderId) {
         List<Integer> ids = jdbcTemplate.queryForList(
                 "SELECT u.user_id FROM orders o JOIN `user` u ON u.user_id = o.user_id"
-                        + " JOIN `role` r ON r.role_id = u.role_id WHERE o.order_id = ? AND r.role_name = 'CUSTOMER'",
+                        + " WHERE o.order_id = ? AND u.role = 'CUSTOMER'",
                 Integer.class, orderId);
         return ids.isEmpty() ? null : ids.get(0);
     }
 
     public void audit(int actorId, String action, int returnRequestId, String detail) {
         jdbcTemplate.update(
-                "INSERT INTO audit_log(user_id,action_type,entity_affected,entity_id,new_value,actor_type)"
-                        + " VALUES(?,?,'return_request',?,?,'USER')",
+                "INSERT INTO audit_log(user_id,action_type,entity_affected,entity_id,new_value)"
+                        + " VALUES(?,?,'return_request',?,?)",
                 actorId, action, returnRequestId, detail);
     }
 
@@ -865,8 +923,7 @@ public class ReturnRepository {
                 """
                 SELECT u.full_name, u.email FROM orders o
                 JOIN `user` u ON u.user_id = o.user_id
-                JOIN `role` r ON r.role_id = u.role_id
-                WHERE o.order_id = ? AND r.role_name = 'CUSTOMER' AND u.email IS NOT NULL AND u.email <> ''
+                WHERE o.order_id = ? AND u.role = 'CUSTOMER' AND u.email IS NOT NULL AND u.email <> ''
                 """,
                 (rs, i) -> new com.thors.module.returns.service.ReturnMailService.Recipient(
                         rs.getString("full_name"), rs.getString("email")),

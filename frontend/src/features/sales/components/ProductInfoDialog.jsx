@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Alert, Box, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
 import { CloseOutlined, EnvironmentOutlined, ShoppingCartOutlined } from '@ant-design/icons';
-import { getProductById } from 'services/productService';
 import { getImageColors, imagesForColor } from 'features/product/productDescription';
-import { getVariantInventory } from 'services/salesService';
-import { variantSalesOf } from '../hooks';
+import { ORDER_TYPE_LABEL } from '../constants';
+import { useProductInfo, useVariantStock } from '../hooks';
 import { C, NO_EFFECTS } from '../theme';
 import { isActive, money } from '../utils';
 
 const num = (value) => Number(value || 0).toLocaleString('vi-VN');
 const sectionTitle = { fontSize: 12, fontWeight: 700, color: C.subtle, textTransform: 'uppercase', letterSpacing: 0.5, mb: 1 };
-const ORDER_TYPES = { 'In-Store': 'Tại quầy', Online: 'Online' };
 const tableRow = {
   display: 'grid',
   gridTemplateColumns: { xs: '36px 1.4fr 1fr 1fr 64px', sm: '44px 2fr 1.2fr 1.2fr 72px' },
@@ -42,44 +40,18 @@ function Stat({ title, value, color = C.text }) {
   );
 }
 
-// Thông tin món trong hóa đơn: chỗ để hàng, số lượng và đơn đang giữ của biến thể đang xem; bấm màu/size khác để xem biến thể đó
-export default function ProductInfoDialog({ line, onClose }) {
-  const [data, setData] = useState(null);
-  const [salePrices, setSalePrices] = useState({});
+export default function ProductInfoDialog({ line, draftNumber, onClose }) {
+  const { data, salePrices, error } = useProductInfo(line);
   const [detailId, setDetailId] = useState(null);
-  const [stock, setStock] = useState(null);
   const [imageIndex, setImageIndex] = useState(0);
-  const [error, setError] = useState('');
+  const stock = useVariantStock(detailId);
 
-  // Mở hộp: tải sản phẩm (mọi biến thể) và giá/số bán được (1 lần gọi mỗi thứ)
   useEffect(() => {
-    if (!line) return undefined;
-    let active = true;
-    setData(null);
-    setSalePrices({});
-    setDetailId(line.variantId);
-    setError('');
-    getProductById(line.productId)
-      .then((res) => active && setData(res))
-      .catch((err) => active && setError(err.message || 'Không thể tải thông tin sản phẩm.'));
-    variantSalesOf(line.productId).then((res) => active && setSalePrices(res));
-    return () => {
-      active = false;
-    };
+    if (line) setDetailId(line.variantId);
   }, [line]);
 
-  // Chỗ để, tồn và đơn đang giữ: chỉ tải cho biến thể đang xem
   useEffect(() => {
-    if (!detailId) return undefined;
-    let active = true;
-    setStock(null);
     setImageIndex(0);
-    getVariantInventory(detailId)
-      .then((res) => active && setStock(res))
-      .catch(() => active && setStock({}));
-    return () => {
-      active = false;
-    };
   }, [detailId]);
 
   const product = data?.product;
@@ -88,7 +60,6 @@ export default function ProductInfoDialog({ line, onClose }) {
   const sellableOf = (v) => Number(salePrices[v.detailId]?.available ?? v.sellableQuantity ?? 0);
   const salePriceOf = (v) => Number(salePrices[v.detailId]?.price ?? v.price);
 
-  // Ảnh đúng màu của biến thể đang xem (chủ shop gắn màu cho ảnh ở trang Sửa sản phẩm)
   const images = data?.images?.length
     ? imagesForColor(
         data.images.map((i) => i.imageUrl),
@@ -102,7 +73,10 @@ export default function ProductInfoDialog({ line, onClose }) {
     ...(stock?.unassigned_quantity > 0 ? [{ label: 'Chưa xếp lên kệ', quantity: stock.unassigned_quantity, pending: true }] : [])
   ];
   const holds = stock?.holds || [];
-  // Có thể bán ở quầy còn trừ hàng đang báo lỗi: phần chênh lệch là số chiếc lỗi
+  const isOwnHold = (h) => Boolean(draftNumber) && h.order_number === draftNumber;
+  const ownHeld = holds.filter(isOwnHold).reduce((sum, h) => sum + Number(h.reserved_quantity || 0), 0);
+  const otherHolds = holds.filter((h) => !isOwnHold(h));
+  const otherHeld = Math.max(0, (stock?.held_quantity ?? 0) - ownHeld);
   const defective = stock?.stock_quantity != null ? stock.stock_quantity - (stock.held_quantity ?? 0) - sellableOf(variant ?? {}) : 0;
 
   return (
@@ -130,7 +104,6 @@ export default function ProductInfoDialog({ line, onClose }) {
           </Box>
         ) : (
           <>
-            {/* Ảnh, tên, màu · size, mã, giá */}
             <Box sx={{ display: 'flex', gap: 2 }}>
               <Box sx={{ width: 140, flexShrink: 0 }}>
                 <Box
@@ -200,7 +173,6 @@ export default function ProductInfoDialog({ line, onClose }) {
               </Box>
             </Box>
 
-            {/* Chỗ để hàng */}
             <Box>
               <Typography sx={sectionTitle}>
                 <EnvironmentOutlined style={{ marginRight: 6 }} />
@@ -221,19 +193,19 @@ export default function ProductInfoDialog({ line, onClose }) {
               )}
             </Box>
 
-            {/* Số lượng */}
             <Box>
               <Typography sx={sectionTitle}>Số lượng</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.25 }}>
                 <Stat title="Tồn kho" value={num(stock?.stock_quantity ?? variant.stockQuantity)} />
-                <Stat title="Đang giữ cho đơn khác" value={num(stock?.held_quantity ?? 0)} />
+                <Stat title="Đang giữ cho đơn khác" value={num(otherHeld)} />
                 <Stat title="Có thể bán" value={num(sellableOf(variant))} color={sellableOf(variant) > 0 ? C.green : C.error} />
               </Box>
               {(holds.length > 0 || defective > 0) && (
                 <Box sx={{ mt: 1.25, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                  {holds.map((h) => (
+                  {ownHeld > 0 && <Typography sx={{ fontSize: 13, color: C.body }}>• Hóa đơn đang mở giữ {num(ownHeld)}</Typography>}
+                  {otherHolds.map((h) => (
                     <Typography key={h.order_item_id} sx={{ fontSize: 13, color: C.body }}>
-                      • Đơn <b>{h.order_number}</b> ({ORDER_TYPES[h.order_type] || h.order_type}) đang giữ {num(h.reserved_quantity)}
+                      • Đơn <b>{h.order_number}</b> ({ORDER_TYPE_LABEL[h.order_type] || h.order_type}) đang giữ {num(h.reserved_quantity)}
                     </Typography>
                   ))}
                   {defective > 0 && (
@@ -243,7 +215,6 @@ export default function ProductInfoDialog({ line, onClose }) {
               )}
             </Box>
 
-            {/* Bảng biến thể: bấm một dòng để xem chỗ để và số lượng của biến thể đó */}
             <Box>
               <Typography sx={sectionTitle}>Các biến thể</Typography>
               <Box sx={{ border: `1px solid ${C.border}`, borderRadius: 2.5, overflow: 'hidden' }}>

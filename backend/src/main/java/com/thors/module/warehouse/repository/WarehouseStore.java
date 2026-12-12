@@ -27,7 +27,7 @@ public class WarehouseStore {
     public WarehouseStore(JdbcTemplate db, WarehouseJpa jpa) {
         this.db = db;
         this.jpa = jpa;
-        this.units = new ProductUnits(db, jpa == null ? null : jpa.units());
+        this.units = jpa == null ? new ProductUnits(db) : new ProductUnits(jpa.units(), jpa.variants(), this::dbNow);
     }
 
     /** Tạo tay ngoài Spring (test): tự dựng JPA trên cùng DataSource. */
@@ -48,6 +48,16 @@ public class WarehouseStore {
     /** Ghi dữ liệu qua JPA. */
     public WarehouseJpa jpa() {
         return jpa;
+    }
+
+    /**
+     * Sau khi {@code save()} một dòng mới: ghi xuống DB và đọc lại, để các cột DB tự điền (ngày tạo, giá trị
+     * mặc định) có trong entity trả về.
+     */
+    public <T> T added(T entity) {
+        jpa.em().flush();
+        jpa.em().refresh(entity);
+        return entity;
     }
 
     /** SQL_v4 luôn có cột shelf_level.level_name (giữ hàm cho nơi gọi cũ). */
@@ -162,55 +172,79 @@ public class WarehouseStore {
     /**
      * Sale stock-out shared by in-store sales and online order confirmation. Caller holds {@link
      * #lock()}. Allowed only up to stock minus what other orders hold ({@code ownHeld} is the part
-     * held by this order line, consumed here). Goods are taken from the unplaced part first, then
-     * from the location holding the most (one ORDER_OUT row per source, linked to the order line), so
-     * total = placed + unplaced stays true. Returns the rows written.
+     * held by this order line, consumed here). Kho không đếm số lượng theo kệ (kệ chỉ ghi "màu/size có ở
+     * đây"): bán chỉ trừ tổng tồn và ghi một dòng ORDER_OUT gắn với dòng đơn; hết hàng thì gỡ khỏi các kệ.
+     * Returns the rows written.
      */
     public List<Map<String, Object>> sell(
             int actor, int detail, int qty, int ownHeld, int orderItem, String key, String reason) {
-        var variant = one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail);
-        int stock = num(variant, "stock_quantity");
+        int stock = lockedStock(detail);
         int others = held(detail) - ownHeld;
         if (qty > stock - others)
             throw invalid(
                     String.format(
                             "Biến thể #%d không đủ hàng có thể bán: tồn %d, đang giữ cho đơn khác %d, cần %d.",
                             detail, stock, Math.max(0, others), qty));
-        var taken = take(actor, detail, qty, stock, orderItem, key, reason);
+        var taken = take(actor, detail, qty, orderItem, key, reason);
         if (jpa.variants().take(detail, qty) != 1)
             throw invalid("Biến thể #" + detail + ": tồn vừa thay đổi, hãy tải lại.");
         stockAlert(detail, stock);
         units.clampDefects(detail, "SOLD", reason);
+        clearShelvesIfEmpty(detail);
         return taken;
     }
 
     /**
      * Ledger for a sale whose stock_quantity was already reduced by code outside the warehouse (the
-     * Facebook order screen deducts on creation without a ledger row). Writes the same ORDER_OUT rows
-     * and takes the same locations as {@link #sell}, but does not touch stock_quantity again. Caller
-     * holds {@link #lock()}.
+     * Facebook order screen deducts on creation without a ledger row). Writes the same ORDER_OUT row
+     * as {@link #sell}, but does not touch stock_quantity again. Caller holds {@link #lock()}.
      */
     public void recordSold(int actor, int detail, int qty, int orderItem, String key, String reason) {
-        var variant = one("SELECT stock_quantity FROM product_detail WHERE detail_id=? FOR UPDATE", detail);
-        take(actor, detail, qty, num(variant, "stock_quantity") + qty, orderItem, key, reason);
+        lockedStock(detail);
+        take(actor, detail, qty, orderItem, key, reason);
         units.clampDefects(detail, "SOLD", reason);
+        clearShelvesIfEmpty(detail);
+    }
+
+    /** Tồn của biến thể, khóa dòng tới hết transaction; 404 khi không có biến thể. */
+    public int lockedStock(int detail) {
+        return jpa.variants()
+                .lockStock(detail)
+                .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
     }
 
     /**
-     * Kho không còn đếm số lượng theo vị trí (vị trí chỉ ghi "sản phẩm có ở kệ nào"): bán hàng chỉ trừ
-     * tổng tồn, ghi một dòng ORDER_OUT, không đụng tới kệ. {@code stock} = trước khi bán (giữ chữ ký cũ).
+     * Màu/size đã hết hàng (tồn 0) thì không còn nằm trên kệ nào: bỏ đánh dấu ở mọi kệ (quantity = 0). Hàng về lại
+     * sau đó (khách trả, nhập kho) hiện là "chờ xếp kệ" cho tới khi được xếp. Gọi sau mỗi lần trừ tồn.
      */
-    private List<Map<String, Object>> take(
-            int actor, int detail, int qty, int stock, int orderItem, String key, String reason) {
-        saleRow(actor, detail, -qty, orderItem, null, key + ":unplaced", reason);
-        return List.of(Map.of("location_id", 0, "quantity", qty));
+    public void clearShelvesIfEmpty(int detail) {
+        db.update("UPDATE product_location SET quantity=0,updated_at=CURRENT_TIMESTAMP WHERE detail_id=? AND quantity>0"
+                + " AND (SELECT stock_quantity FROM product_detail WHERE detail_id=?)<=0", detail, detail);
     }
 
-    private void saleRow(int actor, int detail, int change, int orderItem, Integer source, String key, String reason) {
-        var m = StockAdjustmentEntity.of(detail, "ORDER_OUT", change, reason, actor, key);
+    /**
+     * Hàng về lại (vd kiểm kê đếm dư) mà màu/size không còn ở vị trí nào: đặt lại vào vị trí gần nhất nó từng nằm
+     * (tầng / kệ còn dùng). Chưa từng có vị trí thì để nguyên.
+     */
+    public void restoreLastShelf(int detail) {
+        if (count("SELECT COUNT(*) FROM product_location WHERE detail_id=? AND quantity>0", detail) > 0) return;
+        var last = db.queryForList("""
+                SELECT l.product_location_id FROM product_location l
+                JOIN shelf_level t ON t.shelf_level_id=l.shelf_level_id JOIN rack r ON r.rack_id=t.rack_id
+                WHERE l.detail_id=? AND t.status<>'INACTIVE' AND r.is_active=1
+                ORDER BY l.updated_at DESC,l.product_location_id DESC LIMIT 1
+                """, detail);
+        if (!last.isEmpty())
+            db.update("UPDATE product_location SET quantity=1,updated_at=CURRENT_TIMESTAMP WHERE product_location_id=?",
+                    last.get(0).get("product_location_id"));
+    }
+
+    /** Bán hàng: một dòng ORDER_OUT gắn với dòng đơn (không ghi kệ, kho không đếm theo kệ). */
+    private List<Map<String, Object>> take(int actor, int detail, int qty, int orderItem, String key, String reason) {
+        var m = StockAdjustmentEntity.of(detail, "ORDER_OUT", -qty, reason, actor, key + ":unplaced");
         m.orderItemId = orderItem;
-        m.sourceLocationId = source;
         jpa.movements().save(m);
+        return List.of(Map.of("location_id", 0, "quantity", qty));
     }
 
     /** Business days and displayed times are Vietnamese time. */
@@ -295,11 +329,11 @@ public class WarehouseStore {
                         503,
                         "MIGRATION_REQUIRED",
                         "Database chưa có bảng hàng lỗi. Cần chạy database/migrations/2026-11-16_product_unit.sql.");
-            if (m.contains("request_status") || m.contains("request_shelf_id"))
+            if (m.contains("level_name"))
                 throw new ApiException(
                         503,
                         "MIGRATION_REQUIRED",
-                        "Database chưa có phần yêu cầu xếp kệ. Cần chạy database/migrations/2026-11-18_move_request_columns.sql.");
+                        "Database chưa có cột tên tầng. Cần chạy database/migrations/2026-12-08_shelf_level_name.sql.");
             if (m.contains("min_stock_quantity") || m.contains("stock_count"))
                 throw new ApiException(
                         503,

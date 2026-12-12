@@ -87,7 +87,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
 
   const handleSearchOrder = async () => {
     if (!orderNumber.trim()) {
-      setSearchError('Vui lòng nhập mã hóa đơn (INV-...) hoặc mã đơn hàng (ORD-...).');
+      setSearchError('Vui lòng nhập mã đơn hàng (in trên hóa đơn).');
       return;
     }
 
@@ -234,7 +234,7 @@ export default function CreateReturnDialog({ open, onClose, onSuccess }) {
           <TextField
             size="small"
             fullWidth
-            placeholder="Mã hóa đơn (INV-...) hoặc mã đơn hàng (ORD-...)"
+            placeholder="Mã đơn hàng (in trên hóa đơn)"
             value={orderNumber}
             disabled={searching || submitting}
             onChange={(e) => setOrderNumber(e.target.value)}

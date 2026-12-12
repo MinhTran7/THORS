@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import useSWR from 'swr';
 import {
   Box,
   CircularProgress,
@@ -19,18 +18,12 @@ import { SearchOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { DateRangeFilter, FilterResetButton, Pager } from 'features/account/components/Blocks';
 import { useDebounced } from 'features/account/hooks';
 import { useCrumbs } from 'layouts/crumbs';
-import { getSales, getSellers } from 'services/salesService';
+import { HISTORY_PAGE_SIZE, PAYMENT_FILTERS } from '../constants';
+import { useSalesHistory, useSellers } from '../hooks';
 import PaymentBadge from '../components/PaymentBadge';
 import { C, cardSx, filterInputSx } from '../theme';
 import { money, splitDateTime } from '../utils';
 import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
-
-const PAYMENTS = [
-  ['CASH', 'Tiền mặt'],
-  ['TRANSFER', 'Chuyển khoản']
-];
-
-const PAGE_SIZE = 8;
 
 export default function InStoreSalesHistoryPage() {
   useCrumbs(['Bán hàng tại quầy', 'Danh sách hóa đơn']);
@@ -46,9 +39,7 @@ export default function InStoreSalesHistoryPage() {
 
   const debouncedSearch = useDebounced(q.trim(), 350);
 
-  // Lấy danh sách người bán để phục vụ bộ lọc
-  const { data: sellersData } = useSWR('in-store-sellers', getSellers, { revalidateOnFocus: false });
-  const sellers = sellersData || [];
+  const sellers = useSellers();
 
   const params = {
     q: debouncedSearch || undefined,
@@ -57,13 +48,12 @@ export default function InStoreSalesHistoryPage() {
     sellerId: sellerId || undefined,
     paymentMethod: paymentMethod || undefined,
     page,
-    size: PAGE_SIZE
+    size: HISTORY_PAGE_SIZE
   };
 
   const dateError = fromDate && toDate && fromDate > toDate ? 'Từ ngày không được sau đến ngày.' : '';
-  const swrKey = dateError ? null : ['in-store-sales', JSON.stringify(params)];
 
-  const { data, error, isLoading } = useSWR(swrKey, () => getSales(params), { keepPreviousData: true, revalidateOnFocus: false });
+  const { data, error, isLoading } = useSalesHistory(params, !dateError);
 
   const items = dateError ? [] : (data?.items ?? []);
   const total = dateError ? 0 : (data?.total ?? 0);
@@ -85,14 +75,12 @@ export default function InStoreSalesHistoryPage() {
 
   return (
     <Box sx={{ color: C.text, pb: 4 }}>
-      {/* ─── TIÊU ĐỀ TRÊN CÙNG: DANH SÁCH HÓA ĐƠN ─── */}
       <Box sx={{ mb: 2.5 }}>
         <Typography variant="h3" sx={{ ...pageTitleSx, color: C.text }}>
           Danh sách hóa đơn
         </Typography>
       </Box>
 
-      {/* ─── THANH BỘ LỌC PHÍA TRÊN ─── */}
       <Box
         sx={{
           mb: 3,
@@ -100,14 +88,12 @@ export default function InStoreSalesHistoryPage() {
           gridTemplateColumns: {
             xs: '1fr',
             sm: 'repeat(2, minmax(0, 1fr))',
-            // Chỉ dàn 1 hàng khi đủ chỗ (lg); cột co giãn để không tràn ngang
             lg: 'minmax(150px, 1.8fr) minmax(120px, 140px) minmax(120px, 140px) 130px 130px 130px auto'
           },
           gap: { xs: 1.5, lg: 2 },
           alignItems: 'flex-end'
         }}
       >
-        {/* Tìm kiếm theo mã hóa đơn */}
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>Tìm kiếm hóa đơn</Typography>
           <TextField
@@ -129,7 +115,6 @@ export default function InStoreSalesHistoryPage() {
           />
         </Box>
 
-        {/* Lọc theo người bán */}
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>Người bán</Typography>
           <Select
@@ -157,7 +142,6 @@ export default function InStoreSalesHistoryPage() {
           </Select>
         </Box>
 
-        {/* Lọc theo phương thức thanh toán */}
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600, color: C.text, mb: 0.75 }}>Phương thức</Typography>
           <Select
@@ -169,11 +153,11 @@ export default function InStoreSalesHistoryPage() {
               setPaymentMethod(e.target.value);
               setPage(0);
             }}
-            renderValue={(val) => PAYMENTS.find(([key]) => key === val)?.[1] ?? 'Tất cả'}
+            renderValue={(val) => PAYMENT_FILTERS.find(([key]) => key === val)?.[1] ?? 'Tất cả'}
             sx={filterInputSx}
           >
             <MenuItem value="">Tất cả</MenuItem>
-            {PAYMENTS.map(([key, label]) => (
+            {PAYMENT_FILTERS.map(([key, label]) => (
               <MenuItem key={key} value={key}>
                 {label}
               </MenuItem>
@@ -181,7 +165,6 @@ export default function InStoreSalesHistoryPage() {
           </Select>
         </Box>
 
-        {/* Từ ngày / Đến ngày: ô lọc ngày dùng chung (chặn ngày tương lai, Từ không sau Đến) */}
         <DateRangeFilter
           from={fromDate}
           to={toDate}
@@ -197,7 +180,6 @@ export default function InStoreSalesHistoryPage() {
         <FilterResetButton onClick={handleResetFilters} />
       </Box>
 
-      {/* ─── KHỐI BẢNG DANH SÁCH HÓA ĐƠN (Đã bỏ thanh header bên trong) ─── */}
       <Box sx={{ ...cardSx, overflow: 'hidden' }}>
         {(dateError || error) && (
           <Typography color="error" sx={{ p: 3, textAlign: 'center', fontSize: 14 }}>
@@ -205,7 +187,6 @@ export default function InStoreSalesHistoryPage() {
           </Typography>
         )}
 
-        {/* Bảng danh sách */}
         <Box sx={{ overflowX: 'auto' }}>
           <Table size="medium" sx={{ tableLayout: 'fixed', minWidth: 820 }}>
             <TableHead>
@@ -255,13 +236,12 @@ export default function InStoreSalesHistoryPage() {
                   const { date, time } = splitDateTime(sale.orderDate);
 
                   return (
-                    // Bấm vào dòng (hoặc Enter) là mở chi tiết hóa đơn, không cần nút xem riêng
                     <TableRow
                       key={sale.orderId}
                       hover
                       tabIndex={0}
                       role="link"
-                      aria-label={`Xem chi tiết hóa đơn ${sale.invoiceNumber || sale.orderNumber}`}
+                      aria-label={`Xem chi tiết hóa đơn ${sale.orderNumber}`}
                       onClick={() => navigate(`/in-store-sales/history/${sale.orderId}`)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') navigate(`/in-store-sales/history/${sale.orderId}`);
@@ -274,37 +254,29 @@ export default function InStoreSalesHistoryPage() {
                       }}
                     >
                       <TableCell align="center" sx={{ fontSize: PAGE_TYPE.td, color: C.muted }}>
-                        {page * PAGE_SIZE + i + 1}
+                        {page * HISTORY_PAGE_SIZE + i + 1}
                       </TableCell>
 
-                      {/* Mã hóa đơn */}
                       <TableCell>
-                        <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: C.text }}>
-                          {sale.invoiceNumber || sale.orderNumber}
-                        </Typography>
+                        <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: C.text }}>{sale.orderNumber}</Typography>
                       </TableCell>
 
-                      {/* Thời gian */}
                       <TableCell>
                         <Typography sx={{ fontSize: PAGE_TYPE.td, fontWeight: 600, color: C.text }}>{date}</Typography>
                         <Typography sx={{ fontSize: PAGE_TYPE.tdSub, color: C.subtle }}>{time}</Typography>
                       </TableCell>
 
-                      {/* Người bán */}
                       <TableCell>
                         <Typography sx={{ fontSize: PAGE_TYPE.td, color: C.text, fontWeight: 500 }}>{sale.sellerName || '—'}</Typography>
                       </TableCell>
 
-                      {/* Tổng tiền */}
                       <TableCell>
                         <Typography sx={{ fontWeight: 800, fontSize: PAGE_TYPE.td, color: C.text }}>{money(sale.totalAmount)}</Typography>
                       </TableCell>
 
-                      {/* Phương thức */}
                       <TableCell>
                         <PaymentBadge method={sale.paymentMethod} />
                       </TableCell>
-
                     </TableRow>
                   );
                 })
@@ -317,7 +289,7 @@ export default function InStoreSalesHistoryPage() {
           page={page}
           totalPages={totalPages}
           total={total}
-          size={PAGE_SIZE}
+          size={HISTORY_PAGE_SIZE}
           noun="hóa đơn"
           onPage={setPage}
           sx={{ borderTop: `1px solid ${C.borderLight}` }}

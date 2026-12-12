@@ -24,7 +24,6 @@ const discountParts = (p) => {
   return v >= 1000 ? [Math.round(v / 1000), 'K'] : [v, 'đ'];
 };
 
-// Màu nút theo màn khách (storeTheme)
 const CYAN_HOVER = C.accent;
 
 const noClickFx = { '&::after': { display: 'none !important' } };
@@ -34,7 +33,6 @@ const teeth = (x) => `radial-gradient(circle at ${x} 50%, #0000 5px, #000 5.5px)
 const solid = (x, w) => `linear-gradient(#000 0 0) ${x} 0 / calc(100% - ${w}px) 100% no-repeat`;
 const maskSx = (...layers) => ({ WebkitMask: layers.join(','), mask: layers.join(',') });
 
-// Vé voucher: bên trái tên và điều kiện, bên phải mức giảm
 export function VoucherTicket({ promotion, onViewCondition }) {
   const [value, unit] = discountParts(promotion);
   const left = timeLeft(promotion.endDate);
@@ -114,7 +112,6 @@ export function VoucherTicket({ promotion, onViewCondition }) {
   );
 }
 
-// Chi tiết điều kiện của một voucher
 export function ConditionDialog({ promotion, onClose }) {
   const [value, unit] = discountParts(promotion);
   const rows = [

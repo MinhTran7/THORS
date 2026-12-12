@@ -1,20 +1,10 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { Box, Card, CircularProgress, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
-import { getPromotionOrders, getPromotionSales } from 'services/promotionService';
-import { useReport } from '../hooks';
+import { CHANNEL_FILTERS, REPORT_NOTE } from '../constants';
+import { useProductDiscountReport, useVoucherReport } from '../hooks';
 import { C, cardSx, tableSx } from '../theme';
 import { formatDateTime, money } from '../utils';
 import OrderDialog, { ChannelPill, StatusPill } from './OrderDialog';
-
-const FILTERS = [
-  ['', 'Tất cả'],
-  ['In-Store', 'Tại quầy'],
-  ['Online', 'Online']
-];
-
-const EMPTY_ORDERS = { orderCount: 0, discountTotal: 0, revenue: 0, remaining: null, orders: [] };
-const EMPTY_SALES = { orderCount: 0, quantity: 0, discountTotal: 0, revenue: 0, orders: [] };
-const NOTE = 'Số liệu tổng không tính đơn đã hủy, bị từ chối hoặc hết hạn thanh toán';
 
 const discountSx = { color: `${C.discount} !important`, fontWeight: '700 !important' };
 const boldSx = { fontWeight: '700 !important' };
@@ -28,7 +18,6 @@ function Stat({ label, value, highlight }) {
   );
 }
 
-// Khung chung: tiêu đề, các ô số liệu, bảng đơn (mỗi đơn một dòng, bấm để mở đơn)
 function ReportCard({ promotionId, title, action, report, stats, empty, columns, renderRow }) {
   const [openOrderId, setOpenOrderId] = useState(null);
   return (
@@ -36,7 +25,7 @@ function ReportCard({ promotionId, title, action, report, stats, empty, columns,
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, mb: 2 }}>
         <Box>
           <Typography sx={{ fontWeight: 800, fontSize: 16, color: C.text }}>{title}</Typography>
-          <Typography sx={{ fontSize: 12.5, color: C.muted }}>{NOTE}</Typography>
+          <Typography sx={{ fontSize: 12.5, color: C.muted }}>{REPORT_NOTE}</Typography>
         </Box>
         {action}
       </Box>
@@ -94,9 +83,8 @@ function ReportCard({ promotionId, title, action, report, stats, empty, columns,
   );
 }
 
-// Mã giảm giá online: các đơn đã dùng mã
 export function OrdersReport({ promotionId }) {
-  const report = useReport(useCallback(() => getPromotionOrders(promotionId).catch(() => EMPTY_ORDERS), [promotionId]));
+  const report = useVoucherReport(promotionId);
   return (
     <ReportCard
       promotionId={promotionId}
@@ -144,7 +132,7 @@ export function OrdersReport({ promotionId }) {
 function ChannelFilter({ value, onChange }) {
   return (
     <Box sx={{ display: 'inline-flex', p: 0.5, borderRadius: 2.5, bgcolor: C.borderLight }}>
-      {FILTERS.map(([key, label]) => (
+      {CHANNEL_FILTERS.map(([key, label]) => (
         <Box
           key={key}
           component="button"
@@ -171,10 +159,9 @@ function ChannelFilter({ value, onChange }) {
   );
 }
 
-// Khuyến mãi sản phẩm: mỗi đơn một dòng tổng (sản phẩm xem ở popup đơn), lọc theo kênh bán
 export function SalesReport({ promotionId }) {
   const [channel, setChannel] = useState('');
-  const report = useReport(useCallback(() => getPromotionSales(promotionId, channel).catch(() => EMPTY_SALES), [promotionId, channel]));
+  const report = useProductDiscountReport(promotionId, channel);
   return (
     <ReportCard
       promotionId={promotionId}
@@ -190,14 +177,7 @@ export function SalesReport({ promotionId }) {
         ]
       }
       empty="Chưa có đơn hàng nào được áp dụng khuyến mãi này."
-      columns={[
-        ['Mã đơn'],
-        ['Ngày mua'],
-        ['SL', 'center'],
-        ['Tiền gốc', 'right'],
-        ['Tiền giảm', 'right'],
-        ['Sau giảm', 'right']
-      ]}
+      columns={[['Mã đơn'], ['Ngày mua'], ['SL', 'center'], ['Tiền gốc', 'right'], ['Tiền giảm', 'right'], ['Sau giảm', 'right']]}
       renderRow={(order) => (
         <>
           <TableCell>

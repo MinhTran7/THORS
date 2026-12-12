@@ -52,11 +52,10 @@ class WarehouseInventoryGroupTest {
         assertEquals(1L, baby.get("count_in"));
         assertEquals(1L, baby.get("count_out"));
         assertEquals(0L, baby.get("count_low"));
-        // Vị trí trùng tên được cộng dồn, nhiều hàng nhất đứng trước
+        // Vị trí trùng tên chỉ hiện một lần, xếp theo tên (kệ không còn ghi số chiếc)
         var places = (List<Map<String, Object>>) baby.get("locations");
-        assertEquals("A1", places.get(0).get("label"));
-        assertEquals(31L, places.get(0).get("quantity"));
-        assertEquals(3, places.size());
+        assertEquals(List.of("A1", "A2", "B2"), places.stream().map(p -> p.get("label")).toList());
+        assertFalse(places.get(0).containsKey("quantity"));
         // Biến thể giữ nguyên thứ tự đã sắp
         var variants = (List<Map<String, Object>>) baby.get("variants");
         assertEquals(List.of(6, 5), variants.stream().map(v -> v.get("detail_id")).toList());

@@ -31,7 +31,6 @@ function Section({ title, description, children }) {
   );
 }
 
-// Chọn nhanh % giảm
 function Pill({ active, children, onClick }) {
   return (
     <Box
@@ -87,7 +86,6 @@ function Segmented({ value, options, onChange, disabled }) {
   );
 }
 
-// Ô số nguyên tối đa 10 chữ số; đơn vị đ thì hiện dấu chấm ngăn cách hàng nghìn
 function NumberField({ label, value, onChange, error, hint, disabled, suffix = 'đ' }) {
   return (
     <TextField
@@ -104,8 +102,6 @@ function NumberField({ label, value, onChange, error, hint, disabled, suffix = '
   );
 }
 
-// Form tạo/sửa khuyến mãi. adjustOnly: đang diễn ra, chỉ sửa ngày kết thúc (và lượt dùng của mã giảm giá)
-// onSubmit nhận body đã chuẩn hóa; lỗi ném ra được hiện ở góc màn hình
 export default function PromotionForm({
   kind,
   title,
@@ -129,12 +125,11 @@ export default function PromotionForm({
 
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
   const percent = form.discountType === 'PERCENT';
-  const allSelected = form.allProducts || (products.length > 0 && products.every((p) => form.productIds.includes(productIdOf(p))));
-  const busy = voucher ? {} : busyProducts(others, form, products);
+  const busy = voucher ? {} : busyProducts(others, form);
 
   const check = () => {
     const errors = adjustOnly ? validateAdjust(form, kind, initial) : validatePromotion(form, kind, minStart, initial.startDate);
-    const conflicts = (allSelected ? products.map(productIdOf) : form.productIds).filter((id) => busy[id]);
+    const conflicts = form.productIds.filter((id) => busy[id]);
     if (conflicts.length) {
       const first = products.find((p) => productIdOf(p) === conflicts[0]) || {};
       const more = conflicts.length > 1 ? ` và ${conflicts.length - 1} sản phẩm khác` : '';
@@ -148,7 +143,6 @@ export default function PromotionForm({
     e.preventDefault();
     setSubmitted(true);
     if (Object.keys(check()).length) {
-      // Chờ render lỗi rồi cuộn tới ô lỗi đầu tiên
       setTimeout(() => {
         const target = formRef.current?.querySelector('.MuiInputBase-root.Mui-error, [data-error]');
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -158,7 +152,7 @@ export default function PromotionForm({
     }
     setSaving(true);
     try {
-      await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, allSelected, minStart));
+      await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, minStart));
     } catch (err) {
       setError(err.message || 'Không thể lưu khuyến mãi. Vui lòng thử lại.');
       setSaving(false);
@@ -292,12 +286,14 @@ export default function PromotionForm({
         )}
 
         {!voucher && (
-          <Section title="Sản phẩm được giảm" description="Chọn sản phẩm được giảm, tick “Chọn tất cả” để áp dụng cho toàn bộ cửa hàng.">
+          <Section
+            title="Sản phẩm được giảm"
+            description="Chọn sản phẩm được giảm. “Chọn tất cả” sẽ chọn mọi sản phẩm đang bán tại thời điểm tạo."
+          >
             <Box aria-disabled={adjustOnly} sx={adjustOnly ? { pointerEvents: 'none', opacity: 0.6 } : undefined}>
               <ProductPicker
                 products={products}
                 loading={productsLoading}
-                all={form.allProducts}
                 selected={form.productIds}
                 busy={busy}
                 discount={{ type: form.discountType, value: form.discountValue }}

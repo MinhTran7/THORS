@@ -6,7 +6,6 @@ import com.thors.module.notification.dto.NotificationViews.Item;
 import com.thors.module.notification.dto.NotificationViews.Page;
 import com.thors.module.notification.dto.NotificationViews.Preferences;
 import com.thors.module.notification.dto.NotificationViews.UpdatePreferences;
-import com.thors.module.notification.repository.NotificationMuteSchema;
 import com.thors.module.notification.repository.NotificationRepository;
 import org.springframework.stereotype.Service;
 
@@ -15,26 +14,18 @@ public class NotificationService {
     private static final int MAX_SIZE = 50;
 
     private final NotificationRepository repository;
-    private final NotificationMuteSchema muteSchema;
 
-    public NotificationService(NotificationRepository repository, NotificationMuteSchema muteSchema) {
+    public NotificationService(NotificationRepository repository) {
         this.repository = repository;
-        this.muteSchema = muteSchema;
     }
 
     /** Cài đặt nhận thông báo của chính mình. Chưa tắt gì thì mặc định nhận hết. */
     public Preferences preferences(Account actor) {
-        if (!muteSchema.ready()) return new Preferences(false, true);
         return new Preferences(true, !repository.isMuted(actor.id(), NotificationTypes.PROMOTION));
     }
 
     /** Bật / tắt nhận thông báo khuyến mãi. Chỉ ảnh hưởng thông báo gửi sau thời điểm này. */
     public Preferences updatePreferences(Account actor, UpdatePreferences request) {
-        if (!muteSchema.ready())
-            throw new ApiException(
-                    503,
-                    "NOTIFICATION_PREFERENCES_UNAVAILABLE",
-                    "Chức năng bật/tắt thông báo chưa sẵn sàng (database chưa cập nhật).");
         if (request == null || request.promotion() == null)
             throw new ApiException(400, "NOTIFICATION_PREFERENCES", "Vui lòng chọn bật hoặc tắt thông báo khuyến mãi.");
         repository.setMuted(actor.id(), NotificationTypes.PROMOTION, !request.promotion());
@@ -53,9 +44,9 @@ public class NotificationService {
     }
 
     /** Xem chi tiết một thông báo của chính mình; thông báo của người khác coi như không tồn tại. */
-    public Item detail(Account actor, int userNotificationId) {
+    public Item detail(Account actor, int notificationId) {
         return repository
-                .findOne(actor.id(), userNotificationId)
+                .findOne(actor.id(), notificationId)
                 .orElseThrow(() -> new ApiException(404, "NOTIFICATION_NOT_FOUND", "Không tìm thấy thông báo."));
     }
 
@@ -63,11 +54,11 @@ public class NotificationService {
         return repository.countUnread(actor.id());
     }
 
-    public void markRead(Account actor, int userNotificationId) {
-        if (!repository.exists(actor.id(), userNotificationId)) {
+    public void markRead(Account actor, int notificationId) {
+        if (!repository.exists(actor.id(), notificationId)) {
             throw new ApiException(404, "NOTIFICATION_NOT_FOUND", "Không tìm thấy thông báo.");
         }
-        repository.markRead(actor.id(), userNotificationId);
+        repository.markRead(actor.id(), notificationId);
     }
 
     public int markAllRead(Account actor) {

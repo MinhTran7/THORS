@@ -4,15 +4,13 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-// Chi tiết hóa đơn tại quầy: tổng tiền hàng (giá đã giảm khuyến mãi), giảm tay của người bán, tổng thanh toán
 public record InStoreSaleDetailResponse(
         int orderId,
         String orderNumber,
-        String invoiceNumber,
         LocalDateTime orderDate,
         String sellerName,
         BigDecimal subtotal,
-        BigDecimal manualDiscount,
+        BigDecimal discountAmount,
         BigDecimal totalAmount,
         String orderStatus,
         String paymentMethod,

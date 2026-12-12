@@ -2,18 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCategories, sortCategoriesAsTree } from 'services/categoryService';
 import { getProducts } from 'services/productService';
-import {
-  changePromotionStatus,
-  deletePromotion,
-  endPromotion,
-  getPromotionById,
-  getPromotionOrder,
-  getPromotions,
-  getVouchers
-} from 'services/promotionService';
-import { editBlockedMessage, isActive, KIND, kindOf, rowsOf, toggleBlockedMessage } from './utils';
+import { promotionApi } from './api';
+import { EMPTY_PRODUCT_REPORT, EMPTY_VOUCHER_REPORT, KIND } from './constants';
+import { editBlockedMessage, isActive, kindOf, productIdOf, rowsOf, toggleBlockedMessage } from './utils';
 
-// Tải dữ liệu mỗi khi hàm load đổi (bọc bằng useCallback) hoặc gọi reload; bỏ kết quả về muộn của lần tải cũ
 function useLoad(load) {
   const [state, setState] = useState({ data: null, error: '' });
   const [version, setVersion] = useState(0);
@@ -36,16 +28,14 @@ function useLoad(load) {
   };
 }
 
-// Danh sách khuyến mãi của một loại (Owner)
 export function usePromotions(kind) {
-  const { data, ...rest } = useLoad(getPromotions);
+  const { data, ...rest } = useLoad(promotionApi.list);
   return { promotions: (data || []).filter((p) => kindOf(p) === kind), ...rest };
 }
 
-// Chi tiết khuyến mãi; mở nhầm loại thì chuyển sang đường dẫn đúng loại (suffix: '' hoặc '/edit')
 export function usePromotion(promotionId, kind, suffix = '') {
   const navigate = useNavigate();
-  const { data, error, reload } = useLoad(useCallback(() => getPromotionById(promotionId), [promotionId]));
+  const { data, error, reload } = useLoad(useCallback(() => promotionApi.detail(promotionId), [promotionId]));
   const wrongKind = data && kindOf(data) !== kind;
 
   useEffect(() => {
@@ -55,9 +45,30 @@ export function usePromotion(promotionId, kind, suffix = '') {
   return { promotion: wrongKind ? null : data, error, reload };
 }
 
-// Toàn bộ sản phẩm (chỉ khuyến mãi sản phẩm cần); lỗi thì coi như rỗng
-export function useProducts(enabled) {
-  const { data, loading } = useLoad(useCallback(() => (enabled ? getProducts().then(rowsOf, () => []) : Promise.resolve([])), [enabled]));
+const withCosts = (products) =>
+  promotionApi.productCosts().then(
+    (costs) => {
+      const byId = new Map(costs.map((c) => [String(c.productId), c]));
+      return products.map((p) => ({
+        ...p,
+        minCost: byId.get(String(productIdOf(p)))?.minCost,
+        maxCost: byId.get(String(productIdOf(p)))?.maxCost
+      }));
+    },
+    () => products
+  );
+
+export function useProducts(enabled, includeCost = false) {
+  const load = useCallback(
+    () =>
+      enabled
+        ? getProducts()
+            .then(rowsOf, () => [])
+            .then((rows) => (includeCost ? withCosts(rows) : rows))
+        : Promise.resolve([]),
+    [enabled, includeCost]
+  );
+  const { data, loading } = useLoad(load);
   return { products: data || [], loading };
 }
 
@@ -69,12 +80,11 @@ const loadCategories = () =>
 
 export const useCategories = () => useLoad(loadCategories).data || [];
 
-// Các khuyến mãi sản phẩm đang bật khác, để báo sản phẩm bị trùng thời gian
 export function useOtherProductPromotions(promotionId, enabled) {
   const load = useCallback(
     () =>
       enabled
-        ? getPromotions().then(
+        ? promotionApi.list().then(
             (list) => list.filter((p) => String(p.promotionId) !== String(promotionId) && isActive(p) && kindOf(p) === 'PRODUCT'),
             () => []
           )
@@ -84,18 +94,26 @@ export function useOtherProductPromotions(promotionId, enabled) {
   return useLoad(load).data || [];
 }
 
-// Báo cáo trên trang chi tiết (load bọc bằng useCallback)
-export const useReport = (load) => useLoad(load).data;
+export function useVoucherReport(promotionId) {
+  const load = useCallback(() => promotionApi.voucherReport(promotionId).catch(() => EMPTY_VOUCHER_REPORT), [promotionId]);
+  return useLoad(load).data;
+}
 
-// Một đơn xem trong popup của báo cáo
+export function useProductDiscountReport(promotionId, channel) {
+  const load = useCallback(
+    () => promotionApi.productDiscountReport(promotionId, channel).catch(() => EMPTY_PRODUCT_REPORT),
+    [promotionId, channel]
+  );
+  return useLoad(load).data;
+}
+
 export function usePromotionOrder(promotionId, orderId) {
-  const { data, error } = useLoad(useCallback(() => getPromotionOrder(promotionId, orderId), [promotionId, orderId]));
+  const { data, error } = useLoad(useCallback(() => promotionApi.order(promotionId, orderId), [promotionId, orderId]));
   return { order: data, error };
 }
 
-// Kho voucher của khách: tải lại khi quay lại tab
 export function useVouchers() {
-  const { data, loading, reload } = useLoad(getVouchers);
+  const { data, loading, reload } = useLoad(promotionApi.vouchers);
   useEffect(() => {
     window.addEventListener('focus', reload);
     return () => window.removeEventListener('focus', reload);
@@ -103,8 +121,6 @@ export function useVouchers() {
   return { vouchers: data || [], loading };
 }
 
-// Bật/tắt, kết thúc sớm, xóa, mở trang sửa. Quyền thao tác (canEnable, canDelete...) do backend tính sẵn
-// confirm: { promotion, title, message, warning, deletes, run } cho ConfirmDialog; notice: lý do bị chặn cho NoticeDialog
 export function usePromotionActions(onDone) {
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState(null);
@@ -118,7 +134,7 @@ export function usePromotionActions(onDone) {
       promotion: p,
       title: turningOff ? 'Tắt khuyến mãi?' : 'Bật khuyến mãi?',
       message: `Bạn có chắc muốn ${turningOff ? 'tắt' : 'bật'} chương trình`,
-      run: () => changePromotionStatus(p.promotionId, turningOff ? 'INACTIVE' : 'ACTIVE')
+      run: () => promotionApi.changeStatus(p.promotionId, turningOff ? 'INACTIVE' : 'ACTIVE')
     });
   };
 
@@ -131,7 +147,7 @@ export function usePromotionActions(onDone) {
         kindOf(p) === 'ORDER'
           ? `Khách đã thấy mã sẽ không dùng được nữa. Đã có ${p.usedCount || 0} đơn dùng mã, các đơn này vẫn giữ mức giảm. Chỉ dùng khi nhập sai.`
           : 'Giá sản phẩm trở về giá gốc ngay. Các đơn đã đặt vẫn giữ mức giảm. Chỉ dùng khi nhập sai.',
-      run: () => endPromotion(p.promotionId)
+      run: () => promotionApi.endEarly(p.promotionId)
     });
 
   const remove = (p) =>
@@ -140,7 +156,7 @@ export function usePromotionActions(onDone) {
       title: 'Xóa khuyến mãi?',
       message: 'Xóa vĩnh viễn chương trình',
       deletes: true,
-      run: () => deletePromotion(p.promotionId)
+      run: () => promotionApi.remove(p.promotionId)
     });
 
   const edit = (p) => {
@@ -148,7 +164,6 @@ export function usePromotionActions(onDone) {
     else setNotice(editBlockedMessage(p));
   };
 
-  // Lỗi từ backend hiện bằng NoticeDialog
   const run = async () => {
     setWorking(true);
     try {

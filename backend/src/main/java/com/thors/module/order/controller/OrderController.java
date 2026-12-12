@@ -24,6 +24,7 @@ public class OrderController {
 
     /**
      * GET /api/orders?status=&q=&dateFrom=yyyy-MM-dd&dateTo=yyyy-MM-dd&paymentMethod=COD|ONLINE&source=WEB|FACEBOOK&page=0&size=10
+     * Cửa hàng thêm: &tab=PENDING|TO_SHIP|...&sub=&carrier=SELF|GHN|NONE&sort=ORDER_DESC|... (xem OrderBoard)
      */
     @GetMapping
     Object list(
@@ -33,10 +34,20 @@ public class OrderController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
             @RequestParam(required = false) String paymentMethod,
             @RequestParam(required = false) String source,
+            @RequestParam(required = false) String tab,
+            @RequestParam(required = false) String sub,
+            @RequestParam(required = false) String carrier,
+            @RequestParam(required = false) String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         return service.list(
-                sessions.current(), status, q, dateFrom, dateTo, paymentMethod, source, page, size);
+                sessions.current(), status, q, dateFrom, dateTo, paymentMethod, source, tab, sub, carrier, sort, page, size);
+    }
+
+    /** GET /api/orders/board-counts?source=: số đơn cho từng tab / tab con của màn hình cửa hàng */
+    @GetMapping("/board-counts")
+    Object boardCounts(@RequestParam(required = false) String source) {
+        return service.boardCounts(sessions.current(), source);
     }
 
     /** GET /api/orders/counts: số đơn theo từng trạng thái (hiện trên các tab) */
@@ -90,6 +101,24 @@ public class OrderController {
         deliveryProofs.guardStatusChange(status);
         return service.changeStatus(
                 sessions.current(), id, status, reason, carrier, weightG, ghnProvinceId, ghnWardId, refund);
+    }
+
+    /** POST /api/orders/{id}/delivery-failed?reason=: cửa hàng tự giao báo giao không thành công */
+    @PostMapping("/{id}/delivery-failed")
+    Object deliveryFailed(@PathVariable int id, @RequestParam(required = false) String reason) {
+        return service.markDeliveryFailed(sessions.current(), id, reason);
+    }
+
+    /** POST /api/orders/{id}/redeliver: giao lại đơn đã báo giao không thành công */
+    @PostMapping("/{id}/redeliver")
+    Object redeliver(@PathVariable int id) {
+        return service.redeliver(sessions.current(), id);
+    }
+
+    /** POST /api/orders/{id}/cancel-failed?reason=: hủy đơn sau khi giao không thành công */
+    @PostMapping("/{id}/cancel-failed")
+    Object cancelFailed(@PathVariable int id, @RequestParam(required = false) String reason) {
+        return service.cancelFailedDelivery(sessions.current(), id, reason);
     }
 
     /** PUT /api/orders/{id}/refund-account: khách nhập / sửa tài khoản nhận tiền hoàn (đơn đang chờ hoàn tiền) */

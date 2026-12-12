@@ -25,7 +25,7 @@ import java.util.function.Function;
 /**
  * Vector của mọi ảnh sản phẩm đang hiện trên web, giữ trong bộ nhớ (shop vài trăm ảnh = vài MB).
  * Mỗi ảnh có 2 vector: ảnh gốc và ảnh đã xóa nền (cutout, null nếu tắt xóa nền).
- * Khóa theo image_id + url: ảnh bị thay (url đổi) thì tính lại. Không ghi gì vào database.
+ * Khóa theo media_id + url: ảnh bị thay (url đổi) thì tính lại. Không ghi gì vào database.
  */
 public final class CatalogIndex {
 

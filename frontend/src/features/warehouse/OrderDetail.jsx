@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import useSWR from 'swr';
 import {
   Alert,
@@ -12,6 +13,8 @@ import {
   IconButton,
   Link as MuiLink,
   Stack,
+  Tab,
+  Tabs,
   Table,
   TableBody,
   TableCell,
@@ -23,6 +26,7 @@ import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { Status } from './components';
+import DocumentHistory from './DocumentHistory';
 import { docCode, money, number, orderCode, progressColor, progressLabel, statusText, typeLabel, variantLabel, when } from './model';
 
 export function Progress({ value }) {
@@ -38,6 +42,8 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
   const { owner, busy, documents, account } = useWarehouse();
   const { data: d, error } = useSWR(`/warehouse/orders/${id}`, api, { revalidateOnFocus: true });
   const raw = documents.find((x) => x.receipt_id === id);
+  // Hai trang trong cùng phiếu như phiếu nhập / trả NCC: thông tin phiếu và lịch sử
+  const [view, setView] = useState('info');
 
   if (error)
     return (
@@ -60,96 +66,125 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
   const hasSub = d.items.some((i) => i.received_substitute > 0);
   const hasReturn = d.items.some((i) => i.returned_quantity > 0);
   const mine = raw?.created_by === account?.id;
-  // Chủ cửa hàng: phiếu Family gửi lên hiện là Nháp, phiếu bị từ chối hiện là Đã hủy (Family vẫn thấy Chờ xác nhận / Từ chối)
-  const shownStatus = owner ? { PENDING_CONFIRMATION: 'DRAFT', REJECTED: 'CANCELLED' }[d.status] || d.status : d.status;
+  // "Nháp - chưa gửi" / "Nháp - đã gửi"; phiếu "từ chối" cũ hiện là Đã hủy
+  const shownStatus = { REJECTED: 'CANCELLED' }[d.status] || d.status;
   const act = (kind) => onAction({ ...(raw || {}), ...d, receipt_type: 'PURCHASE_ORDER' }, kind);
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="xl">
       <DialogTitle sx={{ pr: 7 }}>
-        {orderCode(d.receipt_id)} · Phiếu đặt hàng nhập <Status value={shownStatus} />{' '}
+        {orderCode(d.receipt_id)} · Phiếu đặt hàng{' '}
+        <Status value={shownStatus} type={d.status === 'DRAFT' && d.creator_role === 'OWNER' ? undefined : 'PURCHASE_ORDER'} />{' '}
         {/* "Chưa áp dụng" không cho thêm thông tin gì (Nháp, Chờ xác nhận, Đã hủy…) nên không hiện */}
         {d.progress !== 'NOT_APPLICABLE' && <Progress value={d.progress} />}
         <IconButton aria-label="Đóng" onClick={onClose} sx={{ position: 'absolute', right: 12, top: 12 }}>
           <CloseOutlined />
         </IconButton>
       </DialogTitle>
+      <Tabs value={view} onChange={(e, v) => setView(v)} sx={{ px: 3, borderBottom: 1, borderColor: 'divider' }}>
+        <Tab value="info" label="Thông tin phiếu" />
+        <Tab value="history" label="Lịch sử" />
+      </Tabs>
       <DialogContent>
-        <Stack spacing={2}>
-          <Typography>
-            Nhà cung cấp: <b>{d.manufacturer_name}</b>
-          </Typography>
-          <Typography>
-            Người lập: {d.creator_name} · {when(d.receipt_date)}
-          </Typography>
-          {d.confirmed_at && (
-            <Typography>
-              Xác nhận: {d.confirmer_name} · {when(d.confirmed_at)}
-            </Typography>
-          )}
-          {d.note && <Typography>Ghi chú: {d.note}</Typography>}
-          {d.rejection_reason && (
-            <Alert severity="warning">
-              {shownStatus === 'CANCELLED' ? 'Lý do hủy' : 'Lý do từ chối'}: {d.rejection_reason}
-            </Alert>
-          )}
-          {d.close_reason && (
-            <Alert severity="info">
-              Đã đóng đơn{d.closed_short_quantity > 0 ? `, nhận thiếu ${number(d.closed_short_quantity)} sản phẩm` : ''}: {d.close_reason} ·{' '}
-              {when(d.closed_at)}
-            </Alert>
-          )}
-          
-          <Box sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell align="center" sx={{ width: 56 }}>
-                    STT
-                  </TableCell>
-                  <TableCell>Sản phẩm · màu · size</TableCell>
-                  {/* Các cột số cùng một độ rộng, cột sản phẩm chiếm phần còn lại: các cột cách đều nhau */}
-                  <TableCell align="right" sx={NUM_COL}>Đơn giá đặt</TableCell>
-                  <TableCell align="right" sx={NUM_COL}>Số lượng đặt</TableCell>
-                  {hasSub && <TableCell align="right" sx={NUM_COL}>Nhận thay thế</TableCell>}
-                  {hasOver && <TableCell align="right" sx={NUM_COL}>Nhận vượt</TableCell>}
-                  {hasReturn && <TableCell align="right" sx={NUM_COL}>Đã trả NCC</TableCell>}
-                  <TableCell align="right" sx={NUM_COL}>Thành tiền đặt</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {d.items.map((i, index) => (
-                  <TableRow key={i.receipt_item_id}>
-                    <TableCell align="center" sx={{ color: 'text.secondary' }}>
-                      {index + 1}
-                    </TableCell>
-                    <TableCell>{variantLabel(i)}</TableCell>
-                    <TableCell align="right">{money(i.unit_price)}</TableCell>
-                    <TableCell align="right">{number(i.ordered_quantity)}</TableCell>
-                    {hasSub && <TableCell align="right">{dash(i.received_substitute)}</TableCell>}
-                    {hasOver && <TableCell align="right">{dash(i.over_quantity)}</TableCell>}
-                    {hasReturn && <TableCell align="right">{dash(i.returned_quantity)}</TableCell>}
-                    <TableCell align="right">{money(i.ordered_quantity * i.unit_price)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+        {view === 'history' ? (
+          <Box sx={{ pt: 1 }}>
+            <DocumentHistory id={d.receipt_id} />
           </Box>
-          <Typography variant="h5">
-            Đặt {number(d.ordered_quantity)} · Tổng tiền đặt {money(d.total_amount)}
-          </Typography>
-          
-          {!d.related.length && <Typography color="text.secondary">Chưa có phiếu nhập nào.</Typography>}
-          {d.related.map((r) => (
-            <Typography key={r.receipt_id}>
-              <MuiLink component="button" type="button" onClick={() => onOpenDocument(r.receipt_id)}>
-                {docCode(r)}
-              </MuiLink>{' '}
-              · {typeLabel[r.receipt_type]} · {number(r.quantity)} sản phẩm · {money(r.amount)} · {statusText(r.status, r.receipt_type)} · {r.creator_name}{' '}
-              · {when(r.confirmed_at || r.receipt_date)}
+        ) : (
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Typography>
+              Nhà cung cấp: <b>{d.manufacturer_name}</b>
             </Typography>
-          ))}
-        </Stack>
+            <Typography>
+              Người lập: {d.creator_name} · {when(d.receipt_date)}
+            </Typography>
+            {d.confirmed_at && (
+              <Typography>
+                Xác nhận: {d.confirmer_name} · {when(d.confirmed_at)}
+              </Typography>
+            )}
+            {d.note && <Typography>Ghi chú: {d.note}</Typography>}
+            {d.rejection_reason && (
+              <Alert severity="warning">
+                {shownStatus === 'CANCELLED' ? 'Lý do hủy' : 'Lý do từ chối'}: {d.rejection_reason}
+              </Alert>
+            )}
+            {d.close_reason && (
+              <Alert severity="info">
+                Đã đóng đơn{d.closed_short_quantity > 0 ? `, nhận thiếu ${number(d.closed_short_quantity)} sản phẩm` : ''}: {d.close_reason}{' '}
+                · {when(d.closed_at)}
+              </Alert>
+            )}
+
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell align="center" sx={{ width: 56 }}>
+                      STT
+                    </TableCell>
+                    <TableCell>Sản phẩm · màu · size</TableCell>
+                    {/* Các cột số cùng một độ rộng, cột sản phẩm chiếm phần còn lại: các cột cách đều nhau */}
+                    <TableCell align="right" sx={NUM_COL}>
+                      Đơn giá đặt
+                    </TableCell>
+                    <TableCell align="right" sx={NUM_COL}>
+                      Số lượng đặt
+                    </TableCell>
+                    {hasSub && (
+                      <TableCell align="right" sx={NUM_COL}>
+                        Nhận thay thế
+                      </TableCell>
+                    )}
+                    {hasOver && (
+                      <TableCell align="right" sx={NUM_COL}>
+                        Nhận vượt
+                      </TableCell>
+                    )}
+                    {hasReturn && (
+                      <TableCell align="right" sx={NUM_COL}>
+                        Đã trả NCC
+                      </TableCell>
+                    )}
+                    <TableCell align="right" sx={NUM_COL}>
+                      Thành tiền đặt
+                    </TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {d.items.map((i, index) => (
+                    <TableRow key={i.receipt_item_id}>
+                      <TableCell align="center" sx={{ color: 'text.secondary' }}>
+                        {index + 1}
+                      </TableCell>
+                      <TableCell>{variantLabel(i)}</TableCell>
+                      <TableCell align="right">{money(i.unit_price)}</TableCell>
+                      <TableCell align="right">{number(i.ordered_quantity)}</TableCell>
+                      {hasSub && <TableCell align="right">{dash(i.received_substitute)}</TableCell>}
+                      {hasOver && <TableCell align="right">{dash(i.over_quantity)}</TableCell>}
+                      {hasReturn && <TableCell align="right">{dash(i.returned_quantity)}</TableCell>}
+                      <TableCell align="right">{money(i.ordered_quantity * i.unit_price)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Box>
+            <Typography variant="h5">
+              Đặt {number(d.ordered_quantity)} · Tổng tiền đặt {money(d.total_amount)}
+            </Typography>
+
+            {!d.related.length && <Typography color="text.secondary">Chưa có phiếu nhập nào.</Typography>}
+            {d.related.map((r) => (
+              <Typography key={r.receipt_id}>
+                <MuiLink component="button" type="button" onClick={() => onOpenDocument(r.receipt_id)}>
+                  {docCode(r)}
+                </MuiLink>{' '}
+                · {typeLabel[r.receipt_type]} · {number(r.quantity)} sản phẩm · {money(r.amount)} · {statusText(r.status, r.receipt_type)} ·{' '}
+                {r.creator_name} · {when(r.confirmed_at || r.receipt_date)}
+              </Typography>
+            ))}
+          </Stack>
+        )}
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
         {(owner || mine) && d.status === 'DRAFT' && raw && (
@@ -160,22 +195,17 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
         {/* Family drafts the order and sends it; the owner confirms. */}
         {!owner && mine && d.status === 'DRAFT' && (
           <Button variant="contained" disabled={busy} onClick={() => act('submit')}>
-            Gửi chủ cửa hàng xác nhận
+            Gửi chủ cửa hàng
           </Button>
         )}
         {owner && d.status === 'PENDING_CONFIRMATION' && raw && (
           <Button disabled={busy} onClick={() => onEdit(raw)}>
-            Sửa trước khi xác nhận
+            Sửa nháp
           </Button>
         )}
         {owner && ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status) && (
           <Button variant="contained" disabled={busy} onClick={() => act('confirm')}>
             Xác nhận đặt hàng
-          </Button>
-        )}
-        {owner && d.status === 'PENDING_CONFIRMATION' && (
-          <Button color="warning" disabled={busy} onClick={() => act('reject')}>
-            Từ chối
           </Button>
         )}
         {owner && (['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status) || d.can_cancel_confirmed) && (
@@ -184,11 +214,12 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
           </Button>
         )}
         {/* Không có nút đóng đơn: nhận thiếu thì đơn tự đóng; nhận đủ thì đơn đã hiện "Đã nhận đủ", đóng thêm không có tác dụng. */}
-        {owner && (
+        {/* Chủ cửa hàng và người nhà đều sao chép được; phiếu mới là nháp riêng của người bấm */}
+        {
           <Button disabled={busy} onClick={() => act('copy')}>
             Sao chép thành phiếu nháp
           </Button>
-        )}
+        }
       </DialogActions>
     </Dialog>
   );

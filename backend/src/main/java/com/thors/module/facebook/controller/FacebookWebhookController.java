@@ -1,5 +1,10 @@
 package com.thors.module.facebook.controller;
 
+import com.thors.module.facebook.dto.AddressCheckResponse;
+import com.thors.module.facebook.dto.FacebookOrderRequest;
+import com.thors.module.facebook.dto.FacebookOrderResponse;
+import com.thors.module.facebook.dto.SendImageRequest;
+import com.thors.module.facebook.dto.SendMessageRequest;
 import com.thors.module.facebook.service.FacebookService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,13 +46,14 @@ public class FacebookWebhookController {
             @RequestParam(name = "hub.verify_token", required = false) String token,
             @RequestParam(name = "hub.challenge", required = false) String challenge) {
 
-        log.info("Nhận yêu cầu xác thực Webhook Facebook: mode={}, token={}, challenge={}", mode, token, challenge);
+        // Không ghi verify token ra log (log có thể bị chia sẻ khi nhờ người khác xem lỗi)
+        log.info("Nhận yêu cầu xác thực Webhook Facebook: mode={}", mode);
 
         if ("subscribe".equals(mode) && verifyToken.equals(token)) {
             log.info("Xác thực Webhook Facebook thành công!");
             return ResponseEntity.ok(challenge);
         } else {
-            log.warn("Xác thực Webhook thất bại! Expected token={}, Nhận được token={}", verifyToken, token);
+            log.warn("Xác thực Webhook thất bại: verify token không khớp (mode={})", mode);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Mã xác thực Verify Token không khớp");
         }
     }
@@ -57,7 +63,8 @@ public class FacebookWebhookController {
      */
     @PostMapping
     public ResponseEntity<String> handleWebhookEvent(@RequestBody Map<String, Object> payload) {
-        log.info("==> [FACEBOOK WEBHOOK EVENT] Nhận sự kiện từ Meta: {}", payload);
+        // Payload có nội dung tin nhắn của khách: chỉ ghi đầy đủ ở mức DEBUG
+        log.debug("==> [FACEBOOK WEBHOOK EVENT] Nhận sự kiện từ Meta: {}", payload);
 
         // Chuyển cho FacebookService xử lý bóc tách tin nhắn
         facebookService.processWebhookPayload(payload);
@@ -101,9 +108,9 @@ public class FacebookWebhookController {
      * Gửi tin nhắn trả lời khách hàng từ hệ thống THORS
      */
     @PostMapping("/send")
-    public ResponseEntity<Map<String, Object>> sendMessage(@RequestBody Map<String, String> request) {
-        String recipientPsid = request.get("recipientPsid");
-        String message = request.get("message");
+    public ResponseEntity<Map<String, Object>> sendMessage(@RequestBody SendMessageRequest request) {
+        String recipientPsid = request.recipientPsid();
+        String message = request.message();
 
         if (recipientPsid == null || message == null || message.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "recipientPsid và message không được để trống"));
@@ -146,9 +153,9 @@ public class FacebookWebhookController {
      * Gửi hình ảnh (Mã QR VietQR / hình ảnh sản phẩm) tới khách hàng qua Messenger
      */
     @PostMapping("/send-image")
-    public ResponseEntity<Map<String, Object>> sendImage(@RequestBody Map<String, String> request) {
-        String recipientPsid = request.get("recipientPsid");
-        String imageUrl = request.get("imageUrl");
+    public ResponseEntity<Map<String, Object>> sendImage(@RequestBody SendImageRequest request) {
+        String recipientPsid = request.recipientPsid();
+        String imageUrl = request.imageUrl();
 
         if (recipientPsid == null || imageUrl == null || imageUrl.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "recipientPsid và imageUrl không được để trống"));
@@ -163,7 +170,7 @@ public class FacebookWebhookController {
      * Trả về status FOUND / NOT_FOUND / UNAVAILABLE, kèm precision (HOUSE / STREET / AREA) khi tìm thấy.
      */
     @GetMapping("/address-check")
-    public ResponseEntity<Map<String, Object>> checkAddress(@RequestParam("address") String address) {
+    public ResponseEntity<AddressCheckResponse> checkAddress(@RequestParam("address") String address) {
         return ResponseEntity.ok(facebookService.checkAddress(address));
     }
 
@@ -171,8 +178,8 @@ public class FacebookWebhookController {
      * Tạo đơn hàng Facebook lưu trực tiếp vào Quản lý Đơn hàng (orders)
      */
     @PostMapping("/order")
-    public ResponseEntity<Map<String, Object>> createFacebookOrder(@RequestBody Map<String, Object> payload) {
-        Map<String, Object> order = facebookService.createOrderFromFacebook(payload);
+    public ResponseEntity<FacebookOrderResponse> createFacebookOrder(@RequestBody FacebookOrderRequest payload) {
+        FacebookOrderResponse order = facebookService.createOrderFromFacebook(payload);
         return ResponseEntity.status(HttpStatus.CREATED).body(order);
     }
 }

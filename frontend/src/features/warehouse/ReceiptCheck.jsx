@@ -375,9 +375,17 @@ export default function ReceiptCheck({ doc, readOnly }) {
             disabled={sending || pending || !canConfirm}
             onClick={openClosing}
           >
-            Xác nhận nhập kho
+            {/* Người nhà: xếp kệ giống chủ cửa hàng, xong thì gửi chủ cửa hàng (không tự xác nhận) */}
+            {owner ? 'Xác nhận nhập kho' : 'Xếp hàng lên kệ'}
           </Button>
         </Box>
+      )}
+      {!readOnly && doc.receive_request && (
+        <Alert severity="info">
+          {owner
+            ? `${doc.receive_request.requester_name || 'Người nhà'} đã kiểm hàng, xếp kệ và gửi bạn xác nhận. Bấm "Xác nhận nhập kho" để xem các kệ đã chọn và nhập kho.`
+            : 'Đã gửi chủ cửa hàng xác nhận. Tồn kho và kệ chỉ thay đổi khi chủ cửa hàng xác nhận.'}
+        </Alert>
       )}
       {!readOnly && noPrice.length > 0 && (
         <Typography variant="caption" color="error" sx={{ textAlign: 'right' }}>
@@ -409,7 +417,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
       )}
       {closing && (
         <ActionDialog
-          title={`Xác nhận nhập kho ${docCode(doc)}`}
+          title={`${owner ? 'Xác nhận nhập kho' : 'Xếp hàng lên kệ'} ${docCode(doc)}`}
           blocked={surplusLines.some((i) => !surplus[i.receipt_item_id])}
           // Đếm thiếu: bắt buộc nhập lý do thiếu (lưu vào phiếu, xem lại ở trang Phiếu kho)
           reason={shortOnly}
@@ -419,9 +427,9 @@ export default function ReceiptCheck({ doc, readOnly }) {
               ? `Nhập kho ${number(scanned)} / ${number(expected)} sản phẩm đã đếm, thiếu ${number(expected - scanned)} sản phẩm ở ${number(
                   shortLines.length
                 )} màu/size dưới đây. Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên.`
-              : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Tồn kho tăng ngay và hàng được cất lên kệ/tầng chọn bên dưới.${
-                  owner ? '' : ' Vị trí sẽ được cập nhật khi chủ cửa hàng xác nhận.'
-                }`
+              : owner
+                ? `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Chọn chỗ để (kệ chính hoặc Khu tạm) cho từng màu/size rồi xác nhận, tồn kho tăng ngay.`
+                : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Chọn chỗ để (kệ chính hoặc Khu tạm) rồi gửi chủ cửa hàng; tồn kho và kệ chỉ thay đổi khi chủ cửa hàng xác nhận.`
           }
           onClose={() => {
             setClosing(false);

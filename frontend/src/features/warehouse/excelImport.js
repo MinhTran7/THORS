@@ -11,12 +11,12 @@ export const IMPORT_FIELDS = [
   ['category', 'Danh mục (hàng mới)'],
   ['quantity', 'Số lượng'],
   ['unitPrice', 'Giá nhập'],
-  ['salePrice', 'Giá bán (không bắt buộc)'],
-  ['manufacturer', 'Nhà sản xuất / nhà cung cấp']
+  ['salePrice', 'Giá bán (không bắt buộc)']
 ];
+// Nhà cung cấp chọn trên phiếu, không đọc từ file Excel (file cũ còn cột này thì bỏ qua).
 
 // Các trường chỉ có ở phiếu đặt hàng
-export const ORDER_ONLY_FIELDS = ['unitPrice', 'salePrice', 'category', 'manufacturer'];
+export const ORDER_ONLY_FIELDS = ['unitPrice', 'salePrice', 'category'];
 
 const aliases = {
   category: ['danh muc', 'danh muc san pham', 'loai hang', 'category'],
@@ -47,14 +47,6 @@ const aliases = {
     'gia von',
     'unit price',
     'unit_price'
-  ],
-  manufacturer: [
-    'nha cung cap',
-    'nha san xuat',
-    'nha san xuat nha cung cap',
-    'ncc',
-    'supplier',
-    'manufacturer'
   ]
 };
 
@@ -75,6 +67,128 @@ export function leafCategoryList(categories = []) {
     .filter((c) => !hasChild.has(c.categoryId))
     .map((c) => ({ categoryId: c.categoryId, categoryName: path(c), leafName: String(c.categoryName || '').trim() }))
     .sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'vi'));
+}
+
+/**
+ * Danh mục ghi trong Excel chưa khớp đúng danh mục nào: dò đường dẫn "Cha > Con > Cháu" từ gốc xuống.
+ *  - Phần đầu đã có thì dùng lại.
+ *  - Tên tầng tiếp theo nằm gọn trong tên một danh mục cuối đã có cùng nhánh ("Áo polo" ~ "Áo Polo Nam") → dùng luôn danh mục đó.
+ *  - Phần còn thiếu sẽ được tạo (từ danh mục lớn tới danh mục con). Tên mới trùng một danh mục ở nhánh khác (tên danh mục
+ *    không được trùng) thì thêm phần tên của danh mục cha theo cách đặt tên đang dùng: "Áo thun" trong "Áo Nam" → "Áo thun Nam".
+ * Trả { use: { categoryId, path } } | { create: { parentId, names, path } } | { error, withinId? }.
+ * withinId: danh mục đã dò tới được (để đoán danh mục con bên dưới theo tên sản phẩm).
+ */
+export function planNewCategory(text, allCategories = []) {
+  const names = String(text || '')
+    .split('>')
+    .map((x) => x.trim().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  if (names.length < 2)
+    return {
+      error: `Danh mục “${text}” chưa có trong THORS. Ghi đủ đường dẫn từ danh mục lớn tới danh mục con (ví dụ Áo > Áo Nam > Áo polo) để app tự tạo.`
+    };
+  const active = allCategories.filter((c) => !c.status || c.status === 'ACTIVE');
+  const hasChild = new Set(active.map((c) => c.parentId).filter((id) => id != null));
+  let parentId = null;
+  let parentName = '';
+  let i = 0;
+  for (; i < names.length; i++) {
+    const hit = allCategories.find((c) => (c.parentId ?? null) === parentId && matchText(c.categoryName) === matchText(names[i]));
+    if (!hit) break;
+    if (hit.status && hit.status !== 'ACTIVE')
+      return { error: `Danh mục “${hit.categoryName}” đang ngưng hoạt động. Hãy bật lại ở trang Danh mục trước.`, withinId: parentId };
+    parentId = hit.categoryId;
+    parentName = hit.categoryName;
+  }
+  if (i === names.length) return { error: `Danh mục “${names.join(' > ')}” còn danh mục con bên dưới.`, withinId: parentId };
+  const done = names.slice(0, i);
+  // "Áo polo" trong nhánh đã có "Áo Polo Nam" (danh mục cuối) → dùng danh mục đã có, không tạo thêm
+  if (parentId != null && i === names.length - 1) {
+    const want = words(names[i]);
+    const near = active.filter(
+      (c) => c.parentId === parentId && !hasChild.has(c.categoryId) && want.every((w) => words(c.categoryName).includes(w))
+    );
+    if (near.length === 1) return { use: { categoryId: near[0].categoryId, path: [...done, near[0].categoryName].join(' > ') } };
+  }
+  const missing = [];
+  for (const name of names.slice(i)) {
+    if (name.length > 100) return { error: `Tên danh mục “${name.slice(0, 30)}…” quá dài.` };
+    let finalName = name;
+    const taken = (n) => allCategories.some((c) => matchText(c.categoryName) === matchText(n));
+    if (taken(finalName)) {
+      const own = words(finalName);
+      const extra = String(parentName)
+        .split(/\s+/)
+        .filter((w) => w && !own.includes(words(w)[0]));
+      if (extra.length) finalName = `${finalName} ${extra.join(' ')}`;
+      if (!extra.length || taken(finalName) || finalName.length > 100)
+        return {
+          error: `Đã có danh mục tên “${name}” ở nhánh khác. Tên danh mục không được trùng, hãy ghi đúng đường dẫn của danh mục đó hoặc đổi tên.`,
+          withinId: parentId
+        };
+    }
+    missing.push(finalName);
+    parentName = finalName;
+  }
+  return { create: { parentId, names: missing, path: [...done, ...missing].join(' > ') } };
+}
+
+// Từ đồng nghĩa hay gặp trong tên hàng (so không dấu)
+const SYNONYMS = { jean: ['jin'], jin: ['jean'], thun: ['phong'], phong: ['thun'] };
+const words = (v) => headerText(v).split(' ').filter(Boolean);
+
+/**
+ * Đoán danh mục cuối cho hàng mới theo tên sản phẩm, khi file không ghi danh mục (hoặc ghi danh mục lớn còn danh mục con).
+ * So từng chữ (không dấu) của tên với đường dẫn danh mục và tên các sản phẩm đang nằm trong danh mục đó; chữ càng hiếm
+ * càng có trọng số cao (chữ "áo" có ở mọi danh mục áo nên gần như không tính). Hai danh mục điểm bằng nhau thì không đoán.
+ * withinId: chỉ xét các danh mục nằm dưới danh mục này. Trả { categoryId, categoryName } hoặc null.
+ */
+export function guessCategory(productName, leafCategories = [], variants = [], allCategories = [], withinId = null) {
+  let leaves = leafCategories;
+  if (withinId != null) {
+    const parentOf = new Map(allCategories.map((c) => [c.categoryId, c.parentId ?? null]));
+    const under = (id) => {
+      for (let x = parentOf.get(id), guard = 0; x != null && guard < 20; x = parentOf.get(x), guard++) if (x === withinId) return true;
+      return false;
+    };
+    leaves = leaves.filter((c) => under(c.categoryId));
+  }
+  if (!leaves.length) return null;
+  const names = new Map();
+  variants.forEach((v) => {
+    if (v.category_id == null) return;
+    if (!names.has(v.category_id)) names.set(v.category_id, new Set());
+    names.get(v.category_id).add(v.product_name);
+  });
+  // Tên sản phẩm cũ so cả dấu ("lỗ" khác "lỡ"); tên danh mục so không dấu
+  const exactWords = (v) => matchText(v).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const docs = leaves.map((c) => ({
+    c,
+    own: new Set(words(c.categoryName)),
+    products: new Set([...(names.get(c.categoryId) || [])].flatMap(exactWords))
+  }));
+  const weight = (forms, field) => {
+    const n = Math.max(...forms.map((f) => docs.filter((d) => d[field].has(f)).length));
+    return n ? Math.log(1 + docs.length / n) : 0;
+  };
+  const want = [...new Set(words(productName))];
+  const wantExact = [...new Set(exactWords(productName))];
+  // Tên danh mục quyết định trước; tên các sản phẩm đang có trong danh mục chỉ để phân định khi hòa điểm
+  const scored = docs
+    .map((d) => {
+      let own = 0;
+      for (const w of want) {
+        const forms = [w, ...(SYNONYMS[w] || [])];
+        if (forms.some((f) => d.own.has(f))) own += weight(forms, 'own');
+      }
+      let products = 0;
+      for (const w of wantExact) if (d.products.has(w)) products += weight([w], 'products');
+      return { c: d.c, score: own * 100 + products };
+    })
+    .sort((a, b) => b.score - a.score);
+  const [best, second] = scored;
+  if (!best || best.score < 0.2 || (second && best.score - second.score < 1e-9)) return null;
+  return { categoryId: best.c.categoryId, categoryName: best.c.categoryName };
 }
 
 export const matchText = (v) =>
@@ -160,12 +274,13 @@ export function checkImport(
     variants,
     sourceItems = [],
     currentItems = [],
-    manufacturer = '',
     mergeDuplicates = false,
     existingMode = '',
     priceMode = '',
     // Danh mục con đang hoạt động [{categoryId, categoryName}] — để nhận cột Danh mục của hàng mới
-    leafCategories = []
+    leafCategories = [],
+    // Mọi danh mục (để dò đường dẫn và tự tạo phần danh mục còn thiếu)
+    allCategories = []
   }
 ) {
   const issues = [];
@@ -281,12 +396,16 @@ export function checkImport(
         const sizeText = String(size).trim().replace(/\s+/g, ' ');
         const sameName = variants.filter((v) => matchText(v.product_name) === matchText(productName));
         const productIds = [...new Set(sameName.map((v) => v.product_id))];
-        const categoryText = String(read(row, mapping, 'category')).trim();
+        // Nhận cả dấu › (trang Danh mục hiển thị "Áo › Áo Nam") lẫn >
+        const categoryText = String(read(row, mapping, 'category')).trim().replace(/\s*[›>]\s*/g, ' > ');
         // Khớp theo đường dẫn đầy đủ "Cha > Con" (như ô chọn trong file mẫu), hoặc tên danh mục con nếu chỉ có một
         const byLeaf = leafCategories.filter((c) => matchText(c.leafName) === matchText(categoryText));
-        const category =
-          leafCategories.find((c) => matchText(c.categoryName) === matchText(categoryText)) ||
-          (byLeaf.length === 1 ? byLeaf[0] : undefined);
+        const picked = row.categoryId ? leafCategories.find((c) => String(c.categoryId) === String(row.categoryId)) : undefined;
+        let category =
+          picked ||
+          (categoryText &&
+            (leafCategories.find((c) => matchText(c.categoryName) === matchText(categoryText)) ||
+              (byLeaf.length === 1 ? byLeaf[0] : undefined)));
         const salePriceText = String(read(row, mapping, 'salePrice')).trim();
         const newErrors = [];
         if (!productName || !colorText || !sizeText) newErrors.push('Hàng mới cần đủ Tên sản phẩm, Màu và Size.');
@@ -294,9 +413,27 @@ export function checkImport(
         if (sizeText.length > 10) newErrors.push('Size tối đa 10 ký tự.');
         if (productName.length > 200) newErrors.push('Tên sản phẩm tối đa 200 ký tự.');
         if (productIds.length > 1) newErrors.push('Có nhiều sản phẩm cùng tên trong THORS. Hãy chọn lại biến thể.');
-        if (!productIds.length && !categoryText) newErrors.push('Hàng mới cần Danh mục. Chọn trong danh sách của cột Danh mục.');
-        else if (!productIds.length && !category)
-          newErrors.push(`Danh mục “${categoryText}” không có trong THORS. Chọn trong danh sách của cột Danh mục.`);
+        // Sản phẩm mới: dùng danh mục trong file; danh mục chưa có thì app tự tạo theo đường dẫn; file không ghi
+        // (hoặc ghi danh mục còn danh mục con) thì app tự đoán danh mục theo tên sản phẩm.
+        let newCategory = null;
+        let guessed = false;
+        if (!productIds.length && !category) {
+          const plan = categoryText ? planNewCategory(categoryText, allCategories) : null;
+          if (plan?.use) category = leafCategories.find((c) => c.categoryId === plan.use.categoryId) || { ...plan.use, categoryName: plan.use.path };
+          else if (plan?.create) newCategory = plan.create;
+          else {
+            const guess = guessCategory(productName, leafCategories, variants, allCategories, plan?.withinId ?? null);
+            if (guess) {
+              category = guess;
+              guessed = true;
+            } else
+              newErrors.push(
+                plan?.error
+                  ? `${plan.error} Chọn danh mục ở ô bên dưới.`
+                  : 'App chưa đoán được danh mục cho hàng mới này. Chọn danh mục ở ô bên dưới.'
+              );
+          }
+        }
         let salePrice = null;
         if (salePriceText) {
           try {
@@ -305,9 +442,16 @@ export function checkImport(
             newErrors.push(e.message);
           }
         }
+        if (!productIds.length && !category && !newCategory) row = { ...row, needsCategory: true };
         if (newErrors.length) errors.push(...newErrors);
         else {
-          errors.push('Hàng mới chưa có trong THORS. Bấm “Tạo hàng mới” phía trên để tạo.');
+          errors.push(
+            productIds.length
+              ? 'Màu/size mới của sản phẩm đã có. App sẽ tự thêm vào sản phẩm đó.'
+              : newCategory
+                ? `Hàng mới. App sẽ tự tạo danh mục ${newCategory.names.map((n) => `“${n}”`).join(', ')} (${newCategory.path}) rồi tạo hàng.`
+                : `Hàng mới, ${guessed ? 'app tự chọn' : 'vào'} danh mục ${category.categoryName}.`
+          );
           row = {
             ...row,
             newItem: {
@@ -315,7 +459,9 @@ export function checkImport(
               color: colorText,
               size: sizeText,
               productId: productIds[0] ?? null,
-              categoryId: productIds.length ? null : category.categoryId,
+              categoryId: productIds.length || !category ? null : category.categoryId,
+              categoryPath: productIds.length ? null : newCategory?.path || category?.categoryName || null,
+              newCategory: productIds.length ? null : newCategory,
               salePrice
             }
           };
@@ -384,10 +530,7 @@ export function checkImport(
       quantity,
       unitPrice,
       source,
-      errors,
-      supplier: String(
-        read(row, mapping, 'manufacturer')
-      ).trim()
+      errors
     };
   });
 
@@ -445,37 +588,6 @@ export function checkImport(
         )
       );
     }
-  }
-
-  const suppliers = [
-    ...new Set(
-      inspected
-        .filter((r) => !r.skipped && r.supplier)
-        .map((r) => matchText(r.supplier))
-    )
-  ];
-
-  if (
-    type === 'PURCHASE_ORDER' &&
-    suppliers.length > 1
-  ) {
-    issues.push(
-      'Một phiếu đặt chỉ thuộc một nhà cung cấp. Hãy tách dữ liệu theo nhà cung cấp.'
-    );
-  }
-
-  const importedManufacturer =
-    inspected.find((r) => !r.skipped && r.supplier)?.supplier || '';
-
-  if (
-    type === 'PURCHASE_ORDER' &&
-    importedManufacturer &&
-    manufacturer.trim() &&
-    matchText(importedManufacturer) !== matchText(manufacturer)
-  ) {
-    issues.push(
-      'Nhà cung cấp trong file khác nhà cung cấp trên phiếu. Hãy kiểm tra lại.'
-    );
   }
 
   const imports = [];
@@ -584,7 +696,6 @@ export function checkImport(
     duplicateGroups,
     items,
     imports,
-    importedManufacturer,
     replaced: conflicts.length,
     conflicts: conflicts.length,
     priceConflicts: priceConflicts.length,

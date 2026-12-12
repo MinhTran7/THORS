@@ -55,8 +55,8 @@ public class AccountService {
   }
 
   /**
-   * Update Profile: tên, số điện thoại, địa chỉ. Email không đổi được; ảnh đại diện đổi qua
-   * AvatarImageService. Trường null = giữ nguyên; address rỗng = xóa; phone để trống = giữ nguyên.
+   * Update Profile: tên, số điện thoại. Email không đổi được; ảnh đại diện đổi qua
+   * AvatarImageService. phone để trống = giữ nguyên.
    */
   @Transactional
   public AccountDetail updateProfile(Account actor, UpdateProfile r) {
@@ -65,8 +65,7 @@ public class AccountService {
     var a = users.lock(actor.id());
     String name = ContactNormalizer.name(r.fullName());
     String phone = phoneChanges ? ContactNormalizer.phoneInput(r.phone()) : a.phone();
-    String address = r.address() == null ? a.address() : emptyToNull(r.address());
-    users.updateProfile(a.id(), name, phone, address);
+    users.updateProfile(a.id(), name, phone);
     users.audit(a.id(), "PROFILE_UPDATE", a.id(), "Profile information updated");
     return detail(users.byId(a.id()).orElseThrow());
   }
@@ -335,7 +334,6 @@ public class AccountService {
             a.fullName(),
             a.email(),
             a.phone(),
-            a.address(),
             a.avatarUrl(),
             a.status(),
             a.googleSubject() != null,

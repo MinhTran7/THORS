@@ -17,7 +17,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
-/** Dùng các bảng orders, order_item, product_detail, product_image và user. */
+/**
+ * Dùng các bảng orders, order_item, shipment (chuyến giao đi OUTBOUND của đơn), payment, product_detail,
+ * media (ảnh sản phẩm) và user.
+ *
+ * <p>Mỗi đơn có tối đa một dòng shipment direction = 'OUTBOUND', tạo khi đơn được giao cho đơn vị vận
+ * chuyển hoặc cửa hàng tự đi giao ({@link #ensureOutbound}).
+ */
 @Repository
 public class OrderRepository {
     private final JdbcTemplate db;
@@ -34,6 +40,9 @@ public class OrderRepository {
     /** Giờ Việt Nam: khách lọc theo ngày VN, còn DB lưu giờ UTC. */
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
 
+    /** Chuyến giao đi của đơn (bí danh s); đơn chưa giao thì các cột s.* là NULL. */
+    static final String SHIP_JOIN = " LEFT JOIN shipment s ON s.order_id = o.order_id AND s.direction = 'OUTBOUND'";
+
     /**
      * Đọc nguyên giá trị UTC trong DB. Không dùng getTimestamp().toLocalDateTime() vì nó đổi sang múi giờ
      * của máy chạy backend (máy dev ở VN sẽ lệch 7 tiếng khi frontend coi giá trị là UTC).
@@ -42,66 +51,80 @@ public class OrderRepository {
         return rs.getObject(column, LocalDateTime.class);
     }
 
-    /** Cột có trong kết quả không (cột refund_* chỉ có sau migration 2026-11-11_refund_bank_account.sql). */
-    private static boolean hasColumn(ResultSet rs, String column) throws SQLException {
-        var meta = rs.getMetaData();
-        for (int i = 1; i <= meta.getColumnCount(); i++)
-            if (column.equalsIgnoreCase(meta.getColumnLabel(i))) return true;
-        return false;
-    }
+    // ------------------------------------------------------------------
+    // Tài khoản ngân hàng (bảng payment)
+    // ------------------------------------------------------------------
 
-    private static BankAccount refundAccount(ResultSet rs) throws SQLException {
-        if (!hasColumn(rs, "refund_account_number")) return null;
-        String number = rs.getString("refund_account_number");
-        if (number == null || number.isBlank()) return null;
-        return new BankAccount(
-                rs.getString("refund_bank_bin"),
-                rs.getString("refund_bank_name"),
-                number,
-                rs.getString("refund_account_name"));
+    /** Lần thanh toán thành công gần nhất của đơn (nơi lưu tài khoản người trả và tài khoản nhận hoàn). */
+    private static final String LATEST_PAID =
+            " FROM payment WHERE order_id = ? AND payment_status = 'SUCCESS' ORDER BY paid_at DESC, payment_id DESC LIMIT 1";
+
+    /**
+     * Tên ngân hàng không lưu trong DB (tra từ mã BIN ở giao diện), nên bankName luôn null.
+     */
+    private static BankAccount account(String bin, String number, String name) {
+        return number == null || number.isBlank() ? null : new BankAccount(bin, null, number, name);
     }
 
     /** Tài khoản khách đã chuyển khoản cho đơn (lần thanh toán thành công gần nhất); null nếu PayOS không gửi. */
     public BankAccount payerAccount(int orderId) {
-        try {
-            List<BankAccount> rows =
-                    db.query(
-                            """
-                            SELECT payer_bank_bin, payer_bank_name, payer_account_number, payer_account_name
-                            FROM payment
-                            WHERE order_id = ? AND payment_status = 'SUCCESS'
-                              AND payer_account_number IS NOT NULL AND payer_account_number <> ''
-                            ORDER BY paid_at DESC, payment_id DESC
-                            LIMIT 1
-                            """,
-                            (rs, i) ->
-                                    new BankAccount(
-                                            rs.getString("payer_bank_bin"),
-                                            rs.getString("payer_bank_name"),
-                                            rs.getString("payer_account_number"),
-                                            rs.getString("payer_account_name")),
-                            orderId);
-            return rows.isEmpty() ? null : rows.get(0);
-        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
-            return null; // chưa chạy migration
-        }
+        return db.query(
+                        "SELECT payer_bank_bin, payer_account_number, payer_account_name" + LATEST_PAID,
+                        (rs, i) ->
+                                account(
+                                        rs.getString("payer_bank_bin"),
+                                        rs.getString("payer_account_number"),
+                                        rs.getString("payer_account_name")),
+                        orderId)
+                .stream()
+                .filter(java.util.Objects::nonNull)
+                .findFirst()
+                .orElse(null);
     }
 
-    /** Lưu tài khoản nhận tiền hoàn của đơn. false = DB chưa có cột (chưa chạy migration). */
+    /** Tài khoản nhận tiền hoàn của đơn; null nếu chưa có. */
+    public BankAccount refundAccount(int orderId) {
+        return db.query(
+                        "SELECT refund_bank_bin, refund_account_number, refund_account_name" + LATEST_PAID,
+                        (rs, i) ->
+                                account(
+                                        rs.getString("refund_bank_bin"),
+                                        rs.getString("refund_account_number"),
+                                        rs.getString("refund_account_name")),
+                        orderId)
+                .stream()
+                .filter(java.util.Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * Lưu tài khoản nhận tiền hoàn vào lần thanh toán thành công gần nhất của đơn. false = đơn chưa có lần
+     * thanh toán thành công nào (chưa có tiền để hoàn).
+     */
     public boolean saveRefundAccount(int orderId, BankAccount account) {
-        try {
-            db.update(
-                    "UPDATE orders SET refund_bank_bin = ?, refund_bank_name = ?, refund_account_number = ?,"
-                            + " refund_account_name = ? WHERE order_id = ?",
-                    account.bankBin(),
-                    account.bankName(),
-                    account.accountNumber(),
-                    account.accountName(),
-                    orderId);
-            return true;
-        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
-            return false;
-        }
+        return db.update(
+                        "UPDATE payment p JOIN (SELECT payment_id" + LATEST_PAID + ") x ON x.payment_id = p.payment_id"
+                                + " SET p.refund_bank_bin = ?, p.refund_account_number = ?, p.refund_account_name = ?",
+                        orderId,
+                        account.bankBin(),
+                        account.accountNumber(),
+                        account.accountName())
+                > 0;
+    }
+
+    /**
+     * Owner xác nhận tay đã nhận tiền (khách chuyển khoản thẳng, hoặc webhook PayOS không tới): ghi một lần
+     * thanh toán thành công provider = 'MANUAL' bằng tổng tiền đơn, nếu đơn chưa có lần thành công nào.
+     */
+    public void recordManualPayment(int orderId) {
+        db.update(
+                "INSERT INTO payment (order_id, provider, payment_status, amount, paid_at)"
+                        + " SELECT order_id, 'MANUAL', 'SUCCESS', total_amount, NOW() FROM orders"
+                        + " WHERE order_id = ? AND total_amount > 0"
+                        + " AND NOT EXISTS (SELECT 1 FROM payment WHERE order_id = ? AND payment_status = 'SUCCESS')",
+                orderId,
+                orderId);
     }
 
     /** 0h của ngày {@code day} theo giờ VN, đổi ra giờ UTC để so với cột trong DB. */
@@ -116,7 +139,6 @@ public class OrderRepository {
                             rs.getString("order_number"),
                             time(rs, "order_date"),
                             rs.getString("order_status"),
-                            rs.getString("preparation_status"),
                             rs.getString("payment_method"),
                             rs.getString("payment_status"),
                             rs.getLong("total_amount"),
@@ -125,8 +147,9 @@ public class OrderRepository {
                             rs.getString("delivery_address"),
                             rs.getLong("item_count"),
                             rs.getString("first_item"),
-                            rs.getString("shipping_carrier"),
+                            rs.getString("carrier"),
                             List.of(),
+                            null,
                             null,
                             null);
 
@@ -171,6 +194,26 @@ public class OrderRepository {
             Integer returnDays,
             int page,
             int size) {
+        return search(customerId, orderType, statuses, q, dateFrom, dateTo, paymentFilter, sourceFilter, returnDays, null, page, size);
+    }
+
+    /**
+     * Như trên; board != null là màn hình cửa hàng lọc theo tab kiểu Shopee (tab, tab con, đơn vị vận
+     * chuyển, sắp xếp). Mỗi dòng kèm StoreInfo (giao vận, mốc xác nhận / hủy, yêu cầu trả hàng mới nhất).
+     */
+    public Slice search(
+            Integer customerId,
+            String orderType,
+            List<String> statuses,
+            String q,
+            LocalDate dateFrom,
+            LocalDate dateTo,
+            String paymentFilter,
+            String sourceFilter,
+            Integer returnDays,
+            OrderBoard.Filter board,
+            int page,
+            int size) {
         var where = new StringBuilder(" WHERE o.order_type = ?");
         List<Object> args = new ArrayList<>();
         args.add(orderType);
@@ -180,8 +223,8 @@ public class OrderRepository {
         }
         if (returnDays != null) {
             where.append(
-                    " AND ((o.order_status IN ('DELIVERED', 'COMPLETED') AND o.shipment_delivered_at IS NOT NULL"
-                            + " AND o.shipment_delivered_at >= DATE_SUB(NOW(), INTERVAL ? DAY))"
+                    " AND ((o.order_status IN ('DELIVERED', 'COMPLETED') AND s.delivered_at IS NOT NULL"
+                            + " AND s.delivered_at >= DATE_SUB(NOW(), INTERVAL ? DAY))"
                             + " OR EXISTS (SELECT 1 FROM return_request rr WHERE rr.order_id = o.order_id))");
             args.add(returnDays);
         }
@@ -222,9 +265,10 @@ public class OrderRepository {
             args.add(like);
             args.add(like);
         }
+        if (board != null) where.append(board.where());
 
         Long total =
-                db.queryForObject("SELECT COUNT(*) FROM orders o" + where, Long.class, args.toArray());
+                db.queryForObject("SELECT COUNT(*) FROM orders o" + SHIP_JOIN + where, Long.class, args.toArray());
 
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(size);
@@ -233,17 +277,20 @@ public class OrderRepository {
         List<ListItem> items =
                 db.query(
                         """
-                        SELECT o.order_id, o.order_number, o.order_date, o.order_status, o.preparation_status,
+                        SELECT o.order_id, o.order_number, o.order_date, o.order_status,
                                o.payment_method, o.payment_status, o.total_amount,
-                               o.delivery_name, o.delivery_phone, o.delivery_address, o.shipping_carrier,
+                               o.delivery_name, o.delivery_phone, o.delivery_address, s.carrier,
                                (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_item oi
                                  WHERE oi.order_id = o.order_id) AS item_count,
                                (SELECT oi.product_name_snapshot FROM order_item oi
                                  WHERE oi.order_id = o.order_id ORDER BY oi.order_item_id LIMIT 1) AS first_item
                         FROM orders o
                         """
+                                + SHIP_JOIN
                                 + where
-                                + " ORDER BY o.order_date DESC, o.order_id DESC LIMIT ? OFFSET ?",
+                                + " ORDER BY "
+                                + (board != null ? board.orderBy() : "o.order_date DESC, o.order_id DESC")
+                                + " LIMIT ? OFFSET ?",
                         listMapper,
                         pageArgs.toArray());
 
@@ -252,7 +299,111 @@ public class OrderRepository {
                 items.stream().map(it -> it.withLines(previews.getOrDefault(it.id(), List.of()))).toList();
         // Khách xem đơn của mình: kèm hạn trả hàng và trạng thái yêu cầu trả hàng để hiện trên thẻ đơn
         if (customerId != null) withLines = withReturnInfo(withLines, returnDays != null ? returnDays : RETURN_DAYS);
+        if (board != null) withLines = withStoreInfo(withLines);
         return new Slice(withLines, total == null ? 0 : total);
+    }
+
+    /** Gắn StoreInfo (giao vận, mốc xác nhận / hủy, lý do giao không thành công) cho các dòng của màn hình cửa hàng. */
+    private List<ListItem> withStoreInfo(List<ListItem> items) {
+        if (items.isEmpty()) return items;
+        String in = String.join(",", Collections.nCopies(items.size(), "?"));
+        Object[] ids = items.stream().map(ListItem::id).toArray();
+        Map<Integer, StoreInfo> infos = new HashMap<>();
+        db.query(
+                "SELECT o.order_id, s.status AS shipment_status, s.tracking_number, o.confirmed_at, o.cancelled_at,"
+                        + " o.cancel_reason, s.delivered_at, s.fail_reason"
+                        + " FROM orders o" + SHIP_JOIN + " WHERE o.order_id IN (" + in + ")",
+                rs -> {
+                    infos.put(
+                            rs.getInt("order_id"),
+                            new StoreInfo(
+                                    rs.getString("shipment_status"),
+                                    rs.getString("tracking_number"),
+                                    time(rs, "confirmed_at"),
+                                    time(rs, "cancelled_at"),
+                                    rs.getString("cancel_reason"),
+                                    time(rs, "delivered_at"),
+                                    rs.getString("fail_reason")));
+                },
+                ids);
+        return items.stream().map(it -> it.withStore(infos.get(it.id()))).toList();
+    }
+
+    // ------------------------------------------------------------------
+    // Giao không thành công (cửa hàng tự giao; đơn GHN do GHN báo về)
+    // ------------------------------------------------------------------
+
+    /** Chuyến giao đi của một đơn đang giao, không phải GHN (bí danh s, đơn o). */
+    private static final String SELF_SHIPPING =
+            " WHERE s.order_id = ? AND s.direction = 'OUTBOUND' AND o.order_status = 'SHIPPING'"
+                    + " AND COALESCE(s.carrier, '') <> 'GHN'";
+
+    private static final String SHIPMENT_OF_ORDER = "shipment s JOIN orders o ON o.order_id = s.order_id";
+
+    /**
+     * Ghi nhận giao không thành công: shipment.status = FAILED, đơn vẫn "Đang giao" để chủ shop giao lại
+     * hoặc hủy. false = đơn không còn ở trạng thái đó.
+     */
+    public boolean markDeliveryFailed(int orderId, String reason) {
+        return db.update(
+                        "UPDATE " + SHIPMENT_OF_ORDER + " SET s.status = 'FAILED', s.updated_at = NOW(), s.fail_reason = ?"
+                                + SELF_SHIPPING + " AND COALESCE(s.status, '') NOT IN ('FAILED', 'RETURNING', 'RETURNED')",
+                        reason,
+                        orderId)
+                > 0;
+    }
+
+    /** Giao lại đơn đã báo giao không thành công: shipment.status về IN_TRANSIT. */
+    public boolean redeliver(int orderId) {
+        return db.update(
+                        "UPDATE " + SHIPMENT_OF_ORDER + " SET s.status = 'IN_TRANSIT', s.updated_at = NOW()"
+                                + SELF_SHIPPING + " AND s.status = 'FAILED'",
+                        orderId)
+                > 0;
+    }
+
+    /**
+     * Hủy đơn sau khi giao không thành công: CANCELLED, hàng coi như đã hoàn về shop (shipment RETURNED).
+     * Không cộng lại kho ở đây (hàng đã xuất kho lúc xác nhận; nhập lại là việc của module kho).
+     */
+    public boolean cancelFailedDelivery(int orderId, String reason) {
+        boolean changed =
+                db.update(
+                                "UPDATE " + SHIPMENT_OF_ORDER
+                                        + " SET o.order_status = 'CANCELLED', o.cancel_reason = ?, o.cancelled_at = NOW(),"
+                                        + " s.status = 'RETURNED', s.updated_at = NOW()"
+                                        + SELF_SHIPPING + " AND s.status = 'FAILED'",
+                                reason,
+                                orderId)
+                        > 0;
+        if (changed) db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
+        return changed;
+    }
+
+    /**
+     * Số đơn cho thanh tab của màn hình cửa hàng: khóa "TAB" và "TAB.SUB" (xem OrderBoard). Đếm trên mọi
+     * đơn của loại / nguồn đó, không theo ô tìm kiếm.
+     */
+    public Map<String, Long> boardCounts(String orderType, String sourceFilter) {
+        return countGroup(orderType, sourceFilter, OrderBoard.countKeys());
+    }
+
+    private Map<String, Long> countGroup(String orderType, String sourceFilter, List<Map.Entry<String, String>> keys) {
+        var select = new StringBuilder("SELECT ");
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) select.append(", ");
+            select.append("COALESCE(SUM(CASE WHEN ").append(keys.get(i).getValue()).append(" THEN 1 ELSE 0 END), 0) AS c").append(i);
+        }
+        var where = new StringBuilder(" FROM orders o" + SHIP_JOIN + " WHERE o.order_type = ?");
+        appendSourceFilter(where, sourceFilter);
+        Map<String, Long> out = new java.util.LinkedHashMap<>();
+        db.query(
+                select.toString() + where,
+                rs -> {
+                    for (int i = 0; i < keys.size(); i++) out.put(keys.get(i).getKey(), rs.getLong("c" + i));
+                },
+                orderType);
+        return out;
     }
 
     /** Số ngày khách được yêu cầu trả hàng, tính từ lúc giao thành công (trùng mốc tự hoàn thành đơn). */
@@ -260,8 +411,7 @@ public class OrderRepository {
 
     /**
      * Gắn hạn trả hàng (mốc giao thành công + days, chỉ khi đơn đã giao / hoàn thành và chưa quá hạn) và
-     * trạng thái yêu cầu trả hàng mới nhất. Lỗi đọc (DB chưa có bảng return_request...) thì để trống,
-     * danh sách đơn vẫn hiện bình thường.
+     * trạng thái yêu cầu trả hàng mới nhất. Lỗi đọc thì để trống, danh sách đơn vẫn hiện bình thường.
      */
     private List<ListItem> withReturnInfo(List<ListItem> items, int days) {
         if (items.isEmpty()) return items;
@@ -271,10 +421,10 @@ public class OrderRepository {
         Map<Integer, String> statuses = new HashMap<>();
         try {
             db.query(
-                    "SELECT order_id, shipment_delivered_at FROM orders WHERE order_id IN (" + in + ")"
-                            + " AND order_status IN ('DELIVERED', 'COMPLETED') AND shipment_delivered_at IS NOT NULL",
+                    "SELECT o.order_id, s.delivered_at FROM orders o" + SHIP_JOIN + " WHERE o.order_id IN (" + in + ")"
+                            + " AND o.order_status IN ('DELIVERED', 'COMPLETED') AND s.delivered_at IS NOT NULL",
                     rs -> {
-                        LocalDateTime delivered = time(rs, "shipment_delivered_at");
+                        LocalDateTime delivered = time(rs, "delivered_at");
                         LocalDateTime deadline = delivered == null ? null : delivered.plusDays(days);
                         if (deadline != null && deadline.isAfter(LocalDateTime.now(ZoneOffset.UTC)))
                             deadlines.put(rs.getInt("order_id"), deadline);
@@ -299,15 +449,20 @@ public class OrderRepository {
         List<Found> rows =
                 db.query(
                         """
-                        SELECT o.*, cu.full_name AS customer_name, cu.email AS customer_email,
+                        SELECT o.*, s.carrier, s.tracking_number, s.status AS shipment_status,
+                               s.created_at AS shipment_created_at, s.picked_up_at, s.delivered_at, s.fail_reason,
+                               cu.full_name AS customer_name, cu.email AS customer_email,
                                cu.phone AS customer_phone, cf.full_name AS confirmed_by_name
                         FROM orders o
+                        """
+                                + SHIP_JOIN
+                                + """
                         JOIN `user` cu ON cu.user_id = o.user_id
                         LEFT JOIN `user` cf ON cf.user_id = o.confirmed_by
                         WHERE o.order_id = ?
                         """,
                         (rs, i) -> {
-                            String carrier = rs.getString("shipping_carrier");
+                            String carrier = rs.getString("carrier");
                             String tracking = rs.getString("tracking_number");
                             String shipStatus = rs.getString("shipment_status");
                             Shipment shipment =
@@ -318,8 +473,9 @@ public class OrderRepository {
                                             tracking,
                                             shipStatus,
                                             time(rs, "shipment_created_at"),
-                                            time(rs, "shipment_picked_up_at"),
-                                            time(rs, "shipment_delivered_at"));
+                                            time(rs, "picked_up_at"),
+                                            time(rs, "delivered_at"),
+                                            rs.getString("fail_reason"));
                             Customer customer =
                                     includeStaffInfo
                                             ? new Customer(
@@ -334,15 +490,12 @@ public class OrderRepository {
                                             rs.getString("order_number"),
                                             time(rs, "order_date"),
                                             rs.getString("order_status"),
-                                            rs.getString("preparation_status"),
                                             rs.getString("payment_method"),
                                             rs.getString("payment_status"),
                                             time(rs, "payment_expires_at"),
                                             rs.getLong("items_amount"),
                                             rs.getString("promotion_name_snapshot"),
-                                            rs.getLong("promotion_discount_amount"),
-                                            rs.getString("coupon_code_snapshot"),
-                                            rs.getLong("coupon_discount_amount"),
+                                            rs.getLong("discount_amount"),
                                             rs.getLong("shipping_fee"),
                                             rs.getLong("total_amount"),
                                             rs.getString("delivery_name"),
@@ -355,7 +508,7 @@ public class OrderRepository {
                                             shipment,
                                             customer,
                                             List.of(),
-                                            refundAccount(rs),
+                                            null,
                                             null,
                                             null);
                             return new Found(rs.getInt("user_id"), rs.getString("order_type"), detail);
@@ -371,15 +524,12 @@ public class OrderRepository {
                         d.orderNumber(),
                         d.orderDate(),
                         d.orderStatus(),
-                        d.preparationStatus(),
                         d.paymentMethod(),
                         d.paymentStatus(),
                         d.paymentExpiresAt(),
                         d.itemsAmount(),
                         d.promotionName(),
-                        d.promotionDiscountAmount(),
-                        d.couponCode(),
-                        d.couponDiscountAmount(),
+                        d.discountAmount(),
                         d.shippingFee(),
                         d.totalAmount(),
                         d.deliveryName(),
@@ -392,7 +542,7 @@ public class OrderRepository {
                         d.shipment(),
                         d.customer(),
                         lines(orderId),
-                        d.refundAccount(),
+                        refundAccount(orderId),
                         "ONLINE".equals(d.paymentMethod()) ? payerAccount(orderId) : null,
                         latestReturnStatus(orderId));
         return Optional.of(new Found(found.userId(), found.orderType(), withLines));
@@ -408,8 +558,7 @@ public class OrderRepository {
                         """
                         SELECT u.full_name, u.email FROM orders o
                         JOIN `user` u ON u.user_id = o.user_id
-                        JOIN `role` r ON r.role_id = u.role_id
-                        WHERE o.order_id = ? AND r.role_name = 'CUSTOMER' AND u.email IS NOT NULL AND u.email <> ''
+                        WHERE o.order_id = ? AND u.role = 'CUSTOMER' AND u.email IS NOT NULL AND u.email <> ''
                         """,
                         (rs, i) ->
                                 new com.thors.module.order.service.OrderMailService.Recipient(
@@ -425,48 +574,39 @@ public class OrderRepository {
     public boolean isCustomerAccount(int userId) {
         Integer n =
                 db.queryForObject(
-                        "SELECT COUNT(*) FROM `user` u JOIN `role` r ON r.role_id = u.role_id"
-                                + " WHERE u.user_id = ? AND r.role_name = 'CUSTOMER'",
-                        Integer.class,
-                        userId);
+                        "SELECT COUNT(*) FROM `user` WHERE user_id = ? AND role = 'CUSTOMER'", Integer.class, userId);
         return n != null && n > 0;
     }
 
     /** Các tài khoản đang hoạt động xử lý đơn của cửa hàng (chủ shop và người nhà). */
     public List<Integer> storeUserIds() {
         return db.queryForList(
-                "SELECT u.user_id FROM `user` u JOIN `role` r ON r.role_id = u.role_id"
-                        + " WHERE r.role_name IN ('OWNER', 'FAMILY_MEMBER') AND u.account_status = 'ACTIVE'",
+                "SELECT user_id FROM `user` WHERE role IN ('OWNER', 'FAMILY_MEMBER') AND account_status = 'ACTIVE'",
                 Integer.class);
     }
 
-    /** Trạng thái yêu cầu trả hàng mới nhất của đơn; null nếu chưa có (hoặc DB chưa có bảng return_request). */
+    /** Trạng thái yêu cầu trả hàng mới nhất của đơn; null nếu chưa có. */
     private String latestReturnStatus(int orderId) {
-        try {
-            List<String> rows =
-                    db.queryForList(
-                            "SELECT status FROM return_request WHERE order_id = ? ORDER BY return_request_id DESC LIMIT 1",
-                            String.class,
-                            orderId);
-            return rows.isEmpty() ? null : rows.get(0);
-        } catch (org.springframework.dao.DataAccessException e) {
-            return null;
-        }
+        List<String> rows =
+                db.queryForList(
+                        "SELECT status FROM return_request WHERE order_id = ? ORDER BY return_request_id DESC LIMIT 1",
+                        String.class,
+                        orderId);
+        return rows.isEmpty() ? null : rows.get(0);
     }
+
+    /** Ảnh đại diện của sản phẩm pd.product_id (ảnh chính trước, rồi ảnh thêm sớm nhất). */
+    private static final String PRODUCT_IMAGE =
+            "(SELECT m.url FROM media m WHERE m.owner_type = 'PRODUCT' AND m.owner_id = pd.product_id"
+                    + " AND m.deleted_at IS NULL ORDER BY m.is_primary DESC, m.media_id LIMIT 1)";
 
     private List<Line> lines(int orderId) {
         return db.query(
-                """
-                SELECT oi.order_item_id, oi.detail_id, pd.product_id, oi.product_name_snapshot,
-                       oi.size_snapshot, oi.color_snapshot, oi.quantity, oi.unit_price,
-                       (SELECT pi.image_url FROM product_image pi
-                         WHERE pi.product_id = pd.product_id AND pi.deleted_at IS NULL
-                         ORDER BY pi.is_primary DESC, pi.image_id LIMIT 1) AS image_url
-                FROM order_item oi
-                JOIN product_detail pd ON pd.detail_id = oi.detail_id
-                WHERE oi.order_id = ?
-                ORDER BY oi.order_item_id
-                """,
+                "SELECT oi.order_item_id, oi.detail_id, pd.product_id, oi.product_name_snapshot,"
+                        + " oi.size_snapshot, oi.color_snapshot, oi.quantity, oi.unit_price, "
+                        + PRODUCT_IMAGE + " AS image_url"
+                        + " FROM order_item oi JOIN product_detail pd ON pd.detail_id = oi.detail_id"
+                        + " WHERE oi.order_id = ? ORDER BY oi.order_item_id",
                 (rs, i) -> {
                     int quantity = rs.getInt("quantity");
                     long unitPrice = rs.getLong("unit_price");
@@ -506,11 +646,9 @@ public class OrderRepository {
     public Optional<ShipInput> findShipInput(int orderId) {
         List<ShipInput> rows =
                 db.query(
-                        """
-                        SELECT order_number, delivery_name, delivery_phone, delivery_address,
-                               payment_method, payment_status, total_amount, package_weight_g
-                        FROM orders WHERE order_id = ?
-                        """,
+                        "SELECT o.order_number, o.delivery_name, o.delivery_phone, o.delivery_address,"
+                                + " o.payment_method, o.payment_status, o.total_amount, s.package_weight_g"
+                                + " FROM orders o" + SHIP_JOIN + " WHERE o.order_id = ?",
                         (rs, i) ->
                                 new ShipInput(
                                         rs.getString("order_number"),
@@ -547,66 +685,38 @@ public class OrderRepository {
                 orderId);
     }
 
-    /**
-     * Lưu vận đơn thật của đơn vị vận chuyển. Đơn vẫn giữ trạng thái {@code from} (Chờ lấy hàng) cho tới
-     * khi bên vận chuyển báo đã lấy hàng. Điều kiện order_status = from và chưa có mã vận đơn chống hai
-     * người cùng gửi một đơn. Trả về false nếu không lưu được.
-     *
-     * <p>provinceName / wardName: Tỉnh và Phường/Xã (địa giới mới) đã gửi cho GHN, lưu vào cột
-     * ghn_province_name / ghn_ward_name (migration 2026-11-19_order_ghn_new_address.sql). DB chưa có 2 cột
-     * này thì bỏ qua, vận đơn vẫn được lưu như bình thường.
-     */
-    public boolean shipWithCarrier(
-            int orderId,
-            String from,
-            String carrier,
-            String trackingNumber,
-            String serviceCode,
-            long carrierFee,
-            long codAmount,
-            int weightG,
-            String provinceName,
-            String wardName) {
-        boolean names = hasGhnAddressColumns();
-        List<Object> args = new ArrayList<>(List.of(carrier, trackingNumber, trackingNumber, serviceCode, carrierFee, codAmount, weightG));
-        if (names) {
-            args.add(provinceName);
-            args.add(wardName);
-        }
-        args.add(orderId);
-        args.add(from);
-        return db.update(
-                        "UPDATE orders SET shipping_carrier = ?,"
-                                + " tracking_number = ?, provider_shipment_id = ?, shipping_service_code = ?,"
-                                + " carrier_shipping_fee = ?, cod_amount = ?, package_weight_g = ?,"
-                                + (names ? " ghn_province_name = ?, ghn_ward_name = ?," : "")
-                                + " shipment_status = 'CREATED', shipment_created_at = NOW(),"
-                                + " shipment_picked_up_at = NULL, shipment_updated_at = NOW()"
-                                + " WHERE order_id = ? AND order_status = ? AND tracking_number IS NULL",
-                        args.toArray())
-                > 0;
+    /** Tạo dòng shipment OUTBOUND cho đơn nếu chưa có (mỗi đơn tối đa một chuyến giao đi). */
+    void ensureOutbound(int orderId) {
+        db.update(
+                "INSERT INTO shipment (order_id, direction) SELECT ?, 'OUTBOUND' FROM DUAL"
+                        + " WHERE NOT EXISTS (SELECT 1 FROM shipment WHERE order_id = ? AND direction = 'OUTBOUND')",
+                orderId,
+                orderId);
     }
 
-    /** Đã có cột ghn_ward_name chưa: có rồi thì nhớ luôn, chưa có thì hỏi lại sau mỗi phút. */
-    private volatile boolean ghnAddressColumns;
-    private volatile long ghnAddressCheckedAt;
-
-    boolean hasGhnAddressColumns() {
-        if (ghnAddressColumns) return true;
-        long now = System.currentTimeMillis();
-        if (now - ghnAddressCheckedAt < 60_000) return false;
-        ghnAddressCheckedAt = now;
-        try {
-            Integer n =
-                    db.queryForObject(
-                            "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()"
-                                    + " AND LOWER(table_name) = 'orders' AND LOWER(column_name) = 'ghn_ward_name'",
-                            Integer.class);
-            ghnAddressColumns = n != null && n > 0;
-        } catch (RuntimeException e) {
-            ghnAddressColumns = false;
-        }
-        return ghnAddressColumns;
+    /**
+     * Lưu vận đơn thật của đơn vị vận chuyển. Đơn vẫn giữ trạng thái {@code from} (Chờ lấy hàng) cho tới
+     * khi bên vận chuyển báo đã lấy hàng. Chỉ lưu khi đơn còn ở trạng thái {@code from} và chưa có mã vận
+     * đơn, để hai người không cùng gửi một đơn. Trả về false nếu không lưu được.
+     *
+     * @param carrierFee phí thực trả cho đơn vị vận chuyển (lưu vào shipment.fee)
+     */
+    public boolean shipWithCarrier(
+            int orderId, String from, String carrier, String trackingNumber, long carrierFee, int weightG) {
+        ensureOutbound(orderId);
+        return db.update(
+                        "UPDATE " + SHIPMENT_OF_ORDER
+                                + " SET s.carrier = ?, s.tracking_number = ?, s.fee = ?, s.package_weight_g = ?,"
+                                + " s.status = 'CREATED', s.created_at = NOW(), s.picked_up_at = NULL, s.updated_at = NOW()"
+                                + " WHERE s.order_id = ? AND s.direction = 'OUTBOUND' AND s.tracking_number IS NULL"
+                                + " AND o.order_status = ?",
+                        carrier,
+                        trackingNumber,
+                        carrierFee,
+                        weightG,
+                        orderId,
+                        from)
+                > 0;
     }
 
     /** Đơn đã gửi đơn vị vận chuyển, dùng khi nhận cập nhật trạng thái giao từ bên đó. */
@@ -626,19 +736,16 @@ public class OrderRepository {
                             rs.getInt("user_id"),
                             rs.getString("order_number"),
                             rs.getString("order_status"),
-                            rs.getString("shipment_status"),
-                            rs.getString("shipment_last_event_id"),
-                            time(rs, "shipment_updated_at"));
-
-    private static final String TRACKED_COLUMNS =
-            "order_id, user_id, order_number, order_status, shipment_status, shipment_last_event_id,"
-                    + " shipment_updated_at";
+                            rs.getString("status"),
+                            rs.getString("last_event_id"),
+                            time(rs, "updated_at"));
 
     /** Khóa dòng (FOR UPDATE) để hai cập nhật cùng lúc của một vận đơn không ghi đè nhau. */
     public Optional<Tracked> findByTrackingForUpdate(String carrier, String trackingNumber) {
         return db.query(
-                        "SELECT " + TRACKED_COLUMNS
-                                + " FROM orders WHERE shipping_carrier = ? AND tracking_number = ? FOR UPDATE",
+                        "SELECT o.order_id, o.user_id, o.order_number, o.order_status, s.status, s.last_event_id, s.updated_at"
+                                + " FROM " + SHIPMENT_OF_ORDER
+                                + " WHERE s.direction = 'OUTBOUND' AND s.carrier = ? AND s.tracking_number = ? FOR UPDATE",
                         trackedMapper,
                         carrier,
                         trackingNumber)
@@ -649,13 +756,11 @@ public class OrderRepository {
     /** Mã vận đơn của các đơn đang giao qua carrier mà trạng thái giao chưa kết thúc. */
     public List<String> activeTrackingNumbers(String carrier) {
         return db.queryForList(
-                """
-                SELECT tracking_number FROM orders
-                WHERE shipping_carrier = ? AND tracking_number IS NOT NULL
-                  AND order_status IN ('AWAITING_PICKUP', 'SHIPPING', 'DELIVERED')
-                  AND (shipment_status IS NULL OR shipment_status NOT IN ('DELIVERED', 'RETURNED', 'CANCELLED'))
-                ORDER BY shipment_updated_at
-                """,
+                "SELECT s.tracking_number FROM " + SHIPMENT_OF_ORDER
+                        + " WHERE s.direction = 'OUTBOUND' AND s.carrier = ? AND s.tracking_number IS NOT NULL"
+                        + " AND o.order_status IN ('AWAITING_PICKUP', 'SHIPPING', 'DELIVERED')"
+                        + " AND (s.status IS NULL OR s.status NOT IN ('DELIVERED', 'RETURNED', 'CANCELLED'))"
+                        + " ORDER BY s.updated_at",
                 String.class,
                 carrier);
     }
@@ -675,10 +780,10 @@ public class OrderRepository {
         LocalDateTime at = eventTime;
         db.update(
                 """
-                UPDATE orders SET shipment_status = ?, shipment_last_event_id = ?, shipment_updated_at = ?,
-                       shipment_picked_up_at = IF(? AND shipment_picked_up_at IS NULL, ?, shipment_picked_up_at),
-                       shipment_delivered_at = IF(? AND shipment_delivered_at IS NULL, ?, shipment_delivered_at)
-                WHERE order_id = ?
+                UPDATE shipment SET status = ?, last_event_id = ?, updated_at = ?,
+                       picked_up_at = IF(? AND picked_up_at IS NULL, ?, picked_up_at),
+                       delivered_at = IF(? AND delivered_at IS NULL, ?, delivered_at)
+                WHERE order_id = ? AND direction = 'OUTBOUND'
                 """,
                 shipmentStatus,
                 eventId,
@@ -727,7 +832,8 @@ public class OrderRepository {
 
     /** Đơn vị vận chuyển của đơn (null nếu chưa gửi). */
     public Optional<String> carrierOf(int orderId) {
-        return db.queryForList("SELECT shipping_carrier FROM orders WHERE order_id = ?", String.class, orderId)
+        return db.queryForList(
+                        "SELECT carrier FROM shipment WHERE order_id = ? AND direction = 'OUTBOUND'", String.class, orderId)
                 .stream()
                 .filter(java.util.Objects::nonNull)
                 .findFirst();
@@ -741,6 +847,8 @@ public class OrderRepository {
      * Chuyển đơn từ trạng thái {@code from} sang {@code to}, kèm các cột đi theo từng bước. Điều kiện
      * {@code order_status = from} trong WHERE chống hai người cùng đổi một đơn. Trả về false nếu đơn
      * không còn ở trạng thái {@code from}.
+     *
+     * <p>SHIPPING / DELIVERED ghi thêm vào chuyến giao đi (shipment OUTBOUND) sau khi đổi được trạng thái đơn.
      */
     public boolean transition(
             int orderId, String from, String to, Integer actorId, String reason, String carrier) {
@@ -756,21 +864,7 @@ public class OrderRepository {
                 set.append(", cancel_reason = ?, cancelled_at = NOW()");
                 args.add(reason);
             }
-            case "SHIPPING" -> {
-                // SELF = cửa hàng tự giao (không có mã vận đơn); còn lại là đơn vị vận chuyển bên thứ ba
-                boolean self = "SELF".equals(carrier);
-                set.append(
-                        ", shipping_carrier = ?, tracking_number = "
-                                + (self ? "NULL" : "CONCAT('TRK-', order_number)")
-                                + ", shipment_status = 'IN_TRANSIT', shipment_created_at = NOW(),"
-                                + " shipment_picked_up_at = NOW(), shipment_updated_at = NOW()");
-                args.add(carrier);
-            }
-            case "DELIVERED" ->
-                    set.append(
-                            ", shipment_status = 'DELIVERED', shipment_delivered_at = NOW(),"
-                                    + " shipment_updated_at = NOW(),"
-                                    + " payment_status = IF(payment_method = 'COD', 'PAID', payment_status)");
+            case "DELIVERED" -> set.append(", payment_status = IF(payment_method = 'COD', 'PAID', payment_status)");
             default -> {}
         }
         args.add(orderId);
@@ -778,11 +872,32 @@ public class OrderRepository {
         boolean changed =
                 db.update("UPDATE orders SET " + set + " WHERE order_id = ? AND order_status = ?", args.toArray())
                         > 0;
-        // Đơn đóng mà chưa trừ kho: trả lại phần hàng đang giữ (order_item.reserved_quantity, vd. đơn Facebook
-        // giữ hàng khi chốt) để màn hình Tồn kho / đơn khác bán được. Đơn đã trừ kho thì phần giữ đã về 0.
-        if (changed && ("REJECTED".equals(to) || "CANCELLED".equals(to) || "EXPIRED".equals(to)))
-            db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
-        return changed;
+        if (!changed) return false;
+        switch (to) {
+            case "SHIPPING" -> {
+                // SELF = cửa hàng tự giao (không có mã vận đơn); còn lại là đơn vị vận chuyển bên thứ ba
+                boolean self = "SELF".equals(carrier);
+                ensureOutbound(orderId);
+                db.update(
+                        "UPDATE " + SHIPMENT_OF_ORDER + " SET s.carrier = ?, s.tracking_number = "
+                                + (self ? "NULL" : "CONCAT('TRK-', o.order_number)")
+                                + ", s.status = 'IN_TRANSIT', s.created_at = NOW(), s.picked_up_at = NOW(), s.updated_at = NOW()"
+                                + " WHERE s.order_id = ? AND s.direction = 'OUTBOUND'",
+                        carrier,
+                        orderId);
+            }
+            case "DELIVERED" ->
+                    db.update(
+                            "UPDATE shipment SET status = 'DELIVERED', delivered_at = NOW(), updated_at = NOW()"
+                                    + " WHERE order_id = ? AND direction = 'OUTBOUND'",
+                            orderId);
+            // Đơn đóng mà chưa trừ kho: trả lại phần hàng đang giữ (order_item.reserved_quantity, vd. đơn Facebook
+            // giữ hàng khi chốt) để màn hình Tồn kho / đơn khác bán được. Đơn đã trừ kho thì phần giữ đã về 0.
+            case "REJECTED", "CANCELLED", "EXPIRED" ->
+                    db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
+            default -> {}
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------
@@ -816,13 +931,7 @@ public class OrderRepository {
     /** Đánh dấu đơn đã trừ kho; phần giữ chỗ (nếu có) đã được dùng hết. */
     public void markStockDeducted(int orderId) {
         db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
-        db.update(
-                "UPDATE orders SET stock_deducted_at = NOW(),"
-                        + " stock_hold_status = IF(stock_hold_status IN ('TEMPORARY','PAID'), 'CONSUMED', stock_hold_status),"
-                        + " stock_hold_closed_at = IF(stock_hold_status = 'CONSUMED' AND stock_hold_closed_at IS NULL,"
-                        + " NOW(), stock_hold_closed_at)"
-                        + " WHERE order_id = ? AND stock_deducted_at IS NULL",
-                orderId);
+        db.update("UPDATE orders SET stock_deducted_at = NOW() WHERE order_id = ? AND stock_deducted_at IS NULL", orderId);
     }
 
     // ------------------------------------------------------------------
@@ -839,10 +948,7 @@ public class OrderRepository {
         List<PreviewRow> rows =
                 db.query(
                         "SELECT oi.order_id, oi.detail_id, oi.product_name_snapshot, oi.size_snapshot, oi.color_snapshot,"
-                                + " oi.quantity, oi.unit_price,"
-                                + " (SELECT pi.image_url FROM product_image pi"
-                                + "   WHERE pi.product_id = pd.product_id AND pi.deleted_at IS NULL"
-                                + "   ORDER BY pi.is_primary DESC, pi.image_id LIMIT 1) AS image_url"
+                                + " oi.quantity, oi.unit_price, " + PRODUCT_IMAGE + " AS image_url"
                                 + " FROM order_item oi JOIN product_detail pd ON pd.detail_id = oi.detail_id"
                                 + " WHERE oi.order_id IN (" + marks + ")"
                                 + " ORDER BY oi.order_id, oi.order_item_id",
@@ -907,12 +1013,9 @@ public class OrderRepository {
     /** Đơn online đã giao quá {@code days} ngày mà khách chưa xác nhận đã nhận hàng. */
     public List<Due> deliveredLongAgo(int days) {
         return db.query(
-                """
-                SELECT order_id, user_id, order_number FROM orders
-                WHERE order_type = 'Online' AND order_status = 'DELIVERED'
-                  AND shipment_delivered_at IS NOT NULL
-                  AND shipment_delivered_at < DATE_SUB(NOW(), INTERVAL ? DAY)
-                """,
+                "SELECT o.order_id, o.user_id, o.order_number FROM orders o" + SHIP_JOIN
+                        + " WHERE o.order_type = 'Online' AND o.order_status = 'DELIVERED'"
+                        + " AND s.delivered_at IS NOT NULL AND s.delivered_at < DATE_SUB(NOW(), INTERVAL ? DAY)",
                 (rs, i) -> new Due(rs.getInt("order_id"), rs.getInt("user_id"), rs.getString("order_number")),
                 days);
     }
@@ -960,8 +1063,7 @@ public class OrderRepository {
     private static void appendSourceFilter(StringBuilder where, String sourceFilter) {
         if (sourceFilter == null) return;
         where.append(sourceFilter.equals("WEB") ? " AND EXISTS" : " AND NOT EXISTS")
-                .append(" (SELECT 1 FROM `user` su JOIN `role` sr ON sr.role_id = su.role_id")
-                .append(" WHERE su.user_id = o.user_id AND sr.role_name = 'CUSTOMER')");
+                .append(" (SELECT 1 FROM `user` su WHERE su.user_id = o.user_id AND su.role = 'CUSTOMER')");
     }
 
     private record StatusCount(String status, long count) {}
@@ -971,20 +1073,16 @@ public class OrderRepository {
         return countByStatus(customerId, orderType, null);
     }
 
-    /** PSID Messenger gắn với đơn Facebook (null nếu là đơn web, đơn cũ hoặc DB chưa chạy migration). */
+    /** PSID Messenger gắn với đơn Facebook (null nếu là đơn web). */
     public String findFacebookPsid(int orderId) {
-        try {
-            List<String> rows =
-                    db.query(
-                            "SELECT facebook_psid FROM orders WHERE order_id = ?",
-                            (rs, i) -> rs.getString("facebook_psid"),
-                            orderId);
-            if (rows.isEmpty()) return null;
-            String psid = rows.get(0);
-            return psid == null || psid.isBlank() ? null : psid.trim();
-        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
-            return null;
-        }
+        List<String> rows =
+                db.query(
+                        "SELECT facebook_psid FROM orders WHERE order_id = ?",
+                        (rs, i) -> rs.getString("facebook_psid"),
+                        orderId);
+        if (rows.isEmpty()) return null;
+        String psid = rows.get(0);
+        return psid == null || psid.isBlank() ? null : psid.trim();
     }
 
     /** Số đơn theo từng trạng thái, có thể lọc thêm theo nguồn (WEB hoặc FACEBOOK). */

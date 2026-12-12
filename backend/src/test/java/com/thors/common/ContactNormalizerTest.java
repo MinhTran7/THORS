@@ -16,9 +16,9 @@ import org.junit.jupiter.api.function.Executable;
 class ContactNormalizerTest {
 
   private static ApiException fails(Executable call, String code) {
-    var e = assertThrows(ApiException.class, call);
-    assertEquals(400, e.status);
-    assertEquals(code, e.code);
+    var e = assertThrows(ApiException.class, call); // chạy call, BẮT BUỘC phải ném ApiException
+    assertEquals(400, e.status);// lỗi đó phải có status = 400
+    assertEquals(code, e.code); // và có code đúng như mong đợi
     return e;
   }
 

@@ -64,12 +64,6 @@ export const ORDER_STATUS = {
   EXPIRED: { label: 'Hết hạn', tone: 'neutral' }
 };
 
-export const PREPARATION_STATUS = {
-  NOT_STARTED: { label: 'Chưa chuẩn bị', tone: 'neutral' },
-  PREPARING: { label: 'Đang chuẩn bị', tone: 'warning' },
-  PREPARED: { label: 'Đã chuẩn bị', tone: 'success' }
-};
-
 export const PAYMENT_STATUS = {
   UNPAID: { label: 'Chưa thanh toán', tone: 'warning' },
   PAID: { label: 'Đã thanh toán', tone: 'success' },
@@ -100,7 +94,6 @@ export const PAYMENT_METHOD = {
 const meta = (table, code) => table[code] ?? { label: code ? humanize(code) : '—', tone: 'neutral' };
 
 export const orderStatusMeta = (code) => meta(ORDER_STATUS, code);
-export const preparationMeta = (code) => meta(PREPARATION_STATUS, code);
 export const paymentStatusMeta = (code) => meta(PAYMENT_STATUS, code);
 
 // Đơn đã đóng (hủy / bị từ chối / hết hạn) mà chưa có tiền nào được trả thì không còn gì phải thanh toán

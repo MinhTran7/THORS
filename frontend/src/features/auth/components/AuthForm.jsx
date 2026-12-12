@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Stack } from '@mui/material';
 import { Formik, Form } from 'formik';
+import { useAutoClear } from './useAutoClear';
 
 /**
  * KHUÔN FORM DÙNG CHUNG cho mọi màn hình xác thực (đăng nhập, đăng ký, quên mật khẩu, nhập OTP,
@@ -27,6 +28,8 @@ export function FieldsForm({ initialValues, schema, onSubmit, submitLabel, child
   // Câu lỗi (khung đỏ) và câu thành công (khung xanh) hiện ở đầu form; ban đầu trống
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  // Khung đỏ tự ẩn sau 5 giây
+  useAutoClear(error, () => setError(''));
   return (
     <Formik
       enableReinitialize

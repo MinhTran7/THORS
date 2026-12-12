@@ -1,24 +1,9 @@
 import { toLocalPhone } from 'features/account/validation';
-
-// ---- Hằng số ----
-
-export const MAX_ADDRESSES = 5;
-
-export const EMPTY_ADDRESS = { recipientName: '', phone: '', provinceCode: '', wardCode: '', addressDetail: '', isDefault: false };
-
-export const LIMIT_NOTICE = {
-  title: 'Đã đạt giới hạn địa chỉ',
-  content: `Bạn đã lưu tối đa ${MAX_ADDRESSES} địa chỉ giao hàng. Vui lòng xóa bớt địa chỉ không còn sử dụng để thêm địa chỉ mới.`
-};
-
-export const DEFAULT_NOTICE = {
-  title: 'Không thể xóa địa chỉ mặc định',
-  content: 'Nếu muốn xóa địa chỉ này, hãy đặt một địa chỉ khác làm mặc định trước.'
-};
-
-// ---- Định dạng ----
+import { DETAIL_MAX, DETAIL_MIN, NAME_MAX, NAME_MIN } from './constants';
 
 export const fullAddress = (detail, wardName, provinceName) => [detail, wardName, provinceName].filter(Boolean).join(', ');
+
+const cleanName = (name) => name.trim().replace(/\s+/g, ' ');
 
 export const toForm = (address) => ({
   recipientName: address.recipientName,
@@ -30,7 +15,7 @@ export const toForm = (address) => ({
 });
 
 export const toRequest = (form, province, ward) => ({
-  recipientName: form.recipientName.trim(),
+  recipientName: cleanName(form.recipientName),
   phone: form.phone,
   provinceCode: province.code,
   provinceName: province.name,
@@ -45,16 +30,18 @@ const PHONE = /^0\d{9}$/;
 
 export function validateAddress(form, province, ward) {
   const errors = {};
-  const name = form.recipientName.trim();
+  const name = cleanName(form.recipientName);
   const detail = form.addressDetail.trim();
-  if (!name) errors.recipientName = 'Vui lòng nhập tên người nhận.';
-  else if (name.length < 2 || name.length > 100) errors.recipientName = 'Tên người nhận phải từ 2 đến 100 ký tự.';
+  if (!name) errors.recipientName = 'Tên người nhận là bắt buộc.';
   else if (!NAME.test(name)) errors.recipientName = 'Tên người nhận chỉ được gồm chữ cái và khoảng trắng.';
-  if (!form.phone) errors.phone = 'Vui lòng nhập số điện thoại.';
-  else if (!PHONE.test(form.phone)) errors.phone = 'Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.';
+  else if (name.length < NAME_MIN || name.length > NAME_MAX)
+    errors.recipientName = `Tên người nhận phải từ ${NAME_MIN} đến ${NAME_MAX} ký tự.`;
+  if (!form.phone) errors.phone = 'Số điện thoại là bắt buộc.';
+  else if (!PHONE.test(form.phone)) errors.phone = 'Số điện thoại gồm 10 chữ số, bắt đầu bằng 0 (ví dụ 0912345678).';
   if (!province) errors.provinceCode = 'Vui lòng chọn Tỉnh/Thành phố.';
   if (!ward) errors.wardCode = 'Vui lòng chọn Phường/Xã.';
-  if (!detail) errors.addressDetail = 'Vui lòng nhập số nhà, tên đường.';
-  else if (detail.length < 2 || detail.length > 255) errors.addressDetail = 'Số nhà, tên đường phải từ 2 đến 255 ký tự.';
+  if (!detail) errors.addressDetail = 'Số nhà, tên đường là bắt buộc.';
+  else if (detail.length < DETAIL_MIN || detail.length > DETAIL_MAX)
+    errors.addressDetail = `Số nhà, tên đường phải từ ${DETAIL_MIN} đến ${DETAIL_MAX} ký tự.`;
   return errors;
 }

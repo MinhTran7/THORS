@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -30,6 +30,7 @@ import {
   IMPORT_FIELDS,
   inferMapping,
   mappedValue,
+  matchText,
   ORDER_ONLY_FIELDS
 } from './excelImport';
 
@@ -44,15 +45,18 @@ export default function ExcelImportDialog({
   variants,
   sourceItems,
   currentItems,
-  manufacturer,
   onApply,
   onClose,
   onQuickCreate,
   // Phiếu đặt hàng: danh mục con đang hoạt động + hàm tạo hàng mới trong catalog (chỉ chủ cửa hàng)
   leafCategories = [],
+  allCategories = [],
   onCreateNew
 }) {
   const [creating, setCreating] = useState(false);
+  // Tự chạy sau khi chọn file: tạo hàng mới (kèm danh mục) rồi điền vào phiếu; dừng lại khi có dòng cần người sửa
+  const [auto, setAuto] = useState(false);
+  const autoCreated = useRef(false);
   const [sheets, setSheets] = useState([]);
   const [sheetIndex, setSheetIndex] = useState(0);
   const [header, setHeader] = useState(0);
@@ -78,14 +82,15 @@ export default function ExcelImportDialog({
         variants,
         sourceItems,
         currentItems,
-        manufacturer,
         mergeDuplicates,
         existingMode,
         priceMode,
-        leafCategories
+        leafCategories,
+        allCategories
       }),
     [
       leafCategories,
+      allCategories,
       existingMode,
       priceMode,
       rows,
@@ -94,7 +99,6 @@ export default function ExcelImportDialog({
       variants,
       sourceItems,
       currentItems,
-      manufacturer,
       mergeDuplicates
     ]
   );
@@ -117,7 +121,11 @@ export default function ExcelImportDialog({
         )
       : variants;
 
-  const updateRow = (rowNumber, patch) =>
+  const updateRow = (rowNumber, patch) => {
+    setAuto(false);
+    editRows(rowNumber, patch);
+  };
+  const editRows = (rowNumber, patch) =>
     setRows((old) =>
       old.map((r) =>
         r.rowNumber === rowNumber
@@ -126,7 +134,16 @@ export default function ExcelImportDialog({
       )
     );
 
+  // Chọn danh mục cho hàng mới app chưa đoán được: áp cho mọi dòng cùng tên sản phẩm, rồi app chạy tiếp
+  const chooseCategory = (row, categoryId) => {
+    const name = matchText(mappedValue(row, mapping, 'productName'));
+    setRows((old) => old.map((r) => (matchText(mappedValue(r, mapping, 'productName')) === name ? { ...r, categoryId } : r)));
+    autoCreated.current = false;
+    setAuto(Boolean(categoryId));
+  };
+
   const chooseSheet = (index, all = sheets) => {
+    setAuto(false);
     setSheetIndex(index);
     setPage(0);
     setError('');
@@ -144,6 +161,7 @@ export default function ExcelImportDialog({
   };
 
   const changeHeader = (index) => {
+    setAuto(false);
     setHeader(index);
     setPage(0);
     setMapping(inferMapping(sheet.rows[index] || []));
@@ -171,11 +189,29 @@ export default function ExcelImportDialog({
     try {
       await onCreateNew(report.newItems);
     } catch (e) {
+      setAuto(false);
       setError(e.message || 'Chưa tạo được hàng mới. Vui lòng thử lại.');
     } finally {
       setCreating(false);
     }
   };
+
+  useEffect(() => {
+    if (!auto || loading || creating || !sheet || sheet.error) return;
+    if (report.valid) {
+      setAuto(false);
+      onApply(report);
+      return;
+    }
+    const blocking = report.rows.some((r) => !r.skipped && r.errors.length && !r.newItem);
+    if (!blocking && report.newItems.length && onCreateNew && !autoCreated.current) {
+      autoCreated.current = true;
+      createNew();
+      return;
+    }
+    setAuto(false); // còn dòng cần sửa: người dùng xem bảng rồi bấm áp dụng
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, loading, creating, sheet, report]);
 
   return (
     <Dialog
@@ -194,7 +230,9 @@ export default function ExcelImportDialog({
             {type === 'PURCHASE_ORDER'
               ? 'Đọc sản phẩm, màu/size, số lượng đặt và đơn giá từ file.'
               : 'Đối chiếu hàng thực nhận với phiếu đặt đã chọn. Đơn giá lấy từ phiếu đặt.'}
-            {' '}Kiểm tra bảng xem trước rồi bấm áp dụng.
+            {type === 'PURCHASE_ORDER'
+              ? ' Chọn file là app tự điền vào phiếu: hàng mới được tự tạo và tự xếp vào đúng danh mục. App chỉ dừng lại khi có dòng cần bạn sửa.'
+              : ' Kiểm tra bảng xem trước rồi bấm áp dụng.'}
           </FlashAlert>
 
           <Stack
@@ -233,6 +271,8 @@ export default function ExcelImportDialog({
                     setSheets(result);
                     setFileName(file.name);
                     chooseSheet(0, result);
+                    autoCreated.current = false;
+                    setAuto(true);
                   } catch (failure) {
                     setError(failure.message);
                   } finally {
@@ -312,6 +352,7 @@ export default function ExcelImportDialog({
                         label={`Cột ${label}`}
                         value={mapping[key]}
                         onChange={(e) => {
+                          setAuto(false);
                           setMapping((old) => ({
                             ...old,
                             [key]: e.target.value
@@ -366,10 +407,14 @@ export default function ExcelImportDialog({
                         ) : undefined
                       }
                     >
-                      {number(report.newItems.length)} màu/size chưa có trong THORS.{' '}
-                      {onCreateNew
-                        ? 'Bấm “Tạo hàng mới” để tạo trong catalog (tồn 0, chưa bán online), các dòng sẽ tự khớp lại.'
-                        : 'Chỉ chủ cửa hàng tạo được hàng mới.'}
+                      {creating
+                        ? `Đang tạo ${number(report.newItems.length)} màu/size mới trong catalog…`
+                        : `${number(report.newItems.length)} màu/size chưa có trong THORS. `}
+                      {creating
+                        ? ''
+                        : onCreateNew
+                          ? 'Sửa các dòng báo lỗi (nếu có) rồi bấm “Tạo hàng mới”: app tạo hàng (tồn 0, chưa bán online) và điền vào phiếu.'
+                          : 'Chỉ chủ cửa hàng tạo được hàng mới.'}
                     </Alert>
                   )}
 
@@ -632,6 +677,22 @@ export default function ExcelImportDialog({
                               </TableCell>
 
                               <TableCell>
+                                {!row.skipped && row.needsCategory && (
+                                  <Box sx={{ mb: 0.5, minWidth: 220 }}>
+                                    <Choice
+                                      label="Danh mục cho hàng mới"
+                                      value={row.categoryId || ''}
+                                      onChange={(e) => chooseCategory(row, e.target.value)}
+                                    >
+                                      <MenuItem value="">Chọn danh mục</MenuItem>
+                                      {leafCategories.map((c) => (
+                                        <MenuItem key={c.categoryId} value={c.categoryId}>
+                                          {c.categoryName.replace(/ > /g, ' › ')}
+                                        </MenuItem>
+                                      ))}
+                                    </Choice>
+                                  </Box>
+                                )}
                                 {row.skipped
                                   ? 'Đã bỏ qua'
                                   : row.errors.length

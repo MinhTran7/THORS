@@ -5,8 +5,7 @@ import org.hibernate.annotations.DynamicInsert;
 
 /**
  * Bảng {@code stock_adjustment}: thẻ kho, mỗi biến động tồn một dòng (nhập, xuất bán, trả NCC, điều chỉnh,
- * xếp kệ). Dòng có {@code requestStatus} là yêu cầu xếp/chuyển kệ chờ chủ duyệt, không phải biến động thật.
- * {@code adjusted_at} do DB điền.
+ * xếp kệ). {@code adjusted_at} do DB điền.
  */
 @Entity
 @Table(name = "stock_adjustment")
@@ -46,27 +45,12 @@ public class StockAdjustmentEntity {
     @Column(name = "reason")
     public String reason;
 
-    /** Chống ghi hai lần khi bấm lặp (unique). */
-    @Column(name = "idempotency_key")
-    public String idempotencyKey;
+    /** Chống ghi hai lần khi bấm lặp (unique; SQL_v4.1 đổi tên từ idempotency_key). */
+    @Column(name = "request_key")
+    public String requestKey;
 
     @Column(name = "adjusted_by")
     public Integer adjustedBy;
-
-    // ===== Yêu cầu xếp/chuyển kệ =====
-
-    /** NULL = biến động thật; PENDING / APPROVED / REJECTED / CANCELLED. */
-    @Column(name = "request_status")
-    public String requestStatus;
-
-    @Column(name = "request_shelf_id")
-    public Integer requestShelfId;
-
-    @Column(name = "request_note")
-    public String requestNote;
-
-    @Column(name = "request_photo_keys")
-    public String requestPhotoKeys;
 
     /** Một dòng thẻ kho đã điền sẵn các cột chung. */
     public static StockAdjustmentEntity of(
@@ -78,7 +62,7 @@ public class StockAdjustmentEntity {
         m.movementQuantity = Math.abs(change);
         m.reason = reason;
         m.adjustedBy = actor;
-        m.idempotencyKey = key;
+        m.requestKey = key;
         return m;
     }
 }

@@ -4,6 +4,7 @@ package com.thors.module.product.repository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+// Schema v4: ảnh sản phẩm nằm ở bảng media (owner_type = 'PRODUCT', owner_id = product_id), thay bảng product_image
 @Repository
 public class ProductImageRepository {
 
@@ -21,9 +22,9 @@ public class ProductImageRepository {
             boolean isPrimary
     ) {
         String sql = """
-                INSERT INTO product_image
-                (product_id, image_url, cloud_public_id, is_primary)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO media
+                (owner_type, owner_id, url, cloud_public_id, is_primary)
+                VALUES ('PRODUCT', ?, ?, ?, ?)
                 """;
 
         jdbcTemplate.update(
@@ -38,7 +39,7 @@ public class ProductImageRepository {
     // Số ảnh đang dùng (chưa xóa mềm) của sản phẩm
     public int countActiveImages(int productId) {
         Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM product_image WHERE product_id = ? AND deleted_at IS NULL",
+                "SELECT COUNT(*) FROM media WHERE owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL",
                 Integer.class,
                 productId
         );
@@ -49,8 +50,8 @@ public class ProductImageRepository {
     public boolean existsActiveImage(int productId, int imageId) {
         Integer count = jdbcTemplate.queryForObject(
                 """
-                SELECT COUNT(*) FROM product_image
-                WHERE image_id = ? AND product_id = ? AND deleted_at IS NULL
+                SELECT COUNT(*) FROM media
+                WHERE media_id = ? AND owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL
                 """,
                 Integer.class,
                 imageId,
@@ -63,9 +64,9 @@ public class ProductImageRepository {
     public int softDeleteImage(int productId, int imageId) {
         return jdbcTemplate.update(
                 """
-                UPDATE product_image
+                UPDATE media
                 SET deleted_at = CURRENT_TIMESTAMP, is_primary = 0
-                WHERE image_id = ? AND product_id = ? AND deleted_at IS NULL
+                WHERE media_id = ? AND owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL
                 """,
                 imageId,
                 productId
@@ -75,11 +76,11 @@ public class ProductImageRepository {
     // Đặt đúng một ảnh chính cho sản phẩm
     public void setPrimaryImage(int productId, int imageId) {
         jdbcTemplate.update(
-                "UPDATE product_image SET is_primary = 0 WHERE product_id = ? AND deleted_at IS NULL",
+                "UPDATE media SET is_primary = 0 WHERE owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL",
                 productId
         );
         jdbcTemplate.update(
-                "UPDATE product_image SET is_primary = 1 WHERE image_id = ? AND product_id = ? AND deleted_at IS NULL",
+                "UPDATE media SET is_primary = 1 WHERE media_id = ? AND owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL",
                 imageId,
                 productId
         );
@@ -89,8 +90,8 @@ public class ProductImageRepository {
     public void ensurePrimaryImage(int productId) {
         Integer primaryCount = jdbcTemplate.queryForObject(
                 """
-                SELECT COUNT(*) FROM product_image
-                WHERE product_id = ? AND deleted_at IS NULL AND is_primary = 1
+                SELECT COUNT(*) FROM media
+                WHERE owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL AND is_primary = 1
                 """,
                 Integer.class,
                 productId
@@ -100,9 +101,9 @@ public class ProductImageRepository {
         }
         java.util.List<Integer> ids = jdbcTemplate.queryForList(
                 """
-                SELECT image_id FROM product_image
-                WHERE product_id = ? AND deleted_at IS NULL
-                ORDER BY image_id ASC
+                SELECT media_id FROM media
+                WHERE owner_type = 'PRODUCT' AND owner_id = ? AND deleted_at IS NULL
+                ORDER BY media_id ASC
                 LIMIT 1
                 """,
                 Integer.class,

@@ -22,8 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
  * threshold. Every number is derived from stored rows:
  *
  * <ul>
- *   <li>total = product_detail.stock_quantity; placed = Σ product_location.quantity; unplaced =
- *       total − placed;
+ *   <li>total = product_detail.stock_quantity. Kho không đếm số lượng theo kệ: product_location chỉ ghi
+ *       màu/size nằm ở tầng nào (quantity 1 = có). Có ít nhất một tầng thì cả tồn là "đã lên kệ", chưa có tầng nào
+ *       thì cả tồn là "chờ xếp kệ";
  *   <li>held = Σ order_item.reserved_quantity (online orders waiting for the owner); sellable =
  *       total − held;
  *   <li>incoming = remaining of CONFIRMED purchase orders ({@link WarehouseOrders#lineStates()}),
@@ -74,6 +75,9 @@ public class WarehouseInventory {
         boolean known = true;
         BigDecimal lastUnit;
         String note;
+        /** Cộng dồn từ đầu lịch sử: tiền hàng nhập vào (số × đơn giá) và số cái nhập không có giá. */
+        BigDecimal inValue = BigDecimal.ZERO;
+        long inUnpriced;
 
         BigDecimal unit() {
             return qty > 0 ? value.divide(BigDecimal.valueOf(qty), 4, RoundingMode.HALF_UP) : lastUnit;
@@ -86,6 +90,8 @@ public class WarehouseInventory {
             c.known = known;
             c.lastUnit = lastUnit;
             c.note = note;
+            c.inValue = inValue;
+            c.inUnpriced = inUnpriced;
             return c;
         }
 
@@ -184,6 +190,8 @@ public class WarehouseInventory {
                                     : c.known ? c.unit() : null;
                             default -> c.known ? c.unit() : null;
                         };
+                if (unit == null) c.inUnpriced += change;
+                else c.inValue = c.inValue.add(unit.multiply(BigDecimal.valueOf(change)));
                 if (unit == null)
                     c.unknown("RECEIPT".equals(type)
                             ? "Có lần nhập không có đơn giá"
@@ -230,11 +238,11 @@ public class WarehouseInventory {
             """
                 SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.price,d.stock_quantity,d.min_stock_quantity,
                   d.status,p.product_name,p.status AS product_status,p.category_id,c.category_name,
-                  COALESCE(l.assigned,0) AS assigned_quantity,COALESCE(h.held,0) AS held_quantity,
+                  COALESCE(l.shelves,0) AS shelf_count,COALESCE(h.held,0) AS held_quantity,
                   sale.last_sale_at,fin.first_in_at,COALESCE(led.total,0) AS ledger_total
                 FROM product_detail d JOIN product p ON p.product_id=d.product_id
                 LEFT JOIN category c ON c.category_id=p.category_id
-                LEFT JOIN (SELECT detail_id,COUNT(*) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l
+                LEFT JOIN (SELECT pl.detail_id,COUNT(*) AS shelves FROM product_location pl JOIN shelf_level sl ON sl.shelf_level_id=pl.shelf_level_id JOIN rack rk ON rk.rack_id=sl.rack_id WHERE pl.quantity>0 AND COALESCE(rk.zone,'')<>'Kho tạm' GROUP BY pl.detail_id) l
                   ON l.detail_id=d.detail_id
                 LEFT JOIN (SELECT detail_id,SUM(reserved_quantity) AS held FROM order_item WHERE reserved_quantity>0
                   GROUP BY detail_id) h ON h.detail_id=d.detail_id
@@ -265,8 +273,8 @@ public class WarehouseInventory {
                 : Map::of;
         var placeRowsTask = ParallelReads.start(() -> s.jdbc()
                 .queryForList(
-                        "SELECT l.product_location_id,l.detail_id,l.shelf_level_id,l.quantity FROM product_location l"
-                                + " WHERE l.quantity>0 ORDER BY l.quantity DESC,l.product_location_id"));
+                        "SELECT l.product_location_id,l.detail_id,l.shelf_level_id FROM product_location l"
+                                + " WHERE l.quantity>0 ORDER BY l.product_location_id"));
         var nowTask = ParallelReads.start(() -> time(s.jdbc().queryForObject("SELECT LOCALTIMESTAMP", Object.class)));
         var offsetTask = ParallelReads.start(this::dbOffset);
         var variantsTask = ParallelReads.start(() -> s.jdbc().queryForList(VARIANTS_SQL, onlyDetail, onlyDetail));
@@ -281,7 +289,6 @@ public class WarehouseInventory {
             place.put("location_id", num(row, "product_location_id"));
             place.put("shelf_level_id", num(row, "shelf_level_id"));
             place.put("label", labels.getOrDefault(num(row, "product_location_id"), "?"));
-            place.put("quantity", num(row, "quantity"));
             places.computeIfAbsent(num(row, "detail_id"), k -> new ArrayList<>()).add(place);
         }
         var result = new ArrayList<Map<String, Object>>();
@@ -291,7 +298,7 @@ public class WarehouseInventory {
             var row = new LinkedHashMap<String, Object>();
             int detail = num(v, "detail_id");
             int stock = num(v, "stock_quantity");
-            int assigned = ((Number) v.get("assigned_quantity")).intValue();
+            int assigned = ((Number) v.get("shelf_count")).intValue() > 0 ? Math.max(0, stock) : 0;
             int held = ((Number) v.get("held_quantity")).intValue();
             Integer min = v.get("min_stock_quantity") == null ? null : num(v, "min_stock_quantity");
             row.put("detail_id", detail);
@@ -307,10 +314,9 @@ public class WarehouseInventory {
             row.put("price", v.get("price"));
             row.put("status", v.get("status"));
             row.put("stock_quantity", stock);
-            // Kho không đếm số lượng theo vị trí: assigned = số kệ/tầng đang có sản phẩm này.
-            // Chưa có kệ nào mà còn hàng thì cả tồn coi là "chưa xếp kệ"; đã có kệ thì 0.
+            // Đã có tầng: cả tồn là "đã lên kệ"; chưa có tầng nào: cả tồn là "chờ xếp kệ" (vd hàng khách trả về).
             row.put("assigned_quantity", assigned);
-            row.put("unassigned_quantity", assigned == 0 ? Math.max(0, stock) : 0);
+            row.put("unassigned_quantity", Math.max(0, stock - assigned));
             row.put("held_quantity", held);
             row.put("available_quantity", Math.max(0, stock - held));
             row.put("hold_shortage", Math.max(0, held - stock));
@@ -506,7 +512,7 @@ public class WarehouseInventory {
     /**
      * One line per product from already filtered + sorted variant rows. Name sorts keep the order of
      * the first variant; stock sorts use the product total. Quantities are summed over the variants
-     * shown, locations are merged by label, and the state is counted per variant (out / low / in).
+     * shown, locations are merged by label (no per-shelf quantity), and the state is counted per variant (out / low / in).
      */
     @SuppressWarnings("unchecked")
     static List<Map<String, Object>> groupByProduct(List<Map<String, Object>> rows, String sort) {
@@ -521,7 +527,7 @@ public class WarehouseInventory {
                 for (var k : List.of("stock_quantity", "assigned_quantity", "unassigned_quantity", "held_quantity",
                         "available_quantity", "incoming_quantity", "count_in", "count_low", "count_out"))
                     n.put(k, 0L);
-                n.put("locations", new LinkedHashMap<String, Long>());
+                n.put("locations", new TreeSet<String>());
                 n.put("variants", new ArrayList<Map<String, Object>>());
                 return n;
             });
@@ -530,18 +536,14 @@ public class WarehouseInventory {
                 g.put(k, (long) g.get(k) + ((Number) r.get(k)).longValue());
             String counter = "count_" + String.valueOf(r.get("stock_state")).toLowerCase(Locale.ROOT);
             g.put(counter, (long) g.get(counter) + 1);
-            var merged = (Map<String, Long>) g.get("locations");
-            for (var p : (List<Map<String, Object>>) r.get("locations"))
-                merged.merge(String.valueOf(p.get("label")), ((Number) p.get("quantity")).longValue(), Long::sum);
+            var merged = (Set<String>) g.get("locations");
+            for (var p : (List<Map<String, Object>>) r.get("locations")) merged.add(String.valueOf(p.get("label")));
             ((List<Map<String, Object>>) g.get("variants")).add(r);
         }
         var result = new ArrayList<Map<String, Object>>();
         for (var g : groups.values()) {
-            var merged = (Map<String, Long>) g.get("locations");
             var places = new ArrayList<Map<String, Object>>();
-            merged.entrySet().stream()
-                    .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
-                    .forEach(e -> places.add(Map.of("label", e.getKey(), "quantity", e.getValue())));
+            for (var label : (Set<String>) g.get("locations")) places.add(Map.of("label", label));
             g.put("locations", places);
             g.put("variant_count", ((List<?>) g.get("variants")).size());
             result.add(g);
@@ -561,13 +563,14 @@ public class WarehouseInventory {
         var labelsTask = ParallelReads.start(this::locationLabels);
         var locationRowsTask = ParallelReads.start(() -> s.jdbc()
                 .queryForList(
+                        // quantity (luôn 1 = có ở tầng này) giữ trong kết quả vì màn hình bán tại quầy đang đọc trường này
                         "SELECT product_location_id,shelf_level_id,quantity,description,updated_at FROM product_location"
-                                + " WHERE detail_id=? ORDER BY quantity DESC,product_location_id",
+                                + " WHERE detail_id=? AND quantity>0 ORDER BY product_location_id",
                         detail));
         var holdsTask = ParallelReads.start(() -> s.jdbc()
                 .queryForList(
                         """
-                SELECT o.order_id,o.order_number,o.order_type,o.order_status,o.order_date,o.stock_hold_created_at,
+                SELECT o.order_id,o.order_number,o.order_type,o.order_status,o.order_date,o.order_date AS stock_hold_created_at,
                   i.order_item_id,i.quantity,i.reserved_quantity
                 FROM order_item i JOIN orders o ON o.order_id=i.order_id
                 WHERE i.detail_id=? AND i.reserved_quantity>0 ORDER BY o.order_date
@@ -633,10 +636,12 @@ public class WarehouseInventory {
         policy.owner(a);
         if (min != null && (min < 0 || min > 1_000_000))
             throw new ApiException(400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
-        var old = s.migrated(() -> s.one("SELECT min_stock_quantity,status FROM product_detail WHERE detail_id=? FOR UPDATE", detail));
-        if ("DELETED".equals(old.get("status"))) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
+        var old = s.jpa().variants().lockById(detail)
+                .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
+        if ("DELETED".equals(old.status)) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
+        Integer before = old.minStockQuantity;
         s.jpa().variants().setMinimum(detail, min);
-        s.audit(a.id(), "INVENTORY_THRESHOLD", detail, old.get("min_stock_quantity") + " -> " + min);
+        s.audit(a.id(), "INVENTORY_THRESHOLD", detail, before + " -> " + min);
         return Map.of("detail_id", detail, "min_stock_quantity", min == null ? "" : min);
     }
 
@@ -707,7 +712,8 @@ public class WarehouseInventory {
     public Map<String, Object> history(
             Account a, int detail, String kind, String type, LocalDate from, LocalDate to, int page, int pageSize) {
         policy.view(a);
-        var variant = s.one("SELECT stock_quantity FROM product_detail WHERE detail_id=?", detail);
+        int stockNow = s.jpa().variants().stockOf(detail)
+                .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
         boolean moves = "move".equals(kind);
         var labels = locationLabels();
         var offset = dbOffset();
@@ -716,7 +722,7 @@ public class WarehouseInventory {
                         .queryForList(
                                 """
                 SELECT m.adjustment_id,m.detail_id,m.quantity_change,m.reason,m.adjusted_at,m.movement_type,
-                  m.movement_quantity,m.source_location_id,m.destination_location_id,m.idempotency_key,
+                  m.movement_quantity,m.source_location_id,m.destination_location_id,m.request_key AS idempotency_key,
                   u.full_name AS actor_name,r.receipt_id,r.receipt_type,o.order_id,o.order_number,o.order_type,
                   rri.return_request_id
                 FROM stock_adjustment m JOIN `user` u ON u.user_id=m.adjusted_by
@@ -725,11 +731,11 @@ public class WarehouseInventory {
                 LEFT JOIN order_item oi ON oi.order_item_id=m.order_item_id
                 LEFT JOIN orders o ON o.order_id=oi.order_id
                 LEFT JOIN return_request_item rri ON rri.return_request_item_id=m.return_request_item_id
-                WHERE m.detail_id=? AND (m.idempotency_key IS NULL OR m.idempotency_key NOT LIKE 'movereq:%')
+                WHERE m.detail_id=? AND (m.request_key IS NULL OR m.request_key NOT LIKE 'movereq:%')
                 ORDER BY m.adjusted_at DESC,m.adjustment_id DESC
                 """,
                                 detail);
-        int balance = num(variant, "stock_quantity");
+        int balance = stockNow;
         var rows = new ArrayList<Map<String, Object>>();
         for (var raw : all) {
             var m = copy(raw);
@@ -814,7 +820,7 @@ public class WarehouseInventory {
         var totals = new LinkedHashMap<String, Object>();
         String[] inTypes = {"RECEIPT", "RESTOCK", "ADJUSTMENT"};
         String[] outTypes = {"ORDER_OUT", "SUPPLIER_RETURN", "ADJUSTMENT"};
-        BigDecimal value = BigDecimal.ZERO, openingValue = BigDecimal.ZERO;
+        BigDecimal value = BigDecimal.ZERO, openingValue = BigDecimal.ZERO, inValue = BigDecimal.ZERO, outValue = BigDecimal.ZERO;
         long unvalued = 0;
         int missingRows = 0;
         int gaps = 0;
@@ -870,6 +876,15 @@ public class WarehouseInventory {
                 row.remove("opening_cost_note");
                 c[1].put(row, "");
                 row.put("closing_value", row.remove("value"));
+                // Giá trị nhập trong kỳ = tiền các lần nhập trong kỳ; giá trị xuất = đầu + nhập − cuối (luôn khớp công thức)
+                var open = (BigDecimal) row.get("opening_value");
+                var close = (BigDecimal) row.get("closing_value");
+                boolean priced = c[1].inUnpriced == c[0].inUnpriced;
+                var in = priced ? c[1].inValue.subtract(c[0].inValue).setScale(0, RoundingMode.HALF_UP) : null;
+                row.put("increase_value", open != null && close != null ? in : null);
+                row.put("decrease_value", open != null && close != null && in != null ? open.add(in).subtract(close) : null);
+                if (row.get("increase_value") != null) inValue = inValue.add((BigDecimal) row.get("increase_value"));
+                if (row.get("decrease_value") != null) outValue = outValue.add((BigDecimal) row.get("decrease_value"));
                 if (row.get("opening_value") == null || row.get("closing_value") == null) missingRows++;
                 if (row.get("closing_value") == null) unvalued += closing;
                 else value = value.add((BigDecimal) row.get("closing_value"));
@@ -883,6 +898,8 @@ public class WarehouseInventory {
         if (showCost) {
             totals.put("closing_value", value);
             totals.put("opening_value", openingValue);
+            totals.put("increase_value", inValue);
+            totals.put("decrease_value", outValue);
             totals.put("unvalued_quantity", unvalued);
             totals.put("cost_missing_variants", missingRows);
         }

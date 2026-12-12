@@ -18,10 +18,6 @@ public class AuditLogEntity {
   @Column(name = "user_id")
   public Integer userId;
 
-  /** USER hoặc SYSTEM. */
-  @Column(name = "actor_type")
-  public String actorType;
-
   @Column(name = "action_type")
   public String actionType;
 
@@ -40,11 +36,10 @@ public class AuditLogEntity {
   @Column(name = "performed_at", insertable = false, updatable = false)
   public LocalDateTime performedAt;
 
-  /** Một dòng nhật ký; {@code actor} null = hệ thống (actor_type SYSTEM). */
+  /** Một dòng nhật ký; {@code actor} null = hệ thống (SQL_v4.1 bỏ cột actor_type: user_id NULL = hệ thống). */
   public static AuditLogEntity of(Integer actor, String action, String entity, long entityId, String detail) {
     var log = new AuditLogEntity();
     log.userId = actor;
-    log.actorType = actor == null ? "SYSTEM" : "USER";
     log.actionType = action;
     log.entityAffected = entity;
     log.entityId = entityId;

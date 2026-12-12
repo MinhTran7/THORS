@@ -82,6 +82,45 @@ class TrackingPhoneVerificationTest {
     }
 
     @Test
+    void fiveWrongAttemptsLockTheOrderEvenForTheRightPhone() {
+        for (int i = 0; i < 5; i++) {
+            assertFalse(service.trackOrder(NUMBER, "000" + i).isVerified());
+        }
+
+        // Đang khóa: nhập đúng cũng bị chặn, để không dò tiếp được
+        ApiException e = assertThrows(ApiException.class, () -> service.trackOrder(NUMBER, "8971"));
+        assertEquals(429, e.status);
+        assertEquals("PHONE_TOO_MANY_ATTEMPTS", e.code);
+        // Khóa áp cho cả nút "Đã nhận được hàng" (cùng mã đơn)
+        assertEquals(429, assertThrows(ApiException.class, () -> service.confirmReceived(NUMBER, "8971")).status);
+        verify(repo, never()).markOrderReceived(anyInt());
+    }
+
+    @Test
+    void openingPageWithoutPhoneIsNotCountedAndSuccessResetsCounter() {
+        // Mỗi lần tra cứu đọc đơn mới từ DB (trackOrder che SĐT ngay trên object trả về khi chưa xác thực)
+        when(repo.findOrderByNumber(NUMBER)).thenAnswer(inv -> {
+            ReturnableOrderResponse fresh = new ReturnableOrderResponse();
+            fresh.setOrderId(46);
+            fresh.setOrderNumber(NUMBER);
+            fresh.setOrderStatus("DELIVERED");
+            fresh.setCustomerPhone("0566238971");
+            fresh.setDeliveryAddress("Thành An Đông Lỗ, Xã Hiệp Hoà, Tỉnh Bắc Ninh");
+            return Optional.of(fresh);
+        });
+        for (int i = 0; i < 10; i++) {
+            assertFalse(service.trackOrder(NUMBER, "").isVerified()); // mở trang lần đầu, chưa nhập SĐT
+        }
+        for (int i = 0; i < 4; i++) {
+            service.trackOrder(NUMBER, "000" + i);
+        }
+        assertTrue(service.trackOrder(NUMBER, "8971").isVerified()); // lần đúng xóa bộ đếm
+        for (int i = 0; i < 4; i++) {
+            assertFalse(service.trackOrder(NUMBER, "111" + i).isVerified()); // chưa bị khóa
+        }
+    }
+
+    @Test
     void confirmReceivedOnlyForDeliveredOrders() {
         order.setOrderStatus("SHIPPING");
 

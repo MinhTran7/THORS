@@ -1,32 +1,18 @@
-import { useEffect, useState } from 'react';
 import { Box, CircularProgress, Typography } from '@mui/material';
 import { PieChart } from '@mui/x-charts/PieChart';
-import { getPaymentSummary } from 'services/salesService';
+import { usePaymentSummary } from '../hooks';
 import { C } from '../theme';
 import { money } from '../utils';
 
 const SIZE = 180;
-// Cùng bộ màu với nhãn vai trò (Chủ cửa hàng: xanh ngọc, Quản trị viên: tím)
 const CASH_COLOR = '#A5F3FC';
 const TRANSFER_COLOR = '#DDD6FE';
 
-// Biểu đồ tròn tiền mặt / chuyển khoản tại quầy, theo khoảng ngày đang lọc ở bảng điều khiển (from/to 'YYYY-MM-DD')
 export default function PaymentShareChart({ from, to }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
+  const { data, error } = usePaymentSummary(from, to);
 
-  useEffect(() => {
-    let active = true;
-    setError('');
-    getPaymentSummary({ from, to })
-      .then((res) => active && setData(res))
-      .catch((err) => active && setError(err.message || 'Không tải được số liệu bán tại quầy.'));
-    return () => {
-      active = false;
-    };
-  }, [from, to]);
-
-  if (error) return <Typography sx={{ fontSize: 13, color: C.error }}>{error}</Typography>;
+  if (error)
+    return <Typography sx={{ fontSize: 13, color: C.error }}>{error.message || 'Không tải được số liệu bán tại quầy.'}</Typography>;
   if (!data) {
     return (
       <Box sx={{ height: SIZE, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -48,7 +34,6 @@ export default function PaymentShareChart({ from, to }) {
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5, flexWrap: 'wrap' }}>
-      {/* Vòng tròn, tổng tiền ở giữa */}
       <Box sx={{ position: 'relative', width: SIZE, height: SIZE, flexShrink: 0, mx: 'auto' }}>
         <PieChart
           width={SIZE}
@@ -82,7 +67,6 @@ export default function PaymentShareChart({ from, to }) {
         </Box>
       </Box>
 
-      {/* Chú thích: số tiền, tỷ lệ, số hóa đơn */}
       <Box sx={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {rows.map((r) => (
           <Box key={r.id} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>

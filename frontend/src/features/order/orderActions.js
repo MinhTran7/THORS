@@ -24,6 +24,34 @@ export const ownerActionsFor = (order) => {
   return CARRIER_MANAGED.includes(carrier) ? actions.filter((a) => a.to !== 'SHIPPING' && a.to !== 'DELIVERED') : actions;
 };
 
+// Giao không thành công (chỉ đơn cửa hàng tự giao; đơn GHN do GHN báo về). Các "to" này không phải trạng
+// thái đơn: OrderListPage gọi API riêng (delivery-failed / redeliver / cancel-failed) thay cho changeStatus.
+// reasons: lý do có sẵn để chọn (bắt buộc chọn hoặc nhập "Lý do khác"); dùng chung cho danh sách và trang chi tiết
+export const DELIVERY_FAILED = {
+  to: 'DELIVERY_FAILED',
+  label: 'Giao không thành công',
+  askReason: true,
+  reasons: [
+    'Không liên hệ được người mua',
+    'Người mua hẹn giao lại',
+    'Người mua từ chối nhận hàng',
+    'Người mua không có mặt tại địa chỉ giao',
+    'Sai địa chỉ / không tìm thấy địa chỉ'
+  ]
+};
+export const REDELIVER = { to: 'REDELIVER', label: 'Giao lại', primary: true };
+export const CANCEL_FAILED = {
+  to: 'CANCEL_FAILED',
+  label: 'Hủy đơn',
+  askReason: true,
+  reasons: [
+    'Đã giao nhiều lần nhưng không thành công',
+    'Người mua từ chối nhận hàng',
+    'Không liên hệ được người mua',
+    'Người mua yêu cầu hủy đơn'
+  ]
+};
+
 // Danh sách chỉ có 2 chỗ nút cố định: nút bước tiếp theo (đổi chữ theo trạng thái) và nút từ chối.
 // Nút không dùng được vẫn hiện nhưng bị làm mờ, để các dòng thẳng hàng và không nhảy layout.
 const FIRST_STEP = OWNER_ACTIONS.PENDING_CONFIRMATION[0];
@@ -38,6 +66,26 @@ export const ownerActionSlots = (order) => {
     { ...REJECT, enabled: available.has(REJECT.to) }
   ];
 };
+
+/**
+ * 2 nút của Owner trên một dòng bảng: như ownerActionSlots, riêng đơn cửa hàng tự giao đang giao thì nút
+ * phụ là "Giao không thành công"; đã báo giao không thành công thì 2 nút là "Giao lại" và "Hủy đơn".
+ */
+export const ownerTableSlots = (order) => {
+  const carrier = order?.shippingCarrier ?? order?.shipment?.carrier;
+  const ship = order?.store?.shipmentStatus ?? order?.shipment?.status;
+  if (order?.orderStatus === 'SHIPPING' && !CARRIER_MANAGED.includes(carrier)) {
+    if (ship === 'FAILED') return [{ ...REDELIVER, enabled: true }, { ...CANCEL_FAILED, enabled: true }];
+    return [{ ...OWNER_ACTIONS.SHIPPING[0], enabled: true }, { ...DELIVERY_FAILED, enabled: true }];
+  }
+  return ownerActionSlots(order);
+};
+
+/** Nút của Owner ở trang chi tiết đơn: cùng logic với bảng, chỉ giữ các nút dùng được. */
+export const ownerDetailActions = (order) =>
+  ownerTableSlots(order)
+    .filter((a) => a.enabled)
+    .map(({ enabled, ...action }) => action);
 
 // Khách: hủy khi cửa hàng chưa xác nhận, xác nhận đã nhận hàng khi đơn đã giao
 const CANCEL = { to: 'CANCELLED', label: 'Hủy đơn', askReason: true };

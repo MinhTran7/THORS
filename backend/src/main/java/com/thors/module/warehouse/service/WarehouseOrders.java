@@ -236,7 +236,8 @@ public class WarehouseOrders {
                 .queryForList(
                         """
             SELECT r.receipt_id,r.manufacturer_name,r.receipt_date,r.status,r.created_by,r.note,
-              r.confirmed_at,r.rejection_reason,r.closed_at,r.close_reason,
+              r.confirmed_at,CASE WHEN r.status<>'CLOSED' THEN r.status_reason END AS rejection_reason,r.closed_at,
+              CASE WHEN r.status='CLOSED' THEN r.status_reason END AS close_reason,
               u.full_name AS creator_name,u.role AS creator_role,c.full_name AS confirmer_name
             FROM stock_receipt r JOIN `user` u ON u.user_id=r.created_by
             LEFT JOIN `user` c ON c.user_id=r.confirmed_by
@@ -246,6 +247,15 @@ public class WarehouseOrders {
         var offset = s.clockOffset();
         for (var r : rows) storeTime(r, offset, "receipt_date", "confirmed_at", "closed_at");
         return rows;
+    }
+
+    /**
+     * Nháp (DRAFT) là việc riêng của bên lập: nháp chủ cửa hàng thì người nhà không thấy,
+     * nháp người nhà chưa gửi thì chủ cửa hàng không thấy.
+     */
+    static boolean hiddenDraft(Account viewer, Map<String, Object> doc) {
+        return "DRAFT".equals(doc.get("status"))
+                && "OWNER".equals(viewer.role()) != "OWNER".equals(doc.get("creator_role"));
     }
 
     /** Paged purchase-order list; search/filter run on backend data, not on the open page. */
@@ -268,11 +278,12 @@ public class WarehouseOrders {
         var stateCounts = new LinkedHashMap<String, Integer>();
         boolean owner = "OWNER".equals(a.role());
         for (var doc : orderHeaders()) {
+            // Nháp của bên kia (chủ cửa hàng / người nhà) không hiện, cả số đếm tab
+            if (hiddenDraft(a, doc)) continue;
             var row = summary(doc, byOrder.getOrDefault(num(doc, "receipt_id"), List.of()));
-            // Chủ cửa hàng: phiếu Family gửi lên (chờ xác nhận) xếp vào Nháp, phiếu bị từ chối xếp vào Đã hủy.
-            // Family vẫn thấy riêng "Chờ xác nhận" và "Từ chối".
-            if (owner && "PENDING_CONFIRMATION".equals(row.get("state"))) row.put("state", "DRAFT");
-            if (owner && "REJECTED".equals(row.get("state"))) row.put("state", "CANCELLED");
+            // Tab Nháp gồm "Nháp - chưa gửi" (DRAFT) và "Nháp - đã gửi" (PENDING_CONFIRMATION); phiếu "từ chối" cũ xếp vào Đã hủy.
+            if ("PENDING_CONFIRMATION".equals(row.get("state"))) row.put("state", "DRAFT");
+            if ("REJECTED".equals(row.get("state"))) row.put("state", "CANCELLED");
             if (status != null && !status.isBlank() && !status.equals(row.get("status"))) continue;
             if (progress != null && !progress.isBlank() && !List.of(progress.split(",")).contains(row.get("progress"))) continue;
             if (!supplierFilter.isEmpty() && !supplierFilter.equals(supplierKey(row.get("manufacturer_name"))))
@@ -301,6 +312,7 @@ public class WarehouseOrders {
         var doc =
                 orderHeaders().stream()
                         .filter(d -> num(d, "receipt_id") == id)
+                        .filter(d -> !hiddenDraft(a, d))
                         .findFirst()
                         .orElseThrow(
                                 () -> new com.thors.common.ApiException(404, "NOT_FOUND", "Không tìm thấy phiếu đặt."));
@@ -542,8 +554,8 @@ public class WarehouseOrders {
         if (!productIds.isEmpty()) {
             String marks = String.join(",", java.util.Collections.nCopies(productIds.size(), "?"));
             for (var img : s.jdbc().queryForList(
-                    "SELECT product_id,image_url FROM product_image WHERE deleted_at IS NULL AND product_id IN (" + marks + ")"
-                            + " ORDER BY is_primary DESC,image_id ASC",
+                    "SELECT owner_id AS product_id,url AS image_url FROM media WHERE owner_type='PRODUCT' AND deleted_at IS NULL"
+                            + " AND owner_id IN (" + marks + ") ORDER BY is_primary DESC,media_id ASC",
                     productIds.toArray())) {
                 images.computeIfAbsent(num(img, "product_id"), k -> new ArrayList<>()).add((String) img.get("image_url"));
             }

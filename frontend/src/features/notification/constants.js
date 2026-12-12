@@ -9,6 +9,7 @@ export const NOTIFICATION_TYPE = {
   RETURN_REQUEST: 'Trả hàng & hoàn tiền',
   WAREHOUSE_PENDING: 'Phiếu kho chờ xác nhận',
   WAREHOUSE_SHORTAGE: 'Đơn đặt còn thiếu hàng',
+  WAREHOUSE_RECEIVE_PENDING: 'Chờ xác nhận nhập kho',
   STOCK_OUT: 'Hết hàng',
   STOCK_LOW: 'Sắp hết hàng',
   WAREHOUSE_MOVE_PENDING: 'Yêu cầu xếp kệ',
