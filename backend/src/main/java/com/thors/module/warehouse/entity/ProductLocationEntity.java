@@ -24,6 +24,7 @@ public class ProductLocationEntity {
     @Column(name = "shelf_level_id")
     public Integer shelfLevelId;
 
+    /** 1 = màu/size có ở tầng này, 0 = đã chuyển đi / hết hàng (không phải số chiếc). */
     @Column(name = "quantity")
     public Integer quantity;
 
@@ -34,6 +35,27 @@ public class ProductLocationEntity {
     @Column(name = "updated_at", insertable = false, updatable = false)
     public LocalDateTime updatedAt;
 
+    /** Yêu cầu của Family chờ chủ cửa hàng xác nhận: PLACE / MOVE / EDIT; null = không có. */
+    @Column(name = "pending_action")
+    public String pendingAction;
+
+    /** MOVE: tầng muốn chuyển tới (null = bỏ khỏi kệ). */
+    @Column(name = "pending_shelf_level_id")
+    public Integer pendingShelfLevelId;
+
+    @Column(name = "pending_description")
+    public String pendingDescription;
+
+    /** JSON {"keep":[media_id],"add":[ảnh mới]}; keep = null: giữ mọi ảnh đang có. */
+    @Column(name = "pending_images")
+    public String pendingImages;
+
+    @Column(name = "requested_by")
+    public Integer requestedBy;
+
+    @Column(name = "requested_at")
+    public LocalDateTime requestedAt;
+
     /** Dòng có tên cột như {@code SELECT * FROM product_location}. */
     public Map<String, Object> row() {
         return Rows.of(
@@ -42,6 +64,11 @@ public class ProductLocationEntity {
                 "shelf_level_id", shelfLevelId,
                 "quantity", quantity,
                 "description", description,
-                "updated_at", updatedAt);
+                "updated_at", updatedAt,
+                "pending_action", pendingAction,
+                "pending_shelf_level_id", pendingShelfLevelId,
+                "pending_description", pendingDescription,
+                "requested_by", requestedBy,
+                "requested_at", requestedAt);
     }
 }

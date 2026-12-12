@@ -161,9 +161,6 @@ public class WarehouseStore {
         jpa.movements().save(m);
     }
 
-    /** Khu vực (rack.zone) của khu "Cửa hàng": hàng đang bày bán ngoài cửa hàng. */
-    public static final String SHOP_ZONE = "Cửa hàng";
-
     /**
      * Quantity held for customer orders. A hold is order_item.reserved_quantity: set when an online
      * order is placed, set back to 0 in the same transaction that ships (deducts) or releases it.
@@ -175,9 +172,9 @@ public class WarehouseStore {
     /**
      * Sale stock-out shared by in-store sales and online order confirmation. Caller holds {@link
      * #lock()}. Allowed only up to stock minus what other orders hold ({@code ownHeld} is the part
-     * held by this order line, consumed here). Goods are taken from the fullest shelf first, then the
-     * next ones, and only then from goods not on a shelf yet (one ORDER_OUT row per source, linked to the
-     * order line), so total = on shelves + not on a shelf stays true. Returns the rows written.
+     * held by this order line, consumed here). Kho không đếm số lượng theo kệ (kệ chỉ ghi "màu/size có ở
+     * đây"): bán chỉ trừ tổng tồn và ghi một dòng ORDER_OUT gắn với dòng đơn; hết hàng thì gỡ khỏi các kệ.
+     * Returns the rows written.
      */
     public List<Map<String, Object>> sell(
             int actor, int detail, int qty, int ownHeld, int orderItem, String key, String reason) {
@@ -188,23 +185,25 @@ public class WarehouseStore {
                     String.format(
                             "Biến thể #%d không đủ hàng có thể bán: tồn %d, đang giữ cho đơn khác %d, cần %d.",
                             detail, stock, Math.max(0, others), qty));
-        var taken = take(actor, detail, qty, stock, orderItem, key, reason);
+        var taken = take(actor, detail, qty, orderItem, key, reason);
         if (jpa.variants().take(detail, qty) != 1)
             throw invalid("Biến thể #" + detail + ": tồn vừa thay đổi, hãy tải lại.");
         stockAlert(detail, stock);
         units.clampDefects(detail, "SOLD", reason);
+        clearShelvesIfEmpty(detail);
         return taken;
     }
 
     /**
      * Ledger for a sale whose stock_quantity was already reduced by code outside the warehouse (the
-     * Facebook order screen deducts on creation without a ledger row). Writes the same ORDER_OUT rows
-     * and takes the same locations as {@link #sell}, but does not touch stock_quantity again. Caller
-     * holds {@link #lock()}.
+     * Facebook order screen deducts on creation without a ledger row). Writes the same ORDER_OUT row
+     * as {@link #sell}, but does not touch stock_quantity again. Caller holds {@link #lock()}.
      */
     public void recordSold(int actor, int detail, int qty, int orderItem, String key, String reason) {
-        take(actor, detail, qty, lockedStock(detail) + qty, orderItem, key, reason);
+        lockedStock(detail);
+        take(actor, detail, qty, orderItem, key, reason);
         units.clampDefects(detail, "SOLD", reason);
+        clearShelvesIfEmpty(detail);
     }
 
     /** Tồn của biến thể, khóa dòng tới hết transaction; 404 khi không có biến thể. */
@@ -214,76 +213,38 @@ public class WarehouseStore {
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
     }
 
-    /** Một phần hàng lấy ra khỏi kho: từ kệ {@code locationId}, hoặc từ phần chưa lên kệ (null). */
-    public record Taken(Integer locationId, int quantity) {}
-
     /**
-     * Lấy {@code qty} chiếc của một màu/size ra khỏi kệ: kệ đang nhiều hàng nhất trước, chưa đủ thì kệ kế tiếp; phần
-     * còn lại lấy ở hàng chưa lên kệ (hàng khách trả về chờ xếp). Trừ luôn số ở từng kệ. Kho không biết khách lấy ở
-     * kệ nào nên số theo kệ là số ước tính, kiểm kê sẽ chỉnh lại. Người gọi đã khóa dòng tồn của màu/size và tự trừ
-     * tổng tồn. {@code stockBefore} = tổng tồn trước khi lấy.
+     * Màu/size đã hết hàng (tồn 0) thì không còn nằm trên kệ nào: bỏ đánh dấu ở mọi kệ (quantity = 0). Hàng về lại
+     * sau đó (khách trả, nhập kho) hiện là "chờ xếp kệ" cho tới khi được xếp. Gọi sau mỗi lần trừ tồn.
      */
-    public List<Taken> takeShelves(int detail, int qty, int stockBefore) {
-        return takeShelves(detail, qty, stockBefore, false);
+    public void clearShelvesIfEmpty(int detail) {
+        db.update("UPDATE product_location SET quantity=0,updated_at=CURRENT_TIMESTAMP WHERE detail_id=? AND quantity>0"
+                + " AND (SELECT stock_quantity FROM product_detail WHERE detail_id=?)<=0", detail, detail);
     }
 
     /**
-     * Như {@link #takeShelves(int, int, int)}; {@code storeFirst} (bán tại quầy) thì lấy ở khu "Cửa hàng" trước rồi
-     * mới tới các kệ trong kho.
+     * Hàng về lại (vd kiểm kê đếm dư) mà màu/size không còn ở vị trí nào: đặt lại vào vị trí gần nhất nó từng nằm
+     * (tầng / kệ còn dùng). Chưa từng có vị trí thì để nguyên.
      */
-    public List<Taken> takeShelves(int detail, int qty, int stockBefore, boolean storeFirst) {
-        var taken = new ArrayList<Taken>();
-        int left = qty;
-        long onShelves = 0;
-        var shelves = new ArrayList<>(jpa.locations().lockStocked(detail));
-        if (storeFirst) {
-            var store = new HashSet<Integer>(db.queryForList(
-                    "SELECT l.product_location_id FROM product_location l JOIN shelf_level t ON t.shelf_level_id=l.shelf_level_id"
-                            + " JOIN rack r ON r.rack_id=t.rack_id WHERE l.detail_id=? AND r.zone=?",
-                    Integer.class, detail, SHOP_ZONE));
-            // sort ổn định: giữ thứ tự "nhiều hàng trước" trong từng nhóm
-            shelves.sort(Comparator.comparing((Object[] row) -> !store.contains(((Number) row[0]).intValue())));
-        }
-        for (var row : shelves) onShelves += ((Number) row[1]).longValue();
-        for (var row : shelves) {
-            if (left == 0) break;
-            int location = ((Number) row[0]).intValue(), here = ((Number) row[1]).intValue();
-            int n = Math.min(left, here);
-            if (jpa.locations().change(location, -n) != 1)
-                throw invalid("Số hàng ở kệ vừa thay đổi, hãy tải lại.");
-            taken.add(new Taken(location, n));
-            left -= n;
-        }
-        if (left > 0) {
-            long unshelved = Math.max(0, stockBefore - onShelves);
-            if (left > unshelved)
-                throw invalid("Biến thể #" + detail + ": tồn không đủ để lấy " + qty + " chiếc.");
-            taken.add(new Taken(null, left));
-        }
-        return taken;
+    public void restoreLastShelf(int detail) {
+        if (count("SELECT COUNT(*) FROM product_location WHERE detail_id=? AND quantity>0", detail) > 0) return;
+        var last = db.queryForList("""
+                SELECT l.product_location_id FROM product_location l
+                JOIN shelf_level t ON t.shelf_level_id=l.shelf_level_id JOIN rack r ON r.rack_id=t.rack_id
+                WHERE l.detail_id=? AND t.status<>'INACTIVE' AND r.is_active=1
+                ORDER BY l.updated_at DESC,l.product_location_id DESC LIMIT 1
+                """, detail);
+        if (!last.isEmpty())
+            db.update("UPDATE product_location SET quantity=1,updated_at=CURRENT_TIMESTAMP WHERE product_location_id=?",
+                    last.get(0).get("product_location_id"));
     }
 
-    /**
-     * Bán hàng: lấy ở kệ (kệ nhiều hàng nhất trước, xem {@link #takeShelves}), mỗi nguồn một dòng ORDER_OUT gắn với
-     * dòng đơn. {@code stock} = tổng tồn trước khi bán.
-     */
-    private List<Map<String, Object>> take(
-            int actor, int detail, int qty, int stock, int orderItem, String key, String reason) {
-        var rows = new ArrayList<Map<String, Object>>();
-        // Bán tại quầy (POS_OUT) thì khách lấy hàng đang bày ở cửa hàng
-        for (var t : takeShelves(detail, qty, stock, key.startsWith("POS_OUT:"))) {
-            saleRow(actor, detail, -t.quantity(), orderItem, t.locationId(),
-                    key + ":" + (t.locationId() == null ? "unplaced" : t.locationId()), reason);
-            rows.add(Map.of("location_id", t.locationId() == null ? 0 : t.locationId(), "quantity", t.quantity()));
-        }
-        return rows;
-    }
-
-    private void saleRow(int actor, int detail, int change, int orderItem, Integer source, String key, String reason) {
-        var m = StockAdjustmentEntity.of(detail, "ORDER_OUT", change, reason, actor, key);
+    /** Bán hàng: một dòng ORDER_OUT gắn với dòng đơn (không ghi kệ, kho không đếm theo kệ). */
+    private List<Map<String, Object>> take(int actor, int detail, int qty, int orderItem, String key, String reason) {
+        var m = StockAdjustmentEntity.of(detail, "ORDER_OUT", -qty, reason, actor, key + ":unplaced");
         m.orderItemId = orderItem;
-        m.sourceLocationId = source;
         jpa.movements().save(m);
+        return List.of(Map.of("location_id", 0, "quantity", qty));
     }
 
     /** Business days and displayed times are Vietnamese time. */

@@ -24,8 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Unit test cho WarehouseCounts (kiểm kê kho, trang 6) theo sheet "WarehouseCounts" của
  * Report-5.1_Unit Test. Chạy trên H2 nhúng (warehouse-flow-schema.sql): lập phiếu kiểm kê, gửi xác
  * nhận, chủ cửa hàng xác nhận (tồn = số đếm), từ chối / hủy phiếu, xem chi tiết và danh sách.
- * Dữ liệu mẫu: Áo thun Đen M (biến thể #1) tồn 20, cả 20 chiếc đang ở kệ A1. Kiểm kê theo mặt hàng: mỗi kệ
- * đang chứa mặt hàng đếm một dòng; biến thể chưa lên kệ nào (vd #2) đếm một dòng "chưa lên kệ".
+ * Dữ liệu mẫu: Áo thun Đen M (biến thể #1) tồn 20, đang ở kệ A1. Kho không đếm số lượng theo kệ: mỗi màu/size
+ * đếm một dòng, so với tổng tồn.
  * Loại: N = Normal, A = Abnormal, B = Boundary.
  */
 @DisplayName("WarehouseCounts Unit Test")
@@ -39,7 +39,7 @@ class WarehouseCountsUnitTest {
   private JdbcTemplate db;
   private TransactionTemplate tx;
   private WarehouseCounts counts;
-  /** Kệ A1 đang chứa cả 20 chiếc của biến thể #1. */
+  /** Vị trí A1 của biến thể #1 (quantity 1 = có ở đây). */
   private int loc;
 
   private static Account account(int id, String role) {
@@ -64,7 +64,7 @@ class WarehouseCountsUnitTest {
     db.update("INSERT INTO rack(rack_id,rack_code) VALUES(1,'A')");
     db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1),(2,1,2)");
     db.update("UPDATE product_detail SET stock_quantity=20 WHERE detail_id=1");
-    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,20)");
+    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,1)");
     loc = db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
   }
 
@@ -118,7 +118,7 @@ class WarehouseCountsUnitTest {
 
   /** Phiếu kiểm kê của {@code who}: biến thể #1 đếm được {@code counted} chiếc, lý do {@code reason}. */
   private int create(Account who, int counted, String reason) {
-    return id(run(() -> counts.create(who, count(new CountLine(1, loc, counted, reason, null)))), "count_id");
+    return id(run(() -> counts.create(who, count(new CountLine(1, counted, reason, null)))), "count_id");
   }
 
   /** Một đơn bán đang giữ {@code qty} chiếc của biến thể. */
@@ -134,14 +134,14 @@ class WarehouseCountsUnitTest {
     @Test
     @DisplayName("UTC001 - N - Người nhà lập phiếu kiểm kê khớp số: phiếu nháp, số hệ thống = tổng tồn, tồn không đổi")
     void utc001() {
-      var doc = run(() -> counts.create(FAMILY, count(new CountLine(1, loc, 20, null, null))));
+      var doc = run(() -> counts.create(FAMILY, count(new CountLine(1, 20, null, null))));
       int id = id(doc, "count_id");
       assertEquals("DRAFT", doc.get("status"));
       assertEquals("KK" + String.format("%05d", id), doc.get("code"));
       assertEquals(1, ((List<?>) doc.get("lines")).size());
       assertEquals(20, rows("SELECT system_quantity FROM stock_count_item WHERE count_id=?", id));
-      assertEquals(1, rows("SELECT COUNT(*) FROM stock_count_item WHERE count_id=? AND product_location_id=?", id, loc),
-          "dòng đếm ghi theo kệ A1");
+      assertEquals(1, rows("SELECT COUNT(*) FROM stock_count_item WHERE count_id=? AND product_location_id IS NULL", id),
+          "không ghi theo kệ");
       assertEquals(20, stock(1), "phiếu nháp không đổi tồn");
       assertEquals(1, rows("SELECT COUNT(*) FROM audit_log WHERE action_type='COUNT_CREATE' AND entity_id=?", id));
     }
@@ -162,7 +162,7 @@ class WarehouseCountsUnitTest {
     @Test
     @DisplayName("UTC003 - A - Dòng lệch số mà chưa chọn lý do → 409 WAREHOUSE_CONFLICT, không tạo phiếu")
     void utc003() {
-      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, loc, 5, null, null))));
+      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, 5, null, null))));
       error(e, 409, "WAREHOUSE_CONFLICT", "Dòng #1 lệch -15: cần chọn lý do chênh lệch.");
       assertEquals(0, rows("SELECT COUNT(*) FROM stock_count"));
     }
@@ -171,24 +171,24 @@ class WarehouseCountsUnitTest {
     @DisplayName("UTC004 - A - Một màu/size kiểm hai dòng trong cùng phiếu → 409 WAREHOUSE_CONFLICT")
     void utc004() {
       var e = fails(() -> counts.create(FAMILY, count(
-          new CountLine(1, loc, 20, null, null), new CountLine(1, loc, 20, null, null))));
-      error(e, 409, "WAREHOUSE_CONFLICT", "Mỗi kệ của một màu/size chỉ đếm một lần trong phiếu.");
+          new CountLine(1, 20, null, null), new CountLine(1, 20, null, null))));
+      error(e, 409, "WAREHOUSE_CONFLICT", "Mỗi màu/size chỉ kiểm một lần trong phiếu.");
       assertEquals(0, rows("SELECT COUNT(*) FROM stock_count"));
     }
 
     @Test
-    @DisplayName("UTC005 - A - Đếm dư mà chọn lý do không phải Quên lập phiếu / Tìm lại hàng đã báo mất → 409 WAREHOUSE_CONFLICT")
+    @DisplayName("UTC005 - A - Đếm dư mà chọn lý do không phải Thừa chưa rõ nguồn gốc / Tìm lại hàng đã báo mất → 409 WAREHOUSE_CONFLICT")
     void utc005() {
-      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, loc, 22, "DAMAGED", null))));
+      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, 22, "DAMAGED", null))));
       error(e, 409, "WAREHOUSE_CONFLICT",
-          "Dòng #1 đếm dư 2: chọn \"Quên lập phiếu\" (lập phiếu nhập) hoặc \"Tìm lại hàng đã báo mất\".");
+          "Dòng #1 đếm dư 2: chọn \"Thừa chưa rõ nguồn gốc\" hoặc \"Tìm lại hàng đã báo mất\".");
       assertEquals(0, rows("SELECT COUNT(*) FROM stock_count"));
     }
 
     @Test
     @DisplayName("UTC006 - A - Ghi Tìm lại hàng đã báo mất khi chưa từng báo mất → 409 WAREHOUSE_CONFLICT")
     void utc006() {
-      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, loc, 23, "FOUND", null))));
+      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, 23, "FOUND", null))));
       error(e, 409, "WAREHOUSE_CONFLICT",
           "Dòng #1: chỉ tìm lại được tối đa 0 cái (số đã báo mất mà chưa tìm lại), đang ghi dư 3.");
       assertEquals(0, rows("SELECT COUNT(*) FROM stock_count"));
@@ -197,7 +197,7 @@ class WarehouseCountsUnitTest {
     @Test
     @DisplayName("UTC007 - A - Khách hàng (CUSTOMER) lập phiếu kiểm kê → 403 WAREHOUSE_FORBIDDEN")
     void utc007() {
-      error(fails(() -> counts.create(CUSTOMER, count(new CountLine(1, loc, 8, null, null)))), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
+      error(fails(() -> counts.create(CUSTOMER, count(new CountLine(1, 8, null, null)))), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
       assertEquals(0, rows("SELECT COUNT(*) FROM stock_count"));
     }
 
@@ -214,7 +214,7 @@ class WarehouseCountsUnitTest {
     @Test
     @DisplayName("UTC009 - B - Gửi lại cùng requestKey: trả lại phiếu đã tạo, không tạo phiếu thứ hai")
     void utc009() {
-      var request = count(new CountLine(1, loc, 20, null, null));
+      var request = count(new CountLine(1, 20, null, null));
       int first = id(run(() -> counts.create(FAMILY, request)), "count_id");
       int second = id(run(() -> counts.create(FAMILY, request)), "count_id");
       assertEquals(first, second);
@@ -320,17 +320,16 @@ class WarehouseCountsUnitTest {
     @DisplayName("UTC018 - A - Tồn đã đổi sau khi đếm (có bán thêm) → 409 COUNT_STALE, không ghi đè tồn mới")
     void utc018() {
       int id = create(OWNER, 18, "DAMAGED");
-      db.update("UPDATE product_detail SET stock_quantity=19 WHERE detail_id=1"); // bán thêm 1 chiếc, lấy từ kệ A1
-      db.update("UPDATE product_location SET quantity=19 WHERE product_location_id=?", loc);
+      db.update("UPDATE product_detail SET stock_quantity=19 WHERE detail_id=1"); // bán thêm 1 chiếc
       var e = fails(() -> counts.confirm(OWNER, id));
-      error(e, 409, "COUNT_STALE", "Tồn đã thay đổi sau khi đếm (Áo thun · Đen · M · A1: lúc đếm 20, hiện 19)."
+      error(e, 409, "COUNT_STALE", "Tồn đã thay đổi sau khi đếm (Áo thun · Đen · M: lúc đếm 20, hiện 19)."
           + " Không ghi đè bằng số đếm cũ: hãy mở phiếu, lưu lại để lấy số hệ thống mới và kiểm tra lại số đếm.");
       assertEquals(19, stock(1));
       assertEquals("DRAFT", status(id));
     }
 
     @Test
-    @DisplayName("UTC019 - B - Dời ô vị trí sang tầng khác sau khi đếm (số giữ nguyên): vẫn xác nhận được, số ở ô đó = số đếm")
+    @DisplayName("UTC019 - B - Chuyển kệ sau khi đếm (tồn giữ nguyên): vẫn xác nhận được, kệ không đổi theo kiểm kê")
     void utc019() {
       int id = create(OWNER, 18, "LOST");
       db.update("UPDATE product_location SET shelf_level_id=2 WHERE product_location_id=?", loc);
@@ -338,7 +337,7 @@ class WarehouseCountsUnitTest {
       assertEquals("CONFIRMED", result.get("status"));
       assertEquals(18, stock(1));
       assertEquals(2, rows("SELECT shelf_level_id FROM product_location WHERE product_location_id=?", loc));
-      assertEquals(18, rows("SELECT quantity FROM product_location WHERE product_location_id=?", loc));
+      assertEquals(1, rows("SELECT quantity FROM product_location WHERE product_location_id=?", loc), "vẫn ở kệ");
     }
 
     @Test
@@ -354,14 +353,25 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC021 - B - Lệch do quên lập phiếu (MISSING_DOCUMENT): xác nhận được, tồn không đổi, nhắc lập phiếu")
+    @DisplayName("UTC021 - B - Đếm dư chưa rõ nguồn gốc (UNKNOWN_SURPLUS): xác nhận thì tồn tăng bằng số đếm, ghi ADJUSTMENT")
     void utc021() {
-      int id = create(OWNER, 17, "MISSING_DOCUMENT");
+      int id = create(OWNER, 23, "UNKNOWN_SURPLUS");
       var result = run(() -> counts.confirm(OWNER, id));
       assertEquals("CONFIRMED", result.get("status"));
-      assertEquals(20, stock(1));
-      assertTrue(result.get("warnings").toString().contains("thiếu 3 cái, lập đơn bán hoặc phiếu trả NCC 3 cái"));
-      assertEquals(0, rows("SELECT COUNT(*) FROM stock_adjustment WHERE request_key LIKE ?", "count:" + id + ":%"));
+      assertEquals(23, stock(1));
+      assertEquals(1, rows("SELECT COUNT(*) FROM stock_adjustment WHERE request_key LIKE ? AND quantity_change=3"
+          + " AND reason LIKE '%Thừa chưa rõ nguồn gốc%'", "count:" + id + ":%"));
+    }
+
+    @Test
+    @DisplayName("UTC038 - B - Đã bán hết (rời kệ A1), kiểm kê đếm dư 2 → tồn 2, hàng về lại kệ A1")
+    void utc038() {
+      db.update("UPDATE product_detail SET stock_quantity=0 WHERE detail_id=1");
+      db.update("UPDATE product_location SET quantity=0 WHERE product_location_id=?", loc);
+      int id = create(OWNER, 2, "UNKNOWN_SURPLUS");
+      run(() -> counts.confirm(OWNER, id));
+      assertEquals(2, stock(1));
+      assertEquals(1, rows("SELECT quantity FROM product_location WHERE product_location_id=?", loc), "về lại kệ cũ");
     }
 
     @Test
@@ -374,12 +384,13 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC023 - B - Đếm cả biến thể còn 0: tồn về 0, chủ cửa hàng nhận thông báo Hết hàng")
+    @DisplayName("UTC023 - B - Đếm cả biến thể còn 0: tồn về 0, gỡ khỏi kệ A1, chủ cửa hàng nhận thông báo Hết hàng")
     void utc023() {
       int id = create(OWNER, 0, "LOST");
       var result = run(() -> counts.confirm(OWNER, id));
       assertEquals("CONFIRMED", result.get("status"));
       assertEquals(0, stock(1));
+      assertEquals(0, rows("SELECT quantity FROM product_location WHERE product_location_id=?", loc), "hết hàng thì không còn ở kệ");
       assertEquals(1, rows("SELECT COUNT(*) FROM notification WHERE type='STOCK_OUT' AND related_entity_id=1"
           + " AND title='Hết hàng: Áo thun · Đen · M'"));
       assertEquals(1, rows("SELECT COUNT(*) FROM notification n"
@@ -482,9 +493,8 @@ class WarehouseCountsUnitTest {
     void utc032() {
       db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=2");
       int id = id(run(() -> counts.create(FAMILY, count(
-          new CountLine(1, loc, 20, null, null), new CountLine(2, null, 3, null, null)))), "count_id");
+          new CountLine(1, 20, null, null), new CountLine(2, 3, null, null)))), "count_id");
       db.update("UPDATE product_detail SET stock_quantity=19 WHERE detail_id=1");
-      db.update("UPDATE product_location SET quantity=19 WHERE product_location_id=?", loc);
       var doc = run(() -> counts.detail(OWNER, id));
       @SuppressWarnings("unchecked")
       var lines = (List<Map<String, Object>>) doc.get("lines");
@@ -510,9 +520,11 @@ class WarehouseCountsUnitTest {
     void utc034() {
       int first = create(FAMILY, 18, "DAMAGED");
       db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=2");
-      run(() -> counts.create(FAMILY, count(new CountLine(2, null, 3, null, null))));
-      assertEquals(2, run(() -> counts.list(OWNER, null)).size());
-      var only = run(() -> counts.list(OWNER, 1));
+      run(() -> counts.create(FAMILY, count(new CountLine(2, 3, null, null))));
+      assertEquals(2, run(() -> counts.list(FAMILY, null)).size());
+      // Nháp chưa gửi của người nhà: chủ cửa hàng không thấy (giống Đặt hàng / Nhập hàng)
+      assertEquals(0, run(() -> counts.list(OWNER, null)).size());
+      var only = run(() -> counts.list(FAMILY, 1));
       assertEquals(1, only.size());
       assertEquals(first, id(only.get(0), "count_id"));
       assertEquals(1, id(only.get(0), "diff_lines"));
@@ -527,28 +539,26 @@ class WarehouseCountsUnitTest {
   }
 
   @Nested
-  @DisplayName("Kiểm kê theo mặt hàng: đếm từng kệ")
-  class PerShelf {
+  @DisplayName("Kiểm kê theo mặt hàng: không đếm theo kệ")
+  class PerItem {
     @Test
-    @DisplayName("UTC036 - N - Tổng khớp nhưng lệch giữa các kệ (A1 đếm 15, A2 đếm 5): không cần lý do, xác nhận sửa số từng kệ, tồn giữ 20")
+    @DisplayName("UTC036 - N - Màu/size ở hai kệ A1, A2: một dòng đếm tổng 20, khớp tồn, không cần lý do; kệ giữ nguyên")
     void utc036() {
-      db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,2,0)");
-      int loc2 = db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
-      int id = id(run(() -> counts.create(OWNER, count(new CountLine(1, loc, 15, null, null), new CountLine(1, loc2, 5, null, null)))),
-          "count_id");
+      db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,2,1)");
+      int id = id(run(() -> counts.create(OWNER, count(new CountLine(1, 20, null, null)))), "count_id");
       run(() -> counts.confirm(OWNER, id));
       assertEquals("CONFIRMED", status(id));
       assertEquals(20, stock(1));
-      assertEquals(15, rows("SELECT quantity FROM product_location WHERE product_location_id=?", loc));
-      assertEquals(5, rows("SELECT quantity FROM product_location WHERE product_location_id=?", loc2));
+      assertEquals(1, rows("SELECT COUNT(*) FROM stock_count_item WHERE count_id=?", id), "một dòng cho cả màu/size");
+      assertEquals(2, rows("SELECT COUNT(*) FROM product_location WHERE detail_id=1 AND quantity=1"));
     }
 
     @Test
-    @DisplayName("UTC037 - A - Bỏ sót kệ đang chứa hàng (chỉ đếm phần chưa lên kệ) → 409, không tạo phiếu")
+    @DisplayName("UTC037 - B - Biến thể chưa lên kệ nào (#2, tồn 3): vẫn đếm được, số hệ thống = tổng tồn 3")
     void utc037() {
-      var e = fails(() -> counts.create(FAMILY, count(new CountLine(1, null, 0, null, null))));
-      error(e, 409, "WAREHOUSE_CONFLICT", "Dòng #1: chưa đếm kệ A1. Đếm đủ mọi kệ đang chứa mặt hàng này.");
-      assertEquals(0, rows("SELECT COUNT(*) FROM stock_count"));
+      db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=2");
+      int id = id(run(() -> counts.create(FAMILY, count(new CountLine(2, 3, null, null)))), "count_id");
+      assertEquals(3, rows("SELECT system_quantity FROM stock_count_item WHERE count_id=?", id));
     }
   }
 }

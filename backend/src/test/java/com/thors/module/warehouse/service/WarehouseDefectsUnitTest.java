@@ -61,7 +61,7 @@ class WarehouseDefectsUnitTest {
     db.update("INSERT INTO rack(rack_id,rack_code) VALUES(1,'A')");
     db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1)");
     db.update("UPDATE product_detail SET stock_quantity=5,barcode='TH000001' WHERE detail_id=1");
-    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,2)");
+    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,1)"); // A1 ghi đang để màu/size này
   }
 
   @AfterEach
@@ -273,27 +273,28 @@ class WarehouseDefectsUnitTest {
   @DisplayName("discard(Account a, int unitId, String note)")
   class Discard {
     @Test
-    @DisplayName("UTC016 - N - Chủ cửa hàng bỏ hẳn 1 chiếc lỗi: tồn 5→4, lấy từ kệ nhiều hàng nhất (A1 2→1), ghi sổ điều chỉnh -1")
+    @DisplayName("UTC016 - N - Chủ cửa hàng bỏ hẳn 1 chiếc lỗi: tồn 5→4, A1 vẫn ghi để hàng, ghi sổ điều chỉnh -1")
     void utc016() {
       int id = report("TH000001", 1);
       var row = run(() -> defects.discard(OWNER, id, "Rách nặng"));
       assertEquals("DISCARDED", row.get("status"));
       assertEquals(4, stock(1));
-      assertEquals(1, shelf(), "lấy từ kệ trước, hàng chưa lên kệ để sau");
+      assertEquals(1, shelf(), "vẫn còn hàng nên A1 vẫn ghi để màu/size này");
       assertEquals("LOST", db.queryForObject("SELECT status FROM product_unit WHERE unit_id=?", String.class, id));
       assertEquals(-1, rows("SELECT quantity_change FROM stock_adjustment WHERE request_key=?", "defect:" + id));
       assertEquals(1, rows("SELECT COUNT(*) FROM audit_log WHERE action_type='DEFECT_DISCARD' AND entity_id=?", id));
     }
 
     @Test
-    @DisplayName("UTC017 - N - Hàng chỉ ở kệ A1: bỏ hẳn trừ tổng tồn và trừ 1 chiếc ở A1, sổ ghi lấy từ A1")
+    @DisplayName("UTC017 - N - Bỏ hẳn chiếc cuối cùng: tồn 1→0, A1 không còn ghi để màu/size này")
     void utc017() {
-      db.update("UPDATE product_detail SET stock_quantity=2 WHERE detail_id=1"); // hàng đang để ở A1
+      db.update("UPDATE product_detail SET stock_quantity=1 WHERE detail_id=1"); // còn đúng 1 chiếc
       int id = report("TH000001", 1);
       run(() -> defects.discard(OWNER, id, "Rách nặng"));
-      assertEquals(1, stock(1));
-      assertEquals(1, shelf(), "A1 bớt 1 chiếc");
-      assertEquals(1, rows("SELECT COUNT(source_location_id) FROM stock_adjustment WHERE request_key=?", "defect:" + id));
+      assertEquals(0, stock(1));
+      assertEquals(0, shelf(), "hết hàng thì A1 không còn ghi");
+      assertEquals(0, rows("SELECT COUNT(source_location_id) FROM stock_adjustment WHERE request_key=?", "defect:" + id),
+          "sổ chỉ ghi giảm tổng tồn, không ghi kệ");
       assertEquals(1, audits("DEFECT_DISCARD"));
     }
 

@@ -82,7 +82,7 @@ const OWNER_MENU = [
     icon: <ImportOutlined />,
     children: [
       { to: '/warehouse/suppliers', label: 'Nhà cung cấp', icon: <ContactsOutlined /> },
-      { to: '/warehouse/orders', label: 'Đơn đặt hàng nhập', icon: <FileAddOutlined /> },
+      { to: '/warehouse/orders', label: 'Đơn đặt hàng', icon: <FileAddOutlined /> },
       { to: '/warehouse/receipts', label: 'Phiếu nhập hàng', icon: <ReconciliationOutlined /> },
       { to: '/warehouse/returns', label: 'Trả hàng nhà cung cấp', icon: <RollbackOutlined /> }
     ]

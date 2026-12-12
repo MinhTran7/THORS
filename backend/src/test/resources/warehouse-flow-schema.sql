@@ -6,7 +6,7 @@ CREATE TABLE `user` (
   account_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE');
 CREATE TABLE category (
   category_id INT AUTO_INCREMENT PRIMARY KEY, category_name VARCHAR(100) NOT NULL UNIQUE,
-  description VARCHAR(255), status VARCHAR(20) NOT NULL);
+  description VARCHAR(255), status VARCHAR(20) NOT NULL, parent_id INT NULL);
 CREATE TABLE product (
   product_id INT AUTO_INCREMENT PRIMARY KEY, category_id INT NOT NULL, product_name VARCHAR(200) NOT NULL,
   description CLOB, status VARCHAR(20) NOT NULL);
@@ -24,7 +24,10 @@ CREATE TABLE media (
 CREATE TABLE product_location (
   product_location_id INT AUTO_INCREMENT PRIMARY KEY, detail_id INT NOT NULL, shelf_level_id INT NOT NULL,
   quantity INT NOT NULL DEFAULT 0, description CLOB, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT ck_product_location_1 CHECK (quantity >= 0));
+  pending_action VARCHAR(10), pending_shelf_level_id INT, pending_description CLOB, pending_images VARCHAR(1000),
+  requested_by INT, requested_at TIMESTAMP,
+  CONSTRAINT ck_product_location_1 CHECK (quantity >= 0),
+  CONSTRAINT ck_product_location_2 CHECK (pending_action IS NULL OR pending_action IN ('PLACE','MOVE','EDIT')));
 CREATE TABLE stock_receipt (
   receipt_id INT AUTO_INCREMENT PRIMARY KEY, receipt_type VARCHAR(20) NOT NULL, source_receipt_id INT,
   manufacturer_name VARCHAR(200), created_by INT NOT NULL, receipt_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -78,9 +81,10 @@ CREATE TABLE supplier_settlement (
         AND target_receipt_id IS NULL)));
 -- rack / shelf_level: chỉ các cột dùng chung; test sơ đồ kho tự thêm cột tọa độ, trạng thái tầng.
 -- level_name: database/migrations/2026-12-08_shelf_level_name.sql
-CREATE TABLE rack (rack_id INT AUTO_INCREMENT PRIMARY KEY, rack_code VARCHAR(20) NOT NULL);
+CREATE TABLE rack (rack_id INT AUTO_INCREMENT PRIMARY KEY, rack_code VARCHAR(20) NOT NULL, zone VARCHAR(50), is_active INT NOT NULL DEFAULT 1);
 CREATE TABLE shelf_level (
-  shelf_level_id INT AUTO_INCREMENT PRIMARY KEY, rack_id INT NOT NULL, level_number INT NOT NULL, level_name VARCHAR(50));
+  shelf_level_id INT AUTO_INCREMENT PRIMARY KEY, rack_id INT NOT NULL, level_number INT NOT NULL, level_name VARCHAR(50),
+  status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE');
 
 -- Minimal sales tables so cart/checkout/shop queries can be checked for unset sale prices.
 CREATE TABLE orders (order_id INT AUTO_INCREMENT PRIMARY KEY, stock_hold_status VARCHAR(20) DEFAULT 'NONE',
@@ -99,7 +103,8 @@ CREATE TABLE stock_count (
 CREATE TABLE stock_count_item (
   count_item_id INT AUTO_INCREMENT PRIMARY KEY, count_id INT NOT NULL, detail_id INT NOT NULL, product_location_id INT,
   system_quantity INT NOT NULL, counted_quantity INT NOT NULL, reason_code VARCHAR(20), note VARCHAR(255),
-  CONSTRAINT ck_stock_count_item_1 CHECK (system_quantity >= 0 AND counted_quantity >= 0));
+  CONSTRAINT ck_stock_count_item_1 CHECK (system_quantity >= 0 AND counted_quantity >= 0),
+  CONSTRAINT ck_stock_count_item_2 CHECK (reason_code IS NULL OR reason_code IN ('COUNT_ERROR','DAMAGED','LOST','FOUND','MISSING_DOCUMENT','UNKNOWN_SURPLUS')));
 CREATE TABLE product_unit (
   unit_id INT AUTO_INCREMENT PRIMARY KEY, detail_id INT NOT NULL, seq INT NOT NULL, serial_code VARCHAR(40) NOT NULL,
   status VARCHAR(20) NOT NULL, product_location_id INT, note VARCHAR(255),

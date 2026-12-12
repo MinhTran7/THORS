@@ -76,8 +76,7 @@ class WarehouseFlowIntegrationTest {
       var jdbc = new JdbcTemplate(db);
       // Cột / bảng theo database/SQL_v3.sql và database/migrations (2026-11-15 → 2026-11-18)
       jdbc.execute("ALTER TABLE stock_receipt ADD CONSTRAINT ck_receipt_type CHECK (receipt_type IN ('PURCHASE_ORDER','RECEIPT','SUPPLIER_RETURN'))");
-      jdbc.execute("ALTER TABLE rack ADD (zone VARCHAR(50), coordinate_x DECIMAL(8,2) NOT NULL DEFAULT 40, coordinate_y DECIMAL(8,2) NOT NULL DEFAULT 40, is_active INT NOT NULL DEFAULT 1)");
-      jdbc.execute("ALTER TABLE shelf_level ADD (status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE')");
+      jdbc.execute("ALTER TABLE rack ADD (coordinate_x DECIMAL(8,2) NOT NULL DEFAULT 40, coordinate_y DECIMAL(8,2) NOT NULL DEFAULT 40)");
       return db;
     }
 
@@ -128,11 +127,11 @@ class WarehouseFlowIntegrationTest {
   void setup() {
     who = OWNER;
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
-    // Kệ A (tầng A1, A2) ở góc trái; Áo thun Đen M (detail 1, mã TH000001): tồn 10, 4 chiếc ở A1, 6 chưa xếp.
+    // Kệ A (tầng A1, A2) ở góc trái; Áo thun Đen M (detail 1, mã TH000001): tồn 10, ghi đang để ở A1 (kệ không ghi số chiếc).
     db.update("INSERT INTO rack(rack_id,rack_code,coordinate_x,coordinate_y) VALUES(1,'A',40,40)");
     db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1),(2,1,2)");
     db.update("UPDATE product_detail SET stock_quantity=10, barcode='TH000001' WHERE detail_id=1");
-    db.update("INSERT INTO product_location(product_location_id,detail_id,shelf_level_id,quantity) VALUES(1,1,1,4)");
+    db.update("INSERT INTO product_location(product_location_id,detail_id,shelf_level_id,quantity) VALUES(1,1,1,1)");
     db.execute("ALTER TABLE rack ALTER COLUMN rack_id RESTART WITH 100");
     db.execute("ALTER TABLE shelf_level ALTER COLUMN shelf_level_id RESTART WITH 100");
     db.execute("ALTER TABLE product_location ALTER COLUMN product_location_id RESTART WITH 100");
@@ -218,20 +217,18 @@ class WarehouseFlowIntegrationTest {
     return ok(post("/api/warehouse/documents"), body).get("receipt_id").asInt();
   }
 
-  static Map<String, Object> move(Integer from, Integer to, int qty, String requestKey) {
+  static Map<String, Object> move(Integer from, Integer to, String requestKey) {
     var m = new HashMap<String, Object>();
     m.put("detailId", 1);
     m.put("fromLocationId", from);
     m.put("toShelfId", to);
-    m.put("quantity", qty);
     m.put("requestKey", requestKey);
     return m;
   }
 
-  static Map<String, Object> countLine(Integer location, int counted, String reason) {
+  static Map<String, Object> countLine(int counted, String reason) {
     var m = new HashMap<String, Object>();
     m.put("detailId", 1);
-    m.put("locationId", location);
     m.put("counted", counted);
     m.put("reason", reason);
     return m;
@@ -251,14 +248,6 @@ class WarehouseFlowIntegrationTest {
     var body = document("SUPPLIER_RETURN", receipt, null, List.of(line(1, qty, 80000, poLine(receipt))));
     body.put("note", reason);
     return ok(post("/api/warehouse/documents"), body).get("receipt_id").asInt();
-  }
-
-  static Map<String, Object> pick(int item, Integer location, int qty) {
-    var m = new HashMap<String, Object>();
-    m.put("itemId", item);
-    m.put("locationId", location);
-    m.put("quantity", qty);
-    return m;
   }
 
   static Map<String, Object> payment(int receipt, int amount, String requestKey) {
@@ -285,15 +274,15 @@ class WarehouseFlowIntegrationTest {
   @DisplayName("Xem tồn kho, chi tiết và đặt ngưỡng tối thiểu (Kho - Tồn kho và báo cáo 1.1-2.21)")
   class Inventory {
     @Test
-    @DisplayName("IT-WH-01 - Owner xem tồn kho: tổng tồn 10, trên kệ 4, chưa lên kệ 6")
+    @DisplayName("IT-WH-01 - Owner xem tồn kho: tổng tồn 10, đã có kệ A1 nên trên kệ 10, chưa lên kệ 0")
     void it01() throws Exception {
       var page = ok(get("/api/warehouse/inventory").param("q", "Áo thun"), null);
       JsonNode row = null;
       for (var item : page.get("items")) if (item.get("detail_id").asInt() == 1) row = item;
       assertNotNull(row, page.toString());
       assertEquals(10, row.get("stock_quantity").asInt());
-      assertEquals(4, row.get("assigned_quantity").asInt(), "số chiếc đang ở các kệ");
-      assertEquals(6, row.get("unassigned_quantity").asInt(), "tồn 10 − 4 trên kệ");
+      assertEquals(10, row.get("assigned_quantity").asInt(), "đã có kệ nên cả 10 chiếc tính là đã lên kệ");
+      assertEquals(0, row.get("unassigned_quantity").asInt());
     }
 
     @Test
@@ -303,7 +292,7 @@ class WarehouseFlowIntegrationTest {
       var detail = ok(get("/api/warehouse/inventory/1"), null);
       assertEquals(13, detail.get("stock_quantity").asInt());
       assertEquals(1, detail.get("location_rows").size(), detail.toString());
-      assertEquals(4, detail.get("location_rows").get(0).get("quantity").asInt());
+      assertEquals(1, detail.get("location_rows").get(0).get("quantity").asInt(), "chỉ đánh dấu có để (giữ cho màn bán hàng)");
       assertEquals("A1", detail.get("location_rows").get(0).get("label").asText());
       var card = ok(get("/api/warehouse/history/1"), null);
       assertEquals(1, card.get("total").asInt(), card.toString());
@@ -613,16 +602,16 @@ class WarehouseFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-WH-25 - xác nhận và xuất trả 3 chiếc: CONFIRMED, trừ tồn và lấy từ kệ nhiều hàng nhất (A1 4→1), ghi thẻ kho SUPPLIER_RETURN")
+    @DisplayName("IT-WH-25 - xác nhận và xuất trả 3 chiếc: CONFIRMED, chỉ trừ tổng tồn (A1 vẫn ghi để hàng), ghi thẻ kho SUPPLIER_RETURN")
     void it25() throws Exception {
       int r = receivedReceipt(3);
       supplierReturn(r, 3, "Sai màu");
       int ret = returnId();
       int item = returnLine(ret);
-      ok(post("/api/warehouse/documents/" + ret + "/confirm"), Map.of("picks", List.of(pick(item, 1, 2), pick(item, null, 1))));
+      ok(post("/api/warehouse/documents/" + ret + "/confirm"), Map.of());
       assertEquals("CONFIRMED", status(ret));
       assertEquals(10, stock(1));
-      assertEquals(1, at(1), "lấy 3 chiếc ở A1 (kệ nhiều hàng nhất)");
+      assertEquals(1, at(1), "còn hàng nên A1 vẫn ghi để màu/size này");
       assertEquals(-3, number("SELECT SUM(quantity_change) FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN' AND receipt_item_id=?", item));
       assertEquals(1, number("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'"));
       assertEquals(1, audits("DOCUMENT_APPROVE"));
@@ -636,7 +625,7 @@ class WarehouseFlowIntegrationTest {
       supplierReturn(r, 3, "Sai màu");
       int ret = returnId();
       db.update("UPDATE product_detail SET stock_quantity=2 WHERE detail_id=1"); // đã bán gần hết
-      var e = fails(409, post("/api/warehouse/documents/" + ret + "/confirm"), Map.of("picks", List.of(pick(returnLine(ret), 1, 3))));
+      var e = fails(409, post("/api/warehouse/documents/" + ret + "/confirm"), Map.of());
       assertTrue(e.get("message").asText().contains("tồn hiện tại 2, không đủ trả 3"), e.toString());
       assertEquals("DRAFT", status(ret));
       assertEquals(2, stock(1));
@@ -714,19 +703,19 @@ class WarehouseFlowIntegrationTest {
     @Test
     @DisplayName("IT-WH-31 - số đếm lệch mà không chọn lý do: 409, không tạo phiếu")
     void it31() throws Exception {
-      var e = fails(409, post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(1, 3, null), countLine(null, 0, null))));
+      var e = fails(409, post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(3, null))));
       assertTrue(e.get("message").asText().contains("cần chọn lý do"));
       assertEquals(0, number("SELECT COUNT(*) FROM stock_count"));
     }
 
     @Test
-    @DisplayName("IT-WH-32 - lập và xác nhận kiểm kê theo kệ (A1 đếm 3, chưa lên kệ đếm 0): tồn = 3, A1 = 3, ghi ADJUSTMENT")
+    @DisplayName("IT-WH-32 - lập và xác nhận kiểm kê theo màu/size (đếm được 3): tồn = 3, A1 vẫn ghi để hàng, ghi ADJUSTMENT")
     void it32() throws Exception {
-      var draft = ok(post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(1, 3, "LOST"), countLine(null, 0, "LOST"))));
+      var draft = ok(post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(3, "LOST"))));
       int id = draft.get("count_id").asInt();
       assertEquals(10, stock(1), "phiếu nháp chưa đổi tồn");
       ok(post("/api/warehouse/counts/" + id + "/confirm"), null);
-      assertEquals(3, at(1));
+      assertEquals(1, at(1), "còn hàng nên A1 vẫn ghi để màu/size này");
       assertEquals(3, stock(1));
       assertEquals(-7, number("SELECT SUM(quantity_change) FROM stock_adjustment WHERE detail_id=1 AND movement_type='ADJUSTMENT'"));
       assertEquals("CONFIRMED", db.queryForObject("SELECT status FROM stock_count WHERE count_id=?", String.class, id));
@@ -735,26 +724,25 @@ class WarehouseFlowIntegrationTest {
     @Test
     @DisplayName("IT-WH-33 - tồn đã đổi sau lúc đếm: 409 COUNT_STALE, không áp dụng")
     void it33() throws Exception {
-      int id = ok(post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(1, 3, "LOST"), countLine(null, 0, "LOST")))).get("count_id").asInt();
-      db.update("UPDATE product_location SET quantity=5 WHERE product_location_id=1");
+      int id = ok(post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(3, "LOST")))).get("count_id").asInt();
       db.update("UPDATE product_detail SET stock_quantity=11 WHERE detail_id=1");
       var e = fails(409, post("/api/warehouse/counts/" + id + "/confirm"), null);
       assertEquals("COUNT_STALE", e.get("code").asText());
-      assertEquals(5, at(1));
+      assertEquals(11, stock(1));
     }
 
     @Test
     @DisplayName("IT-WH-34 - Family lập và gửi phiếu kiểm kê, Owner từ chối: REJECTED, lưu lý do, tồn không đổi")
     void it34() throws Exception {
       who = FAMILY;
-      int id = ok(post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(1, 3, "LOST"), countLine(null, 0, "LOST")))).get("count_id").asInt();
+      int id = ok(post("/api/warehouse/counts"), Map.of("lines", List.of(countLine(3, "LOST")))).get("count_id").asInt();
       ok(post("/api/warehouse/counts/" + id + "/submit"), null);
       assertEquals("PENDING_CONFIRMATION", db.queryForObject("SELECT status FROM stock_count WHERE count_id=?", String.class, id));
       who = OWNER;
       ok(post("/api/warehouse/counts/" + id + "/reject"), Map.of("reason", "Đếm sai, cần đếm lại"));
       assertEquals("REJECTED", db.queryForObject("SELECT status FROM stock_count WHERE count_id=?", String.class, id));
       assertEquals("Đếm sai, cần đếm lại", db.queryForObject("SELECT status_reason FROM stock_count WHERE count_id=?", String.class, id));
-      assertEquals(4, at(1));
+      assertEquals(1, at(1));
       assertEquals(10, stock(1));
       assertEquals(0, number("SELECT COUNT(*) FROM stock_adjustment"));
       assertEquals(1, audits("COUNT_REJECT"));
@@ -771,14 +759,14 @@ class WarehouseFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-WH-35 - Owner xem sơ đồ kho: có kệ A với 2 tầng, 4 chiếc ở A1")
+    @DisplayName("IT-WH-35 - Owner xem sơ đồ kho: có kệ A với 2 tầng, A1 đang để Áo thun Đen M")
     void it35() throws Exception {
       var s = ok(get("/api/warehouse/snapshot"), null);
       assertEquals(1, s.get("racks").size(), s.toString());
       assertEquals("A", s.get("racks").get(0).get("rack_code").asText());
       assertEquals(2, s.get("tiers").size());
       assertEquals(1, s.get("locations").size());
-      assertEquals(4, s.get("locations").get(0).get("quantity").asInt());
+      assertEquals(1, s.get("locations").get(0).get("quantity").asInt());
       assertEquals(1, s.get("locations").get(0).get("shelf_level_id").asInt());
     }
 
@@ -846,12 +834,12 @@ class WarehouseFlowIntegrationTest {
   @DisplayName("Xếp, chuyển hàng và duyệt yêu cầu của Family (Kho - Xếp, chuyển vị trí 1.1-2.21)")
   class Moves {
     @Test
-    @DisplayName("IT-WH-42 - Owner xếp 2 chiếc chưa lên kệ lên A2: A2 có 2, tổng tồn không đổi; gửi lại cùng request_key không chuyển lần 2")
+    @DisplayName("IT-WH-42 - Owner thêm kệ A2 cho màu/size: A2 ghi để hàng, tổng tồn không đổi; gửi lại cùng request_key không chuyển lần 2")
     void it42() throws Exception {
       String k = key();
-      ok(post("/api/warehouse/moves"), move(null, 2, 2, k));
-      ok(post("/api/warehouse/moves"), move(null, 2, 2, k));
-      assertEquals(2, number("SELECT quantity FROM product_location WHERE detail_id=1 AND shelf_level_id=2"));
+      ok(post("/api/warehouse/moves"), move(null, 2, k));
+      ok(post("/api/warehouse/moves"), move(null, 2, k));
+      assertEquals(1, number("SELECT quantity FROM product_location WHERE detail_id=1 AND shelf_level_id=2"));
       assertEquals(10, stock(1));
       assertEquals(1, number("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='MOVE'"));
     }
@@ -860,7 +848,7 @@ class WarehouseFlowIntegrationTest {
     @DisplayName("IT-WH-43 - chuyển từ vị trí không còn chứa sản phẩm: 409, không đổi")
     void it43() throws Exception {
       db.update("UPDATE product_location SET quantity=0 WHERE product_location_id=1"); // đã chuyển đi trước đó
-      var e = fails(409, post("/api/warehouse/moves"), move(1, 2, 1, key()));
+      var e = fails(409, post("/api/warehouse/moves"), move(1, 2, key()));
       assertEquals("Sản phẩm này hiện không ở vị trí nguồn đã chọn.", e.get("message").asText());
       assertEquals(0, at(1));
       assertEquals(0, number("SELECT COUNT(*) FROM product_location WHERE shelf_level_id=2"));
@@ -868,11 +856,12 @@ class WarehouseFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-WH-44 - Family không được xếp / chuyển kệ (chỉ chủ cửa hàng): bị chặn, kho không đổi")
+    @DisplayName("IT-WH-44 - Family xếp kệ: chỉ gửi yêu cầu chờ chủ cửa hàng xác nhận, kho không đổi")
     void it44() throws Exception {
       who = FAMILY;
-      fails(403, post("/api/warehouse/moves"), move(null, 2, 3, key()));
-      assertEquals(0, number("SELECT COUNT(*) FROM product_location WHERE shelf_level_id=2"));
+      ok(post("/api/warehouse/moves"), move(null, 2, key()));
+      assertEquals(0, number("SELECT COUNT(*) FROM product_location WHERE shelf_level_id=2 AND quantity>0"));
+      assertEquals(1, number("SELECT COUNT(*) FROM product_location WHERE shelf_level_id=2 AND pending_action='PLACE'"));
       assertEquals(0, number("SELECT COUNT(*) FROM stock_adjustment"));
     }
   }

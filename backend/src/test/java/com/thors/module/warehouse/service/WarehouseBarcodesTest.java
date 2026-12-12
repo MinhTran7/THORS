@@ -33,7 +33,7 @@ class WarehouseBarcodesTest {
         db.execute("CREATE TABLE product(product_id INT PRIMARY KEY,product_name VARCHAR(200),status VARCHAR(20) DEFAULT 'ACTIVE')");
         db.execute("CREATE TABLE product_detail(detail_id INT PRIMARY KEY,product_id INT,barcode VARCHAR(32) UNIQUE,color VARCHAR(30),size VARCHAR(10),stock_quantity INT,status VARCHAR(20),price DECIMAL(12,0))");
         db.execute("CREATE TABLE media(media_id INT PRIMARY KEY,owner_type VARCHAR(20),owner_id INT,url VARCHAR(500),is_primary INT,deleted_at TIMESTAMP)");
-        db.execute("CREATE TABLE rack(rack_id INT PRIMARY KEY,rack_code VARCHAR(20))");
+        db.execute("CREATE TABLE rack(rack_id INT PRIMARY KEY,rack_code VARCHAR(20),zone VARCHAR(50))");
         db.execute("CREATE TABLE shelf_level(shelf_level_id INT PRIMARY KEY,rack_id INT,level_number INT,level_name VARCHAR(50))");
         db.execute("CREATE TABLE product_location(product_location_id INT PRIMARY KEY,detail_id INT,shelf_level_id INT,quantity INT,description VARCHAR(255))");
         db.execute("CREATE TABLE audit_log(log_id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT,action_type VARCHAR(50),entity_affected VARCHAR(100),entity_id BIGINT,new_value VARCHAR(500))");
@@ -113,14 +113,15 @@ class WarehouseBarcodesTest {
     @Test
     void lookupReturnsTheMatchingVariantAndAllOccupiedLocationsWithoutChangingStock() {
         variant(1, "TH000001");
-        db.execute("INSERT INTO rack VALUES(1,'A'),(2,'B')");
+        db.execute("INSERT INTO rack(rack_id,rack_code) VALUES(1,'A'),(2,'B')");
         db.execute("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1),(2,2,2),(3,1,3)");
-        db.execute("INSERT INTO product_location VALUES(1,1,1,5,'Vị trí A'),(2,1,2,7,'Vị trí B'),(3,1,3,0,'Đã hết')");
+        db.execute("INSERT INTO product_location VALUES(1,1,1,1,'Vị trí A'),(2,1,2,1,'Vị trí B'),(3,1,3,0,'Đã chuyển đi')");
         db.execute("INSERT INTO media VALUES(1,'PRODUCT',10,'https://example.com/image.jpg',1,NULL)");
         var found = barcodes.lookup(account("FAMILY_MEMBER"), " th000001 ");
         var item = (Map<?, ?>) found.get("variant");
         assertEquals(1, ((Number) item.get("detail_id")).intValue());
-        assertEquals(8, ((Number) item.get("unassigned_quantity")).intValue(), "stock 20 - (5 + 7) on shelves");
+        assertEquals(20, ((Number) item.get("assigned_quantity")).intValue(), "the variant has shelves, so all 20 count as shelved");
+        assertEquals(0, ((Number) item.get("unassigned_quantity")).intValue());
         // The in-store sales page adds a scanned item to the bill: it needs the sale price and product status.
         assertEquals(150000, ((Number) item.get("price")).intValue());
         assertEquals("ACTIVE", item.get("product_status"));
