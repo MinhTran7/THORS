@@ -190,6 +190,7 @@ export default function ProductPicker({
             sx={{
               maxHeight: 210,
               overflowY: 'auto',
+              overscrollBehavior: 'contain',
               border: `1px solid ${C.border}`,
               borderRadius: '8px',
               bgcolor: '#FAFAFA'

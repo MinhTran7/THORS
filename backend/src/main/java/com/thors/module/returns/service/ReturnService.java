@@ -266,6 +266,64 @@ public class ReturnService {
         return trackOrder(orderNumber, phone);
     }
 
+    // Tên chủ TK chứa các cụm này là tài khoản công ty / ví trung gian, không chuyển hoàn vào được (cùng luật phía chủ shop)
+    private static final List<String> INTERMEDIARY_ACCOUNT_KEYWORDS =
+            List.of("CONG TY", "DICH VU DI DONG", "M_SERVICE", "ZALOPAY", "SHOPEEPAY", "VNPAY");
+
+    /**
+     * Khách tự khai tài khoản nhận tiền hoàn trên trang tra cứu đơn (đơn đã thanh toán rồi bị hủy / từ chối, đang
+     * "Chờ hoàn tiền"). Cần đúng 4 số cuối SĐT người nhận. Lưu cùng chỗ chủ shop nhập ở chi tiết đơn nên chủ shop
+     * thấy ngay và quét VietQR để hoàn; khai lại thì ghi đè (đến khi shop bấm "Đã hoàn tiền").
+     */
+    @Transactional
+    public ReturnableOrderResponse submitRefundAccount(String orderNumber, String phone, String bankBin,
+            String accountNumber, String accountName) {
+        if (orderNumber == null || orderNumber.isBlank()) {
+            throw new ApiException(400, "INVALID_ORDER_NUMBER", "Mã đơn hàng không được để trống.");
+        }
+        ReturnableOrderResponse order = returnRepository.findOrderByNumber(orderNumber.trim())
+                .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng với mã: " + orderNumber));
+        if (!verifyPhone(orderNumber, order.getCustomerPhone(), phone)) {
+            throw new ApiException(403, "PHONE_NOT_VERIFIED", "Vui lòng xác thực đúng 4 số cuối số điện thoại người nhận.");
+        }
+        if (!"REFUND_PENDING".equals(order.getPaymentStatus())) {
+            throw new ApiException(409, "REFUND_NOT_PENDING", "Đơn hàng này không ở trạng thái chờ hoàn tiền.");
+        }
+
+        String bin = bankBin == null ? "" : bankBin.trim();
+        String number = accountNumber == null ? "" : accountNumber.replaceAll("\\s", "");
+        String name = accountName == null ? "" : accountName.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!bin.matches("\\d{6}")) {
+            throw new ApiException(400, "REFUND_ACCOUNT", "Vui lòng chọn ngân hàng nhận tiền hoàn.");
+        }
+        if (!number.matches("\\d{6,19}")) {
+            throw new ApiException(400, "REFUND_ACCOUNT", "Số tài khoản chỉ gồm 6–19 chữ số.");
+        }
+        if (name.isEmpty()) {
+            throw new ApiException(400, "REFUND_ACCOUNT", "Vui lòng nhập tên chủ tài khoản.");
+        }
+        if (name.length() > 100) {
+            throw new ApiException(400, "REFUND_ACCOUNT", "Tên chủ tài khoản quá dài.");
+        }
+        if (INTERMEDIARY_ACCOUNT_KEYWORDS.stream().anyMatch(name::contains)) {
+            throw new ApiException(400, "REFUND_ACCOUNT",
+                    "Không dùng tài khoản công ty trung gian / ví điện tử. Vui lòng nhập tài khoản ngân hàng cá nhân.");
+        }
+        if (!returnRepository.saveRefundAccount(order.getOrderId(), bin, number, name)) {
+            throw new ApiException(409, "REFUND_UNAVAILABLE",
+                    "Đơn chưa có giao dịch thanh toán thành công nên chưa lưu được tài khoản hoàn tiền.");
+        }
+        if (notifications != null) {
+            notifications.toRole("OWNER",
+                    com.thors.module.notification.service.NotificationTypes.ORDER_STATUS,
+                    "Khách đã gửi tài khoản nhận hoàn tiền",
+                    "Đơn " + order.getOrderNumber() + ": khách đã khai tài khoản nhận hoàn. Quét mã VietQR trong chi tiết đơn để hoàn tiền.",
+                    com.thors.module.notification.service.NotificationTypes.ENTITY_ORDER,
+                    order.getOrderId());
+        }
+        return trackOrder(orderNumber, phone);
+    }
+
     public ReturnableOrderResponse trackOrder(String orderNumber, String phone) {
         if (orderNumber == null || orderNumber.isBlank()) {
             throw new ApiException(400, "INVALID_ORDER_NUMBER", "Mã đơn hàng không được để trống.");
@@ -280,6 +338,16 @@ public class ReturnService {
                 && verifyPhone(orderNumber, order.getCustomerPhone(), phone);
 
         order.setVerified(isVerified);
+
+        // Đã xác thực + đơn đang chờ hoàn tiền: trả tài khoản nhận hoàn đã khai (che STK, chỉ 4 số cuối)
+        if (isVerified && "REFUND_PENDING".equals(order.getPaymentStatus())) {
+            returnRepository.findRefundAccount(order.getOrderId()).ifPresent(a -> {
+                String digits = a[1].replaceAll("\\D", "");
+                order.setRefundBankBin(a[0]);
+                order.setRefundAccountLast4(digits.length() > 4 ? digits.substring(digits.length() - 4) : digits);
+                order.setRefundAccountName(a[2]);
+            });
+        }
 
         if (!isVerified) {
             // Che bớt SĐT: 0566****** — phải che hết 4 số cuối vì 4 số cuối chính là mã mở khóa

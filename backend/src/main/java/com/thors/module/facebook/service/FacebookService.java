@@ -42,6 +42,9 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
@@ -726,27 +729,49 @@ public class FacebookService {
     }
 
     private volatile long lastSyncTime = 0;
-    private static final long AUTO_SYNC_INTERVAL_MS = 10_000; // Tự động đồng bộ ngầm sau mỗi 10 giây
+    // Đồng bộ ngầm cách nhau 30 giây, tính từ lúc lượt trước XONG (tin mới đã về tức thì qua webhook, đồng bộ chỉ để bù tin sót).
+    // Trước đây 10 giây tính từ lúc bắt đầu, mà mỗi lượt mất ~12 giây -> các lượt nối đuôi nhau không nghỉ,
+    // xếp hàng chiếm hết luồng chung (ForkJoinPool) mà gửi tin "đang giao", mail đơn hàng... cũng dùng -> các việc đó bị chậm.
+    private static final long AUTO_SYNC_INTERVAL_MS = 30_000;
+    // Đang có một lượt đồng bộ ngầm chạy -> các lần gọi khác bỏ qua, không xếp hàng chờ
+    private final AtomicBoolean backgroundSyncRunning = new AtomicBoolean(false);
+    // Một luồng riêng cho đồng bộ ngầm (luồng daemon, không chặn tắt ứng dụng), không dùng chung ForkJoinPool
+    private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "fb-sync");
+        t.setDaemon(true);
+        return t;
+    });
 
-    public List<Map<String, Object>> getRecentMessages() {
-        if (recentMessages.isEmpty()) {
+    /** Chưa có dữ liệu: đồng bộ ngay (chờ kết quả); đã có: quá hạn thì chạy ngầm, đang chạy thì thôi. */
+    private void syncIfStale(boolean empty) {
+        if (empty) {
             syncConversationsFromFacebook();
             lastSyncTime = System.currentTimeMillis();
-        } else if (System.currentTimeMillis() - lastSyncTime > AUTO_SYNC_INTERVAL_MS) {
-            lastSyncTime = System.currentTimeMillis();
-            CompletableFuture.runAsync(this::syncConversationsFromFacebook);
+            return;
         }
+        if (System.currentTimeMillis() - lastSyncTime <= AUTO_SYNC_INTERVAL_MS) return;
+        if (!backgroundSyncRunning.compareAndSet(false, true)) return;
+        try {
+            syncExecutor.execute(() -> {
+                try {
+                    syncConversationsFromFacebook();
+                } finally {
+                    lastSyncTime = System.currentTimeMillis();
+                    backgroundSyncRunning.set(false);
+                }
+            });
+        } catch (RuntimeException e) {
+            backgroundSyncRunning.set(false);
+        }
+    }
+
+    public List<Map<String, Object>> getRecentMessages() {
+        syncIfStale(recentMessages.isEmpty());
         return recentMessages;
     }
 
     public Collection<Map<String, Object>> getConversations() {
-        if (conversations.isEmpty()) {
-            syncConversationsFromFacebook();
-            lastSyncTime = System.currentTimeMillis();
-        } else if (System.currentTimeMillis() - lastSyncTime > AUTO_SYNC_INTERVAL_MS) {
-            lastSyncTime = System.currentTimeMillis();
-            CompletableFuture.runAsync(this::syncConversationsFromFacebook);
-        }
+        syncIfStale(conversations.isEmpty());
         return conversations.values();
     }
 
@@ -1175,6 +1200,11 @@ public class FacebookService {
                 String message = buildOrderStatusMessage(event);
                 if (message == null) return;
                 Map<String, Object> res = sendMessageToCustomerWithDetails(event.psid(), message);
+                // Quá 24 giờ kể từ tin cuối của khách (đơn giao / hủy / hoàn tiền thường sau vài ngày): Meta chặn tin thường
+                // -> gửi lại kèm nhãn POST_PURCHASE_UPDATE (nhãn dành cho cập nhật sau mua hàng, không dùng để chào hàng)
+                if (!Boolean.TRUE.equals(res.get("success")) && String.valueOf(res.get("error")).contains("24h")) {
+                    res = sendMessageToCustomerWithDetails(event.psid(), message, "POST_PURCHASE_UPDATE");
+                }
                 if (!Boolean.TRUE.equals(res.get("success"))) {
                     log.warn("Không gửi được tin nhắn trạng thái {} cho đơn {} (PSID={}): {}",
                             event.targetStatus(), event.orderNumber(), event.psid(), res.get("error"));
@@ -1252,23 +1282,28 @@ public class FacebookService {
                 "✅ Đơn hàng " + e.orderNumber()
                         + " đã được shop xác nhận và đang chuẩn bị hàng để giao đến bạn.\n"
                         + "🔍 Theo dõi đơn tại: " + trackingUrl;
-            case "REJECTED" -> {
-                String reasonLine = (e.reason() != null && !e.reason().isBlank())
-                        ? "Lý do: " + e.reason() + "\n"
-                        : "";
-                String refundLine;
-                if (e.refundPending()) {
-                    refundLine = e.refundAccountKnown()
-                            ? "💰 Cửa hàng sẽ hoàn lại " + moneyText + " vào tài khoản ngân hàng của bạn trong thời gian sớm nhất.\n"
-                            : "💰 Đơn đã thanh toán " + moneyText
-                                    + ". Bạn vui lòng nhắn giúp shop Thông tin tài khoản ngân hàng (Tên ngân hàng + Số tài khoản + Tên chủ TK) ngay tại đây để shop chuyển khoản hoàn tiền nhé!\n";
-                } else {
-                    refundLine = "Xin lỗi bạn vì sự bất tiện này. Nếu cần đổi sang mẫu khác, bạn nhắn shop hỗ trợ nhé!\n";
-                }
-                yield "❌ Đơn hàng " + e.orderNumber() + " đã bị từ chối.\n"
-                        + reasonLine + refundLine
+            case "REJECTED" ->
+                "❌ Đơn hàng " + e.orderNumber() + " đã bị từ chối.\n"
+                        + reasonLine(e) + refundLine(e, moneyText)
                         + "🔍 Chi tiết đơn: " + trackingUrl;
-            }
+            // Hủy sau khi giao không thành công / GHN hủy vận đơn: báo lý do + hoàn tiền (nếu đã chuyển khoản) như khi từ chối
+            case "CANCELLED" ->
+                "❌ Đơn hàng " + e.orderNumber() + " đã bị hủy.\n"
+                        + reasonLine(e) + refundLine(e, moneyText)
+                        + "🔍 Chi tiết đơn: " + trackingUrl;
+            // Đơn chuyển khoản quá hạn giữ đơn mà chưa thanh toán: hệ thống tự hủy, hàng đã nhả lại kho
+            case "EXPIRED" ->
+                "⏰ Đơn hàng " + e.orderNumber()
+                        + " đã hết hạn vì chưa nhận được thanh toán, shop đã hủy đơn.\n"
+                        + "Nếu bạn vẫn muốn mua, nhắn shop để lên lại đơn nhé!";
+            case "DELIVERY_FAILED" ->
+                "⚠️ Shop chưa giao được đơn hàng " + e.orderNumber() + ".\n"
+                        + reasonLine(e)
+                        + "Shop sẽ liên hệ với bạn để hẹn giao lại. Bạn cần đổi thời gian / địa chỉ nhận thì nhắn shop ngay tại đây nhé!\n"
+                        + "🔍 Theo dõi đơn tại: " + trackingUrl;
+            case "REDELIVERING" ->
+                "🚚 Đơn hàng " + e.orderNumber() + " đang được giao lại đến bạn.\n"
+                        + "🔍 Theo dõi hành trình tại: " + trackingUrl;
             case "SHIPPING" -> {
                 String via = "GHN".equals(e.carrier())
                         ? "đã được bàn giao cho Giao Hàng Nhanh (GHN)"
@@ -1286,5 +1321,21 @@ public class FacebookService {
                         + "🔍 Chi tiết đơn: " + trackingUrl;
             default -> null;
         };
+    }
+
+    /** Dòng "Lý do: ..." của tin trạng thái đơn (không có lý do thì bỏ trống). */
+    private static String reasonLine(OrderService.FacebookOrderStatusEvent e) {
+        return (e.reason() != null && !e.reason().isBlank()) ? "Lý do: " + e.reason() + "\n" : "";
+    }
+
+    /** Dòng hoàn tiền khi đơn bị từ chối / hủy: đã chuyển khoản thì báo hoàn (hoặc xin STK), chưa thì xin lỗi. */
+    private static String refundLine(OrderService.FacebookOrderStatusEvent e, String moneyText) {
+        if (!e.refundPending())
+            return "Xin lỗi bạn vì sự bất tiện này. Nếu cần đổi sang mẫu khác, bạn nhắn shop hỗ trợ nhé!\n";
+        return e.refundAccountKnown()
+                ? "💰 Cửa hàng sẽ hoàn lại " + moneyText + " vào tài khoản ngân hàng của bạn trong thời gian sớm nhất.\n"
+                : "💰 Đơn đã thanh toán " + moneyText
+                        + ". Bạn mở link chi tiết đơn bên dưới (nhập 4 số cuối SĐT người nhận) để khai tài khoản nhận hoàn,"
+                        + " hoặc nhắn shop Tên ngân hàng + Số tài khoản + Tên chủ TK ngay tại đây để shop chuyển khoản hoàn tiền nhé!\n";
     }
 }

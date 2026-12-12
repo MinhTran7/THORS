@@ -139,6 +139,34 @@ public class ReturnRepository {
                 orderId) > 0;
     }
 
+    // Lần thanh toán thành công gần nhất của đơn: tài khoản nhận hoàn lưu trên dòng này (cùng chỗ chủ shop nhập ở chi tiết đơn)
+    private static final String LATEST_PAID_PAYMENT =
+            "SELECT payment_id FROM payment WHERE order_id = ? AND payment_status = 'SUCCESS'"
+                    + " ORDER BY paid_at DESC, payment_id DESC LIMIT 1";
+
+    /** Tài khoản nhận hoàn đã lưu của đơn: [bin, số TK, tên]; chưa có thì rỗng. */
+    public Optional<String[]> findRefundAccount(int orderId) {
+        return jdbcTemplate.query(
+                "SELECT p.refund_bank_bin, p.refund_account_number, p.refund_account_name FROM payment p"
+                        + " JOIN (" + LATEST_PAID_PAYMENT + ") x ON x.payment_id = p.payment_id",
+                (rs, i) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)},
+                orderId).stream()
+                .filter(a -> a[1] != null && !a[1].isBlank())
+                .findFirst();
+    }
+
+    /** Khách tự khai tài khoản nhận hoàn (trang tra cứu đơn): ghi vào lần thanh toán thành công gần nhất. */
+    public boolean saveRefundAccount(int orderId, String bankBin, String accountNumber, String accountName) {
+        return jdbcTemplate.update(
+                        "UPDATE payment p JOIN (" + LATEST_PAID_PAYMENT + ") x ON x.payment_id = p.payment_id"
+                                + " SET p.refund_bank_bin = ?, p.refund_account_number = ?, p.refund_account_name = ?",
+                        orderId,
+                        bankBin,
+                        accountNumber,
+                        accountName)
+                > 0;
+    }
+
     public Optional<ReturnableOrderResponse> findOrderByNumber(String orderNumber) {
         String sql = """
             SELECT 

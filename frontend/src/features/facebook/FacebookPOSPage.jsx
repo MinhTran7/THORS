@@ -32,6 +32,9 @@ import useFitHeight from './hooks/useFitHeight';
 import useChatAutoScroll from './hooks/useChatAutoScroll';
 import { parseMsgTime, renderMessageText } from './messageUtils';
 
+// Khóa localStorage lưu mốc đã xem của từng hội thoại Messenger (psid -> thời điểm tin cuối đã xem)
+const FB_SEEN_KEY = 'thors.fb.seen';
+
 export default function FacebookPOSPage() {
   useCrumbs(['Bán hàng Facebook']);
   const { account } = useAuth();
@@ -39,6 +42,8 @@ export default function FacebookPOSPage() {
 
   // Danh sách hội thoại và tin nhắn
   const [conversations, setConversations] = useState([]);
+  // Lỗi tải danh sách hội thoại (vd. phiên đăng nhập hết hạn) -> báo ở cột hội thoại thay vì hiện danh sách rỗng
+  const [convLoadError, setConvLoadError] = useState('');
   const [messages, setMessages] = useState([]);
   const [selectedPsid, setSelectedPsid] = useState(null);
   const [searchConv, setSearchConv] = useState('');
@@ -111,6 +116,7 @@ export default function FacebookPOSPage() {
 
       setMessages(msgList);
       setConversations(convList);
+      setConvLoadError('');
 
       // Nếu chưa chọn khách hàng nào và có khách gửi tin nhắn, tự động chọn khách đầu tiên (dùng functional update để không ghi đè khi đang chọn khách khác)
       setSelectedPsid((current) => {
@@ -120,7 +126,13 @@ export default function FacebookPOSPage() {
         return current;
       });
     } catch (e) {
-      // Bỏ qua lỗi polling nền
+      // Lỗi polling nền: giữ danh sách đang có, chỉ hiện dòng báo lỗi (lần tải sau thành công thì tự ẩn)
+      const st = e?.status ?? e?.response?.status;
+      setConvLoadError(
+        st === 401 || st === 403
+          ? 'Phiên đăng nhập đã hết hạn hoặc không đủ quyền. Hãy tải lại trang / đăng nhập lại.'
+          : 'Không tải được hội thoại từ máy chủ. Hệ thống đang thử lại...'
+      );
     }
   };
 
@@ -240,6 +252,47 @@ export default function FacebookPOSPage() {
     currentChatMessages,
     selectedPsid
   );
+
+  // Đã đọc / chưa đọc: lưu mốc thời gian tin cuối đã xem của từng hội thoại trên trình duyệt (localStorage, không thêm gì vào DB).
+  // Chưa đọc = tin cuối do KHÁCH gửi và mới hơn mốc đã xem. Mở hội thoại (khi tab đang hiển thị) là tính đã đọc.
+  const [seenMap, setSeenMap] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(FB_SEEN_KEY)) || {};
+    } catch {
+      return {};
+    }
+  });
+  const unreadPsids = useMemo(() => {
+    const set = new Set();
+    conversations.forEach((c) => {
+      if (!c.lastMessage || /^Bạn( |:)/.test(c.lastMessage)) return; // tin cuối của shop = đã xử lý
+      const t = parseMsgTime({ timestamp: c.lastTimestamp || '' });
+      if (t > (seenMap[c.psid] || 0)) set.add(c.psid);
+    });
+    return set;
+  }, [conversations, seenMap]);
+  useEffect(() => {
+    if (!selectedPsid || !unreadPsids.has(selectedPsid)) return undefined;
+    const markSeen = () => {
+      if (document.visibilityState !== 'visible') return;
+      const c = conversations.find((x) => x.psid === selectedPsid);
+      const t = c ? parseMsgTime({ timestamp: c.lastTimestamp || '' }) : 0;
+      if (!t) return;
+      setSeenMap((prev) => {
+        const next = { ...prev, [selectedPsid]: t };
+        try {
+          localStorage.setItem(FB_SEEN_KEY, JSON.stringify(next));
+        } catch {
+          // hết dung lượng / chặn localStorage: vẫn đánh dấu trong phiên này
+        }
+        return next;
+      });
+    };
+    markSeen();
+    // Tab đang ẩn lúc tin tới: quay lại tab mới tính là đã đọc
+    document.addEventListener('visibilitychange', markSeen);
+    return () => document.removeEventListener('visibilitychange', markSeen);
+  }, [selectedPsid, unreadPsids, conversations]);
 
   // Cuộc trò chuyện của khách đang chọn
   const activeConversation = useMemo(() => {
@@ -751,11 +804,6 @@ export default function FacebookPOSPage() {
     }
     if (info.paymentMethod === 'COD' || info.paymentMethod === 'ONLINE') setPaymentMethod(info.paymentMethod);
     if (info.promotionId) setSelectedPromotionId(String(info.promotionId));
-    const fee = Number(info.shippingFee || 0);
-    if (fee > 0) {
-      setShippingPayer('CUSTOMER');
-      setShippingFeeInput(String(fee));
-    }
   };
 
   // Chọn khách: mở lại bản đang soạn của khách đó trên server (vd. vừa tải lại trang / đổi máy): các món (khi hóa đơn
@@ -1105,11 +1153,6 @@ export default function FacebookPOSPage() {
       setErrorMsg('Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!');
       return;
     }
-    // Khách trả ship: phí ship cộng vào tổng hóa đơn (COD shipper thu cả ship, chuyển khoản khách chuyển cả ship)
-    if (shippingPayer === 'CUSTOMER' && shippingFee <= 0) {
-      setErrorMsg('Khách trả ship: vui lòng nhập phí ship để cộng vào hóa đơn (hoặc chọn "Shop chịu ship").');
-      return;
-    }
     if (cartShortages.length > 0) {
       setErrorMsg(
         'Không đủ hàng: ' +
@@ -1405,14 +1448,24 @@ export default function FacebookPOSPage() {
           // Cột hội thoại hẹp lại để khung chat ở giữa rộng hơn
           gridTemplateColumns: { xs: '1fr', md: '220px minmax(0, 1fr) 360px', xl: '250px minmax(0, 1fr) 400px' },
           gridTemplateRows: { md: 'minmax(0, 1fr)' },
-          gap: 2,
+          // Màn hình rộng: 3 cột khép sát thành một khung liền (kiểu hộp thư Meta), ngăn nhau bằng một đường viền
+          gap: { xs: 2, md: 0 },
           flex: 1,
           minHeight: 0,
           // Cho phép từng cột co lại theo chiều cao khung (nội dung cuộn bên trong cột)
           '& > *': { minHeight: 0 },
           // Màn hình nhỏ: 3 cột xếp dọc, mỗi cột cao cố định để vẫn chat / lên đơn được
           // Không đổ bóng quanh 3 khung (chỉ giữ viền)
-          '& > .MuiCard-root': { height: { xs: '75vh', md: 'auto' }, boxShadow: 'none' }
+          '& > .MuiCard-root': { height: { xs: '75vh', md: 'auto' }, boxShadow: 'none' },
+          // Viền + bo góc chuyển ra khung ngoài; các cột bên trong vuông góc, chỉ còn viền phải để ngăn cách
+          '@media (min-width: 900px)': {
+            border: `1px solid ${C.border}`,
+            borderRadius: '14px',
+            overflow: 'hidden',
+            bgcolor: '#fff',
+            '& > .MuiCard-root': { borderRadius: 0, border: 'none' },
+            '& > .MuiCard-root:not(:last-of-type)': { borderRight: `1px solid ${C.border}` }
+          }
         }}
       >
         {/* ==================== CỘT 1: DANH SÁCH KHÁCH HÀNG / HỘI THOẠI ==================== */}
@@ -1422,6 +1475,8 @@ export default function FacebookPOSPage() {
           setSearchConv={setSearchConv}
           selectedPsid={selectedPsid}
           setSelectedPsid={setSelectedPsid}
+          loadError={convLoadError}
+          unreadPsids={unreadPsids}
         />
 
         {/* ==================== CỘT 2: KHUNG CHAT TRỰC TIẾP 2 CHIỀU ==================== */}
@@ -1464,7 +1519,7 @@ export default function FacebookPOSPage() {
             </Stack>
           </Box>
 
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2 }}>
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', p: 2 }}>
             {/* 1. Người nhận: đủ họ tên + SĐT + địa chỉ thì gọn thành 1 dòng (Sửa để mở lại); thiếu / bấm chốt bị lỗi thì mở form */}
             <ReceiverSection
               customerSummary={customerSummary}
@@ -1543,8 +1598,6 @@ export default function FacebookPOSPage() {
             shippingPayer={shippingPayer}
             finalTotal={finalTotal}
             setShippingPayer={setShippingPayer}
-            setShippingFeeInput={setShippingFeeInput}
-            submitAttempted={submitAttempted}
             paymentMethod={paymentMethod}
             setPaymentMethod={setPaymentMethod}
             errorMsg={errorMsg}

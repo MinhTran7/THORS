@@ -66,6 +66,15 @@ export async function confirmReceivedPublic(orderNumber, phone) {
   });
 }
 
+// Khách khai tài khoản nhận tiền hoàn trên trang tra cứu (đơn đã thanh toán bị hủy / từ chối, đang "Chờ hoàn tiền").
+// account: { bankBin, accountNumber, accountName }; trả về thông tin đơn mới nhất.
+export async function submitRefundAccountPublic(orderNumber, phone, account) {
+  return api(`/returns/track/${encodeURIComponent(orderNumber.trim())}/refund-account`, {
+    method: 'POST',
+    body: { phone, bankBin: account.bankBin, accountNumber: account.accountNumber, accountName: account.accountName }
+  });
+}
+
 export async function createPublicReturnRequest(data) {
   return post('/returns/public', data);
 }

@@ -661,7 +661,9 @@ export default function OrderListPage({ fixedSource }) {
   // Thanh bộ lọc: tìm kiếm, ngày đặt, nguồn đơn (chủ shop); dùng chung cho khách và chủ shop.
   // Mọi ô cùng kiểu với ô lọc ngày dùng chung: nhãn nằm trên ô, cao 44, viền giống nhau.
   const filterBar = (searchPlaceholder) => (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 1.5 }}>
+    // Màn hình rộng (xl): cả thanh nằm trên 1 dòng, ô Tìm kiếm co lại nhường chỗ (nút Bỏ lọc không bị rớt xuống dòng riêng);
+    // màn hình hẹp hơn vẫn xuống dòng như cũ
+    <Box sx={{ display: 'flex', flexWrap: { xs: 'wrap', xl: 'nowrap' }, alignItems: 'flex-end', gap: 1.5 }}>
       <FilterField label="Tìm kiếm" grow>
         <TextField
           fullWidth
@@ -693,11 +695,11 @@ export default function OrderListPage({ fixedSource }) {
         }}
       />
       {/* Đơn vị vận chuyển và sắp xếp, như 2 ô chọn trên Kênh người bán */}
-      <FilterField label="Đơn vị vận chuyển" width={200}>
-        <LabeledSelect value={carrierFilter} onChange={filter(setCarrierFilter)} options={CARRIER_FILTERS} width={200} />
+      <FilterField label="Đơn vị vận chuyển" width={170}>
+        <LabeledSelect value={carrierFilter} onChange={filter(setCarrierFilter)} options={CARRIER_FILTERS} width={170} />
       </FilterField>
-      <FilterField label="Sắp xếp theo" width={240}>
-        <LabeledSelect value={sort} onChange={filter(setSort)} options={sortOptionsFor(boardTab)} width={240} />
+      <FilterField label="Sắp xếp theo" width={220}>
+        <LabeledSelect value={sort} onChange={filter(setSort)} options={sortOptionsFor(boardTab)} width={220} />
       </FilterField>
 
       <FilterResetButton onClick={resetFilters} disabled={!barFiltered} />
@@ -912,8 +914,12 @@ export default function OrderListPage({ fixedSource }) {
             <TableBody>
               {items.map((order, i) => {
                 const statusMeta = orderStatusMeta(order.orderStatus);
-                // Sự cố giao hàng (giao thất bại / đang hoàn / đã hoàn) hiện thêm dưới trạng thái đơn
-                const shipIssue = SHIP_ISSUES.includes(order.store?.shipmentStatus) ? shipmentStatusLabel(order.store.shipmentStatus) : null;
+                // Sự cố giao hàng (giao thất bại / đang hoàn / đã hoàn) hiện thêm dưới trạng thái đơn;
+                // đơn đã hủy thì thôi ("Đã hủy" đã đủ rõ, không cần thêm "Đã hoàn hàng")
+                const shipIssue =
+                  !['CANCELLED', 'REJECTED', 'EXPIRED'].includes(order.orderStatus) && SHIP_ISSUES.includes(order.store?.shipmentStatus)
+                    ? shipmentStatusLabel(order.store.shipmentStatus)
+                    : null;
                 return (
                   // Bấm vào dòng (hoặc Enter) là mở chi tiết đơn, không cần nút xem riêng
                   <TableRow
