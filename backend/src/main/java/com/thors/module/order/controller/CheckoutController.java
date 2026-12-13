@@ -2,6 +2,7 @@ package com.thors.module.order.controller;
 
 import com.thors.module.order.dto.CreateOrderRequest;
 import com.thors.module.order.service.CheckoutService;
+import com.thors.module.order.service.ShippingFeeService;
 import com.thors.security.SessionUser;
 
 import org.springframework.http.HttpStatus;
@@ -28,6 +29,27 @@ public class CheckoutController {
     public ResponseEntity<Map<String, Object>> placeOrder(@RequestBody CreateOrderRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(checkoutService.placeOrder(currentUserId(), request));
+    }
+
+    /** Địa chỉ nhận dùng để tính phí ship, đúng như địa chỉ khách đã chọn (Tỉnh/Thành, Phường/Xã, chi tiết). */
+    public record ShippingFeeRequest(String provinceName, String wardName, String addressDetail) {}
+
+    /**
+     * Phí vận chuyển tới địa chỉ khách chọn trên trang Đặt hàng. source = SELF (quãng đường từ cửa hàng không quá
+     * 5 km: cửa hàng tự giao, miễn phí), GHN (giá GHN) hoặc DEFAULT (GHN không trả lời được, phí mặc định 30.000đ);
+     * distanceKm = null khi không xác định được vị trí chính xác của địa chỉ.
+     */
+    @PostMapping("/shipping-fee")
+    public Map<String, Object> shippingFee(@RequestBody ShippingFeeRequest request) {
+        currentUserId(); // chỉ khách đã đăng nhập, tránh bị gọi tràn lan tới GHN
+        ShippingFeeService.Quote quote =
+                checkoutService.shippingFee(request.provinceName(), request.wardName(), request.addressDetail());
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("shippingFee", quote.fee());
+        body.put("source", quote.source());
+        body.put("distanceKm", quote.distanceKm());
+        body.put("freeRadiusKm", quote.freeRadiusKm());
+        return body;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

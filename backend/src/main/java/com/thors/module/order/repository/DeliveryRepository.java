@@ -14,13 +14,21 @@ public class DeliveryRepository {
         this.db = db;
     }
 
-    public record Geo(String address) {}
+    /**
+     * shippingFee: phí ship khách trả (0 = khách trong bán kính tự giao, miễn phí); orderDate: giờ UTC như cột
+     * orders.order_date; facebook: đơn tạo từ Facebook Messenger (không qua trang Đặt hàng).
+     */
+    public record Geo(String address, java.math.BigDecimal shippingFee, java.time.LocalDateTime orderDate,
+                      boolean facebook) {}
 
     public Optional<Geo> findOnline(int orderId) {
         List<Geo> rows =
                 db.query(
-                        "SELECT delivery_address FROM orders WHERE order_id = ? AND order_type = 'Online'",
-                        (rs, i) -> new Geo(rs.getString("delivery_address")),
+                        """
+                        SELECT delivery_address, shipping_fee, order_date, facebook_psid IS NOT NULL AS facebook
+                        FROM orders WHERE order_id = ? AND order_type = 'Online'""",
+                        (rs, i) -> new Geo(rs.getString("delivery_address"), rs.getBigDecimal("shipping_fee"),
+                                rs.getObject("order_date", java.time.LocalDateTime.class), rs.getBoolean("facebook")),
                         orderId);
         return rows.stream().findFirst();
     }
