@@ -94,7 +94,7 @@ public class ShippingFeeService {
         if (blank(provinceName) || blank(wardName)) {
             throw new IllegalArgumentException("Vui lòng chọn địa chỉ nhận hàng để tính phí vận chuyển.");
         }
-        Double distanceKm = roadDistanceKm(provinceName.trim(), wardName.trim(), addressDetail);
+        Double distanceKm = roadDistanceKm(wardName.trim(), addressDetail);
         if (distanceKm != null && distanceKm <= selfRadiusKm) {
             return new Quote(BigDecimal.ZERO, SOURCE_SELF, distanceKm, selfRadiusKm);
         }
@@ -104,11 +104,15 @@ public class ShippingFeeService {
 
     /**
      * Quãng đường đi thật (km, làm tròn 0,1) từ cửa hàng tới vị trí chính xác của địa chỉ; null nếu không tìm
-     * được vị trí chính xác (chỉ biết Phường/Xã thì không đủ chắc) hoặc không tính được đường đi.
+     * được vị trí chính xác hoặc không tính được đường đi.
+     *
+     * <p>Đường đi luôn dài hơn hoặc bằng đường thẳng, nên địa chỉ được miễn phí chắc chắn nằm trong vòng
+     * {@code selfRadiusKm} (đường thẳng) quanh cửa hàng: chỉ cần tìm địa chỉ trong khung đó (một lần hỏi
+     * Nominatim). Không thấy trong khung thì địa chỉ ở xa, tính phí GHN và không cần biết quãng đường.
      */
-    private Double roadDistanceKm(String provinceName, String wardName, String addressDetail) {
-        Optional<OsmGeocoder.Point> place = geocoder.locate(wardName, provinceName)
-                .flatMap(center -> geocoder.locatePlace(addressDetail, wardName, center));
+    private Double roadDistanceKm(String wardName, String addressDetail) {
+        Optional<OsmGeocoder.Point> place = geocoder.locateNear(
+                addressDetail, wardName, new OsmGeocoder.Point(storeLat, storeLng), selfRadiusKm);
         if (place.isEmpty()) return null;
         OptionalDouble road = router.drivingKm(storeLat, storeLng, place.get().lat(), place.get().lng());
         return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;

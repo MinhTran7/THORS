@@ -406,7 +406,7 @@ export default function CheckoutPage() {
       return undefined;
     }
     let cancelled = false;
-    setShipFee((s) => ({ ...s, status: 'loading' }));
+    setShipFee((s) => ({ ...s, status: 'loading', error: null }));
     api('/checkout/shipping-fee', {
       method: 'POST',
       body: { provinceName: feeProvince, wardName: feeWard, addressDetail: feeDetail }
@@ -421,8 +421,17 @@ export default function CheckoutPage() {
             freeRadiusKm: r?.freeRadiusKm ?? null
           });
       })
-      .catch(() => {
-        if (!cancelled) setShipFee({ status: 'error', fee: 0, source: null, distanceKm: null });
+      .catch((e) => {
+        if (cancelled) return;
+        // Ghi kèm mã HTTP để biết nguyên nhân (vd 404/403: backend chưa chạy lại bản mới, 401: hết phiên đăng nhập)
+        const reason = e?.message || 'Không xử lý được yêu cầu.';
+        setShipFee({
+          status: 'error',
+          fee: 0,
+          source: null,
+          distanceKm: null,
+          error: e?.status ? `${reason} (mã lỗi ${e.status})` : reason
+        });
       });
     return () => {
       cancelled = true;
@@ -954,6 +963,11 @@ export default function CheckoutPage() {
                 {shipFee.status === 'ready' && shipFee.source === 'DEFAULT' && (
                   <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
                     Chưa lấy được giá từ GHN nên áp dụng phí vận chuyển mặc định.
+                  </Typography>
+                )}
+                {shipFee.status === 'error' && shipFee.error && (
+                  <Typography variant="caption" color="error" sx={{ mt: -1 }}>
+                    {shipFee.error}
                   </Typography>
                 )}
                 {shipFee.status === 'error' && (
