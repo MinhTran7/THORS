@@ -11,60 +11,58 @@ import com.thors.module.imagesearch.color.ColorNames;
 import com.thors.module.imagesearch.color.ProductGroup;
 import com.thors.module.imagesearch.color.TypeClassifier;
 import com.thors.module.imagesearch.config.ImageSearchProperties;
+import com.thors.module.imagesearch.controller.ImageSearchController;
 import com.thors.module.imagesearch.model.ImageDecoder;
 import com.thors.module.imagesearch.model.ImageEncoder;
 import com.thors.module.imagesearch.model.ImageEncoder.Vectors;
-import com.thors.module.imagesearch.model.OnnxImageEncoder;
 import com.thors.module.imagesearch.repository.ImageSearchRepository;
 import com.thors.module.imagesearch.repository.ImageSearchRepository.CatalogImage;
 import com.thors.module.imagesearch.repository.ImageSearchRepository.ProductRoot;
 import com.thors.module.imagesearch.service.CatalogIndex.Entry;
 import com.thors.module.imagesearch.service.CatalogIndex.ProductScore;
+import com.thors.module.imagesearch.service.ImageSearchResult.ColorStock;
+import com.thors.module.imagesearch.service.ImageSearchResult.DetectedColor;
+import com.thors.module.imagesearch.service.ImageSearchService.ColorTotal;
+import com.thors.module.imagesearch.service.ImageSearchService.Decision;
 import com.thors.module.shop.repository.ShopRepository;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.io.OutputStream;
+import java.io.IOException;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HexFormat;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
-import java.util.stream.Stream;
 import javax.imageio.ImageIO;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.MockedStatic;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockMakers;
+import org.mockito.MockedStatic;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Unit test cho chức năng "Tìm sản phẩm bằng ảnh", viết theo sheet "Image Search" của Report-5.1_Unit Test
- * (UTC-IMG-001..031). Mỗi test mang đúng mã Test Case ID trong sheet. Không tải mô hình thật: file mô hình là
- * file giả trong thư mục tạm, máy chủ tải ảnh / mô hình là HttpServer cục bộ, OnnxImageEncoder và
- * BackgroundRemover được thay bằng mock khi khởi tạo.
+ * (UTC-IMG-001..072). Mỗi test mang đúng mã Test Case ID trong sheet. Không tải mô hình thật: encoder, chỉ mục và
+ * repository là mock; ảnh sản phẩm tải qua HttpServer cục bộ.
  */
 @DisplayName("Tìm sản phẩm bằng ảnh - Unit Test")
 class ImageSearchUnitTest {
@@ -74,18 +72,93 @@ class ImageSearchUnitTest {
 
     /** Ảnh JPEG hợp lệ đúng size byte (ảnh nhiễu 64x64, phần thừa sau EOI được bộ đọc JPEG bỏ qua). */
     static byte[] jpeg(int size) throws Exception {
-        BufferedImage img = new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB);
-        Random r = new Random(1);
-        for (int y = 0; y < 64; y++)
-            for (int x = 0; x < 64; x++) img.setRGB(x, y, r.nextInt(0xFFFFFF));
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(img, "jpg", out);
-        byte[] raw = out.toByteArray();
+        byte[] raw = encode(noise(64, 64), "jpg");
         assertTrue(raw.length <= size);
         return Arrays.copyOf(raw, size);
     }
 
-    /** Dự án dùng mock-maker-subclass; class final / static / constructor cần mock-maker-inline cho riêng mock đó. */
+    static BufferedImage noise(int w, int h) {
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Random r = new Random(1);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) img.setRGB(x, y, r.nextInt(0xFFFFFF));
+        return img;
+    }
+
+    static byte[] encode(BufferedImage img, String format) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(img, format, out), "ghi được " + format);
+        return out.toByteArray();
+    }
+
+    static byte[] png(int w, int h) throws IOException {
+        return encode(noise(w, h), "png");
+    }
+
+    /** PNG 1 bit trắng đen (rất nhẹ), dùng cho ảnh kích thước lớn. */
+    static byte[] binaryPng(int w, int h) throws IOException {
+        return encode(new BufferedImage(w, h, BufferedImage.TYPE_BYTE_BINARY), "png");
+    }
+
+    /**
+     * WEBP lossless (VP8L) một màu, ghi tay: không biến đổi, không bảng màu, 5 mã tiền tố "simple" một ký hiệu
+     * nên mỗi điểm ảnh tốn 0 bit.
+     */
+    static byte[] webp(int w, int h) {
+        BitWriter b = new BitWriter();
+        b.bits(0x2f, 8);
+        b.bits(w - 1, 14);
+        b.bits(h - 1, 14);
+        b.bits(0, 1); // alpha_is_used
+        b.bits(0, 3); // version
+        b.bits(0, 1); // không có transform
+        b.bits(0, 1); // không color cache
+        b.bits(0, 1); // không meta prefix code
+        int[] symbols = {0x80, 0x40, 0x20, 0xff, 0}; // xanh lá, đỏ, xanh dương, alpha, khoảng cách
+        for (int s : symbols) {
+            b.bits(1, 1); // simple code
+            b.bits(0, 1); // 1 ký hiệu
+            b.bits(1, 1); // ký hiệu 8 bit
+            b.bits(s, 8);
+        }
+        byte[] vp8l = b.bytes();
+        int chunk = vp8l.length + (vp8l.length % 2);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes("RIFF".getBytes(StandardCharsets.US_ASCII));
+        le32(out, 4 + 8 + chunk);
+        out.writeBytes("WEBPVP8L".getBytes(StandardCharsets.US_ASCII));
+        le32(out, vp8l.length);
+        out.writeBytes(vp8l);
+        if (vp8l.length % 2 == 1) out.write(0);
+        return out.toByteArray();
+    }
+
+    private static void le32(ByteArrayOutputStream out, int v) {
+        for (int i = 0; i < 4; i++) out.write((v >>> (8 * i)) & 0xff);
+    }
+
+    private static final class BitWriter {
+        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        private int cur, used;
+
+        void bits(int value, int n) {
+            for (int i = 0; i < n; i++) {
+                cur |= ((value >>> i) & 1) << used;
+                if (++used == 8) {
+                    out.write(cur);
+                    cur = 0;
+                    used = 0;
+                }
+            }
+        }
+
+        byte[] bytes() {
+            if (used > 0) out.write(cur);
+            return out.toByteArray();
+        }
+    }
+
+    /** Dự án dùng mock-maker-subclass; class final / static cần mock-maker-inline cho riêng mock đó. */
     static <T> T inline(Class<T> type) {
         return mock(type, withSettings().mockMaker(MockMakers.INLINE));
     }
@@ -96,140 +169,132 @@ class ImageSearchUnitTest {
         return p;
     }
 
-    static Object field(Object target, String name) throws Exception {
-        Field f = ImageSearchEngine.class.getDeclaredField(name);
+    static Object get(Class<?> type, Object target, String name) throws Exception {
+        Field f = type.getDeclaredField(name);
         f.setAccessible(true);
         return f.get(target);
     }
 
-    static void setField(Class<?> type, Object target, String name, Object value) throws Exception {
+    static void set(Class<?> type, Object target, String name, Object value) throws Exception {
         Field f = type.getDeclaredField(name);
         f.setAccessible(true);
         f.set(target, value);
     }
 
-    static Object call(ImageSearchEngine engine, String method) throws Exception {
-        Method m = ImageSearchEngine.class.getDeclaredMethod(method);
-        m.setAccessible(true);
-        return m.invoke(engine);
+    static void api(int status, String code, String message, Executable call) {
+        ApiException e = assertThrows(ApiException.class, call);
+        assertEquals(status, e.status);
+        assertEquals(code, e.code);
+        assertEquals(message, e.getMessage());
     }
 
-    static String sha256(byte[] bytes) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    /** Vector 2 chiều có tích vô hướng với (1, 0) đúng bằng d. */
+    static float[] at(double d) {
+        return new float[] {(float) d, (float) Math.sqrt(Math.max(0, 1 - d * d))};
     }
 
-    static Vectors vec(float... original) {
-        return new Vectors(original, original);
+    static final float[] Q = {1, 0};
+
+    static ColorClassifier.Guess color(String name, double p) {
+        return new ColorClassifier.Guess(ProductGroup.fold(name), name, ColorNames.familyOf(name), p);
     }
 
-    /** Máy chủ HTTP cục bộ thay cho Cloudinary / nơi tải mô hình; đếm số lần mỗi đường dẫn được gọi. */
-    static final class FakeServer implements AutoCloseable {
-        final HttpServer server;
-        final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
+    static ColorTotal total(String name, int stock) {
+        return new ColorTotal(name, ColorNames.familyOf(name), stock);
+    }
 
-        FakeServer() throws Exception {
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.start();
+    // ================================================================== ImageSearchService.status
+
+    @Nested
+    @DisplayName("ImageSearchService.status()")
+    class StatusTests {
+        ImageSearchEngine engine;
+        ImageSearchService service;
+
+        @BeforeEach
+        void setUp() {
+            engine = mock(ImageSearchEngine.class);
+            service = new ImageSearchService(engine, props(), mock(ImageSearchRepository.class),
+                    mock(ShopRepository.class), inline(ColorClassifier.class));
         }
 
-        FakeServer serve(String path, int status, byte[] body) {
-            hits.put(path, new AtomicInteger());
-            server.createContext(path, ex -> {
-                hits.get(path).incrementAndGet();
-                ex.getRequestBody().readAllBytes();
-                ex.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
-                if (body.length > 0) {
-                    try (OutputStream o = ex.getResponseBody()) {
-                        o.write(body);
-                    }
-                }
-                ex.close();
-            });
-            return this;
+        void state(ImageSearchEngine.State s, String message) {
+            when(engine.state()).thenReturn(s);
+            when(engine.message()).thenReturn(message);
         }
 
-        String url(String path) {
-            return "http://127.0.0.1:" + server.getAddress().getPort() + path;
+        @Test
+        @DisplayName("UTC-IMG-001: Đã sẵn sàng")
+        void img001() {
+            state(ImageSearchEngine.State.READY, "");
+            assertEquals(Map.of("enabled", true, "ready", true, "message", ""), service.status());
         }
 
-        int hits(String path) {
-            return hits.get(path).get();
+        @Test
+        @DisplayName("UTC-IMG-002: Đang tải mô hình")
+        void img002() {
+            state(ImageSearchEngine.State.LOADING, "Đang tải mô hình AI...");
+            assertEquals(Map.of("enabled", true, "ready", false, "message", "Đang tải mô hình AI..."), service.status());
         }
 
-        @Override
-        public void close() {
-            server.stop(0);
+        @Test
+        @DisplayName("UTC-IMG-003: Tính năng tắt")
+        void img003() {
+            state(ImageSearchEngine.State.DISABLED, "");
+            assertEquals(Map.of("enabled", false, "ready", false, "message", ""), service.status());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-004: Khởi tạo lỗi")
+        void img004() {
+            state(ImageSearchEngine.State.ERROR, "Chưa dùng được tìm bằng ảnh: Connection refused");
+            assertEquals(Map.of("enabled", true, "ready", false,
+                    "message", "Chưa dùng được tìm bằng ảnh: Connection refused"), service.status());
         }
     }
 
-    /** Ghi file ONNX (protobuf ModelProto) tối giản bằng tay, để test khởi tạo không cần mô hình thật. */
-    static final class TinyOnnx {
-        private TinyOnnx() {}
+    // ================================================================== ImageSearchController.search
 
-        static byte[] reduceMean(String input, String output) {
-            byte[] axes = cat(str(1, "axes"), ints(8, 2), ints(8, 3), varint(20, 7));
-            byte[] keepdims = cat(str(1, "keepdims"), varint(3, 0), varint(20, 2));
-            byte[] node = cat(str(1, input), str(2, output), str(4, "ReduceMean"), msg(5, axes), msg(5, keepdims));
-            return model(node, valueInfo(input, -1, 3, -1, -1), valueInfo(output, -1, 3));
+    @Nested
+    @DisplayName("ImageSearchController.search(MultipartFile image)")
+    class ControllerTests {
+        ImageSearchService service;
+        ImageSearchController controller;
+
+        @BeforeEach
+        void setUp() {
+            service = mock(ImageSearchService.class);
+            controller = new ImageSearchController(service);
         }
 
-        static byte[] identity(String input, String output) {
-            byte[] node = cat(str(1, input), str(2, output), str(4, "Identity"));
-            return model(node, valueInfo(input, -1, 3, -1, -1), valueInfo(output, -1, 3, -1, -1));
+        @Test
+        @DisplayName("UTC-IMG-005: Chuyển byte ảnh cho service, trả kết quả")
+        void img005() throws Exception {
+            byte[] bytes = jpeg(200 * 1024);
+            ImageSearchResult result = new ImageSearchResult("AVAILABLE", "m", null, null, List.of(), null);
+            when(service.search(bytes)).thenReturn(result);
+
+            ImageSearchResult r = controller.search(new MockMultipartFile("image", "ao.jpg", "image/jpeg", bytes));
+
+            verify(service).search(bytes);
+            assertEquals("AVAILABLE", r.status());
         }
 
-        private static byte[] model(byte[] node, byte[] in, byte[] out) {
-            byte[] graph = cat(msg(1, node), str(2, "g"), msg(11, in), msg(12, out));
-            return cat(varint(1, 7), msg(7, graph), msg(8, varint(2, 13)));
-        }
+        @Test
+        @DisplayName("UTC-IMG-006: Không đọc được file gửi lên")
+        void img006() throws Exception {
+            MultipartFile broken = mock(MultipartFile.class);
+            when(broken.getBytes()).thenThrow(new IOException("broken"));
 
-        /** dim < 0 = kích thước động. */
-        private static byte[] valueInfo(String name, int... dims) {
-            byte[] shape = new byte[0];
-            for (int i = 0; i < dims.length; i++) {
-                shape = cat(shape, msg(1, dims[i] < 0 ? str(2, "d" + i) : varint(1, dims[i])));
-            }
-            byte[] tensor = cat(varint(1, 1), msg(2, shape));
-            return cat(str(1, name), msg(2, msg(1, tensor)));
-        }
-
-        private static byte[] ints(int field, long v) {
-            return varint(field, v);
-        }
-
-        private static byte[] varint(int field, long v) {
-            return cat(raw((long) field << 3), raw(v));
-        }
-
-        private static byte[] str(int field, String s) {
-            return msg(field, s.getBytes(StandardCharsets.UTF_8));
-        }
-
-        private static byte[] msg(int field, byte[] body) {
-            return cat(raw(((long) field << 3) | 2), raw(body.length), body);
-        }
-
-        private static byte[] raw(long v) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            while ((v & ~0x7FL) != 0) {
-                out.write((int) ((v & 0x7F) | 0x80));
-                v >>>= 7;
-            }
-            out.write((int) v);
-            return out.toByteArray();
-        }
-
-        private static byte[] cat(byte[]... parts) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            for (byte[] p : parts) out.writeBytes(p);
-            return out.toByteArray();
+            api(400, "IMAGE_INVALID", "Không đọc được ảnh gửi lên.", () -> controller.search(broken));
+            verifyNoInteractions(service);
         }
     }
 
     // ================================================================== ImageSearchService.search
 
     @Nested
-    @DisplayName("ImageSearchService.search(byte[] image)")
+    @DisplayName("ImageSearchService.search(byte[] upload)")
     class SearchTests {
         ImageSearchProperties props;
         ImageSearchEngine engine;
@@ -249,111 +314,214 @@ class ImageSearchUnitTest {
             repo = mock(ImageSearchRepository.class);
             shop = mock(ShopRepository.class);
             colors = inline(ColorClassifier.class);
+            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
             when(engine.encoder()).thenReturn(encoder);
             when(engine.index()).thenReturn(index);
+            when(index.rank(any(Vectors.class))).thenReturn(List.of());
+            when(repo.findVisibleProductRoots()).thenReturn(List.of());
             service = new ImageSearchService(engine, props, repo, shop, colors);
         }
 
+        ImageSearchService withSlots(int n) {
+            props.setMaxConcurrentSearches(n);
+            return new ImageSearchService(engine, props, repo, shop, colors);
+        }
+
+        static final String NOT_READY = "Tính năng tìm bằng ảnh đang khởi động, vui lòng thử lại sau ít phút.";
+
         @Test
-        @DisplayName("UTC-IMG-001: Tính năng đang tắt: 404, không decode ảnh, không gọi encoder")
-        void img001() throws Exception {
+        @DisplayName("UTC-IMG-007: Tính năng đang tắt")
+        void img007() throws Exception {
             when(engine.state()).thenReturn(ImageSearchEngine.State.DISABLED);
+
             byte[] image = jpeg(200 * 1024);
-            try (MockedStatic<ImageDecoder> decoder = mockStatic(ImageDecoder.class, withSettings().mockMaker(MockMakers.INLINE))) {
-                ApiException e = assertThrows(ApiException.class, () -> service.search(image));
-                assertEquals(404, e.status);
-                decoder.verify(() -> ImageDecoder.decode(any()), never());
-            }
+            api(404, "IMAGE_SEARCH_DISABLED", "Tính năng tìm bằng ảnh chưa được bật.", () -> service.search(image));
             verifyNoInteractions(encoder);
         }
 
         @Test
-        @DisplayName("UTC-IMG-002: Mô hình đang tải: 503, không gọi encoder")
-        void img002() throws Exception {
+        @DisplayName("UTC-IMG-008: Mô hình đang tải")
+        void img008() throws Exception {
             when(engine.state()).thenReturn(ImageSearchEngine.State.LOADING);
 
-            ApiException e = assertThrows(ApiException.class, () -> service.search(jpeg(200 * 1024)));
-            assertEquals(503, e.status);
+            byte[] image = jpeg(200 * 1024);
+            api(503, "IMAGE_SEARCH_NOT_READY", NOT_READY, () -> service.search(image));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-009: READY nhưng chưa có encoder")
+        void img009() throws Exception {
+            when(engine.encoder()).thenReturn(null);
+
+            byte[] image = jpeg(200 * 1024);
+            api(503, "IMAGE_SEARCH_NOT_READY", NOT_READY, () -> service.search(image));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-010: Không gửi ảnh (null)")
+        void img010() {
+            api(400, "IMAGE_REQUIRED", "Vui lòng chọn hoặc chụp một ảnh.", () -> service.search(null));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-011: Ảnh rỗng (0 byte)")
+        void img011() {
+            api(400, "IMAGE_REQUIRED", "Vui lòng chọn hoặc chụp một ảnh.", () -> service.search(new byte[0]));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-012: Ảnh đúng 8 MB qua bước kiểm tra dung lượng, được giải mã")
+        void img012() throws Exception {
+            when(encoder.encodeBoth(any())).thenReturn(new Vectors(Q, Q));
+            byte[] image = jpeg(8 * MB);
+            try (MockedStatic<ImageDecoder> decoder = mockStatic(ImageDecoder.class,
+                    withSettings().mockMaker(MockMakers.INLINE).defaultAnswer(CALLS_REAL_METHODS))) {
+                assertDoesNotThrow(() -> service.search(image));
+                decoder.verify(() -> ImageDecoder.decode(image));
+            }
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-013: Ảnh 8 MB + 1 byte")
+        void img013() throws Exception {
+            byte[] image = jpeg(8 * MB + 1);
+            api(400, "IMAGE_TOO_LARGE", "Ảnh quá lớn, vui lòng chọn ảnh nhỏ hơn 8 MB.", () -> service.search(image));
             verifyNoInteractions(encoder);
         }
 
         @Test
-        @DisplayName("UTC-IMG-003: Ảnh 8 MB + 1 byte: 400, không gọi encoder")
-        void img003() throws Exception {
-            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
+        @DisplayName("UTC-IMG-014: File văn bản không phải ảnh")
+        void img014() {
+            byte[] text = "hello ".repeat(200).substring(0, 1000).getBytes(StandardCharsets.UTF_8);
 
-            ApiException e = assertThrows(ApiException.class, () -> service.search(jpeg(8 * MB + 1)));
-            assertEquals(400, e.status);
+            api(400, "IMAGE_INVALID", "Không đọc được ảnh. Vui lòng chụp lại hoặc chọn ảnh JPG / PNG.",
+                    () -> service.search(text));
             verifyNoInteractions(encoder);
         }
 
         @Test
-        @DisplayName("UTC-IMG-004: Ảnh đúng 8 MB vẫn được xử lý")
-        void img004() throws Exception {
-            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
-            when(encoder.encodeBoth(any())).thenReturn(vec(1, 0));
-
-            assertDoesNotThrow(() -> service.search(jpeg(8 * MB)));
-            verify(encoder).encodeBoth(any());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-005: File văn bản không đọc được: 400, không gọi encoder")
-        void img005() {
-            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
-            byte[] text = "day khong phai anh. ".repeat(52).substring(0, 1024).getBytes(StandardCharsets.UTF_8);
-
-            ApiException e = assertThrows(ApiException.class, () -> service.search(text));
-            assertEquals(400, e.status);
-            verifyNoInteractions(encoder);
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-006: Hệ thống bận (không lấy được slot sau 3 giây): 429, không gọi encoder")
-        void img006() throws Exception {
-            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
-            Semaphore slots = mock(Semaphore.class);
-            when(slots.tryAcquire(3, TimeUnit.SECONDS)).thenReturn(false);
-            setField(ImageSearchService.class, service, "slots", slots);
-
-            ApiException e = assertThrows(ApiException.class, () -> service.search(jpeg(200 * 1024)));
-            assertEquals(429, e.status);
-            verify(slots).tryAcquire(3, TimeUnit.SECONDS);
-            verifyNoInteractions(encoder);
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-007: Ảnh sản phẩm 17: AVAILABLE, sản phẩm 17 đứng đầu, trả slot sau khi xong")
-        void img007() throws Exception {
-            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
-            Vectors v = new Vectors(new float[] {1, 0}, new float[] {0, 1});
+        @DisplayName("UTC-IMG-015: Ảnh hợp lệ: encodeBoth 1 lần, trả slot, trả kết quả của answer")
+        void img015() throws Exception {
+            Vectors v = new Vectors(Q, Q);
             when(encoder.encodeBoth(any())).thenReturn(v);
-            when(index.rank(v)).thenReturn(List.of(new ProductScore(17, 0.90)));
-            when(repo.findVisibleProductRoots()).thenReturn(List.of(new ProductRoot(17, 1, "Áo")));
-            when(repo.findProductCards(anyCollection())).thenReturn(List.of(Map.of("productId", 17,
-                    "productName", "Áo thun trắng", "categoryName", "Áo thun", "imageUrl", "https://img/17.jpg",
-                    "minPrice", new BigDecimal("150000"), "maxPrice", new BigDecimal("150000"))));
-            when(shop.findVariants(17)).thenReturn(List.of(Map.of("color", "Trắng", "stock", 3)));
-            when(colors.guess(any(), any()))
-                    .thenReturn(new ColorClassifier.Guess("trang", "Trắng", ColorNames.familyOf("Trắng"), 0.9));
-            Field f = ImageSearchService.class.getDeclaredField("slots");
-            f.setAccessible(true);
-            Semaphore slots = (Semaphore) f.get(service);
+            Semaphore slots = (Semaphore) get(ImageSearchService.class, service, "slots");
             int permits = slots.availablePermits();
 
-            ImageSearchResult r = service.search(jpeg(200 * 1024));
+            ImageSearchResult r = service.search(png(64, 64));
 
-            verify(encoder).encodeBoth(any());
+            ArgumentCaptor<BufferedImage> image = ArgumentCaptor.forClass(BufferedImage.class);
+            verify(encoder, times(1)).encodeBoth(image.capture());
+            assertEquals(64, image.getValue().getWidth());
+            assertEquals(64, image.getValue().getHeight());
+            assertEquals(4, permits);
             assertEquals(permits, slots.availablePermits(), "slot được trả lại");
-            assertEquals("AVAILABLE", r.status());
-            assertEquals(17, r.product().productId());
+            assertEquals(service.answer(v), r);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-016: Lượt khác giữ slot quá 3 giây")
+        void img016() throws Exception {
+            ImageSearchService one = withSlots(1);
+            Semaphore slots = (Semaphore) get(ImageSearchService.class, one, "slots");
+            slots.acquire(); // lượt tìm khác đang giữ
+            byte[] image = png(64, 64);
+
+            api(429, "IMAGE_SEARCH_BUSY", "Hệ thống đang bận, vui lòng thử lại sau vài giây.", () -> one.search(image));
+            verifyNoInteractions(encoder);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-017: Bị interrupt khi đang chờ slot")
+        void img017() throws Exception {
+            ImageSearchService one = withSlots(1);
+            Semaphore slots = (Semaphore) get(ImageSearchService.class, one, "slots");
+            slots.acquire(); // giữ slot để luồng tìm phải chờ
+            byte[] image = png(64, 64);
+            var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            var flag = new java.util.concurrent.atomic.AtomicBoolean();
+            Thread searcher = new Thread(() -> {
+                try {
+                    one.search(image);
+                } catch (Throwable t) {
+                    error.set(t);
+                }
+                flag.set(Thread.currentThread().isInterrupted());
+            });
+            searcher.start();
+            while (!slots.hasQueuedThreads()) Thread.sleep(5); // đang chờ slot
+            searcher.interrupt();
+            searcher.join(5000);
+
+            ApiException e = assertInstanceOf(ApiException.class, error.get());
+            assertEquals(503, e.status);
+            assertEquals("IMAGE_SEARCH_BUSY", e.code);
+            assertEquals("Hệ thống đang bận, vui lòng thử lại.", e.getMessage());
+            assertTrue(flag.get(), "cờ interrupt được đặt lại");
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-018: Encoder lỗi vẫn trả slot, lần sau không bị 429")
+        void img018() throws Exception {
+            ImageSearchService one = withSlots(1);
+            when(encoder.encodeBoth(any())).thenThrow(new RuntimeException("onnx")).thenReturn(new Vectors(Q, Q));
+            byte[] image = png(64, 64);
+
+            assertThrows(RuntimeException.class, () -> one.search(image));
+            ImageSearchResult second = assertDoesNotThrow(() -> one.search(image));
+            assertNotNull(second);
         }
     }
 
-    // ================================================================== answer / rank
+    // ================================================================== ImageDecoder.decode
 
     @Nested
-    @DisplayName("ImageSearchEngine.answer(Vectors v) / CatalogIndex.rank(Vectors v)")
+    @DisplayName("ImageDecoder.decode(byte[] bytes)")
+    class DecoderTests {
+
+        @Test
+        @DisplayName("UTC-IMG-019: JPEG 800x600")
+        void img019() throws Exception {
+            BufferedImage img = ImageDecoder.decode(encode(noise(800, 600), "jpg"));
+            assertEquals(800, img.getWidth());
+            assertEquals(600, img.getHeight());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-020: WEBP 400x400 (TwelveMonkeys)")
+        void img020() throws Exception {
+            BufferedImage img = ImageDecoder.decode(webp(400, 400));
+            assertEquals(400, img.getWidth());
+            assertEquals(400, img.getHeight());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-021: Không phải ảnh")
+        void img021() {
+            IOException e = assertThrows(IOException.class, () -> ImageDecoder.decode("not an image".getBytes()));
+            assertEquals("Định dạng ảnh không được hỗ trợ.", e.getMessage());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-022: Đúng 40.000.000 điểm ảnh vẫn giải mã")
+        void img022() throws Exception {
+            BufferedImage img = ImageDecoder.decode(binaryPng(8000, 5000));
+            assertEquals(8000, img.getWidth());
+            assertEquals(5000, img.getHeight());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-023: 40.005.000 điểm ảnh bị từ chối trước khi giải mã")
+        void img023() throws Exception {
+            byte[] big = binaryPng(8001, 5000);
+            IOException e = assertThrows(IOException.class, () -> ImageDecoder.decode(big));
+            assertEquals("Ảnh quá lớn.", e.getMessage());
+        }
+    }
+
+    // ================================================================== ImageSearchService.answer
+
+    @Nested
+    @DisplayName("ImageSearchService.answer(Vectors vectors)")
     class AnswerTests {
         ImageSearchProperties props;
         ImageSearchEngine engine;
@@ -361,9 +529,11 @@ class ImageSearchUnitTest {
         ImageSearchRepository repo;
         ShopRepository shop;
         ColorClassifier colors;
-        ImageSearchService service;
-        final Vectors v = new Vectors(new float[] {1, 0}, new float[] {1, 0});
-        final Map<Integer, String> categoryOf = new ConcurrentHashMap<>();
+        final Vectors v = new Vectors(Q, Q);
+        final Map<Integer, String> names = new HashMap<>();
+        final List<Integer> noCard = new ArrayList<>();
+        final List<ProductRoot> roots = new ArrayList<>();
+        final List<ProductScore> scores = new ArrayList<>();
 
         @BeforeEach
         void setUp() {
@@ -373,226 +543,695 @@ class ImageSearchUnitTest {
             repo = mock(ImageSearchRepository.class);
             shop = mock(ShopRepository.class);
             colors = inline(ColorClassifier.class);
-            when(engine.state()).thenReturn(ImageSearchEngine.State.READY);
             when(engine.index()).thenReturn(index);
+            when(index.rank(v)).thenReturn(scores);
+            when(repo.findVisibleProductRoots()).thenReturn(roots);
             when(repo.findProductCards(anyCollection())).thenAnswer(inv -> {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (Integer id : inv.<Collection<Integer>>getArgument(0)) {
-                    rows.add(Map.of("productId", id, "productName", "Sản phẩm " + id,
-                            "categoryName", categoryOf.getOrDefault(id, "Áo thun"), "imageUrl", "https://img/" + id + ".jpg",
+                    if (noCard.contains(id)) continue;
+                    rows.add(Map.of("productId", id, "productName", names.getOrDefault(id, "Sản phẩm " + id),
+                            "categoryName", "Danh mục " + id, "imageUrl", "https://img/" + id + ".jpg",
                             "minPrice", new BigDecimal("150000"), "maxPrice", new BigDecimal("150000")));
                 }
                 return rows;
             });
-            service = new ImageSearchService(engine, props, repo, shop, colors);
         }
 
-        /** Sản phẩm (id, điểm, danh mục gốc) theo thứ tự hạng. */
-        void ranked(Object... idScoreRoot) {
-            List<ProductScore> scores = new ArrayList<>();
-            List<ProductRoot> roots = new ArrayList<>();
-            for (int i = 0; i < idScoreRoot.length; i += 3) {
-                int id = (Integer) idScoreRoot[i];
-                String root = (String) idScoreRoot[i + 2];
-                scores.add(new ProductScore(id, (Double) idScoreRoot[i + 1]));
-                roots.add(new ProductRoot(id, root.hashCode(), root));
-            }
-            when(index.rank(v)).thenReturn(scores);
-            when(repo.findVisibleProductRoots()).thenReturn(roots);
+        ImageSearchService service(TypeClassifier.Guess type) {
+            Function<float[], TypeClassifier.Guess> types = type == null ? null : vector -> type;
+            return new ImageSearchService(engine, props, repo, shop, colors, types);
         }
 
-        ColorClassifier.Guess guess(String name) {
-            return new ColorClassifier.Guess(ProductGroup.fold(name), name, ColorNames.familyOf(name), 0.9);
+        /** Sản phẩm có trong xếp hạng (theo thứ tự truyền vào) và còn hiện trên web. */
+        void rank(int id, double score, String root) {
+            scores.add(new ProductScore(id, score));
+            visible(id, root);
+        }
+
+        /** Sản phẩm còn hiện trên web (danh mục gốc). */
+        void visible(int id, String root) {
+            roots.add(new ProductRoot(id, root.hashCode(), root));
+        }
+
+        void variants(int id, Object... colorStock) {
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (int i = 0; i < colorStock.length; i += 2)
+                rows.add(Map.of("color", colorStock[i], "stock", colorStock[i + 1]));
+            when(shop.findVariants(id)).thenReturn(rows);
+        }
+
+        static TypeClassifier.Guess type(String name, double notProduct) {
+            return new TypeClassifier.Guess(name, 0.9, notProduct);
+        }
+
+        static List<Integer> ids(ImageSearchResult r) {
+            return r.suggestions().stream().map(ImageSearchResult.Product::productId).toList();
+        }
+
+        static final String NOT_PRODUCT = "Ảnh này không giống sản phẩm thời trang nào (giày, dép, túi, balo, quần áo...). "
+                + "Bạn hãy chụp rõ món đồ cần tìm nhé.";
+
+        @Test
+        @DisplayName("UTC-IMG-024: Ảnh hoạt hình: NOT_PRODUCT, không xếp hạng")
+        void img024() {
+            ImageSearchResult r = service(type("Áo", 0.998)).answer(v);
+
+            assertEquals("NOT_PRODUCT", r.status());
+            assertEquals(NOT_PRODUCT, r.message());
+            assertNull(r.product());
+            assertEquals(List.of(), r.suggestions());
+            verify(index, never()).rank(any(Vectors.class));
         }
 
         @Test
-        @DisplayName("UTC-IMG-008: rank lấy điểm cao nhất mỗi sản phẩm, trung bình gốc / xóa nền, xếp giảm dần")
-        void img008() {
-            CatalogIndex real = new CatalogIndex();
-            real.sync(List.of(new CatalogImage(1, 17, "a"), new CatalogImage(2, 17, "b"), new CatalogImage(3, 20, "c")),
-                    img -> switch ((int) img.imageId()) {
-                        case 1 -> new Vectors(new float[] {1, 0}, new float[] {0.6f, 0.8f});
-                        case 2 -> new Vectors(new float[] {0.8f, 0.6f}, new float[] {1, 0});
-                        default -> new Vectors(new float[] {0.6f, 0.8f}, new float[] {0.8f, 0.6f});
-                    });
-
-            List<ProductScore> r = real.rank(v);
-
-            assertEquals(List.of(17, 20), r.stream().map(ProductScore::productId).toList());
-            // 17: gốc max(1, 0.8) = 1, xóa nền max(0.6, 1) = 1 -> 1.0 ; 20: (0.6 + 0.8) / 2 = 0.7
-            assertEquals(1.0, r.get(0).score(), 1e-6);
-            assertEquals(0.7, r.get(1).score(), 1e-6);
+        @DisplayName("UTC-IMG-025: notProduct đúng ngưỡng 0,5")
+        void img025() {
+            assertEquals("NOT_PRODUCT", service(type("Áo", 0.5)).answer(v).status());
         }
 
         @Test
-        @DisplayName("UTC-IMG-009: Điểm đúng 0,85: nhánh tự tin, đoán màu, AVAILABLE")
-        void img009() {
-            ranked(17, 0.85, "Áo");
-            when(shop.findVariants(17)).thenReturn(List.of(Map.of("color", "Trắng", "stock", 3)));
-            when(colors.guess(any(), any())).thenReturn(guess("Trắng"));
+        @DisplayName("UTC-IMG-026: Ảnh hàng thật (notProduct 0,14) được xếp hạng")
+        void img026() {
+            rank(55, 0.90, "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
 
-            ImageSearchResult r;
-            try (MockedStatic<ProductGroup> groups = mockStatic(ProductGroup.class, withSettings().mockMaker(MockMakers.INLINE).defaultAnswer(CALLS_REAL_METHODS))) {
-                r = service.answer(v);
-                groups.verify(() -> ProductGroup.of(anyString(), anyString()));
-            }
-            verify(colors).guess(any(), any());
+            ImageSearchResult r = service(type("Áo", 0.14)).answer(v);
+
+            assertNotEquals("NOT_PRODUCT", r.status());
+            verify(index).rank(v);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-027: Không có bộ đoán loại hàng")
+        void img027() {
+            rank(55, 0.90, "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
+
+            ImageSearchResult r = service(null).answer(v);
+
+            assertNotEquals("NOT_PRODUCT", r.status());
+            assertNotEquals("NOT_SOLD", r.status());
+            assertEquals(55, r.product().productId());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-028: Khớp chắc chắn, còn hàng đúng màu: AVAILABLE kèm màu và gợi ý cùng danh mục")
+        void img028() {
+            rank(55, 0.90, "Áo");
+            rank(56, 0.80, "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
+
+            ImageSearchResult r = service(null).answer(v);
+
             assertEquals("AVAILABLE", r.status());
+            assertEquals("Shop có mẫu này, còn hàng màu Đen.", r.message());
+            assertEquals(55, r.product().productId());
+            assertEquals(0.9, r.product().score());
+            assertEquals(List.of(new ColorStock("Đen", 5, true)), r.product().colors());
+            assertEquals(new DetectedColor("Đen", 0.9, true), r.detectedColor());
+            assertEquals(List.of(56), ids(r));
+            assertEquals("Áo", r.suggestionCategory());
         }
 
         @Test
-        @DisplayName("UTC-IMG-010: Điểm 0,849: SIMILAR, không đoán màu")
-        void img010() {
-            ranked(17, 0.849, "Áo");
-            when(shop.findVariants(17)).thenReturn(List.of(Map.of("color", "Trắng", "stock", 3)));
+        @DisplayName("UTC-IMG-029: Điểm đúng 0,85 đi nhánh khẳng định")
+        void img029() {
+            rank(55, 0.85, "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
 
-            ImageSearchResult r = service.answer(v);
+            ImageSearchResult r = service(null).answer(v);
+
+            verify(colors).guess(any(), any());
+            assertNotEquals("SIMILAR", r.status());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-030: Điểm 0,834: SIMILAR, không kết luận màu")
+        void img030() {
+            rank(12, 0.834, "Dép");
+            names.put(12, "Dép Bánh Mì");
+            variants(12, "Xám", 3, "Đen", 2);
+
+            ImageSearchResult r = service(null).answer(v);
 
             assertEquals("SIMILAR", r.status());
+            assertEquals("Sản phẩm giống nhất trong shop là \"Dép Bánh Mì\", nhưng có thể không phải cùng mẫu. "
+                    + "Bạn so lại ảnh giúp nhé.", r.message());
+            assertTrue(r.product().colors().stream().noneMatch(ColorStock::matches));
+            assertNull(r.detectedColor());
             verify(colors, never()).guess(any(), any());
         }
 
         @Test
-        @DisplayName("UTC-IMG-011: Điểm đúng 0,808: SIMILAR, lấy biến thể sản phẩm hạng 1")
-        void img011() {
-            ranked(17, 0.808, "Áo");
-            when(shop.findVariants(17)).thenReturn(List.of(Map.of("color", "Trắng", "stock", 3)));
+        @DisplayName("UTC-IMG-031: Điểm đúng 0,808 vẫn tính là khớp")
+        void img031() {
+            rank(12, 0.808, "Dép");
+            variants(12, "Xám", 3);
 
-            ImageSearchResult r = service.answer(v);
-
-            assertEquals("SIMILAR", r.status());
-            verify(shop).findVariants(17);
+            assertEquals("SIMILAR", service(null).answer(v).status());
         }
 
         @Test
-        @DisplayName("UTC-IMG-012: Điểm 0,807: đoán loại 'Áo', NOT_FOUND kèm 3 gợi ý cùng danh mục Áo")
-        void img012() {
-            ranked(40, 0.807, "Dép", 30, 0.80, "Áo", 31, 0.79, "Áo", 32, 0.78, "Áo");
-            AtomicInteger typeCalls = new AtomicInteger();
-            Function<float[], TypeClassifier.Guess> types = vector -> {
-                typeCalls.incrementAndGet();
-                return new TypeClassifier.Guess("Áo", 0.9);
-            };
-            ImageSearchService typed = new ImageSearchService(engine, props, repo, shop, colors, types);
+        @DisplayName("UTC-IMG-032: Điểm 0,807: NOT_FOUND kèm gợi ý cùng danh mục")
+        void img032() {
+            rank(12, 0.807, "Dép");
+            rank(13, 0.70, "Dép");
 
-            ImageSearchResult r = typed.answer(v);
-
-            assertTrue(typeCalls.get() > 0, "TypeClassifier.guess được gọi");
-            assertEquals("NOT_FOUND", r.status());
-            assertEquals("Áo", r.suggestionCategory());
-            assertEquals(List.of(30, 31, 32), r.suggestions().stream().map(ImageSearchResult.Product::productId).toList());
-            verify(shop, never()).findVariants(anyInt());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-013: Không khớp, 9 sản phẩm cùng danh mục: tối đa 5 gợi ý điểm cao nhất")
-        void img013() {
-            Object[] nine = new Object[27];
-            for (int i = 0; i < 9; i++) {
-                nine[i * 3] = 60 + i;
-                nine[i * 3 + 1] = 0.70 - i * 0.01;
-                nine[i * 3 + 2] = "Áo";
-            }
-            ranked(nine);
-
-            ImageSearchResult r = service.answer(v);
+            ImageSearchResult r = service(type("Dép", 0.01)).answer(v);
 
             assertEquals("NOT_FOUND", r.status());
-            assertTrue(r.suggestions().size() <= 5, "số gợi ý = " + r.suggestions().size());
-            assertEquals(List.of(60, 61, 62, 63, 64),
-                    r.suggestions().stream().map(ImageSearchResult.Product::productId).toList());
+            assertEquals("Shop chưa có mẫu này. Bạn có thể xem các sản phẩm khác bên dưới.", r.message());
+            assertNull(r.product());
+            assertEquals(List.of(12, 13), ids(r));
+            assertEquals("Dép", r.suggestionCategory());
         }
 
         @Test
-        @DisplayName("UTC-IMG-014: Khớp tự tin, màu Trắng hết hàng: OUT_OF_STOCK")
-        void img014() {
-            ranked(17, 0.90, "Áo");
-            when(shop.findVariants(17)).thenReturn(List.of(Map.of("color", "Trắng", "stock", 0)));
-            when(colors.guess(any(), any())).thenReturn(guess("Trắng"));
+        @DisplayName("UTC-IMG-033: Chỉ mục rỗng")
+        void img033() {
+            ImageSearchResult r = service(null).answer(v);
 
-            assertEquals("OUT_OF_STOCK", service.answer(v).status());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-015: Khớp tự tin, màu Đỏ không có (chỉ Trắng, Đen): COLOR_UNAVAILABLE")
-        void img015() {
-            ranked(17, 0.90, "Áo");
-            when(shop.findVariants(17)).thenReturn(List.of(Map.of("color", "Trắng", "stock", 2),
-                    Map.of("color", "Đen", "stock", 4)));
-            when(colors.guess(any(), any())).thenReturn(guess("Đỏ"));
-
-            assertEquals("COLOR_UNAVAILABLE", service.answer(v).status());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-016: Chỉ mục rỗng: rank trả [], NOT_FOUND, không lỗi")
-        void img016() {
-            CatalogIndex empty = new CatalogIndex();
-            when(engine.index()).thenReturn(empty);
-            when(repo.findVisibleProductRoots()).thenReturn(List.of());
-
-            assertEquals(List.of(), empty.rank(v));
-            ImageSearchResult r = assertDoesNotThrow(() -> service.answer(v));
             assertEquals("NOT_FOUND", r.status());
+            assertEquals("Shop chưa có mẫu này.", r.message());
+            assertEquals(List.of(), r.suggestions());
+            assertNull(r.suggestionCategory());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-034: Ảnh mũ, shop chỉ bán Áo, Quần: NOT_SOLD")
+        void img034() {
+            rank(55, 0.70, "Áo");
+            visible(60, "Quần");
+
+            ImageSearchResult r = service(type("Mũ", 0.01)).answer(v);
+
+            assertEquals("NOT_SOLD", r.status());
+            assertEquals("Hiện shop bán: Áo, Quần.", r.message());
+            assertNull(r.product());
+            assertEquals(List.of(), r.suggestions());
+            verify(repo, never()).findProductCards(anyCollection());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-035: Tên danh mục gốc đều rỗng")
+        void img035() {
+            rank(55, 0.70, "");
+            visible(60, " ");
+
+            ImageSearchResult r = service(type("Mũ", 0.01)).answer(v);
+
+            assertEquals("NOT_SOLD", r.status());
+            assertEquals("Shop chưa bán loại sản phẩm này.", r.message());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-036: Đã khớp thì không trả NOT_SOLD dù đoán loại khác")
+        void img036() {
+            rank(55, 0.90, "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
+
+            ImageSearchResult r = service(type("Mũ", 0.01)).answer(v);
+
+            assertNotEquals("NOT_SOLD", r.status());
+            assertEquals(55, r.product().productId());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-037: Bỏ sản phẩm vừa bị ẩn khỏi web")
+        void img037() {
+            scores.add(new ProductScore(99, 0.95)); // không có trong findVisibleProductRoots
+            rank(55, 0.90, "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
+
+            ImageSearchResult r = service(null).answer(v);
+
+            assertEquals(55, r.product().productId());
+            assertEquals(0.9, r.product().score());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-038: Tối đa 5 gợi ý cùng danh mục, không lặp sản phẩm khớp")
+        void img038() {
+            rank(55, 0.90, "Áo");
+            rank(70, 0.85, "Quần");
+            rank(71, 0.85, "Quần");
+            double[] ao = {0.80, 0.78, 0.76, 0.74, 0.72, 0.70, 0.65, 0.60};
+            for (int i = 0; i < ao.length; i++) rank(56 + i, ao[i], "Áo");
+            variants(55, "Đen", 5);
+            when(colors.guess(any(), any())).thenReturn(color("Đen", 0.9));
+
+            ImageSearchResult r = service(null).answer(v);
+
+            assertEquals(List.of(56, 57, 58, 59, 60), ids(r));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-039: Không khớp thì lấy thêm 1 gợi ý (6 sản phẩm)")
+        void img039() {
+            rank(12, 0.70, "Dép");
+            for (int i = 0; i < 7; i++) rank(13 + i, 0.69 - i * 0.01, "Dép");
+
+            ImageSearchResult r = service(type("Dép", 0.01)).answer(v);
+
+            assertEquals("NOT_FOUND", r.status());
+            assertEquals(6, r.suggestions().size());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-040: Không lấy được thẻ của sản phẩm khớp")
+        void img040() {
+            rank(55, 0.90, "Áo");
+            noCard.add(55);
+
+            assertEquals("NOT_FOUND", service(null).answer(v).status());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-041: Gợi ý theo loại hàng đoán được, không theo sản phẩm hạng 1")
+        void img041() {
+            rank(70, 0.75, "Balo");
+            rank(31, 0.72, "Giày");
+            rank(32, 0.70, "Giày");
+
+            ImageSearchResult r = service(type("Giày", 0.01)).answer(v);
+
+            assertEquals("NOT_FOUND", r.status());
+            assertEquals("Giày", r.suggestionCategory());
+            assertEquals(List.of(31, 32), ids(r));
         }
     }
 
-    // ================================================================== scheduledRefresh / refresh
+    // ================================================================== ImageSearchService.decide
 
     @Nested
-    @DisplayName("ImageSearchEngine.scheduledRefresh() / refresh()")
-    class RefreshTests {
+    @DisplayName("ImageSearchService.decide(Guess guess, List<ColorTotal> totals, double colorConfidence)")
+    class DecideTests {
+
+        @Test
+        @DisplayName("UTC-IMG-042: Không đoán được màu, còn hàng")
+        void img042() {
+            assertEquals(new Decision("AVAILABLE", "Shop có mẫu này và đang còn hàng (màu Đen, Trắng).", false),
+                    ImageSearchService.decide(null, List.of(total("Đen", 3), total("Trắng", 2)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-043: Màu chưa đủ chắc (0,59), hết hàng")
+        void img043() {
+            assertEquals(new Decision("OUT_OF_STOCK", "Shop có mẫu này nhưng hiện đang hết hàng.", false),
+                    ImageSearchService.decide(color("Đen", 0.59), List.of(total("Đen", 0), total("Trắng", 0)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-044: Màu đúng ngưỡng 0,6, còn hàng đúng màu")
+        void img044() {
+            assertEquals(new Decision("AVAILABLE", "Shop có mẫu này, còn hàng màu Đen.", true),
+                    ImageSearchService.decide(color("Đen", 0.6), List.of(total("Đen", 5), total("Trắng", 0)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-045: Không có màu khách chụp, còn màu khác")
+        void img045() {
+            assertEquals(new Decision("COLOR_UNAVAILABLE",
+                            "Shop có mẫu này nhưng không có màu đỏ. Màu còn hàng: Đen.", true),
+                    ImageSearchService.decide(color("Đỏ", 0.9), List.of(total("Đen", 3), total("Trắng", 0)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-046: Không có màu khách chụp, mọi màu hết hàng")
+        void img046() {
+            assertEquals(new Decision("COLOR_UNAVAILABLE",
+                            "Shop có mẫu này nhưng không có màu đỏ. Shop chỉ bán màu Đen, Trắng và hiện đang hết hàng.", true),
+                    ImageSearchService.decide(color("Đỏ", 0.9), List.of(total("Đen", 0), total("Trắng", 0)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-047: Đúng màu nhưng hết, còn màu khác")
+        void img047() {
+            assertEquals(new Decision("OUT_OF_STOCK",
+                            "Shop có mẫu này nhưng màu Đen đang hết hàng. Màu còn hàng: Trắng.", true),
+                    ImageSearchService.decide(color("Đen", 0.9), List.of(total("Đen", 0), total("Trắng", 4)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-048: Có màu không quy đổi được thì không kết luận màu")
+        void img048() {
+            assertNull(ColorNames.familyOf("Họa tiết"));
+            assertEquals(new Decision("AVAILABLE", "Shop có mẫu này và đang còn hàng (màu Đen, Họa tiết).", false),
+                    ImageSearchService.decide(color("Đỏ", 0.9), List.of(total("Đen", 3), total("Họa tiết", 1)), 0.6));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-049: Sản phẩm không có biến thể nào")
+        void img049() {
+            assertEquals(new Decision("OUT_OF_STOCK", "Shop có mẫu này nhưng hiện đang hết hàng.", false),
+                    ImageSearchService.decide(color("Đen", 0.9), List.of(), 0.6));
+        }
+    }
+
+    // ================================================================== ImageSearchService.colorTotals
+
+    @Nested
+    @DisplayName("ImageSearchService.colorTotals(List<Map<String, Object>> variants)")
+    class ColorTotalsTests {
+
+        @Test
+        @DisplayName("UTC-IMG-050: Gộp màu không phân biệt hoa thường, giữ tên gặp đầu tiên")
+        void img050() {
+            List<ColorTotal> r = ImageSearchService.colorTotals(List.of(
+                    Map.of("color", "Đen", "stock", 3), Map.of("color", "đen", "stock", 2),
+                    Map.of("color", "Trắng", "stock", 0)));
+
+            assertEquals(List.of(total("Đen", 5), total("Trắng", 0)), r);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-051: Bỏ màu rỗng, stock null tính 0")
+        void img051() {
+            Map<String, Object> blank = new HashMap<>(Map.of("color", "  ", "stock", 4));
+            Map<String, Object> noColor = new HashMap<>();
+            noColor.put("color", null);
+            noColor.put("stock", 1);
+            Map<String, Object> noStock = new HashMap<>();
+            noStock.put("color", "Xanh");
+            noStock.put("stock", null);
+
+            assertEquals(List.of(total("Xanh", 0)), ImageSearchService.colorTotals(List.of(blank, noColor, noStock)));
+        }
+    }
+
+    // ================================================================== CatalogIndex
+
+    @Nested
+    @DisplayName("CatalogIndex.rank(Vectors query)")
+    class RankTests {
+
+        static Vectors both(double original, Double cutout) {
+            return new Vectors(at(original), cutout == null ? null : at(cutout));
+        }
+
+        static CatalogIndex index(Map<CatalogImage, Vectors> images) {
+            CatalogIndex index = new CatalogIndex();
+            index.sync(new ArrayList<>(images.keySet()), images::get);
+            return index;
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-052: Trung bình điểm cao nhất của ảnh gốc và ảnh xóa nền")
+        void img052() {
+            Map<CatalogImage, Vectors> images = new java.util.LinkedHashMap<>();
+            images.put(new CatalogImage(1, 55, "a"), both(0.8, 0.7));
+            images.put(new CatalogImage(2, 55, "b"), both(0.9, 0.6));
+
+            List<ProductScore> r = index(images).rank(new Vectors(Q, Q));
+
+            assertEquals(1, r.size());
+            assertEquals(55, r.get(0).productId());
+            assertEquals(0.8, r.get(0).score(), 1e-6);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-053: Ảnh không có vector xóa nền thì chỉ dùng ảnh gốc")
+        void img053() {
+            List<ProductScore> r = index(Map.of(new CatalogImage(1, 55, "a"), both(0.9, null))).rank(new Vectors(Q, Q));
+
+            assertEquals(55, r.get(0).productId());
+            assertEquals(0.9, r.get(0).score(), 1e-6);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-054: Xếp giảm dần theo điểm")
+        void img054() {
+            Map<CatalogImage, Vectors> images = new java.util.LinkedHashMap<>();
+            images.put(new CatalogImage(1, 55, "a"), both(0.7, null));
+            images.put(new CatalogImage(2, 56, "b"), both(0.9, null));
+            images.put(new CatalogImage(3, 57, "c"), both(0.8, null));
+
+            List<ProductScore> r = index(images).rank(new Vectors(Q, null));
+
+            assertEquals(List.of(56, 57, 55), r.stream().map(ProductScore::productId).toList());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-055: Chỉ mục rỗng")
+        void img055() {
+            assertEquals(List.of(), new CatalogIndex().rank(new Vectors(Q, Q)));
+        }
+    }
+
+    @Nested
+    @DisplayName("CatalogIndex.sync(List<CatalogImage> images, Function<CatalogImage, Vectors> embed)")
+    class SyncTests {
+        final AtomicInteger embeds = new AtomicInteger();
+        final List<Long> embedded = new ArrayList<>();
+
+        Function<CatalogImage, Vectors> embed() {
+            return img -> {
+                embeds.incrementAndGet();
+                embedded.add(img.imageId());
+                return new Vectors(at(0.5), at(0.5));
+            };
+        }
+
+        CatalogIndex seeded(CatalogImage... images) {
+            CatalogIndex index = new CatalogIndex();
+            index.sync(List.of(images), img -> new Vectors(at(0.9), at(0.9)));
+            return index;
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-056: Chỉ mục rỗng, thêm 2 ảnh")
+        void img056() {
+            CatalogIndex index = new CatalogIndex();
+
+            boolean changed = index.sync(List.of(new CatalogImage(1, 55, "url1"), new CatalogImage(2, 56, "url2")), embed());
+
+            assertTrue(changed);
+            assertEquals(2, embeds.get());
+            assertEquals(2, index.size());
+            assertEquals(2, index.productCount());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-057: Không có gì đổi thì không tính lại")
+        void img057() {
+            CatalogIndex index = seeded(new CatalogImage(1, 55, "url1"), new CatalogImage(2, 56, "url2"));
+
+            boolean changed = index.sync(List.of(new CatalogImage(1, 55, "url1"), new CatalogImage(2, 56, "url2")), embed());
+
+            assertFalse(changed);
+            assertEquals(0, embeds.get());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-058: Ảnh bị thay (URL đổi) thì tính lại")
+        void img058() {
+            CatalogIndex index = seeded(new CatalogImage(1, 55, "url1"));
+
+            boolean changed = index.sync(List.of(new CatalogImage(1, 55, "url1-moi")), embed());
+
+            assertTrue(changed);
+            assertEquals(List.of(1L), embedded);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-059: Tải ảnh lỗi thì không vào chỉ mục")
+        void img059() {
+            CatalogIndex index = new CatalogIndex();
+
+            boolean changed = index.sync(List.of(new CatalogImage(1, 55, "url1")), img -> null);
+
+            assertTrue(changed);
+            assertEquals(0, index.size());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-060: Ảnh bị ẩn khỏi web thì bỏ khỏi chỉ mục")
+        void img060() {
+            CatalogIndex index = seeded(new CatalogImage(1, 55, "url1"), new CatalogImage(2, 56, "url2"));
+
+            boolean changed = index.sync(List.of(new CatalogImage(1, 55, "url1")), embed());
+
+            assertTrue(changed);
+            assertEquals(1, index.size());
+            assertEquals(0, embeds.get());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-061: Ảnh chuyển sang sản phẩm khác giữ vector cũ")
+        void img061() {
+            CatalogIndex index = seeded(new CatalogImage(1, 55, "url1"));
+            float[] before = index.entries().iterator().next().vector();
+
+            boolean changed = index.sync(List.of(new CatalogImage(1, 60, "url1")), embed());
+
+            assertTrue(changed);
+            assertEquals(0, embeds.get());
+            Entry e = index.entries().iterator().next();
+            assertEquals(60, e.productId());
+            assertSame(before, e.vector());
+        }
+    }
+
+    @Nested
+    @DisplayName("CatalogIndex.save(Path file, String modelId) / load(Path file, String modelId)")
+    class SaveLoadTests {
+        @TempDir
+        Path dir;
+
+        CatalogIndex twoImages() {
+            CatalogIndex index = new CatalogIndex();
+            index.sync(List.of(new CatalogImage(1, 55, "url1"), new CatalogImage(2, 56, "url2")),
+                    img -> img.imageId() == 1 ? new Vectors(at(0.3), at(0.4)) : new Vectors(at(0.6), null));
+            return index;
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-062: Lưu rồi đọc lại giống bản gốc")
+        void img062() throws Exception {
+            Path file = dir.resolve("catalog-index.bin");
+            CatalogIndex original = twoImages();
+            original.save(file, "m1");
+
+            CatalogIndex loaded = new CatalogIndex();
+            assertTrue(loaded.load(file, "m1"));
+
+            assertEquals(2, loaded.size());
+            Map<Long, Entry> a = new HashMap<>(), b = new HashMap<>();
+            original.entries().forEach(e -> a.put(e.imageId(), e));
+            loaded.entries().forEach(e -> b.put(e.imageId(), e));
+            for (long id : List.of(1L, 2L)) {
+                assertArrayEquals(a.get(id).vector(), b.get(id).vector());
+                assertArrayEquals(a.get(id).cutout(), b.get(id).cutout());
+            }
+            assertNull(b.get(2L).cutout());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-063: Khác mô hình thì không đọc")
+        void img063() throws Exception {
+            Path file = dir.resolve("catalog-index.bin");
+            twoImages().save(file, "m1");
+            CatalogIndex index = new CatalogIndex();
+
+            assertFalse(index.load(file, "m2"));
+            assertEquals(0, index.size());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-064: File không tồn tại")
+        void img064() {
+            assertFalse(new CatalogIndex().load(dir.resolve("khong-co.bin"), "m1"));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-065: File hỏng không ném exception")
+        void img065() throws Exception {
+            Path file = dir.resolve("catalog-index.bin");
+            Files.write(file, new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+
+            assertFalse(assertDoesNotThrow(() -> new CatalogIndex().load(file, "m1")));
+        }
+    }
+
+    // ================================================================== ImageSearchEngine
+
+    @Nested
+    @DisplayName("ImageSearchEngine.start() / scheduledRefresh() / refresh()")
+    class EngineTests {
+        @TempDir
+        Path dir;
         ImageSearchProperties props;
         ImageSearchRepository repo;
 
         @BeforeEach
-        void setUp(@TempDir Path dir) {
+        void setUp() {
             props = props();
             props.setCacheDir(dir.toString());
             repo = mock(ImageSearchRepository.class);
         }
 
+        ImageSearchEngine withEncoder() {
+            ImageEncoder encoder = mock(ImageEncoder.class);
+            when(encoder.encodeBoth(any())).thenReturn(new Vectors(Q, Q));
+            return new ImageSearchEngine(props, repo, encoder);
+        }
+
         @Test
-        @DisplayName("UTC-IMG-017: Encoder chưa sẵn sàng (LOADING): không refresh")
-        void img017() {
-            ImageSearchEngine engine = spy(new ImageSearchEngine(props, repo));
-            assertEquals(ImageSearchEngine.State.LOADING, engine.state());
+        @DisplayName("UTC-IMG-066: Tính năng tắt thì không làm gì")
+        void img066() {
+            props.setEnabled(false);
+            ImageSearchEngine engine = new ImageSearchEngine(props, repo);
+
+            engine.start();
+
+            assertEquals(ImageSearchEngine.State.DISABLED, engine.state());
+            assertNull(engine.encoder());
+            verifyNoInteractions(repo);
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-067: Chưa có encoder thì không cập nhật")
+        void img067() {
+            ImageSearchEngine engine = new ImageSearchEngine(props, repo);
 
             engine.scheduledRefresh();
 
-            verify(engine, never()).refresh();
             verify(repo, never()).findCatalogImages();
         }
 
         @Test
-        @DisplayName("UTC-IMG-018: Mới refresh 1 phút 59 giây trước (chu kỳ 2 phút): chưa refresh")
-        void img018() throws Exception {
+        @DisplayName("UTC-IMG-068: Chưa tới hạn refresh-minutes thì không cập nhật")
+        void img068() throws Exception {
             props.setRefreshMinutes(2);
-            ImageSearchEngine engine = spy(new ImageSearchEngine(props, repo, mock(ImageEncoder.class)));
-            engine.markReady();
-            setField(ImageSearchEngine.class, engine, "lastRefreshMillis",
-                    System.currentTimeMillis() - (2 * 60_000L - 1_000L));
+            ImageSearchEngine engine = withEncoder();
+            set(ImageSearchEngine.class, engine, "lastRefreshMillis", System.currentTimeMillis());
 
             engine.scheduledRefresh();
 
-            verify(engine, never()).refresh();
             verify(repo, never()).findCatalogImages();
         }
 
         @Test
-        @DisplayName("UTC-IMG-019: refreshLock đang bị giữ: thoát, không gọi findCatalogImages")
-        void img019() throws Exception {
-            ImageSearchEngine engine = new ImageSearchEngine(props, repo, mock(ImageEncoder.class));
-            engine.markReady();
-            setField(ImageSearchEngine.class, engine, "lastRefreshMillis", System.currentTimeMillis() - 2 * 60_000L);
-            ReentrantLock lock = (ReentrantLock) field(engine, "refreshLock");
-            CountDownLatch locked = new CountDownLatch(1);
-            CountDownLatch done = new CountDownLatch(1);
+        @DisplayName("UTC-IMG-069: refresh xong thì READY")
+        void img069() {
+            ImageSearchEngine engine = withEncoder();
+            assertEquals(ImageSearchEngine.State.LOADING, engine.state());
+            when(repo.findCatalogImages()).thenReturn(List.of());
+
+            engine.refresh();
+
+            assertEquals(ImageSearchEngine.State.READY, engine.state());
+            assertEquals("", engine.message());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-070: Mất kết nối DB khi cập nhật định kỳ chỉ ghi log")
+        void img070() {
+            ImageSearchEngine engine = withEncoder();
+            when(repo.findCatalogImages()).thenThrow(new RuntimeException("Communications link failure"));
+
+            assertDoesNotThrow(engine::scheduledRefresh);
+            assertEquals(ImageSearchEngine.State.LOADING, engine.state());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-071: Đang có lần refresh khác thì trả về ngay")
+        void img071() throws Exception {
+            ImageSearchEngine engine = withEncoder();
+            ReentrantLock lock = (ReentrantLock) get(ImageSearchEngine.class, engine, "refreshLock");
+            CountDownLatch held = new CountDownLatch(1), done = new CountDownLatch(1);
             Thread other = new Thread(() -> {
                 lock.lock();
-                locked.countDown();
+                held.countDown();
                 try {
-                    done.await(10, TimeUnit.SECONDS);
+                    done.await();
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 } finally {
@@ -600,342 +1239,38 @@ class ImageSearchUnitTest {
                 }
             });
             other.start();
-            assertTrue(locked.await(5, TimeUnit.SECONDS));
+            held.await();
             try {
                 engine.refresh();
+                verify(repo, never()).findCatalogImages();
             } finally {
                 done.countDown();
-                other.join(5_000);
-            }
-            verify(repo, never()).findCatalogImages();
-        }
-    }
-
-    // ================================================================== CatalogIndex.sync
-
-    @Nested
-    @DisplayName("CatalogIndex.sync(List<CatalogImage> images, Function embed)")
-    class SyncTests {
-        @TempDir
-        Path dir;
-        ImageSearchProperties props;
-        ImageSearchRepository repo;
-        ImageEncoder encoder;
-        ImageSearchEngine engine;
-        FakeServer cloudinary;
-
-        @BeforeEach
-        void setUp() throws Exception {
-            props = props();
-            props.setCacheDir(dir.toString());
-            repo = mock(ImageSearchRepository.class);
-            encoder = mock(ImageEncoder.class);
-            when(encoder.encodeBoth(any())).thenReturn(vec(0, 1));
-            engine = new ImageSearchEngine(props, repo, encoder);
-            engine.markReady();
-            cloudinary = new FakeServer()
-                    .serve("/p17-31.jpg", 200, jpeg(20 * 1024))
-                    .serve("/p17-35.jpg", 200, jpeg(20 * 1024))
-                    .serve("/p20-40.jpg", 200, jpeg(20 * 1024))
-                    .serve("/p21-41.jpg", 404, new byte[0])
-                    .serve("/p22-42.jpg", 200, new byte[15 * MB + 1]);
-        }
-
-        @AfterEach
-        void tearDown() {
-            cloudinary.close();
-        }
-
-        Path indexFile() {
-            return dir.resolve("catalog-index.bin");
-        }
-
-        CatalogImage img(long id, int product, String path) {
-            return new CatalogImage(id, product, cloudinary.url(path));
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-020: Ảnh 31 không đổi: giữ Entry cũ, không tải lại, changed = false, không ghi file")
-        void img020() {
-            CatalogImage old = img(31, 17, "/p17-31.jpg");
-            engine.index().sync(List.of(old), i -> vec(1, 0));
-            Entry before = engine.index().entries().iterator().next();
-            AtomicInteger embeds = new AtomicInteger();
-
-            boolean changed = engine.index().sync(List.of(old), i -> {
-                embeds.incrementAndGet();
-                return vec(0, 1);
-            });
-            when(repo.findCatalogImages()).thenReturn(List.of(old));
-            engine.refresh();
-
-            assertFalse(changed);
-            assertEquals(0, embeds.get());
-            assertSame(before, engine.index().entries().iterator().next());
-            assertEquals(0, cloudinary.hits("/p17-31.jpg"), "không tải lại ảnh");
-            verifyNoInteractions(encoder);
-            assertFalse(Files.exists(indexFile()), "không ghi catalog-index.bin");
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-021: Ảnh 31 đổi sản phẩm 17 -> 18, URL giữ nguyên: giữ vector, không embed")
-        void img021() {
-            CatalogIndex index = new CatalogIndex();
-            index.sync(List.of(new CatalogImage(31, 17, "old.jpg")), i -> vec(1, 0));
-            float[] vector = index.entries().iterator().next().vector();
-            AtomicInteger embeds = new AtomicInteger();
-
-            index.sync(List.of(new CatalogImage(31, 18, "old.jpg")), i -> {
-                embeds.incrementAndGet();
-                return vec(0, 1);
-            });
-
-            Entry e = index.entries().iterator().next();
-            assertEquals(18, e.productId());
-            assertSame(vector, e.vector());
-            assertEquals(0, embeds.get());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-022: Ảnh mới 40 (HTTP 200): tải, decode, encodeBoth, thêm Entry, ghi file chỉ mục")
-        void img022() throws Exception {
-            CatalogImage old = img(31, 17, "/p17-31.jpg");
-            CatalogImage added = img(40, 20, "/p20-40.jpg");
-            engine.index().sync(List.of(old), i -> vec(1, 0));
-            when(repo.findCatalogImages()).thenReturn(List.of(old, added));
-
-            engine.refresh();
-
-            assertEquals(1, cloudinary.hits("/p20-40.jpg"));
-            assertEquals(0, cloudinary.hits("/p17-31.jpg"));
-            verify(encoder, times(1)).encodeBoth(any());
-            Entry e = engine.index().entries().stream().filter(x -> x.imageId() == 40).findFirst().orElseThrow();
-            assertEquals(20, e.productId());
-            assertEquals(added.imageUrl(), e.imageUrl());
-            assertArrayEquals(new float[] {0, 1}, e.vector());
-            assertArrayEquals(new float[] {0, 1}, e.cutout());
-            assertTrue(Files.exists(indexFile()), "changed = true -> ghi catalog-index.bin");
-            try (Stream<Path> files = Files.list(dir)) {
-                assertTrue(files.noneMatch(p -> p.getFileName().toString().endsWith(".part")), "không còn file tạm");
+                other.join();
             }
         }
 
         @Test
-        @DisplayName("UTC-IMG-023: Ảnh 35 bị xóa khỏi DB: chỉ còn ảnh 31, ghi lại file chỉ mục")
-        void img023() {
-            CatalogImage a = img(31, 17, "/p17-31.jpg");
-            engine.index().sync(List.of(a, img(35, 17, "/p17-35.jpg")), i -> vec(1, 0));
-            when(repo.findCatalogImages()).thenReturn(List.of(a));
-
-            engine.refresh();
-
-            assertEquals(List.of(31L), engine.index().entries().stream().map(Entry::imageId).toList());
-            assertTrue(Files.exists(indexFile()));
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-024: Ảnh mới 41 lỗi HTTP 404: không thêm Entry, không ném lỗi")
-        void img024() {
-            when(repo.findCatalogImages()).thenReturn(List.of(img(41, 21, "/p21-41.jpg")));
-
-            assertDoesNotThrow(() -> engine.refresh());
-
-            assertEquals(1, cloudinary.hits("/p21-41.jpg"));
-            assertEquals(0, engine.index().size());
-            verifyNoInteractions(encoder);
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-025: Ảnh mới 42 nặng 15 MB + 1 byte: bỏ qua, không thêm Entry")
-        void img025() {
-            when(repo.findCatalogImages()).thenReturn(List.of(img(42, 22, "/p22-42.jpg")));
-
-            assertDoesNotThrow(() -> engine.refresh());
-
-            assertEquals(1, cloudinary.hits("/p22-42.jpg"));
-            assertEquals(0, engine.index().size());
-            verifyNoInteractions(encoder);
-        }
-    }
-
-    // ================================================================== start / initialize
-
-    @Nested
-    @DisplayName("ImageSearchEngine.start() / initialize()")
-    class StartTests {
-        /*
-         * Dự án dùng mock-maker-subclass nên không mock được constructor của OnnxImageEncoder / BackgroundRemover.
-         * Thay vào đó dùng 2 file ONNX tí hon tự dựng trong test (vài trăm byte, không tải gì):
-         *  - "SigLIP" giả: pixel_values [1,3,H,W] -> ReduceMean(H,W) -> pooler_output [1,3]
-         *  - "u2net" giả: Identity
-         * OnnxImageEncoder / BackgroundRemover thật mở được 2 file này như mô hình thật.
-         */
-        static final byte[] SIGLIP = TinyOnnx.reduceMean("pixel_values", "pooler_output");
-        static final byte[] U2NET = TinyOnnx.identity("input.1", "output");
-        static final String SIGLIP_FILE = "siglip-b16-vision-fp16.onnx";
-
-        @TempDir
-        Path dir;
-        ImageSearchProperties props;
-        ImageSearchRepository repo;
-        FakeServer models;
-        final List<ImageSearchEngine> engines = new ArrayList<>();
-
-        ImageSearchEngine newEngine() {
-            ImageSearchEngine e = new ImageSearchEngine(props, repo);
-            engines.add(e);
-            return e;
-        }
-
-        @BeforeEach
-        void setUp() throws Exception {
-            props = props();
-            props.setCacheDir(dir.toString());
-            props.setModelSha256(sha256(SIGLIP));
-            props.setBackgroundModelSha256(sha256(U2NET));
-            models = new FakeServer()
-                    .serve("/siglip.onnx", 200, SIGLIP)
-                    .serve("/u2net.onnx", 200, U2NET)
-                    .serve("/p17.jpg", 200, jpeg(20 * 1024));
-            props.setModelUrl(models.url("/siglip.onnx"));
-            props.setBackgroundModelUrl(models.url("/u2net.onnx"));
-            repo = mock(ImageSearchRepository.class);
-        }
-
-        @AfterEach
-        void tearDown() throws Exception {
-            for (ImageSearchEngine e : engines) call(e, "stop");
-            models.close();
-        }
-
-        void cachedModels() throws Exception {
-            Files.write(dir.resolve(SIGLIP_FILE), SIGLIP);
-            Files.write(dir.resolve("u2net.onnx"), U2NET);
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-026: enabled = false: giữ DISABLED, không submit initialize, không tải mô hình")
-        void img026() throws Exception {
-            props.setEnabled(false);
-            ImageSearchEngine engine = newEngine();
-            ExecutorService background = mock(ExecutorService.class);
-            setField(ImageSearchEngine.class, engine, "background", background);
-
-            engine.start();
-
-            assertEquals(ImageSearchEngine.State.DISABLED, engine.state());
-            verify(background, never()).submit(any(Runnable.class));
-            verifyNoInteractions(background);
-            assertEquals(0, models.hits("/siglip.onnx") + models.hits("/u2net.onnx"));
-            assertNull(engine.encoder(), "không tải / tạo mô hình");
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-027: Mô hình và catalog-index.bin hợp lệ trong cache: READY ngay, không tải lại, rồi refresh")
-        void img027() throws Exception {
-            cachedModels();
-            ImageSearchEngine engine = newEngine();
-            CatalogImage cached = new CatalogImage(31, 17, models.url("/p17.jpg"));
-            CatalogIndex saved = new CatalogIndex();
-            saved.sync(List.of(cached), i -> vec(1, 0));
-            saved.save(dir.resolve("catalog-index.bin"), (String) call(engine, "modelId"));
-            AtomicReference<ImageSearchEngine.State> atRefresh = new AtomicReference<>();
-            when(repo.findCatalogImages()).thenAnswer(inv -> {
-                atRefresh.set(engine.state());
-                return List.of(cached);
+        @DisplayName("UTC-IMG-072: Ảnh sản phẩm không tải được (HTTP 404) thì bỏ qua")
+        void img072() throws Exception {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/missing.jpg", ex -> {
+                ex.sendResponseHeaders(404, -1);
+                ex.close();
             });
-            assertEquals(ImageSearchEngine.State.LOADING, engine.state());
+            server.start();
+            try {
+                String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/missing.jpg";
+                ImageSearchEngine engine = withEncoder();
+                when(repo.findCatalogImages()).thenReturn(List.of(new CatalogImage(1, 55, url)));
 
-            call(engine, "initialize");
+                engine.refresh();
 
-            assertEquals(ImageSearchEngine.State.READY, atRefresh.get(), "READY ngay sau khi nạp cache, trước refresh");
-            assertEquals(ImageSearchEngine.State.READY, engine.state());
-            assertEquals(0, models.hits("/siglip.onnx"));
-            assertEquals(0, models.hits("/u2net.onnx"));
-            verify(repo).findCatalogImages();
-            assertEquals(1, engine.index().size());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-028: File SigLIP sai SHA-256: tải lại từ modelUrl, kiểm SHA-256 rồi mới thay")
-        void img028() throws Exception {
-            cachedModels();
-            Files.write(dir.resolve(SIGLIP_FILE), "file-hong".getBytes(StandardCharsets.UTF_8));
-            when(repo.findCatalogImages()).thenReturn(List.of());
-            ImageSearchEngine engine = newEngine();
-
-            call(engine, "initialize");
-
-            assertEquals(1, models.hits("/siglip.onnx"));
-            assertArrayEquals(SIGLIP, Files.readAllBytes(dir.resolve(SIGLIP_FILE)));
-            try (Stream<Path> files = Files.list(dir)) {
-                assertTrue(files.noneMatch(p -> p.getFileName().toString().endsWith(".part")));
+                assertEquals(0, engine.index().size());
+                assertEquals(ImageSearchEngine.State.READY, engine.state());
+                verify(engine.encoder(), never()).encodeBoth(any());
+            } finally {
+                server.stop(0);
             }
-            assertEquals(ImageSearchEngine.State.READY, engine.state());
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-029: backgroundRemoval = false: không tải u2net, không tạo BackgroundRemover")
-        void img029() throws Exception {
-            props.setBackgroundRemoval(false);
-            Files.write(dir.resolve(SIGLIP_FILE), SIGLIP);
-            when(repo.findCatalogImages()).thenReturn(List.of());
-            ImageSearchEngine engine = newEngine();
-
-            call(engine, "initialize");
-
-            assertEquals(0, models.hits("/u2net.onnx"));
-            assertFalse(Files.exists(dir.resolve("u2net.onnx")));
-            assertInstanceOf(OnnxImageEncoder.class, engine.encoder());
-            Field remover = OnnxImageEncoder.class.getDeclaredField("backgroundRemover");
-            remover.setAccessible(true);
-            assertNull(remover.get(engine.encoder()), "OnnxImageEncoder tạo với BackgroundRemover = null");
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-030: catalog-index.bin của mô hình khác: không dùng cache, refresh dựng lại rồi READY")
-        void img030() throws Exception {
-            // Tắt xóa nền để bước dựng lại chỉ mục tính được vector bằng mô hình SigLIP giả (u2net giả không chạy được)
-            props.setBackgroundRemoval(false);
-            cachedModels();
-            ImageSearchEngine engine = newEngine();
-            Path file = dir.resolve("catalog-index.bin");
-            CatalogIndex stale = new CatalogIndex();
-            stale.sync(List.of(new CatalogImage(99, 9, "old")), i -> vec(0, 1));
-            stale.save(file, "siglip-b16:mo-hinh-cu");
-            CatalogImage now = new CatalogImage(50, 17, models.url("/p17.jpg"));
-            AtomicReference<ImageSearchEngine.State> atRefresh = new AtomicReference<>();
-            when(repo.findCatalogImages()).thenAnswer(inv -> {
-                atRefresh.set(engine.state());
-                return List.of(now);
-            });
-            String modelId = (String) call(engine, "modelId");
-
-            assertFalse(new CatalogIndex().load(file, modelId), "load trả false");
-            call(engine, "initialize");
-
-            assertEquals(ImageSearchEngine.State.LOADING, atRefresh.get(), "không READY từ cache cũ");
-            assertEquals(ImageSearchEngine.State.READY, engine.state());
-            assertEquals(List.of(50L), engine.index().entries().stream().map(Entry::imageId).toList());
-            assertTrue(new CatalogIndex().load(file, modelId), "file chỉ mục được dựng lại theo mô hình hiện tại");
-        }
-
-        @Test
-        @DisplayName("UTC-IMG-031: Tải modelUrl lỗi mạng: state = ERROR kèm thông báo lỗi, không ném lỗi ra ngoài")
-        void img031() throws Exception {
-            int closedPort;
-            try (ServerSocket s = new ServerSocket(0)) {
-                closedPort = s.getLocalPort();
-            }
-            props.setModelUrl("http://127.0.0.1:" + closedPort + "/siglip.onnx");
-            ImageSearchEngine engine = newEngine();
-
-            assertDoesNotThrow(() -> call(engine, "initialize"));
-
-            assertEquals(ImageSearchEngine.State.ERROR, engine.state());
-            assertNotNull(engine.message());
-            assertFalse(engine.message().isBlank(), "message phải chứa nội dung lỗi");
-            verifyNoInteractions(repo);
         }
     }
 }
