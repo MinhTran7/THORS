@@ -136,6 +136,14 @@ public class OrderService {
         this.events = events;
     }
 
+    /** Kiểm tra hình thức giao đã khóa lúc khách đặt hàng; null trong test dựng OrderService bằng tay. */
+    private DeliveryService deliveries;
+
+    @Autowired(required = false)
+    void setDeliveryService(DeliveryService deliveries) {
+        this.deliveries = deliveries;
+    }
+
     private static boolean isStore(Account actor) {
         return STORE_ROLES.contains(actor.role());
     }
@@ -479,6 +487,9 @@ public class OrderService {
                                 () -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
         String current = found.detail().orderStatus();
         String number = found.detail().orderNumber();
+
+        // Trang Đặt hàng đã quyết định tự giao / GHN theo quãng đường: chủ shop không chọn khác được
+        if (safeCarrier != null && deliveries != null) deliveries.requireAllowedCarrier(orderId, safeCarrier);
 
         boolean allowed =
                 (isCustomer(actor) ? CUSTOMER_FLOW : OWNER_FLOW)

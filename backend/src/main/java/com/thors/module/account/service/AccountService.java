@@ -177,6 +177,9 @@ public class AccountService {
 
   @Transactional
   public Account edit(Account actor, int id, Edit r) {
+    // Chủ cửa hàng chỉ xem chi tiết thành viên gia đình / nhân viên, không sửa thông tin của họ
+    if ("OWNER".equals(actor.role()))
+      throw new ApiException(403, "ROLE", "Chủ cửa hàng chỉ được xem thông tin thành viên, không được sửa.");
     var target = target(actor, id);
     // Kiểm tra trạng thái trước khi ghi gì vào DB để lỗi 400 không để lại thay đổi dở dang.
     if (r.status() != null) checkStatus(actor, target, r.status());

@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Link as RouterLink, useLocation, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { Alert, Box, Skeleton, Typography } from '@mui/material';
 import { Stack } from '../components/Flex';
-import { EditOutlined } from '@ant-design/icons';
 import { useCrumbs } from 'layouts/crumbs';
 import { accountsApi } from '../api';
 import { STORE_NAME } from '../constants';
 import { formatDate } from '../format';
 import { brand, cardSx } from '../tokens';
-import { BrandSwitch, OutlineButton } from '../components/Brand';
+import { BrandSwitch } from '../components/Brand';
 import { RoleChip } from '../components/Chips';
 import { PageHeader } from '../components/Blocks';
 import { useToast } from '../components/Toast';
@@ -67,11 +66,6 @@ export default function FamilyDetailPage() {
       <PageHeader
         title="Chi tiết thành viên gia đình"
         subtitle="Thông tin tài khoản, vai trò được gán và trạng thái truy cập."
-        action={
-          <OutlineButton component={RouterLink} to={`/family/${id}/edit`} startIcon={<EditOutlined />} disabled={!data}>
-            Chỉnh sửa tài khoản
-          </OutlineButton>
-        }
       />
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
