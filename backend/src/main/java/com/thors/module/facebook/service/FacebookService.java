@@ -117,6 +117,9 @@ public class FacebookService {
         this.promotionRepository = promotionRepository;
     }
 
+    /** Thành viên gia đình chỉ được giảm tối đa bấy nhiêu % tiền hàng (bằng mức bán tại quầy). */
+    private static final long FAMILY_DISCOUNT_PERCENT = 10;
+
     // ==========================================
     // SỐ ĐIỆN THOẠI & ĐỊA CHỈ GIAO HÀNG
     // ==========================================
@@ -942,7 +945,17 @@ public class FacebookService {
             promotionName = promo.name();
         }
 
-        long totalAmount = Math.max(0L, itemsAmount - promotionDiscount) + shippingFee;
+        // Giảm giá người bán tự nhập (cùng quy tắc với bán tại quầy), cộng chung vào orders.discount_amount
+        long manualDiscount = req.manualDiscount() == null ? 0L : req.manualDiscount();
+        if (manualDiscount < 0 || manualDiscount > itemsAmount - promotionDiscount) {
+            throw new ApiException(400, "DISCOUNT", "Giảm giá phải từ 0 ₫ đến không quá tiền hàng.");
+        }
+        if ("FAMILY_MEMBER".equals(actor.role()) && manualDiscount * 100 > itemsAmount * FAMILY_DISCOUNT_PERCENT) {
+            throw new ApiException(400, "DISCOUNT",
+                    "Thành viên gia đình chỉ được giảm tối đa " + FAMILY_DISCOUNT_PERCENT + "% tổng tiền hàng.");
+        }
+        long discountAmount = promotionDiscount + manualDiscount;
+        long totalAmount = Math.max(0L, itemsAmount - discountAmount) + shippingFee;
         // Mã đơn Facebook có tiền tố riêng cùng khuôn với ORD- (web), POS- / INV- (tại quầy):
         // FB-ngàyVN-6 ký tự, để nhìn mã là biết đơn từ kênh nào (trước đây là ORD-...-FBxxxx, lẫn với đơn web)
         String dateStr = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.BASIC_ISO_DATE);
@@ -953,7 +966,7 @@ public class FacebookService {
 
         int orderId = orders.insertOrder(new FacebookOrderRepository.NewOrder(
                 actorId, orderNumber, initialStatus, paymentMethod,
-                itemsAmount, promotionId, promotionName, promotionDiscount, shippingFee, totalAmount,
+                itemsAmount, promotionId, promotionName, discountAmount, shippingFee, totalAmount,
                 customerName, customerPhone, customerAddress, psid));
         // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
         String shippingPayer = "SHOP".equalsIgnoreCase(req.shippingPayer()) ? "SHOP" : "CUSTOMER";
@@ -986,7 +999,7 @@ public class FacebookService {
         }
 
         // promotionName = null khi không áp mã (không đưa vào JSON)
-        return new FacebookOrderResponse(orderId, orderNumber, itemsAmount, promotionDiscount, promotionName,
+        return new FacebookOrderResponse(orderId, orderNumber, itemsAmount, discountAmount, promotionName,
                 shippingFee, shippingPayer, totalAmount, customerName, customerPhone, customerAddress,
                 resultStatus, paymentMethod);
     }
