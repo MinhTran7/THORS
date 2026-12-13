@@ -119,7 +119,6 @@ thors:
     redirect-uri: ${FACEBOOK_REDIRECT_URI:http://localhost:3000/login/oauth2/code/facebook}
     api-version: ${FACEBOOK_API_VERSION:v23.0}
     page-id: ${FACEBOOK_PAGE_ID:1375988095602878}
-    page-name: ${FACEBOOK_PAGE_NAME:THORS}
     page-token: ${FACEBOOK_PAGE_TOKEN:}
     webhook:
       verify-token: ${FACEBOOK_VERIFY_TOKEN:thors_secret_webhook_token_2026}

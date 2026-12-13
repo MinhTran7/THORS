@@ -8,6 +8,7 @@ import java.util.List;
  *
  * @param shippingPayer ai chịu phí ship: SHOP / CUSTOMER (khác SHOP thì coi là khách trả)
  * @param paymentMethod ONLINE (PayOS) hoặc COD, mặc định ONLINE
+ * @param manualDiscount số tiền người bán tự giảm thêm (VNĐ, đã đổi từ % nếu nhập %), như bán tại quầy
  */
 public record FacebookOrderRequest(
         String psid,
@@ -18,7 +19,8 @@ public record FacebookOrderRequest(
         Integer promotionId,
         Long shippingFee,
         String shippingPayer,
-        List<Item> items) {
+        List<Item> items,
+        Long manualDiscount) {
 
     /** Một dòng trong giỏ: biến thể (product_detail) và số lượng mua. */
     public record Item(Integer detailId, Integer quantity) {

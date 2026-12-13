@@ -1,13 +1,24 @@
-import { Alert, Box, Button, CircularProgress, FormControlLabel, Radio, RadioGroup, Stack, Typography } from '@mui/material';
-import { CheckCircleOutlined, QrcodeOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import { Alert, Box, Button, CircularProgress, FormControlLabel, IconButton, Radio, RadioGroup, Stack, Typography } from '@mui/material';
+import { CheckCircleOutlined, EditOutlined, QrcodeOutlined } from '@ant-design/icons';
+// Hộp thoại nhập giảm giá dùng chung với Bán hàng tại quầy
+import DiscountDialog from '../../sales/components/DiscountDialog';
+import { percentText } from '../../sales/utils';
 import { C, money } from '../constants';
 
 /** Cột 3 - chân: tổng tiền, phí ship, phương thức thanh toán, nút chốt đơn. */
 export default function CheckoutFooter({
   cartQty,
   voucherDiscount,
+  cartTotal,
+  discount,
+  setDiscount,
+  manualDiscount,
+  discountProblem,
+  maxPercent,
   shippingFee,
   shippingPayer,
+  shipQuote,
   finalTotal,
   setShippingPayer,
   paymentMethod,
@@ -18,18 +29,53 @@ export default function CheckoutFooter({
   selectedPsid,
   handleCreateOrderAndSendPayOS
 }) {
+  const [discountOpen, setDiscountOpen] = useState(false);
+  const distance = shipQuote?.distanceKm != null ? ` (${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
+  let shipNote = 'shop chịu ship';
+  if (shippingPayer === 'CUSTOMER') {
+    if (!shipQuote) shipNote = 'nhập địa chỉ để tính ship';
+    else if (shipQuote.status === 'loading') shipNote = 'đang tính ship…';
+    else if (shipQuote.status === 'error') shipNote = 'chưa tính được ship';
+    else shipNote = shippingFee > 0 ? `ship ${money(shippingFee)}${distance}` : `miễn ship${distance}`;
+  }
+
   return (
     <Box sx={{ p: 1.75, flexShrink: 0, borderTop: `1px solid ${C.border}`, bgcolor: '#fff' }}>
-      {/* Tổng tiền luôn thấy (đã trừ mã giảm giá; phí ship không cộng vào hóa đơn) */}
+      {/* Tổng tiền luôn thấy (đã trừ mã giảm giá, đã cộng phí ship khách trả) */}
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
         <Typography sx={{ fontSize: 12.5, color: C.muted }}>
           Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
-          {shippingFee > 0 ? `ship ${money(shippingFee)}` : shippingPayer === 'SHOP' ? 'shop chịu ship' : 'khách trả ship'}
+          {shipNote}
         </Typography>
         <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
       </Stack>
-      {/* Phí ship: chỉ ghi lại thỏa thuận ai trả ship (lưu shipment.fee_payer, nhắn trong tin chốt đơn), không cộng
-          vào tổng hóa đơn; tiền ship shop tự tính với khách / đơn vị vận chuyển ở ngoài */}
+      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 0.75 }}>
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+          <Typography sx={{ fontSize: 12.5, color: C.muted }}>
+            Giảm giá{discount.type === 'percent' && Number(discount.value) > 0 ? ` (${percentText(discount.value)}%)` : ''}
+          </Typography>
+          <IconButton size="small" aria-label="Sửa giảm giá" disabled={!cartQty} onClick={() => setDiscountOpen(true)} sx={{ p: 0.25, color: C.muted }}>
+            <EditOutlined style={{ fontSize: 12 }} />
+          </IconButton>
+        </Stack>
+        <Typography sx={{ fontSize: 13, fontWeight: 700, color: discountProblem ? C.danger : manualDiscount > 0 ? C.success : C.text }}>
+          {manualDiscount > 0 ? `-${money(manualDiscount)}` : '-0 ₫'}
+        </Typography>
+      </Stack>
+      {discountProblem && <Typography sx={{ fontSize: 12, color: C.danger, mt: -0.5, mb: 0.75 }}>{discountProblem}</Typography>}
+      <DiscountDialog
+        open={discountOpen}
+        type={discount.type}
+        value={discount.value}
+        subtotal={cartTotal}
+        maxPercent={maxPercent}
+        onApply={(type, value) => {
+          setDiscount({ type, value });
+          setDiscountOpen(false);
+        }}
+        onClose={() => setDiscountOpen(false)}
+      />
+      {/* Ai trả ship (lưu shipment.fee_payer): khách trả thì phí tính theo địa chỉ và cộng vào tổng hóa đơn */}
       <Box sx={{ mb: 0.5 }}>
         <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
           Phí ship

@@ -854,7 +854,7 @@ export default function OrderListPage({ fixedSource }) {
 
   // ---------------------------------------------------------------- Chủ shop / người xử lý đơn (bảng)
   const openOrder = (order) =>
-    navigate(`/orders/${order.id}`, {
+    navigate(`${isFacebookPage ? '/facebook-orders' : '/orders'}/${order.id}`, {
       state: {
         backTo: isFacebookPage ? '/facebook-orders' : '/orders',
         backLabel: isFacebookPage ? 'Quay lại đơn hàng Facebook' : 'Quay lại đơn hàng online'
