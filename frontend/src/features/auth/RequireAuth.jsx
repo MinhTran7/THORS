@@ -8,7 +8,7 @@ import { homeFor } from './validation';
 // (vd danh sách danh mục của StorefrontLayout -> bộ lọc Danh mục chỉ còn "Tất cả").
 export default function RequireAuth({ roles }) {
   const context = useOutletContext();
-  const { account, loading, failure } = useAuth();
+  const { account, loading, failure, signedOut } = useAuth();
   const location = useLocation();
   if (loading)
     return (
@@ -17,6 +17,8 @@ export default function RequireAuth({ roles }) {
       </Stack>
     );
   if (failure) return <Alert severity="error">{failure}</Alert>;
+  // Vừa bấm "Đăng xuất" ở trang cần đăng nhập: về trang chủ (không nhớ trang cũ để đăng nhập lại quay về)
+  if (!account && signedOut) return <Navigate to="/" replace />;
   if (!account) return <Navigate to={`/login?returnTo=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   // Chưa đổi mật khẩu lần đầu thì chỉ được ở trang đổi mật khẩu
   if (account.passwordChangeRequired && location.pathname !== '/profile/password') return <Navigate to="/profile/password" replace />;
