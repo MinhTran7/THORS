@@ -55,6 +55,20 @@ public class ReturnController {
     }
 
     /**
+     * Khách khai tài khoản nhận tiền hoàn trên trang tra cứu công khai (đơn đã thanh toán bị hủy / từ chối).
+     * Body: { "phone": "4 số cuối SĐT", "bankBin", "accountNumber", "accountName" }; trả về thông tin đơn mới nhất.
+     */
+    @PostMapping("/track/{orderNumber}/refund-account")
+    public ResponseEntity<ReturnableOrderResponse> submitRefundAccount(
+            @PathVariable String orderNumber,
+            @RequestBody(required = false) Map<String, String> body
+    ) {
+        Map<String, String> b = body == null ? Map.of() : body;
+        return ResponseEntity.ok(returnService.submitRefundAccount(
+                orderNumber, b.get("phone"), b.get("bankBin"), b.get("accountNumber"), b.get("accountName")));
+    }
+
+    /**
      * Khách hàng gửi yêu cầu đổi trả online công khai (xác thực qua số điện thoại nhận hàng)
      */
     @PostMapping("/public")

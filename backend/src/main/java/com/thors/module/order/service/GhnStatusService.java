@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -60,6 +62,14 @@ public class GhnStatusService {
     public GhnStatusService(OrderRepository orders, NotificationPublisher notifications) {
         this.orders = orders;
         this.notifications = notifications;
+    }
+
+    // Nhắn Messenger cho khách đơn Facebook khi GHN hủy vận đơn (gắn bằng setter để không đổi constructor / test cũ)
+    private ApplicationEventPublisher events;
+
+    @Autowired(required = false)
+    void setEvents(ApplicationEventPublisher events) {
+        this.events = events;
     }
 
     /**
@@ -131,14 +141,25 @@ public class GhnStatusService {
             case "CANCELLED" -> {
                 // Vận đơn bị hủy trên GHN (shop hủy trên trang GHN hoặc GHN hủy): hủy luôn đơn trên THORS
                 String why = "Vận đơn GHN bị hủy" + (blank(reason) ? "" : ": " + reason.trim());
-                if (orders.markCancelledByCarrier(t.orderId(), limit(why, 255)))
+                if (orders.markCancelledByCarrier(t.orderId(), limit(why, 255))) {
                     notifyCustomer(t, "Đơn hàng đã bị hủy", "Đơn " + t.orderNumber() + " đã bị hủy. " + why + ".");
+                    publishFacebookCancelled(t, limit(why, 255));
+                }
                 notifyOwner(t, "Vận đơn GHN đã bị hủy", "Đơn " + t.orderNumber() + " đã bị hủy. " + why + ".");
             }
             default -> {}
         }
         log.info("GHN {} -> {} cho đơn {}", status, mapped, t.orderNumber());
         return Result.APPLIED;
+    }
+
+    /** Đơn Facebook bị GHN hủy vận đơn: phát sự kiện để FacebookService nhắn Messenger cho khách (đơn khác bỏ qua). */
+    private void publishFacebookCancelled(Tracked t, String reason) {
+        if (events == null) return;
+        String psid = orders.findFacebookPsid(t.orderId());
+        if (psid == null) return;
+        events.publishEvent(new OrderService.FacebookOrderStatusEvent(
+                t.orderId(), t.orderNumber(), psid, OrderStatus.CANCELLED, reason, null, 0, false, false));
     }
 
     /** Thời điểm GHN gửi (UTC, cùng múi giờ với DB); không đọc được thì lấy thời điểm hiện tại. */
