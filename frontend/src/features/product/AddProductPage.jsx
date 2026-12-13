@@ -27,7 +27,6 @@ import {
 import {
   CloudUploadOutlined,
   DeleteOutlined,
-  InfoCircleOutlined,
   PlusOutlined,
   StarFilled,
   StarOutlined
@@ -62,17 +61,6 @@ const inputSx = (hasError) => ({
     '& fieldset': { borderColor: hasError ? C.error : C.border },
     '&:hover fieldset, &.Mui-focused fieldset': { borderColor: hasError ? C.error : C.cyan }
   }
-});
-
-const linkButtonSx = (color, hoverBg) => ({
-  textTransform: 'none',
-  fontSize: 13,
-  fontWeight: 600,
-  color,
-  borderRadius: 1.5,
-  px: 1.25,
-  py: 0.5,
-  '&:hover': { bgcolor: hoverBg }
 });
 
 const badgeSx = (bg, color, border) => ({

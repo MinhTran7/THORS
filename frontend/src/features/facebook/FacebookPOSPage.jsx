@@ -1282,7 +1282,7 @@ export default function FacebookPOSPage() {
               accountName: payRes.accountName || 'THORS'
             };
           }
-        } catch (ignored) {
+        } catch {
           // Trước đây tạo mã QR dẫn vào trang theo dõi đơn, nhưng trang đó không có chức năng thanh toán
           payosFailed = true;
         }
@@ -1357,7 +1357,7 @@ export default function FacebookPOSPage() {
               imageUrl: qrImageUrl
             }
           });
-        } catch (ignored) {}
+        } catch {}
       }
 
       // Mở modal hiển thị mã QR VietQR nếu là đơn chuyển khoản PayOS

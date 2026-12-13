@@ -71,7 +71,7 @@ export default function PayOSPaymentModal({ open, onClose, paymentData, onSucces
           setSuccess(true);
           if (onSuccess) onSuccess();
         }
-      } catch (err) {
+      } catch {
         // im lặng bỏ qua lỗi polling
       }
     }, 4000);
