@@ -192,7 +192,6 @@ export default createBrowserRouter([
               { path: '/family', element: <FamilyListPage /> },
               { path: '/family/new', element: <FamilyFormPage /> },
               { path: '/family/:id', element: <FamilyDetailPage /> },
-              { path: '/family/:id/edit', element: <FamilyFormPage /> },
               // Tin nhắn > Cài đặt tin nhắn tự động (chỉ chủ cửa hàng)
               { path: '/messages/settings', element: <ChatSettingsPage /> },
               // Category, Product & Returns (của DongNV)
