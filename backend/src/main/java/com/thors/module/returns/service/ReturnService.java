@@ -309,7 +309,7 @@ public class ReturnService {
             throw new ApiException(400, "REFUND_ACCOUNT",
                     "Không dùng tài khoản công ty trung gian / ví điện tử. Vui lòng nhập tài khoản ngân hàng cá nhân.");
         }
-        if (!returnRepository.saveRefundAccount(order.getOrderId(), bin, number, name)) {
+        if (!returnRepository.saveTrackingRefundAccount(order.getOrderId(), bin, number, name)) {
             throw new ApiException(409, "REFUND_UNAVAILABLE",
                     "Đơn chưa có giao dịch thanh toán thành công nên chưa lưu được tài khoản hoàn tiền.");
         }

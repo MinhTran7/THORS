@@ -156,7 +156,7 @@ public class ReturnRepository {
     }
 
     /** Khách tự khai tài khoản nhận hoàn (trang tra cứu đơn): ghi vào lần thanh toán thành công gần nhất. */
-    public boolean saveRefundAccount(int orderId, String bankBin, String accountNumber, String accountName) {
+    public boolean saveTrackingRefundAccount(int orderId, String bankBin, String accountNumber, String accountName) {
         return jdbcTemplate.update(
                         "UPDATE payment p JOIN (" + LATEST_PAID_PAYMENT + ") x ON x.payment_id = p.payment_id"
                                 + " SET p.refund_bank_bin = ?, p.refund_account_number = ?, p.refund_account_name = ?",

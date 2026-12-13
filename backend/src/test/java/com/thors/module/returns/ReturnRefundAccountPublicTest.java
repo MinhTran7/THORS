@@ -49,12 +49,12 @@ class ReturnRefundAccountPublicTest {
     @Test
     void savesAccountAndShowsMaskedNumber() {
         order("REFUND_PENDING");
-        when(repo.saveRefundAccount(41, "970422", "0123456789", "NGUYEN VAN DONG")).thenReturn(true);
+        when(repo.saveTrackingRefundAccount(41, "970422", "0123456789", "NGUYEN VAN DONG")).thenReturn(true);
         when(repo.findRefundAccount(41)).thenReturn(Optional.of(new String[] {"970422", "0123456789", "NGUYEN VAN DONG"}));
 
         ReturnableOrderResponse res = service.submitRefundAccount(NUMBER, "8971", "970422", "0123 456 789", " nguyen van dong ");
 
-        verify(repo).saveRefundAccount(41, "970422", "0123456789", "NGUYEN VAN DONG");
+        verify(repo).saveTrackingRefundAccount(41, "970422", "0123456789", "NGUYEN VAN DONG");
         assertEquals("6789", res.getRefundAccountLast4());
         assertEquals("970422", res.getRefundBankBin());
     }
@@ -65,7 +65,7 @@ class ReturnRefundAccountPublicTest {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.submitRefundAccount(NUMBER, "1111", "970422", "0123456789", "NGUYEN VAN DONG"));
         assertEquals(403, ex.status);
-        verify(repo, never()).saveRefundAccount(anyInt(), anyString(), anyString(), anyString());
+        verify(repo, never()).saveTrackingRefundAccount(anyInt(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -88,7 +88,7 @@ class ReturnRefundAccountPublicTest {
         // Ví trung gian / tài khoản công ty
         assertEquals(400, assertThrows(ApiException.class,
                 () -> service.submitRefundAccount(NUMBER, "8971", "970422", "0123456789", "CONG TY CP DICH VU DI DONG")).status);
-        verify(repo, never()).saveRefundAccount(anyInt(), anyString(), anyString(), anyString());
+        verify(repo, never()).saveTrackingRefundAccount(anyInt(), anyString(), anyString(), anyString());
     }
 
     @Test
