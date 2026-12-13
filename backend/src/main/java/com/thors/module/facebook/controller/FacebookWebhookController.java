@@ -89,22 +89,6 @@ public class FacebookWebhookController {
     }
 
     /**
-     * Đồng bộ toàn bộ lịch sử tin nhắn và hội thoại từ Facebook Graph API
-     */
-    @PostMapping("/sync")
-    public ResponseEntity<Map<String, Object>> syncConversations() {
-        facebookService.syncConversationsFromFacebook();
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "conversationsCount", facebookService.getConversations().size(),
-                "messagesCount", facebookService.getRecentMessages().size()
-        ));
-    }
-
-    // (Bỏ GET /sync - 26/11/2026: đồng bộ là thao tác ghi, GET không cần CSRF nên trang lạ cũng kích hoạt được;
-    //  FacebookPOSPage chỉ gọi POST /sync.)
-
-    /**
      * Gửi tin nhắn trả lời khách hàng từ hệ thống THORS
      */
     @PostMapping("/send")

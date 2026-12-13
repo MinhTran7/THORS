@@ -136,7 +136,6 @@ export default function FacebookPOSPage() {
     }
   };
 
-  // Đồng bộ thủ công toàn bộ lịch sử tin nhắn từ Facebook Graph API
   // 2. Tải danh sách sản phẩm từ kho THORS
   useEffect(() => {
     getProducts()

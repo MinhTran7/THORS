@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import {
   Alert,
@@ -884,12 +884,13 @@ export default function OrderDetailPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { account } = useAuth();
-  const backTo = location.state?.backTo || '/orders';
+  const isFacebookPath = location.pathname.startsWith('/facebook-orders/');
+  const backTo = location.state?.backTo || (isFacebookPath ? '/facebook-orders' : '/orders');
   const backLabel = location.state?.backLabel || 'Quay lại danh sách đơn';
   useCrumbs(
     account.role === 'CUSTOMER'
       ? ['Đơn hàng', 'Chi tiết đơn hàng']
-      : ['Bán hàng', backTo === '/facebook-orders' ? 'Đơn hàng Facebook' : 'Đơn hàng online', 'Chi tiết đơn hàng']
+      : ['Bán hàng', isFacebookPath ? 'Đơn hàng Facebook' : 'Đơn hàng online', 'Chi tiết đơn hàng']
   );
   const { mutate: globalMutate } = useSWRConfig();
   const { data: order, error, isLoading, mutate } = useSWR(['order', id], () => ordersApi.detail(id), {
@@ -1042,6 +1043,10 @@ export default function OrderDetailPage() {
   }
 
   const isCustomer = account.role === 'CUSTOMER';
+  // Đơn Facebook mở từ thông báo / chat / kho vẫn trỏ /orders/:id: chủ shop được chuyển sang đường dẫn Facebook
+  if (!isCustomer && !isFacebookPath && order.orderNumber?.startsWith('FB-')) {
+    return <Navigate to={`/facebook-orders/${order.id}${location.search}`} replace state={{ ...location.state, backTo: '/facebook-orders', backLabel: 'Quay lại đơn hàng Facebook' }} />;
+  }
   const status = orderStatusMeta(order.orderStatus);
   const actions = isCustomer
     ? customerActionsFor(order, CUSTOMER_ACTIONS)

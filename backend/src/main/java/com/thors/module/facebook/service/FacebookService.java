@@ -419,14 +419,6 @@ public class FacebookService {
     }
 
     /**
-     * Gửi tin nhắn trả lời khách hàng qua Messenger API
-     */
-    public boolean sendMessageToCustomer(String recipientPsid, String text) {
-        Map<String, Object> res = sendMessageToCustomerWithDetails(recipientPsid, text);
-        return Boolean.TRUE.equals(res.get("success"));
-    }
-
-    /**
      * Gửi hình ảnh (Mã QR VietQR / hình ảnh sản phẩm) tới khách hàng qua Facebook
      * Messenger API
      */
