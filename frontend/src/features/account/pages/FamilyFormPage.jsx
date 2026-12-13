@@ -10,6 +10,7 @@ import { useCrumbs } from 'layouts/crumbs';
 import { accountsApi } from '../api';
 import { brand, cardSx } from '../tokens';
 import { fullName, newPassword, phone } from '../validation';
+import { PASSWORD_HINT } from 'features/auth/validation';
 import { BrandButton, BrandSwitch, OutlineButton } from '../components/Brand';
 import { RoleChip } from '../components/Chips';
 import { NoticeBox, PageHeader } from '../components/Blocks';
@@ -128,7 +129,7 @@ export default function FamilyFormPage() {
               <FormField
                 label="Mật khẩu"
                 error={fieldError('password')}
-                helper="Tối thiểu 6 ký tự. Người dùng nên đổi mật khẩu sau lần đăng nhập đầu tiên."
+                helper={`${PASSWORD_HINT} Người dùng nên đổi mật khẩu sau lần đăng nhập đầu tiên.`}
               >
                 <PasswordInput
                   label="Mật khẩu"

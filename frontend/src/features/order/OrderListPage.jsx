@@ -47,7 +47,8 @@ import {
 } from 'features/account/components/Blocks';
 import { PAGE_TYPE } from 'themes/pageType';
 import { LIVE_SWR, ordersApi, refreshAllOrders, submitOrderAction } from './api';
-import { CUSTOMER_ACTIONS, OWNER_ACTIONS, ownerTableSlots } from './orderActions';
+import { CUSTOMER_ACTIONS, OWNER_ACTIONS, actionDoneMessage, ownerTableSlots } from './orderActions';
+import { useToast } from 'features/account/components/Toast';
 import { BoardTabs, CARRIER_FILTERS, LabeledSelect, SubTabs, sortOptionsFor } from './SellerBoard';
 import { DeliveryProofDialog, useDeliveryProofRequired } from './components/DeliveryProof';
 import AddressNotFoundDialog, { ADDRESS_NOT_FOUND, INVALID_ADDRESS_REASON } from './AddressNotFoundDialog';
@@ -418,6 +419,8 @@ export default function OrderListPage({ fixedSource }) {
     navigate('/cart', { state: { rebuy: lines.map((line) => line.detailId) } });
   };
   const [rowError, setRowError] = useState('');
+  // Thông báo nổi khi thao tác thành công (cùng kiểu trang Hồ sơ / Tài khoản)
+  const [toast, showToast] = useToast();
   const [dialog, setDialog] = useState(null); // { order, action } đang chờ chọn lý do hoặc chọn hình thức giao
   const [reasonChoice, setReasonChoice] = useState(''); // lý do có sẵn đã chọn (hoặc OTHER_REASON)
   const [customReason, setCustomReason] = useState(''); // chỉ dùng khi chọn "Lý do khác"
@@ -477,6 +480,7 @@ export default function OrderListPage({ fixedSource }) {
     try {
       await submitOrderAction(order.id, action, why, carrierValue, ghn);
       setDialog(null);
+      showToast(actionDoneMessage(action, order.orderNumber, carrierValue));
       await refresh();
     } catch (e) {
       if (e.code === ADDRESS_NOT_FOUND) {
@@ -654,7 +658,15 @@ export default function OrderListPage({ fixedSource }) {
       onClose={() => setAddressAlert(null)}
       onReject={addressAlert?.order.orderStatus === 'PENDING_CONFIRMATION' ? rejectForInvalidAddress : undefined}
     />
-    <DeliveryProofDialog order={proofOrder} onClose={() => setProofOrder(null)} onDone={refresh} />
+    <DeliveryProofDialog
+      order={proofOrder}
+      onClose={() => setProofOrder(null)}
+      onDone={async () => {
+        showToast(actionDoneMessage({ to: 'DELIVERED' }, proofOrder?.orderNumber));
+        await refresh();
+      }}
+    />
+    {toast}
     </>
   );
 

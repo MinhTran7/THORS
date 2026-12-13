@@ -116,7 +116,8 @@ export function BoardTabs({ tab, onTab, counts }) {
         aria-label="Lọc đơn theo trạng thái"
         sx={{
           minHeight: 50,
-          '& .MuiTabs-indicator': { bgcolor: brand.pink, height: 3, borderRadius: '3px 3px 0 0' },
+          // Cùng màu tab trang Trả hàng: gạch chân cyan, tab đang chọn chữ đậm màu mực
+          '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
           '& .MuiTab-root': {
             minHeight: 50,
             px: { xs: 1.5, sm: 2 },
@@ -124,7 +125,7 @@ export function BoardTabs({ tab, onTab, counts }) {
             fontWeight: 600,
             fontSize: 14,
             color: brand.muted,
-            '&.Mui-selected': { color: brand.pink, fontWeight: 700 },
+            '&.Mui-selected': { color: brand.ink, fontWeight: 700 },
             '&:hover': { color: brand.ink }
           }
         }}
@@ -133,6 +134,8 @@ export function BoardTabs({ tab, onTab, counts }) {
           <Tab
             key={t.key}
             value={t.key}
+            // Giãn đều cả thanh như tab trang Trả hàng (không co theo độ dài chữ)
+            sx={{ flex: 1, minWidth: { xs: 100, sm: 120 } }}
             label={
               <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
                 {t.label}
@@ -175,15 +178,15 @@ export function SubTabs({ tab, sub, onSub, counts }) {
               height: 34,
               px: 1.75,
               borderRadius: '17px',
-              border: `1px solid ${active ? brand.pink : '#E2E8F0'}`,
-              bgcolor: active ? '#FDEEF5' : '#FFFFFF',
-              color: active ? brand.pink : brand.ink,
+              border: `1px solid ${active ? brand.cyan : '#E2E8F0'}`,
+              bgcolor: active ? '#EAFBFD' : '#FFFFFF',
+              color: brand.ink,
               font: 'inherit',
               fontSize: 13.5,
               fontWeight: active ? 700 : 500,
               cursor: 'pointer',
-              '&:hover': { borderColor: brand.pink },
-              '&:focus-visible': { outline: `2px solid ${brand.pink}`, outlineOffset: 2 }
+              '&:hover': { borderColor: brand.cyan },
+              '&:focus-visible': { outline: `2px solid ${brand.teal}`, outlineOffset: 2 }
             }}
           >
             {s.label}
@@ -218,10 +221,10 @@ export function LabeledSelect({ label, value, onChange, options, width = 230 }) 
           height: 44,
           fontSize: 13.5,
           '& fieldset': { borderColor: '#E2E8F0' },
-          '&:hover fieldset': { borderColor: brand.pink },
-          '&.Mui-focused fieldset': { borderColor: brand.pink }
+          '&:hover fieldset': { borderColor: brand.cyan },
+          '&.Mui-focused fieldset': { borderColor: brand.teal }
         },
-        '& .MuiInputLabel-root.Mui-focused': { color: brand.pink }
+        '& .MuiInputLabel-root.Mui-focused': { color: brand.teal }
       }}
     >
       {options.map((o) => (
