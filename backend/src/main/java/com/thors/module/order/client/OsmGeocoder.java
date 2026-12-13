@@ -22,12 +22,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
 /**
- * Tìm tọa độ địa chỉ giao bằng OpenStreetMap Nominatim (miễn phí, không cần key) để tính quãng đường từ cửa hàng:
- * <ul>
- *   <li>{@link #locate}: tâm Phường/Xã, chỉ dùng làm tâm vùng tìm (không đủ chính xác để tính quãng đường);</li>
- *   <li>{@link #locatePlace}: vị trí chính xác của phần chi tiết địa chỉ (trường học, tòa nhà, số nhà...). Chỉ
- *   nhận khi chắc chắn; không chắc thì rỗng (đơn không được miễn phí ship).</li>
- * </ul>
+ * Tìm vị trí chính xác của địa chỉ giao bằng OpenStreetMap Nominatim (miễn phí, không cần key) để tính quãng
+ * đường từ cửa hàng. Chỉ nhận khi chắc chắn; không chắc thì rỗng (đơn không được miễn phí ship).
  *
  * <p>Nominatim cho tối đa 1 yêu cầu/giây và yêu cầu nhớ kết quả: mỗi địa chỉ chỉ hỏi một lần (giữ trong bộ
  * nhớ), các lần hỏi cách nhau ít nhất 1 giây.
@@ -36,8 +32,9 @@ import org.springframework.web.client.RestTemplate;
 public class OsmGeocoder {
     private static final Logger log = LoggerFactory.getLogger(OsmGeocoder.class);
     private static final long MIN_INTERVAL_MILLIS = 1_100;
-    /** Nửa cạnh khung tìm quanh tâm Phường/Xã (độ, ~6,6 km): tìm tự do dễ ra địa điểm cùng tên ở tỉnh khác. */
-    private static final double SEARCH_BOX_DEG = 0.06;
+    private static final double KM_PER_DEG_LAT = 111.0;
+    /** Nới thêm khung tìm (km) cho chắc chắn không bỏ sót địa điểm sát mép. */
+    private static final double BOX_MARGIN_KM = 1.0;
     /**
      * place_rank của Nominatim: 30 = tòa nhà / số nhà / địa điểm (trường, chợ...), 26-27 = con đường. Đường
      * dài vài km và hay khớp nhầm đường khác nên không dùng; chỉ nhận từ mức địa điểm cụ thể.
@@ -63,23 +60,21 @@ public class OsmGeocoder {
         this.userAgent = userAgent;
     }
 
-    /** Tâm Phường/Xã, Tỉnh/Thành; rỗng nếu không tìm thấy hoặc không gọi được (không ném lỗi). */
-    public Optional<Point> locate(String wardName, String provinceName) {
-        String query = trim(wardName) + ", " + trim(provinceName);
-        return cached("area|" + query, () -> first(query, null).map(OsmGeocoder::point));
-    }
-
     /**
-     * Vị trí chính xác của phần chi tiết địa chỉ ("THCS Cao Viên", "Chợ Bình Minh"...) trong Phường/Xã của khách.
-     * Chỉ nhận khi: tìm trong khung quanh tâm Phường/Xã, kết quả là địa điểm cụ thể (không phải con đường hay
-     * vùng), và địa chỉ của kết quả có đúng tên Phường/Xã. Không chắc thì rỗng.
+     * Vị trí chính xác của phần chi tiết địa chỉ ("THCS Cao Viên", "Chợ Bình Minh"...) trong Phường/Xã của khách,
+     * chỉ tìm trong khung quanh {@code center} bán kính (đường thẳng) {@code radiusKm}. Chỉ một lần hỏi Nominatim.
+     *
+     * <p>Chỉ nhận khi kết quả là địa điểm cụ thể (không phải con đường hay vùng) và địa chỉ của kết quả có đúng
+     * tên Phường/Xã. Không chắc, hoặc địa chỉ nằm ngoài khung, thì rỗng.
      */
-    public Optional<Point> locatePlace(String addressDetail, String wardName, Point wardCenter) {
+    public Optional<Point> locateNear(String addressDetail, String wardName, Point center, double radiusKm) {
         String detail = trim(addressDetail);
-        if (detail.length() < 3 || wardCenter == null || blank(wardName)) return Optional.empty();
+        if (detail.length() < 3 || center == null || blank(wardName)) return Optional.empty();
+        double km = radiusKm + BOX_MARGIN_KM;
+        double dLat = km / KM_PER_DEG_LAT;
+        double dLng = km / (KM_PER_DEG_LAT * Math.cos(Math.toRadians(center.lat())));
         String viewbox = String.format(Locale.ROOT, "%.5f,%.5f,%.5f,%.5f",
-                wardCenter.lng() - SEARCH_BOX_DEG, wardCenter.lat() + SEARCH_BOX_DEG,
-                wardCenter.lng() + SEARCH_BOX_DEG, wardCenter.lat() - SEARCH_BOX_DEG);
+                center.lng() - dLng, center.lat() + dLat, center.lng() + dLng, center.lat() - dLat);
         String wardKey = norm(wardName);
         return cached("place|" + detail + "|" + wardName + "|" + viewbox, () -> first(detail, viewbox)
                 .filter(n -> n.path("place_rank").asInt(0) >= MIN_PLACE_RANK)
@@ -104,7 +99,7 @@ public class OsmGeocoder {
         return found;
     }
 
-    /** Kết quả đầu tiên của Nominatim; viewbox != null thì chỉ tìm trong khung đó. */
+    /** Kết quả đầu tiên của Nominatim, chỉ tìm trong khung viewbox. */
     private synchronized Optional<JsonNode> first(String query, String viewbox) {
         long wait = lastCallAt + MIN_INTERVAL_MILLIS - System.currentTimeMillis();
         if (wait > 0) {
@@ -119,7 +114,7 @@ public class OsmGeocoder {
 
         String url = baseUrl + "/search?format=jsonv2&limit=1&countrycodes=vn&q="
                 + URLEncoder.encode(query, StandardCharsets.UTF_8)
-                + (viewbox == null ? "" : "&bounded=1&viewbox=" + viewbox);
+                + "&bounded=1&viewbox=" + viewbox;
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.USER_AGENT, userAgent);
         headers.set(HttpHeaders.ACCEPT_LANGUAGE, "vi");
