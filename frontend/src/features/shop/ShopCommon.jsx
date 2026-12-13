@@ -126,6 +126,11 @@ const normalizeColor = (name) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+// Khóa so sánh màu: bỏ dấu, viết thường, gộp khoảng trắng ("Đen", "đen", "Den " là cùng một màu)
+export function colorKey(name) {
+  return normalizeColor(name);
+}
+
 export function colorHex(name) {
   return COLOR_HEX[normalizeColor(name)] ?? null;
 }
@@ -149,7 +154,12 @@ export function fetchProductVariants(productId) {
 }
 
 function fetchColors(productId) {
-  return fetchProductVariants(productId).then((variants) => [...new Set(variants.map((v) => v.color).filter(Boolean))]);
+  // Gộp các màu chỉ khác hoa/thường hoặc dấu để không hiện 2 chấm cùng màu
+  return fetchProductVariants(productId).then((variants) => {
+    const byKey = new Map();
+    variants.forEach((v) => v.color && !byKey.has(colorKey(v.color)) && byKey.set(colorKey(v.color), v.color));
+    return [...byKey.values()];
+  });
 }
 
 export function useProductColors(product) {
