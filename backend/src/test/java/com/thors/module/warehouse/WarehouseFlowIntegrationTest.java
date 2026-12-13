@@ -96,7 +96,6 @@ class WarehouseFlowIntegrationTest {
     @Bean WarehouseCounts counts(WarehouseStore s, WarehousePolicy p) { return new WarehouseCounts(s, p); }
     @Bean WarehouseBarcodes barcodes(WarehouseStore s, WarehousePolicy p) { return new WarehouseBarcodes(s, p); }
     @Bean WarehouseLayout layout(WarehouseStore s, WarehousePolicy p, WarehousePhotos ph) { return new WarehouseLayout(s, p, ph); }
-    @Bean WarehouseDefects defects(WarehouseStore s, WarehousePolicy p, WarehousePhotos ph) { return new WarehouseDefects(s, p, ph); }
 
     @Bean WarehouseCatalog catalog(WarehouseStore s, WarehousePolicy p, JdbcTemplate db) {
       var products = new ProductRepository(db);
@@ -111,8 +110,8 @@ class WarehouseFlowIntegrationTest {
 
     @Bean WarehouseController controller(SessionAccess sa, WarehouseDocuments d, WarehouseLayout l, WarehousePhotos ph,
             WarehousePolicy p, WarehouseBarcodes b, WarehouseOrders o, WarehouseCatalog c, WarehouseSettlements st,
-            WarehouseInventory i, WarehouseCounts co, WarehouseDefects de) {
-      return new WarehouseController(sa, d, l, ph, p, b, o, c, st, i, co, de);
+            WarehouseInventory i, WarehouseCounts co) {
+      return new WarehouseController(sa, d, l, ph, p, b, o, c, st, i, co);
     }
 
     @Bean ApiErrors apiErrors() { return new ApiErrors(); }
@@ -866,56 +865,6 @@ class WarehouseFlowIntegrationTest {
     }
   }
 
-  // ==================== Trang 9: Hàng lỗi ====================
-
-  @Nested
-  @DisplayName("Hàng lỗi (Kho - Hàng lỗi 1.1-3.20)")
-  class Defects {
-    Map<String, Object> report(String code, int qty) {
-      return Map.of("code", code, "quantity", qty, "types", List.of("Rách"), "source", "WAREHOUSE");
-    }
-
-    @Test
-    @DisplayName("IT-WH-46 - báo 2 chiếc lỗi theo mã chung: ghi product_unit OPEN, tồn không đổi")
-    void it46() throws Exception {
-      ok(post("/api/warehouse/defects"), report("TH000001", 2));
-      assertEquals(2, number("SELECT COUNT(*) FROM product_unit WHERE detail_id=1 AND defect_status='OPEN'"));
-      assertEquals(10, stock(1));
-      assertTrue(audits("DEFECT_REPORT") >= 1);
-    }
-
-    @Test
-    @DisplayName("IT-WH-47 - báo lỗi với mã không tồn tại: 404; số lỗi vượt tồn: 409")
-    void it47() throws Exception {
-      assertEquals("BARCODE_NOT_FOUND", fails(404, post("/api/warehouse/defects"), report("TH999999", 1)).get("code").asText());
-      assertEquals("WAREHOUSE_CONFLICT", fails(409, post("/api/warehouse/defects"), report("TH000001", 11)).get("code").asText());
-      assertEquals(0, number("SELECT COUNT(*) FROM product_unit"));
-    }
-
-    @Test
-    @DisplayName("IT-WH-48 - đánh dấu chiếc lỗi đã sửa xong: FIXED, lưu ghi chú, tồn không đổi")
-    void it48() throws Exception {
-      ok(post("/api/warehouse/defects"), report("TH000001", 1));
-      int unit = number("SELECT unit_id FROM product_unit WHERE detail_id=1");
-      ok(post("/api/warehouse/defects/" + unit + "/fix"), Map.of("note", "Đã khâu lại"));
-      assertEquals("FIXED", db.queryForObject("SELECT defect_status FROM product_unit WHERE unit_id=?", String.class, unit));
-      assertEquals("Đã khâu lại", defectInfo(unit, "resolve_note"));
-      assertEquals(10, stock(1));
-      assertEquals(1, audits("DEFECT_FIX"));
-    }
-
-    @Test
-    @DisplayName("IT-WH-49 - bỏ hẳn 1 chiếc lỗi: tồn giảm 1, ghi ADJUSTMENT, chiếc lỗi DISCARDED")
-    void it49() throws Exception {
-      ok(post("/api/warehouse/defects"), report("TH000001", 1));
-      int unit = number("SELECT unit_id FROM product_unit WHERE detail_id=1");
-      ok(post("/api/warehouse/defects/" + unit + "/discard"), Map.of("note", "Rách không sửa được"));
-      assertEquals(9, stock(1));
-      assertEquals("DISCARDED", db.queryForObject("SELECT defect_status FROM product_unit WHERE unit_id=?", String.class, unit));
-      assertEquals(-1, number("SELECT SUM(quantity_change) FROM stock_adjustment WHERE detail_id=1 AND movement_type='ADJUSTMENT'"));
-    }
-  }
-
   // ==================== Trang 10: Mã vạch ====================
 
   @Nested
@@ -946,16 +895,4 @@ class WarehouseFlowIntegrationTest {
       assertEquals("BARCODE_NOT_FOUND", fails(404, get("/api/warehouse/barcodes/lookup").param("code", "TH999999"), null).get("code").asText());
     }
   }
-
-  /** Một trường trong nội dung lỗi (cột JSON product_unit.defect_info, SQL_v4.1) của chiếc {@code id}. */
-  private String defectInfo(int id, String field) {
-    try {
-      var node = new com.fasterxml.jackson.databind.ObjectMapper()
-          .readTree(db.queryForObject("SELECT defect_info FROM product_unit WHERE unit_id=?", String.class, id));
-      return node.hasNonNull(field) ? node.get(field).asText() : null;
-    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-      throw new IllegalStateException(e);
-    }
-  }
-
 }

@@ -370,7 +370,14 @@ export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh th�
               alt="Ảnh vừa tải"
               sx={{ width: 100, height: 80, objectFit: 'cover', borderRadius: 1 }}
             />
-            <Button size="small" onClick={() => onChange(keys.filter((k) => k !== key))}>
+            <Button
+              size="small"
+              onClick={() => {
+                onChange(keys.filter((k) => k !== key));
+                // Xóa luôn trên Cloudinary nếu ảnh chưa dùng ở đâu (máy chủ tự kiểm tra); lỗi thì bỏ qua
+                api(`/warehouse/photos/${key}`, { method: 'DELETE' }).catch(() => {});
+              }}
+            >
               Bỏ ảnh
             </Button>
           </Stack>

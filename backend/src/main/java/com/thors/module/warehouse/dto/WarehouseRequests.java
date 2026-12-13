@@ -214,15 +214,4 @@ public final class WarehouseRequests {
     public record Threshold(@Min(0) @Max(1000000) Integer min) {}
 
     public record BarcodeGenerate(@Size(max = 500) List<@Positive Integer> detailIds) {}
-
-    /** Báo {@code quantity} chiếc lỗi của biến thể có mã chung {@code code}. source: SUPPLIER / WAREHOUSE / CUSTOMER. */
-    public record DefectReport(
-            @NotBlank @Size(max = 40) String code,
-            @NotNull @Min(1) @Max(1000) Integer quantity,
-            @NotNull @Size(min = 1, max = 20) List<@NotBlank @Size(max = 60) String> types,
-            @Size(max = 500) String description,
-            @NotBlank @Pattern(regexp = "SUPPLIER|WAREHOUSE|CUSTOMER") String source,
-            @Size(max = 8) List<@NotBlank @Size(max = 40) String> photoKeys) {}
-
-    public record DefectResolve(@Size(max = 255) String note) {}
 }
