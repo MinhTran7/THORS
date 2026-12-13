@@ -1,0 +1,7 @@
+# Không đưa vào Docker: file build cũ, cấu hình bí mật trên máy, dữ liệu tạm
+target/
+local.properties
+data/
+*.log
+.idea/
+*.iml
