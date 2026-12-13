@@ -1,6 +1,7 @@
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Snackbar, Typography } from '@mui/material';
 import { C, dialogPaper } from '../theme';
 
+// Kiểu nút trong popup
 const actionButtonSx = {
   bgcolor: C.cyan,
   color: C.text,
@@ -13,6 +14,7 @@ const actionButtonSx = {
   '&:hover': { bgcolor: C.cyanHover, boxShadow: 'none' }
 };
 
+// Popup thông báo
 function NoticeDialog({ message, onClose }) {
   return (
     <Dialog open={Boolean(message)} onClose={onClose} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -29,6 +31,7 @@ function NoticeDialog({ message, onClose }) {
   );
 }
 
+// Popup xác nhận thao tác
 function ConfirmDialog({ confirm, working, onCancel, onConfirm }) {
   return (
     <Dialog open={Boolean(confirm)} onClose={() => !working && onCancel()} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -55,6 +58,7 @@ function ConfirmDialog({ confirm, working, onCancel, onConfirm }) {
   );
 }
 
+// Các popup của thao tác trên khuyến mãi
 export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, onCloseNotice }) {
   return (
     <>
@@ -64,6 +68,26 @@ export function ActionDialogs({ confirm, working, notice, onCancel, onConfirm, o
   );
 }
 
+// Popup hỏi lại khi có thể bán 0 đ (sản phẩm giảm còn 0 đ hoặc mã giảm 100%)
+export function ZeroPriceDialog({ message, onCancel, onSave }) {
+  return (
+    <Dialog open={Boolean(message)} onClose={onCancel} maxWidth="xs" fullWidth slotProps={dialogPaper}>
+      <DialogContent sx={{ pt: 3 }}>
+        <Typography sx={{ fontSize: 14, color: C.text, lineHeight: 1.6 }}>{message} Bạn có chắc chắn muốn lưu khuyến mãi không?</Typography>
+      </DialogContent>
+      <DialogActions sx={{ p: 2, pt: 1 }}>
+        <Button onClick={onCancel} sx={{ color: C.muted, textTransform: 'none', fontSize: 13.5, borderRadius: 2 }}>
+          Hủy
+        </Button>
+        <Button variant="contained" onClick={onSave} sx={actionButtonSx}>
+          Lưu
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// Thông báo lỗi góc trên
 export function ErrorToast({ message, onClose }) {
   return (
     <Snackbar

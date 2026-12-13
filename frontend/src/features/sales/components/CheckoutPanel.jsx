@@ -9,13 +9,14 @@ import {
   QrcodeOutlined
 } from '@ant-design/icons';
 import { C, choiceSx, primaryButtonSx } from '../theme';
-import { formatNumberInput, money } from '../utils';
+import { formatNumberInput, money, percentText } from '../utils';
 
 const PAYMENTS = [
   { transfer: false, label: 'Tiền mặt', icon: <DollarOutlined /> },
   { transfer: true, label: 'Chuyển khoản', icon: <BankOutlined /> }
 ];
 
+// Khung bên phải: các tab hóa đơn, tổng tiền, giảm giá, tiền khách đưa và nút thanh toán
 export default function CheckoutPanel({
   orders,
   activeOrder,
@@ -26,6 +27,7 @@ export default function CheckoutPanel({
   discountType,
   discountNumber,
   discountValue,
+  discountError,
   onOpenDiscount,
   total,
   customerPaid,
@@ -176,16 +178,17 @@ export default function CheckoutPanel({
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
               <Typography sx={{ fontSize: 13, color: C.muted }}>
-                Giảm giá{discountType === 'percent' && discountNumber > 0 ? ` (${discountNumber}%)` : ''}
+                Giảm giá{discountType === 'percent' && discountNumber > 0 ? ` (${percentText(discountNumber)}%)` : ''}
               </Typography>
               <IconButton size="small" disabled={waiting} onClick={onOpenDiscount} sx={{ p: 0.25, color: C.muted }}>
                 <EditOutlined style={{ fontSize: 12 }} />
               </IconButton>
             </Box>
-            <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: discountValue > 0 ? C.green : C.text }}>
+            <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: discountError ? C.error : discountValue > 0 ? C.green : C.text }}>
               {discountValue > 0 ? `-${money(discountValue)}` : '-0 đ'}
             </Typography>
           </Box>
+          {discountError && <Typography sx={{ fontSize: 12, color: C.error, mt: -0.25 }}>{discountError}</Typography>}
 
           <Box
             sx={{

@@ -2,6 +2,7 @@ import { api, post } from 'services/http';
 
 const BASE = '/customer/addresses';
 
+// Các API địa chỉ giao hàng của khách
 export const shippingAddressApi = {
   list: () => api(BASE),
   detail: (id) => api(`${BASE}/${id}`),

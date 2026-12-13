@@ -17,6 +17,7 @@ import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
 import com.thors.module.shippingaddress.controller.ShippingAddressController;
 import com.thors.module.shippingaddress.repository.ShippingAddressRepository;
+import com.thors.module.shippingaddress.service.AddressCatalog;
 import com.thors.module.shippingaddress.service.ShippingAddressService;
 import com.thors.security.SessionAccess;
 import java.nio.charset.StandardCharsets;
@@ -126,7 +127,13 @@ class ShippingAddressIntegrationTest {
         }
 
         @Bean PlatformTransactionManager transactionManager(EntityManagerFactory emf) { return new JpaTransactionManager(emf); }
-        @Bean ShippingAddressService service(ShippingAddressRepository r) { return new ShippingAddressService(r); }
+        @Bean AddressCatalog catalog() {
+            var catalog = mock(AddressCatalog.class);
+            when(catalog.province(org.mockito.ArgumentMatchers.any())).thenReturn(new AddressCatalog.Unavailable());
+            return catalog;
+        }
+
+        @Bean ShippingAddressService service(ShippingAddressRepository r, AddressCatalog c) { return new ShippingAddressService(r, c); }
 
         @Bean SessionAccess sessions() {
             var sessions = mock(SessionAccess.class);

@@ -4,11 +4,13 @@ import { PictureOutlined } from '@ant-design/icons';
 import { categoryFullName } from 'services/categoryService';
 import { useCategories, useProducts } from '../hooks';
 import { C, cardSx, tableSx } from '../theme';
-import { capText, discountText, formatDate, formatTime, money, priceRange, productNameOf } from '../utils';
+import { capText, discountText, formatDate, formatTime, money, productNameOf } from '../utils';
 import { ScheduleBadge } from './PromotionTable';
 
+// Kiểu nhãn
 const labelSx = { fontSize: 12, color: C.muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 };
 
+// Một cột nhãn - nội dung
 function Column({ label, children }) {
   return (
     <Box sx={{ minWidth: 0 }}>
@@ -18,6 +20,7 @@ function Column({ label, children }) {
   );
 }
 
+// Thẻ tổng quan: tên, mức giảm, thời gian, trạng thái
 export function OverviewCard({ promotion: p }) {
   return (
     <Card sx={cardSx}>
@@ -69,6 +72,7 @@ export function OverviewCard({ promotion: p }) {
   );
 }
 
+// Thẻ điều kiện của mã giảm giá
 export function ConditionCard({ promotion: p }) {
   const items = [
     ['Loại giảm giá', p.discountType === 'PERCENT' ? 'Theo phần trăm (%)' : 'Số tiền cố định (VNĐ)'],
@@ -91,7 +95,8 @@ export function ConditionCard({ promotion: p }) {
   );
 }
 
-function ProductTable({ products, categoryName }) {
+// Bảng sản phẩm áp dụng: tên, danh mục, tồn kho (chỉ khi khuyến mãi chưa kết thúc)
+function ProductTable({ products, categoryName, showStock }) {
   return (
     <TableContainer sx={{ border: `1px solid ${C.borderLight}`, borderRadius: 2.5, overflow: 'hidden' }}>
       <Table sx={tableSx}>
@@ -102,13 +107,12 @@ function ProductTable({ products, categoryName }) {
             </TableCell>
             <TableCell sx={{ width: 72 }} />
             <TableCell>Sản phẩm</TableCell>
-            <TableCell>Danh mục</TableCell>
-            <TableCell align="center" sx={{ width: 120 }}>
-              Tồn kho
-            </TableCell>
-            <TableCell align="right" sx={{ width: 200, pr: 3 }}>
-              Giá bán
-            </TableCell>
+            <TableCell sx={{ pr: showStock ? undefined : 3 }}>Danh mục</TableCell>
+            {showStock && (
+              <TableCell align="center" sx={{ width: 120, pr: 3 }}>
+                Tồn kho
+              </TableCell>
+            )}
           </TableRow>
         </TableHead>
         <TableBody>
@@ -139,15 +143,13 @@ function ProductTable({ products, categoryName }) {
               </TableCell>
               <TableCell>
                 <Typography sx={{ fontWeight: 600, color: C.text, fontSize: 14 }}>{productNameOf(product)}</Typography>
-                <Typography sx={{ fontSize: 12, color: C.muted }}>{product.sku || '—'}</Typography>
               </TableCell>
-              <TableCell sx={{ color: `${C.muted} !important` }}>{categoryName(product)}</TableCell>
-              <TableCell align="center" sx={{ color: Number(product.totalStock) > 0 ? undefined : `${C.error} !important` }}>
-                {Number(product.totalStock || 0).toLocaleString('vi-VN')}
-              </TableCell>
-              <TableCell align="right" sx={{ pr: 3, fontWeight: '700 !important' }}>
-                {priceRange(product)}
-              </TableCell>
+              <TableCell sx={{ pr: showStock ? undefined : 3, color: `${C.muted} !important` }}>{categoryName(product)}</TableCell>
+              {showStock && (
+                <TableCell align="center" sx={{ pr: 3, color: Number(product.totalStock) > 0 ? undefined : `${C.error} !important` }}>
+                  {Number(product.totalStock || 0).toLocaleString('vi-VN')}
+                </TableCell>
+              )}
             </TableRow>
           ))}
         </TableBody>
@@ -156,11 +158,13 @@ function ProductTable({ products, categoryName }) {
   );
 }
 
+// Thẻ sản phẩm áp dụng
 export function ProductScopeCard({ promotion: p }) {
   const { products, loading } = useProducts(true);
   const categories = useCategories();
   const ids = new Set((p.productIds || []).map(String));
   const selected = products.filter((product) => ids.has(String(product.productId)));
+  // Tên danh mục của sản phẩm
   const categoryName = (product) => {
     const found = categories.find((c) => String(c.categoryId) === String(product.categoryId));
     return found ? categoryFullName(found) : product.categoryName || 'Chưa phân loại';
@@ -177,7 +181,7 @@ export function ProductScopeCard({ promotion: p }) {
       ) : selected.length === 0 ? (
         <Typography sx={{ fontSize: 13.5, color: C.muted, py: 2 }}>Không tìm thấy thông tin sản phẩm.</Typography>
       ) : (
-        <ProductTable products={selected} categoryName={categoryName} />
+        <ProductTable products={selected} categoryName={categoryName} showStock={p.schedule !== 'ENDED'} />
       )}
     </Card>
   );

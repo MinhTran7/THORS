@@ -4,12 +4,16 @@ import com.thors.module.promotion.dto.ProductCost;
 import com.thors.module.promotion.dto.ProductDiscountReport;
 import com.thors.module.promotion.dto.PromotionOrderDetail;
 import com.thors.module.promotion.dto.VoucherReport;
+import com.thors.module.promotion.service.ShopTime;
 import com.thors.module.sales.repository.InStoreSalesRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +29,10 @@ public class PromotionReportRepository {
         this.jdbc = jdbc;
     }
 
+    // Đơn tại quầy chỉ tính khi đã thanh toán xong
+    private static final String PAID_IN_STORE = "(o.order_type <> 'In-Store' OR o.order_status = 'COMPLETED')";
+
+    // Các đơn đã dùng mã giảm giá, mới nhất trước
     public List<VoucherReport.Order> findOrders(int promotionId) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_date, COALESCE(u.full_name, o.delivery_name) AS customer_name,
@@ -34,12 +42,13 @@ public class PromotionReportRepository {
                 WHERE o.promotion_id = ?
                 ORDER BY o.order_date DESC, o.order_id DESC
                 """, (rs, i) -> new VoucherReport.Order(rs.getInt("order_id"), rs.getString("order_number"),
-                        rs.getTimestamp("order_date").toLocalDateTime(), rs.getString("customer_name"),
+                        ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getString("customer_name"),
                         rs.getBigDecimal("items_amount"), rs.getBigDecimal("discount_amount"),
                         rs.getBigDecimal("total_amount"), rs.getString("order_status")),
                 promotionId);
     }
 
+    // Các đơn có sản phẩm được giảm bởi khuyến mãi này (lọc theo kênh bán nếu có)
     public List<ProductDiscountReport.Order> findSaleOrders(int promotionId, String channel) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_type, o.order_date,
@@ -48,18 +57,19 @@ public class PromotionReportRepository {
                        SUM(oi.unit_price * oi.quantity) AS revenue
                 FROM order_item oi
                 JOIN orders o ON o.order_id = oi.order_id
-                WHERE oi.promotion_id = ? AND o.%s AND (? IS NULL OR o.order_type = ?)
+                WHERE oi.promotion_id = ? AND o.%s AND %s AND (? IS NULL OR o.order_type = ?)
                 GROUP BY o.order_id, o.order_number, o.order_type, o.order_date
                 ORDER BY o.order_date DESC, o.order_id DESC
-                """.formatted(COUNTED_ORDER), (rs, i) -> new ProductDiscountReport.Order(rs.getInt("order_id"),
+                """.formatted(COUNTED_ORDER, PAID_IN_STORE), (rs, i) -> new ProductDiscountReport.Order(rs.getInt("order_id"),
                         rs.getString("order_number"), rs.getString("order_type"),
-                        rs.getTimestamp("order_date").toLocalDateTime(), rs.getInt("quantity"),
+                        ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getInt("quantity"),
                         rs.getBigDecimal("original_amount"),
                         rs.getBigDecimal("original_amount").subtract(rs.getBigDecimal("revenue")),
                         rs.getBigDecimal("revenue")),
                 promotionId, channel, channel);
     }
 
+    // Chi tiết một đơn dùng khuyến mãi
     public Optional<PromotionOrderDetail> findOrderDetail(int promotionId, int orderId) {
         return jdbc.query("""
                 SELECT o.order_id, o.order_number, o.order_type, o.order_date, o.order_status, o.items_amount,
@@ -69,11 +79,11 @@ public class PromotionReportRepository {
                        IF(o.order_type = 'Online', COALESCE(u.full_name, o.delivery_name), o.delivery_name) AS customer_name
                 FROM orders o
                 LEFT JOIN `user` u ON u.user_id = o.user_id
-                WHERE o.order_id = ?
+                WHERE o.order_id = ? AND %s
                   AND (o.promotion_id = ?
                        OR EXISTS (SELECT 1 FROM order_item oi WHERE oi.order_id = o.order_id AND oi.promotion_id = ?))
-                """, (rs, i) -> new PromotionOrderDetail(rs.getInt("order_id"), rs.getString("order_number"),
-                        rs.getString("order_type"), rs.getTimestamp("order_date").toLocalDateTime(),
+                """.formatted(PAID_IN_STORE), (rs, i) -> new PromotionOrderDetail(rs.getInt("order_id"), rs.getString("order_number"),
+                        rs.getString("order_type"), ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)),
                         rs.getString("customer_name"), rs.getString("order_status"), rs.getBigDecimal("items_amount"),
                         rs.getBigDecimal("voucher_discount"), rs.getBigDecimal("other_discount"),
                         rs.getBigDecimal("shipping_fee"), rs.getBigDecimal("total_amount"),
@@ -81,6 +91,7 @@ public class PromotionReportRepository {
                 orderId, promotionId, promotionId).stream().findFirst();
     }
 
+    // Các dòng hàng của đơn, kèm ảnh đúng màu đã bán
     private List<PromotionOrderDetail.Line> findOrderLines(int promotionId, int orderId) {
         Map<Integer, List<String>> images = new HashMap<>();
         jdbc.query("""
@@ -108,9 +119,13 @@ public class PromotionReportRepository {
                 promotionId, orderId);
     }
 
+    // Giá nhập của từng sản phẩm theo lần nhập kho gần nhất của mỗi biến thể:
+    // khoảng giá nhập (thấp nhất - cao nhất) và cặp giá bán / giá nhập của từng biến thể đang bán
     public List<ProductCost> findProductCosts() {
-        return jdbc.query("""
-                SELECT pd.product_id, MIN(c.unit_price) AS min_cost, MAX(c.unit_price) AS max_cost
+        Map<Integer, List<BigDecimal>> costs = new LinkedHashMap<>();
+        Map<Integer, List<ProductCost.VariantCost>> variants = new HashMap<>();
+        jdbc.query("""
+                SELECT pd.product_id, pd.status, pd.price, c.unit_price AS cost
                 FROM (SELECT i.detail_id, i.unit_price,
                              ROW_NUMBER() OVER (PARTITION BY i.detail_id
                                                 ORDER BY r.confirmed_at DESC, r.receipt_id DESC, i.receipt_item_id DESC) AS rn
@@ -119,7 +134,21 @@ public class PromotionReportRepository {
                       WHERE r.receipt_type = 'RECEIPT' AND r.status = 'CONFIRMED') c
                 JOIN product_detail pd ON pd.detail_id = c.detail_id
                 WHERE c.rn = 1
-                GROUP BY pd.product_id
-                """, (rs, i) -> new ProductCost(rs.getInt("product_id"), rs.getBigDecimal("min_cost"), rs.getBigDecimal("max_cost")));
+                ORDER BY pd.product_id, pd.detail_id
+                """, rs -> {
+            int productId = rs.getInt("product_id");
+            BigDecimal price = rs.getBigDecimal("price");
+            BigDecimal cost = rs.getBigDecimal("cost");
+            costs.computeIfAbsent(productId, k -> new ArrayList<>()).add(cost);
+            if ("ACTIVE".equals(rs.getString("status")) && price != null) {
+                variants.computeIfAbsent(productId, k -> new ArrayList<>()).add(new ProductCost.VariantCost(price, cost));
+            }
+        });
+        return costs.entrySet().stream()
+                .map(e -> new ProductCost(e.getKey(),
+                        e.getValue().stream().min(BigDecimal::compareTo).orElse(null),
+                        e.getValue().stream().max(BigDecimal::compareTo).orElse(null),
+                        variants.getOrDefault(e.getKey(), List.of())))
+                .toList();
     }
 }

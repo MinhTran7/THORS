@@ -3,6 +3,7 @@ import { CreditCardOutlined, DollarOutlined } from '@ant-design/icons';
 import { C } from '../theme';
 import { isCashMethod } from '../utils';
 
+// Nhãn phương thức thanh toán: tiền mặt / chuyển khoản
 export default function PaymentBadge({ method }) {
   const cash = isCashMethod(method);
   return (

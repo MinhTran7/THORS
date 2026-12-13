@@ -7,6 +7,7 @@ import { AddressDetailCard, PageStatus } from '../components/AddressDisplay';
 import { useAddress } from '../hooks';
 import { addButtonSx } from '../theme';
 
+// Trang chi tiết địa chỉ
 export default function AddressDetailPage() {
   useCrumbs(['Tài khoản', 'Địa chỉ của tôi', 'Chi tiết địa chỉ']);
   const { id } = useParams();

@@ -2,6 +2,7 @@ import { api, post } from 'services/http';
 
 const BASE = '/promotions';
 
+// Các API khuyến mãi, báo cáo và ví mã giảm giá
 export const promotionApi = {
   list: () => api(BASE),
   detail: (id) => api(`${BASE}/${id}`),

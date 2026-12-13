@@ -2,13 +2,13 @@ import { useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Box, CircularProgress } from '@mui/material';
 import { useCrumbs } from 'layouts/crumbs';
-import { promotionApi } from '../api';
 import PromotionForm from '../components/PromotionForm';
-import { useProducts, usePromotion } from '../hooks';
+import { savePromotion, useProducts, usePromotion } from '../hooks';
 import { C } from '../theme';
 import { KIND } from '../constants';
 import { isActive, productIdOf, productNameOf, toForm } from '../utils';
 
+// Trang sửa khuyến mãi; đang chạy thì chỉ cho gia hạn
 export default function EditPromotionPage({ kind = 'PRODUCT' }) {
   const navigate = useNavigate();
   const { promotionId } = useParams();
@@ -19,6 +19,7 @@ export default function EditPromotionPage({ kind = 'PRODUCT' }) {
   const detailPath = `${base}/${promotionId}`;
   const locked = promotion && !promotion.canEdit && !promotion.canAdjust;
 
+  // Không sửa và không gia hạn được thì quay về trang chi tiết
   useEffect(() => {
     if (locked) navigate(detailPath, { replace: true });
   }, [locked, detailPath, navigate]);
@@ -61,7 +62,7 @@ export default function EditPromotionPage({ kind = 'PRODUCT' }) {
         submitLabel="Lưu thay đổi"
         onCancel={() => navigate(detailPath)}
         onSubmit={async (body) => {
-          await (adjustOnly ? promotionApi.adjust(promotionId, body) : promotionApi.update(promotionId, body));
+          await savePromotion(promotionId, adjustOnly)(body);
           navigate(detailPath);
         }}
       />

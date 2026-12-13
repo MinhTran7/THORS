@@ -10,15 +10,22 @@ export default function CartSection({
   cart,
   removeFromCart,
   updateQuantity,
-  shortageText
+  shortageText,
+  holding
 }) {
   return (
     <>
-      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>Giỏ hàng ({cartQty} món)</Typography>
+      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: holding && cart.length > 0 ? 0.25 : 1 }}>
+        Hóa đơn ({cartQty} món)
+      </Typography>
+      {/* Hóa đơn của khách đã chọn được giữ hàng ở server, không sửa gì 30 phút thì tự nhả */}
+      {holding && cart.length > 0 && (
+        <Typography sx={{ fontSize: 11.5, color: C.muted, mb: 1 }}>Đang giữ hàng cho khách · tự nhả sau 30 phút không sửa</Typography>
+      )}
 
       {submitAttempted && !cartValid && (
         <Alert severity="error" sx={{ mb: 1, py: 0.5, fontSize: 12 }}>
-          Vui lòng chọn ít nhất 1 sản phẩm vào giỏ hàng!
+          Bấm chọn size / màu để thêm sản phẩm vào hóa đơn.
         </Alert>
       )}
       {cart.length === 0 ? (
@@ -44,7 +51,7 @@ export default function CartSection({
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
                   <Typography sx={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.25, color: C.text }}>{item.productName}</Typography>
-                  <IconButton size="small" aria-label="Bỏ khỏi giỏ" onClick={() => removeFromCart(item.variantId)} sx={{ p: 0.25, color: '#94A3B8', '&:hover': { color: C.danger } }}>
+                  <IconButton size="small" aria-label="Bỏ khỏi hóa đơn" onClick={() => removeFromCart(item.variantId)} sx={{ p: 0.25, color: '#94A3B8', '&:hover': { color: C.danger } }}>
                     <DeleteOutlined style={{ fontSize: 12 }} />
                   </IconButton>
                 </Stack>

@@ -8,19 +8,24 @@ import { C, fieldSx } from '../theme';
 import {
   busyLabel,
   busyProducts,
+  freeProducts,
+  isFreeOrderVoucher,
   productIdOf,
   productNameOf,
   toAdjustRequest,
   toInputDateTime,
+  toPercentInput,
   toRequest,
   validateAdjust,
   validatePromotion
 } from '../utils';
-import { ErrorToast } from './PromotionDialogs';
+import { ErrorToast, ZeroPriceDialog } from './PromotionDialogs';
 import ProductPicker from './ProductPicker';
 
+// Các mức % chọn nhanh
 const PERCENT_PRESETS = [10, 20, 30, 40, 50];
 
+// Một phần của form có tiêu đề
 function Section({ title, description, children }) {
   return (
     <Box sx={{ '& + &': { borderTop: `1px solid ${C.border}`, pt: 3, mt: 3 } }}>
@@ -31,6 +36,7 @@ function Section({ title, description, children }) {
   );
 }
 
+// Nút chọn nhanh
 function Pill({ active, children, onClick }) {
   return (
     <Box
@@ -55,6 +61,7 @@ function Pill({ active, children, onClick }) {
   );
 }
 
+// Nút chọn một trong nhiều
 function Segmented({ value, options, onChange, disabled }) {
   return (
     <Box sx={{ display: 'inline-flex', p: 0.5, borderRadius: 2.5, bgcolor: C.borderLight, opacity: disabled ? 0.6 : 1 }}>
@@ -86,22 +93,41 @@ function Segmented({ value, options, onChange, disabled }) {
   );
 }
 
+// Câu hỏi lại trước khi lưu khi có thể bán 0 đ (rỗng nếu không cần hỏi)
+const zeroPriceMessage = (voucher, products, form) => {
+  if (voucher) return isFreeOrderVoucher(form) ? 'Mã giảm 100% có thể làm đơn hàng còn 0đ.' : '';
+  return freeProducts(products, form).length ? 'Hiện có sản phẩm giảm còn 0đ.' : '';
+};
+
+// Hiện giá trị trong ô nhập: tiền có dấu chấm ngăn cách, % hiện dấu phẩy thập phân
+const shownValue = (value, suffix) => {
+  if (value === '') return value;
+  if (suffix === '%') return value.replace('.', ',');
+  return suffix === 'đ' ? Number(value).toLocaleString('vi-VN') : value;
+};
+
+// Ô nhập số tiền / số lượng / phần trăm (% được nhập tối đa 2 chữ số thập phân)
 function NumberField({ label, value, onChange, error, hint, disabled, suffix = 'đ' }) {
+  const percent = suffix === '%';
   return (
     <TextField
       label={label}
       disabled={disabled}
       error={Boolean(error)}
       helperText={error || hint}
-      value={value === '' || suffix !== 'đ' ? value : Number(value).toLocaleString('vi-VN')}
-      onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 10))}
+      value={shownValue(value, suffix)}
+      onChange={(e) => onChange(percent ? toPercentInput(e.target.value) : e.target.value.replace(/\D/g, '').slice(0, 10))}
       fullWidth
-      slotProps={{ input: { endAdornment: <InputAdornment position="end">{suffix}</InputAdornment> }, htmlInput: { inputMode: 'numeric' } }}
+      slotProps={{
+        input: { endAdornment: <InputAdornment position="end">{suffix}</InputAdornment> },
+        htmlInput: { inputMode: percent ? 'decimal' : 'numeric' }
+      }}
       sx={fieldSx}
     />
   );
 }
 
+// Form thêm / sửa khuyến mãi
 export default function PromotionForm({
   kind,
   title,
@@ -119,14 +145,17 @@ export default function PromotionForm({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [zeroMessage, setZeroMessage] = useState('');
   const [minStart] = useState(() => toInputDateTime());
   const others = useOtherProductPromotions(promotionId, !voucher);
   const formRef = useRef(null);
 
+  // Đổi giá trị form
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
   const percent = form.discountType === 'PERCENT';
   const busy = voucher ? {} : busyProducts(others, form);
 
+  // Kiểm tra form, hiện lỗi
   const check = () => {
     const errors = adjustOnly ? validateAdjust(form, kind, initial) : validatePromotion(form, kind, minStart, initial.startDate);
     const conflicts = form.productIds.filter((id) => busy[id]);
@@ -139,6 +168,7 @@ export default function PromotionForm({
   };
   const errors = submitted ? check() : {};
 
+  // Bấm lưu: kiểm tra; có sản phẩm giảm còn 0 đ hoặc mã giảm 100% thì hỏi lại trước
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitted(true);
@@ -150,6 +180,17 @@ export default function PromotionForm({
       });
       return;
     }
+    const message = adjustOnly ? '' : zeroPriceMessage(voucher, products, form);
+    if (message) {
+      setZeroMessage(message);
+      return;
+    }
+    save();
+  };
+
+  // Gửi dữ liệu lên server
+  const save = async () => {
+    setZeroMessage('');
     setSaving(true);
     try {
       await onSubmit(adjustOnly ? toAdjustRequest(form) : toRequest(form, kind, minStart));
@@ -165,6 +206,7 @@ export default function PromotionForm({
         {title}
       </Typography>
       <ErrorToast message={error} onClose={() => setError('')} />
+      <ZeroPriceDialog message={zeroMessage} onCancel={() => setZeroMessage('')} onSave={save} />
 
       <Box sx={{ bgcolor: C.surface, borderRadius: 3.5, border: `1px solid ${C.border}`, p: { xs: 2.5, sm: 3 } }}>
         <Section title="Thông tin chung" description="Tên, mô tả và thời gian diễn ra chương trình.">

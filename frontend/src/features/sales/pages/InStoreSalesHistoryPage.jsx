@@ -18,13 +18,14 @@ import { SearchOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { DateRangeFilter, FilterResetButton, Pager } from 'features/account/components/Blocks';
 import { useDebounced } from 'features/account/hooks';
 import { useCrumbs } from 'layouts/crumbs';
-import { HISTORY_PAGE_SIZE, PAYMENT_FILTERS } from '../constants';
+import { CONNECTION_ERROR, HISTORY_PAGE_SIZE, PAYMENT_FILTERS } from '../constants';
 import { useSalesHistory, useSellers } from '../hooks';
 import PaymentBadge from '../components/PaymentBadge';
 import { C, cardSx, filterInputSx } from '../theme';
 import { money, splitDateTime } from '../utils';
 import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 
+// Trang danh sách hóa đơn đã thanh toán
 export default function InStoreSalesHistoryPage() {
   useCrumbs(['Bán hàng tại quầy', 'Danh sách hóa đơn']);
 
@@ -59,11 +60,13 @@ export default function InStoreSalesHistoryPage() {
   const total = dateError ? 0 : (data?.total ?? 0);
   const totalPages = dateError ? 0 : (data?.totalPages ?? 0);
 
+  // Đổi từ khóa thì quay về trang đầu
   function handleSearchChange(val) {
     setQ(val);
     setPage(0);
   }
 
+  // Xóa hết bộ lọc
   function handleResetFilters() {
     setQ('');
     setFromDate('');
@@ -183,7 +186,7 @@ export default function InStoreSalesHistoryPage() {
       <Box sx={{ ...cardSx, overflow: 'hidden' }}>
         {(dateError || error) && (
           <Typography color="error" sx={{ p: 3, textAlign: 'center', fontSize: 14 }}>
-            {dateError || error.message || 'Không thể tải danh sách hóa đơn.'}
+            {dateError || error.message || CONNECTION_ERROR}
           </Typography>
         )}
 

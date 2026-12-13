@@ -10,10 +10,12 @@ import { C, YELLOW, cardSx, inputSx, outlineButtonSx, primaryButtonSx } from '..
 import { fullAddress, toRequest, validateAddress } from '../utils';
 import { AddressMap } from './AddressDisplay';
 
+// Kiểu dòng lỗi dưới ô và khung danh sách chọn
 const helperTextSlot = { formHelperText: { sx: { mx: 0.5, fontSize: 12 } } };
 
 const paperSlot = { paper: { sx: { borderRadius: '14px', mt: 0.5, boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.1)' } } };
 
+// Đường dẫn quay lại danh sách địa chỉ
 function FormHeader({ title }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 3 }}>
@@ -33,10 +35,12 @@ function FormHeader({ title }) {
   );
 }
 
+// Nhãn của ô
 function Label({ children }) {
   return <Typography sx={{ fontSize: 14, fontWeight: 700, color: C.label, mb: 0.75 }}>{children}</Typography>;
 }
 
+// Ô nhập chữ có nhãn và lỗi
 function Field({ label, error, htmlInput, ...props }) {
   return (
     <Box>
@@ -54,6 +58,7 @@ function Field({ label, error, htmlInput, ...props }) {
   );
 }
 
+// Ô chọn tỉnh / phường có tìm kiếm
 function SelectField({ label, options, code, onChange, placeholder, error, ...props }) {
   return (
     <Box>
@@ -84,7 +89,8 @@ function SelectField({ label, options, code, onChange, placeholder, error, ...pr
   );
 }
 
-function DefaultToggle({ checked, locked, onToggle }) {
+// Nút ngôi sao đặt làm địa chỉ mặc định
+function DefaultToggle({ checked, locked, hint, onToggle }) {
   return (
     <Box
       sx={{
@@ -105,14 +111,18 @@ function DefaultToggle({ checked, locked, onToggle }) {
           <StarOutlined style={{ fontSize: 24, color: C.iconOff }} />
         )}
       </IconButton>
-      <Typography sx={{ fontWeight: 700, fontSize: 13.5, color: checked ? YELLOW.textStrong : 'inherit' }}>
-        Đặt làm địa chỉ mặc định
-      </Typography>
+      <Box>
+        <Typography sx={{ fontWeight: 700, fontSize: 13.5, color: checked ? YELLOW.textStrong : 'inherit' }}>
+          Đặt làm địa chỉ mặc định
+        </Typography>
+        {hint && <Typography sx={{ fontSize: 12.5, color: C.muted, mt: 0.25 }}>{hint}</Typography>}
+      </Box>
     </Box>
   );
 }
 
-export default function AddressForm({ title, submitLabel, initial, lockDefault = false, onSubmit }) {
+// Form thêm / sửa địa chỉ
+export default function AddressForm({ title, submitLabel, initial, lockDefault = false, defaultHint, onSubmit }) {
   const navigate = useNavigate();
   const [form, setForm] = useState({ ...EMPTY_ADDRESS, ...initial });
   const [errors, setErrors] = useState({});
@@ -126,6 +136,7 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
   const error = submitError || loadError;
   const listsLoading = !provinces.length || (Boolean(form.provinceCode) && !wards.length);
 
+  // Đổi giá trị ô và xóa lỗi của ô đó
   const change = (patch) => {
     setForm((f) => ({ ...f, ...patch }));
     setErrors((e) => {
@@ -135,6 +146,7 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
     });
   };
 
+  // Kiểm tra form, lưu xong thì quay về danh sách
   async function handleSubmit(e) {
     e.preventDefault();
     const errs = validateAddress(form, province, ward);
@@ -225,7 +237,12 @@ export default function AddressForm({ title, submitLabel, initial, lockDefault =
           </Box>
         )}
 
-        <DefaultToggle checked={form.isDefault} locked={lockDefault} onToggle={() => change({ isDefault: !form.isDefault })} />
+        <DefaultToggle
+          checked={form.isDefault}
+          locked={lockDefault}
+          hint={defaultHint}
+          onToggle={() => change({ isDefault: !form.isDefault })}
+        />
 
         <Box
           sx={{

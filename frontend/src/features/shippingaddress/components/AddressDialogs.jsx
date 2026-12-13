@@ -1,6 +1,7 @@
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
 import { C, RED, dialogPaper, outlineButtonSx, primaryButtonSx } from '../theme';
 
+// Popup thông báo chỉ có nút Đóng
 export function NoticeDialog({ notice, onClose }) {
   return (
     <Dialog open={Boolean(notice)} onClose={onClose} maxWidth="xs" fullWidth slotProps={dialogPaper}>
@@ -17,6 +18,7 @@ export function NoticeDialog({ notice, onClose }) {
   );
 }
 
+// Kiểu nút Hủy và nút xác nhận nguy hiểm (xóa)
 const cancelSx = { ...outlineButtonSx, '&:hover': { bgcolor: C.surface, borderColor: C.border, color: C.label } };
 const dangerSx = {
   ...outlineButtonSx,
@@ -25,6 +27,7 @@ const dangerSx = {
   '&:hover': { bgcolor: C.surface, borderColor: RED.borderStrong, color: C.error }
 };
 
+// Popup xác nhận thao tác, hiện lỗi nếu thao tác thất bại
 export function ConfirmDialog({ open, title, message, confirmLabel, busyLabel, danger = false, busy, error, onCancel, onConfirm }) {
   return (
     <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth slotProps={dialogPaper}>

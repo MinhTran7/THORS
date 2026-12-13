@@ -21,6 +21,7 @@ import { C, SCHEDULE_TONE } from '../theme';
 import { SCHEDULE_LABEL } from '../constants';
 import { capText, discountText, formatDateTime, isActive, isRunning, money } from '../utils';
 
+// Nhãn trạng thái thời gian
 export function ScheduleBadge({ schedule, sx }) {
   const tone = SCHEDULE_TONE[schedule] || SCHEDULE_TONE.ENDED;
   return (
@@ -42,6 +43,7 @@ export function ScheduleBadge({ schedule, sx }) {
   );
 }
 
+// Nhãn bật / tắt
 function StatusBadge({ promotion }) {
   const on = isRunning(promotion);
   return (
@@ -63,9 +65,12 @@ function StatusBadge({ promotion }) {
   );
 }
 
+// Menu thao tác của một dòng
 function RowMenu({ promotion, actions }) {
   const [anchor, setAnchor] = useState(null);
+  // Đóng menu
   const close = () => setAnchor(null);
+  // Chạy thao tác rồi đóng menu
   const run = (fn) => () => {
     close();
     fn(promotion);
@@ -110,6 +115,7 @@ function RowMenu({ promotion, actions }) {
   );
 }
 
+// Thanh số lượt đã dùng / giới hạn
 function UsageBar({ used = 0, limit }) {
   const percent = Math.min(100, (used / limit) * 100);
   return (
@@ -127,6 +133,7 @@ function UsageBar({ used = 0, limit }) {
   );
 }
 
+// Nút biểu tượng có chú thích
 function Action({ title, hover = '#0F172A', onClick, children }) {
   return (
     <Tooltip title={title}>
@@ -137,6 +144,7 @@ function Action({ title, hover = '#0F172A', onClick, children }) {
   );
 }
 
+// Kiểu bảng
 const tableSx = {
   minWidth: 1100,
   tableLayout: 'fixed',
@@ -154,6 +162,7 @@ const tableSx = {
 
 const small = { fontSize: PAGE_TYPE.tdSub, color: C.subtle };
 
+// Bảng danh sách khuyến mãi
 export default function PromotionTable({ kind, rows, startIndex, actions, onView }) {
   const voucher = kind === 'ORDER';
   return (
