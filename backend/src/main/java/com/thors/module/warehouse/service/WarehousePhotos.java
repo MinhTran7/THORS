@@ -107,6 +107,21 @@ public class WarehousePhotos {
         return local(key) != null ? key : FOLDER + "/" + key.substring(0, key.indexOf('.'));
     }
 
+    /** Mã ảnh nằm trên Cloudinary (không phải ảnh cũ trên ổ đĩa) và máy chủ có kết nối Cloudinary. */
+    public boolean onCloudinary(String key) {
+        return cloudinary != null && key != null && key.matches(KEY) && local(key) == null;
+    }
+
+    /** Xóa hẳn ảnh trên Cloudinary; ảnh cũ trên ổ đĩa thì bỏ qua. Lỗi chỉ ghi log, không chặn thao tác. */
+    public void deleteFromCloud(String key) {
+        if (!onCloudinary(key)) return;
+        try {
+            cloudinary.uploader().destroy(publicId(key), ObjectUtils.asMap("resource_type", "image", "invalidate", true));
+        } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger(WarehousePhotos.class).warn("Xóa ảnh kho trên Cloudinary lỗi ({}): {}", key, e.toString());
+        }
+    }
+
     /** Ảnh cũ trên ổ đĩa; null nếu ảnh nằm trên Cloudinary. */
     public Resource resource(String key) {
         Path path = local(key);

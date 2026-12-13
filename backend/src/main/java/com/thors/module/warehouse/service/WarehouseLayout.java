@@ -922,7 +922,10 @@ ORDER BY p.product_name,d.color,d.size
         var kept = stored.stream().filter(m -> keep.contains(m.mediaId)).toList();
         var dropped = stored.stream().filter(m -> !keep.contains(m.mediaId)).map(m -> m.mediaId).toList();
         saveImages(a, id, kept.size(), kept, r.photoKeys() == null ? List.of() : r.photoKeys());
-        if (!dropped.isEmpty()) s.jpa().media().softDelete(dropped);
+        if (!dropped.isEmpty()) {
+            s.jpa().media().softDelete(dropped);
+            discardPhotosLater(stored.stream().filter(m -> !keep.contains(m.mediaId)).map(m -> keyOf(m.url)).toList());
+        }
 
         // Mô tả và ảnh thực tế tại vị trí: không bắt buộc.
         String description = r.description() == null || r.description().isBlank() ? null : r.description().trim();
@@ -973,6 +976,62 @@ ORDER BY p.product_name,d.color,d.size
         } catch (Exception e) {
             throw invalid("Không đọc được danh sách ảnh.");
         }
+    }
+
+    /** Mã ảnh từ link đã lưu (…/<32 hex>.jpg); null nếu link không phải ảnh kho. */
+    private static String keyOf(String url) {
+        if (url == null) return null;
+        String key = url.substring(url.lastIndexOf('/') + 1);
+        return key.matches("[a-f0-9]{32}\\.(jpg|png|webp)") ? key : null;
+    }
+
+    /**
+     * Xóa luôn trên Cloudinary các ảnh không còn chỗ nào dùng. Chạy sau khi lưu xong (lưu lỗi thì ảnh giữ nguyên);
+     * ảnh còn ở vị trí khác, ảnh lỗi, yêu cầu chờ duyệt hay yêu cầu nhập kho thì không xóa.
+     */
+    void discardPhotosLater(Collection<String> keys) {
+        var list = keys == null ? List.<String>of()
+                : keys.stream().filter(Objects::nonNull).filter(photos::onCloudinary).distinct().toList();
+        if (list.isEmpty()) return;
+        Runnable work = () -> {
+            for (var key : list) {
+                try {
+                    if (!photoInUse(key)) photos.deleteFromCloud(key);
+                } catch (RuntimeException e) {
+                    org.slf4j.LoggerFactory.getLogger(WarehouseLayout.class).warn("Không xóa được ảnh kho {}: {}", key, e.toString());
+                }
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            work.run();
+                        }
+                    });
+        else work.run();
+    }
+
+    private boolean photoInUse(String key) {
+        String hex = key.substring(0, key.indexOf('.'));
+        Integer used = s.jdbc().queryForObject("""
+                SELECT (SELECT COUNT(*) FROM media WHERE deleted_at IS NULL AND (cloud_public_id=? OR url LIKE ?))
+                     + (SELECT COUNT(*) FROM product_location WHERE pending_images LIKE ?)
+                     + (SELECT COUNT(*) FROM audit_log WHERE action_type=? AND new_value LIKE ?)
+                """, Integer.class,
+                WarehousePhotos.FOLDER + "/" + hex, "%/" + hex + ".%",
+                "%" + hex + "%",
+                WarehouseDocuments.RECEIVE_REQUEST, "%" + hex + "%");
+        return used == null || used > 0;
+    }
+
+    /** Người dùng bỏ ảnh vừa tải lên mà chưa lưu: xóa luôn trên Cloudinary nếu ảnh chưa được dùng ở đâu. */
+    public Map<String, Object> discardPhoto(Account a, String key) {
+        policy.view(a);
+        if (key == null || keyOf("/" + key) == null) throw new ApiException(404, "PHOTO_NOT_FOUND", "Không tìm thấy ảnh.");
+        discardPhotosLater(List.of(key));
+        return Map.of("message", "Đã bỏ ảnh.");
     }
 
     private void checkPhotos(List<String> keys) {
@@ -1114,7 +1173,10 @@ ORDER BY p.product_name,d.color,d.size
             throw new ApiException(403, "WAREHOUSE_FORBIDDEN", "Chỉ người gửi yêu cầu hoặc chủ cửa hàng được hủy.");
         String text = requestText(id), action = row.pendingAction;
         Integer requester = row.requestedBy;
+        var images = pendingImages(row.pendingImages);
         s.jpa().locations().clearRequest(id);
+        // Ảnh Family đã tải cho yêu cầu này: yêu cầu bị hủy thì xóa luôn trên Cloudinary
+        discardPhotosLater(images.add());
         if (owner && requester != null && requester != a.id())
             s.jpa().notices().toUser(requester, "Chủ cửa hàng không đồng ý",
                     "Không " + text + ". Vị trí trong kho giữ nguyên.", "WAREHOUSE_LOCATION_DECLINED", "product_location", id);

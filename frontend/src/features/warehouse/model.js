@@ -287,10 +287,6 @@ export const warehouseCategories = (rows = []) =>
   rows.map((c) => ({ categoryId: c.category_id, categoryName: c.category_name, parentId: c.parent_id ?? null }));
 // Mã sản phẩm SP + 5 số mã sản phẩm, khớp WarehouseInventory.productCode ở backend.
 export const productCode = (id) => `SP${String(id).padStart(5, '0')}`;
-// Hàng lỗi (mỗi chiếc lỗi một dòng trong bảng product_unit), khớp WarehouseDefects ở backend.
-export const defectSourceLabel = { SUPPLIER: 'Lỗi từ nhà cung cấp', WAREHOUSE: 'Hư trong kho', CUSTOMER: 'Khách trả lại' };
-export const defectStatusLabel = { OPEN: 'Đang lỗi', FIXED: 'Đã sửa', DISCARDED: 'Đã bỏ', RETURNED: 'Đã trả NCC', SOLD: 'Đã bán' };
-export const defectStatusColor = { OPEN: 'error', FIXED: 'success', DISCARDED: 'default', RETURNED: 'warning', SOLD: 'default' };
 export const skuLabel = (v) => v.product_code;
 // Where a stock-card row's source document opens (existing pages, prefilled by id).
 export const docLink = (m) =>

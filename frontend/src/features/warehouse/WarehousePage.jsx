@@ -8,7 +8,6 @@ import SuppliersPage from './SuppliersPage';
 import OrdersPage from './OrdersPage';
 import CountsPage from './CountsPage';
 import ReportPage from './ReportPage';
-import DefectsPage from './DefectsPage';
 // Nút dạng chữ ở chân hộp thoại kho (Sửa nháp, Hủy phiếu, Từ chối, Sao chép…) được tô nền theo màu riêng
 // cho nổi bật như nút Xác nhận. Chỉ áp dụng khi đang ở các trang kho.
 const tint = (bg, color, hover) => ({
@@ -55,7 +54,5 @@ export const warehouseRoutes = [
   // Bố cục kho nay là nút "Sửa bố cục kho" trong trang Vị trí kho; giữ đường dẫn cũ cho link/thông báo cũ.
   { path: 'layout', element: <Navigate to="/warehouse/locations" replace /> },
   { path: 'locations', element: <LocationsPage /> },
-  { path: 'suppliers', element: <SuppliersPage /> },
-  // Hiện trong menu Bán hàng → Xử lý hàng lỗi (layouts/navigation.jsx)
-  { path: 'defects', element: <DefectsPage /> }
+  { path: 'suppliers', element: <SuppliersPage /> }
 ];

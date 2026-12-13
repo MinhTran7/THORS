@@ -3,7 +3,6 @@ package com.thors.module.warehouse.controller;
 import com.thors.module.warehouse.service.WarehouseBarcodes;
 import com.thors.module.warehouse.service.WarehouseCatalog;
 import com.thors.module.warehouse.service.WarehouseCounts;
-import com.thors.module.warehouse.service.WarehouseDefects;
 import com.thors.module.warehouse.service.WarehouseDocuments;
 import com.thors.module.warehouse.service.WarehouseReceiving;
 import com.thors.module.warehouse.service.WarehouseInventory;
@@ -34,7 +33,6 @@ public class WarehouseController {
     private final WarehouseSettlements settlements;
     private final WarehouseInventory inventory;
     private final WarehouseCounts counts;
-    private final WarehouseDefects defects;
     // Nhập kho kèm xếp kệ bắt buộc. null = cách cũ (chỉ dùng khi test tự dựng controller).
     private final WarehouseReceiving receiving;
 
@@ -51,7 +49,6 @@ public class WarehouseController {
             WarehouseSettlements settlements,
             WarehouseInventory inventory,
             WarehouseCounts counts,
-            WarehouseDefects defects,
             WarehouseReceiving receiving) {
         this.sessions = sessions;
         this.docs = docs;
@@ -64,7 +61,6 @@ public class WarehouseController {
         this.settlements = settlements;
         this.inventory = inventory;
         this.counts = counts;
-        this.defects = defects;
         this.receiving = receiving;
     }
 
@@ -79,8 +75,7 @@ public class WarehouseController {
             WarehouseCatalog catalog,
             WarehouseSettlements settlements,
             WarehouseInventory inventory,
-            WarehouseCounts counts,
-            WarehouseDefects defects) {
+            WarehouseCounts counts) {
         this.sessions = sessions;
         this.docs = docs;
         this.layout = layout;
@@ -92,7 +87,6 @@ public class WarehouseController {
         this.settlements = settlements;
         this.inventory = inventory;
         this.counts = counts;
-        this.defects = defects;
         this.receiving = null;
     }
 
@@ -256,35 +250,6 @@ public class WarehouseController {
     @PostMapping("/barcodes/generate")
     public Object generateBarcodes(@Valid @RequestBody(required = false) BarcodeGenerate r) {
         return barcodes.generate(sessions.current(), r == null ? null : r.detailIds());
-    }
-
-    // ---- Hàng lỗi (trang Bán hàng → Xử lý hàng lỗi) ----
-
-    @GetMapping("/defect-types")
-    public Object defectTypes() {
-        return defects.types(sessions.current());
-    }
-
-    @GetMapping("/defects")
-    public Object defects(@RequestParam(required = false) String status, @RequestParam(required = false) String q) {
-        return defects.list(sessions.current(), status, q);
-    }
-
-    @PostMapping("/defects")
-    public Object reportDefect(@Valid @RequestBody DefectReport r) {
-        return defects.report(
-                sessions.current(), r.code(), r.quantity(), r.types(), r.description(), r.source(), r.photoKeys());
-    }
-
-    /** id = mã dòng hàng lỗi (mỗi chiếc lỗi một dòng). */
-    @PostMapping("/defects/{id}/fix")
-    public Object fixDefect(@PathVariable int id, @Valid @RequestBody(required = false) DefectResolve r) {
-        return defects.fix(sessions.current(), id, r == null ? null : r.note());
-    }
-
-    @PostMapping("/defects/{id}/discard")
-    public Object discardDefect(@PathVariable int id, @Valid @RequestBody DefectResolve r) {
-        return defects.discard(sessions.current(), id, r.note());
     }
 
     @GetMapping("/barcodes/lookup")
@@ -524,6 +489,12 @@ public class WarehouseController {
         // Family members attach photos to the shelving requests they send the owner.
         policy.view(sessions.current());
         return photos.upload(file);
+    }
+
+    /** Bỏ ảnh vừa tải mà chưa lưu: xóa luôn trên Cloudinary (ảnh đã dùng ở đâu đó thì giữ). */
+    @DeleteMapping("/photos/{key}")
+    public Object discardPhoto(@PathVariable String key) {
+        return layout.discardPhoto(sessions.current(), key);
     }
 
     @GetMapping("/photos/{key}")
