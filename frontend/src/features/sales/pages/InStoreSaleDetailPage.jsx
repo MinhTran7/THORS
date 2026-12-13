@@ -23,6 +23,7 @@ import { C, cardSx, primaryButtonSx } from '../theme';
 import { money, splitDateTime } from '../utils';
 import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 
+// Một dòng tổng kết tiền
 function SummaryRow({ label, value }) {
   return (
     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -32,6 +33,7 @@ function SummaryRow({ label, value }) {
   );
 }
 
+// Trang chi tiết một hóa đơn
 export default function InStoreSaleDetailPage() {
   const { orderId } = useParams();
   const [receiptOpen, setReceiptOpen] = useState(false);

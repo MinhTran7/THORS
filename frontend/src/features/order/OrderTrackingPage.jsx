@@ -39,7 +39,9 @@ import {
   UnlockOutlined,
   ArrowLeftOutlined
 } from '@ant-design/icons';
-import { confirmReceivedPublic, trackOrderPublic } from '../../services/returnService';
+import { confirmReceivedPublic, submitRefundAccountPublic, trackOrderPublic } from '../../services/returnService';
+import RefundAccountForm, { validateRefundAccount } from './components/RefundAccountForm';
+import { VIETNAMESE_BANKS } from 'utils/vietqr';
 import CustomerReturnDialog from '../returns/CustomerReturnDialog';
 import { RETURN_STATUS, orderStatusMeta, shipmentStatusLabel, formatVnd } from './constants';
 import { carrierLabel } from './orderActions';
@@ -276,8 +278,14 @@ export default function OrderTrackingPage() {
 
   const handleVerifyPin = async (e) => {
     e.preventDefault();
-    if (!phonePin.trim()) {
+    // Kiểm tra trước khi gửi: đúng 4 chữ số (gõ sai định dạng không bị tính vào 5 lần sai của server)
+    const pin = phonePin.trim();
+    if (!pin) {
       setPinError('Vui lòng nhập 4 số cuối số điện thoại người nhận.');
+      return;
+    }
+    if (!/^\d{4}$/.test(pin)) {
+      setPinError('Vui lòng nhập đúng 4 chữ số cuối của số điện thoại.');
       return;
     }
     setVerifyingPin(true);
@@ -293,6 +301,35 @@ export default function OrderTrackingPage() {
       setPinError(err?.message || 'Xác minh thất bại.');
     } finally {
       setVerifyingPin(false);
+    }
+  };
+
+  // Đơn đã thanh toán bị hủy / từ chối ("Chờ hoàn tiền"): khách tự khai tài khoản nhận hoàn, lưu thẳng vào đơn
+  // (chủ shop thấy ngay ở chi tiết đơn để quét VietQR chuyển trả). Dùng lại 4 số cuối SĐT vừa xác thực.
+  const EMPTY_REFUND = { bankBin: '', bankName: '', accountNumber: '', accountName: '' };
+  const [refundForm, setRefundForm] = useState(EMPTY_REFUND);
+  const [refundEditing, setRefundEditing] = useState(false);
+  const [refundSaving, setRefundSaving] = useState(false);
+  const [refundError, setRefundError] = useState('');
+
+  const handleSubmitRefund = async () => {
+    const invalid = validateRefundAccount(refundForm);
+    if (invalid) {
+      setRefundError(invalid);
+      return;
+    }
+    setRefundSaving(true);
+    setRefundError('');
+    try {
+      const data = await submitRefundAccountPublic(orderNumber, phonePin.trim(), refundForm);
+      setOrder(data);
+      setRefundEditing(false);
+      setRefundForm(EMPTY_REFUND);
+      setSuccessBanner('Đã gửi tài khoản nhận hoàn tiền. Shop sẽ chuyển khoản hoàn cho bạn sớm nhất.');
+    } catch (err) {
+      setRefundError(err?.message || 'Không gửi được tài khoản, vui lòng thử lại.');
+    } finally {
+      setRefundSaving(false);
     }
   };
 
@@ -414,9 +451,100 @@ export default function OrderTrackingPage() {
         {/* STEPPER PROGRESS */}
         <Box sx={{ mt: 4, mb: 1 }}>
           {isCanceled ? (
-            <Alert severity="error" sx={{ borderRadius: 2 }}>
-              Đơn hàng này đã bị hủy hoặc từ chối xử lý.
-            </Alert>
+            <>
+              <Alert severity="error" sx={{ borderRadius: 2 }}>
+                Đơn hàng này đã bị hủy hoặc từ chối xử lý.
+              </Alert>
+              {order.paymentStatus === 'REFUNDED' && (
+                <Alert severity="success" sx={{ borderRadius: 2, mt: 1.5 }}>
+                  Shop đã chuyển khoản hoàn {formatVnd(order.totalAmount)} cho đơn này. Bạn kiểm tra tài khoản giúp shop nhé!
+                </Alert>
+              )}
+              {/* Đã thanh toán mà đơn bị hủy: khai tài khoản nhận hoàn tiền ngay tại đây */}
+              {order.paymentStatus === 'REFUND_PENDING' && (
+                <Box sx={{ mt: 1.5, p: 2, border: `1px solid ${COLORS.border}`, borderRadius: 2, bgcolor: '#FFFDF7' }}>
+                  <Typography fontSize={14} fontWeight={700} color={COLORS.text}>
+                    Hoàn tiền {formatVnd(order.totalAmount)}
+                  </Typography>
+                  {!order.verified ? (
+                    <Typography fontSize={13} color={COLORS.muted} sx={{ mt: 0.5 }}>
+                      Đơn đã được thanh toán nên shop sẽ hoàn tiền cho bạn. Nhập 4 số cuối SĐT người nhận ở mục &quot;Người nhận&quot;
+                      bên dưới để khai tài khoản nhận tiền hoàn.
+                    </Typography>
+                  ) : order.refundAccountLast4 && !refundEditing ? (
+                    <Stack
+                      direction={{ xs: 'column', sm: 'row' }}
+                      spacing={1}
+                      sx={{ mt: 0.75, alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
+                    >
+                      <Typography fontSize={13} color={COLORS.text}>
+                        Shop sẽ chuyển khoản hoàn vào tài khoản{' '}
+                        <b>
+                          {VIETNAMESE_BANKS.find((b) => b.bin === order.refundBankBin)?.shortName || order.refundBankBin} ••••
+                          {order.refundAccountLast4}
+                        </b>
+                        {order.refundAccountName ? ` · ${order.refundAccountName}` : ''}.
+                      </Typography>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={() => {
+                          setRefundEditing(true);
+                          setRefundError('');
+                        }}
+                        sx={{ textTransform: 'none', fontWeight: 700, flexShrink: 0 }}
+                      >
+                        Đổi tài khoản
+                      </Button>
+                    </Stack>
+                  ) : (
+                    <Box sx={{ mt: 1.25 }}>
+                      <Typography fontSize={13} color={COLORS.muted} sx={{ mb: 1.5 }}>
+                        Nhập tài khoản ngân hàng cá nhân để nhận lại tiền. Shop nhận được ngay và chuyển khoản hoàn cho bạn.
+                      </Typography>
+                      <RefundAccountForm
+                        value={refundForm}
+                        onChange={(v) => {
+                          setRefundForm(v);
+                          if (refundError) setRefundError('');
+                        }}
+                        disabled={refundSaving}
+                      />
+                      {refundError && (
+                        <Typography role="alert" fontSize={12} color={COLORS.danger} sx={{ mt: 1 }}>
+                          {refundError}
+                        </Typography>
+                      )}
+                      <Stack direction="row" spacing={1} sx={{ mt: 1.5, justifyContent: 'flex-end' }}>
+                        {order.refundAccountLast4 && (
+                          <Button
+                            disabled={refundSaving}
+                            onClick={() => {
+                              setRefundEditing(false);
+                              setRefundForm(EMPTY_REFUND);
+                              setRefundError('');
+                            }}
+                            sx={{ textTransform: 'none', fontWeight: 600, color: COLORS.muted }}
+                          >
+                            Hủy
+                          </Button>
+                        )}
+                        <Button
+                          variant="contained"
+                          disableElevation
+                          disabled={refundSaving}
+                          onClick={handleSubmitRefund}
+                          startIcon={refundSaving ? <CircularProgress size={14} color="inherit" /> : null}
+                          sx={{ bgcolor: COLORS.primary, textTransform: 'none', fontWeight: 700 }}
+                        >
+                          {refundSaving ? 'Đang gửi...' : 'Gửi tài khoản nhận hoàn'}
+                        </Button>
+                      </Stack>
+                    </Box>
+                  )}
+                </Box>
+              )}
+            </>
           ) : (
             <Stepper activeStep={activeStep} alternativeLabel>
               {STEP_LABELS.map((label, index) => (
@@ -642,17 +770,31 @@ export default function OrderTrackingPage() {
                   <Stack direction="row" spacing={1}>
                     <TextField
                       size="small"
-                      placeholder="Ví dụ: 0971"
                       value={phonePin}
-                      onChange={(e) => setPhonePin(e.target.value)}
-                      slotProps={{ htmlInput: { maxLength: 10, style: { fontSize: 13.5, padding: '8px 12px' } } }}
+                      // Chỉ nhận chữ số, tối đa 4 ký tự; sửa ô thì ẩn lỗi cũ
+                      onChange={(e) => {
+                        setPhonePin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        if (pinError) setPinError('');
+                      }}
+                      error={Boolean(pinError)}
+                      slotProps={{
+                        htmlInput: {
+                          maxLength: 4,
+                          inputMode: 'numeric',
+                          pattern: '[0-9]*',
+                          autoComplete: 'off',
+                          'aria-label': '4 số cuối số điện thoại người nhận',
+                          'aria-invalid': Boolean(pinError),
+                          style: { fontSize: 13.5, padding: '8px 12px' }
+                        }
+                      }}
                       sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: RADIUS.box } }}
                     />
                     <Button
                       variant="outlined"
                       size="small"
                       type="submit"
-                      disabled={verifyingPin}
+                      disabled={verifyingPin || phonePin.length !== 4}
                       startIcon={verifyingPin ? <CircularProgress size={12} /> : <UnlockOutlined />}
                       sx={{ textTransform: 'none', fontWeight: 700, px: 2.5, flexShrink: 0 }}
                     >
@@ -660,7 +802,7 @@ export default function OrderTrackingPage() {
                     </Button>
                   </Stack>
                   {pinError && (
-                    <Typography fontSize={11} color={COLORS.danger} sx={{ mt: 0.5 }}>
+                    <Typography role="alert" fontSize={12} color={COLORS.danger} sx={{ mt: 0.75 }}>
                       {pinError}
                     </Typography>
                   )}

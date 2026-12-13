@@ -306,12 +306,21 @@ CREATE TABLE IF NOT EXISTS `product_location` (
   `quantity` int NOT NULL DEFAULT '0',
   `description` text COMMENT 'Mô tả thực tế tại vị trí; ảnh ở media (owner_type = LOCATION)',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `pending_action` varchar(10) DEFAULT NULL COMMENT 'Yêu cầu của Family chờ chủ cửa hàng xác nhận: PLACE / MOVE / EDIT; NULL = không có',
+  `pending_shelf_level_id` int DEFAULT NULL COMMENT 'MOVE: tầng muốn chuyển tới',
+  `pending_description` text COMMENT 'Mô tả mới đề xuất',
+  `pending_images` varchar(1000) DEFAULT NULL COMMENT 'JSON {"keep":[media_id],"add":[ảnh mới]} đề xuất',
+  `requested_by` int DEFAULT NULL COMMENT 'Người gửi yêu cầu',
+  `requested_at` datetime DEFAULT NULL,
   PRIMARY KEY (`product_location_id`),
   UNIQUE KEY `uq_product_location_1` (`detail_id`,`shelf_level_id`),
   KEY `fk_product_location_shelf_level_id` (`shelf_level_id`),
   CONSTRAINT `fk_product_location_detail_id` FOREIGN KEY (`detail_id`) REFERENCES `product_detail` (`detail_id`),
   CONSTRAINT `fk_product_location_shelf_level_id` FOREIGN KEY (`shelf_level_id`) REFERENCES `shelf_level` (`shelf_level_id`),
-  CONSTRAINT `ck_product_location_1` CHECK ((`quantity` >= 0))
+  CONSTRAINT `ck_product_location_1` CHECK ((`quantity` >= 0)),
+  CONSTRAINT `fk_product_location_pending_shelf` FOREIGN KEY (`pending_shelf_level_id`) REFERENCES `shelf_level` (`shelf_level_id`),
+  CONSTRAINT `fk_product_location_requested_by` FOREIGN KEY (`requested_by`) REFERENCES `user` (`user_id`),
+  CONSTRAINT `ck_product_location_2` CHECK (`pending_action` IS NULL OR `pending_action` IN ('PLACE','MOVE','EDIT'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Dumping data for table thors_v4.product_location: ~0 rows (approximately)
@@ -601,7 +610,7 @@ CREATE TABLE IF NOT EXISTS `stock_count_item` (
   `product_location_id` int DEFAULT NULL COMMENT 'NULL = phần chưa xếp vị trí',
   `system_quantity` int NOT NULL,
   `counted_quantity` int NOT NULL,
-  `reason_code` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'Bắt buộc khi lệch: COUNT_ERROR / DAMAGED / LOST / FOUND / MISSING_DOCUMENT',
+  `reason_code` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'Bắt buộc khi lệch: COUNT_ERROR / DAMAGED / LOST / FOUND / UNKNOWN_SURPLUS (MISSING_DOCUMENT: phiếu cũ)',
   `note` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`count_item_id`),
   KEY `ix_stock_count_item_count` (`count_id`),
@@ -611,7 +620,7 @@ CREATE TABLE IF NOT EXISTS `stock_count_item` (
   CONSTRAINT `fk_stock_count_item_detail` FOREIGN KEY (`detail_id`) REFERENCES `product_detail` (`detail_id`),
   CONSTRAINT `fk_stock_count_item_location` FOREIGN KEY (`product_location_id`) REFERENCES `product_location` (`product_location_id`),
   CONSTRAINT `ck_stock_count_item_1` CHECK (((`system_quantity` >= 0) and (`counted_quantity` >= 0))),
-  CONSTRAINT `ck_stock_count_item_2` CHECK (((`reason_code` is null) or (`reason_code` in (_utf8mb4'COUNT_ERROR',_utf8mb4'DAMAGED',_utf8mb4'LOST',_utf8mb4'FOUND',_utf8mb4'MISSING_DOCUMENT'))))
+  CONSTRAINT `ck_stock_count_item_2` CHECK (((`reason_code` is null) or (`reason_code` in (_utf8mb4'COUNT_ERROR',_utf8mb4'DAMAGED',_utf8mb4'LOST',_utf8mb4'FOUND',_utf8mb4'MISSING_DOCUMENT',_utf8mb4'UNKNOWN_SURPLUS'))))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Dumping data for table thors_v4.stock_count_item: ~0 rows (approximately)

@@ -1,5 +1,6 @@
 package com.thors.module.order.dto;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 public record CreateOrderRequest(
@@ -10,12 +11,20 @@ public record CreateOrderRequest(
         List<Integer> cartItemIds,          // mua từ giỏ hàng
         List<Item> items,                   // "Mua ngay"
         Integer promotionId,
-        String requestId                    // mã chống gửi trùng do trang Đặt hàng tạo cho mỗi lần đặt
+        String requestId,                   // mã chống gửi trùng do trang Đặt hàng tạo cho mỗi lần đặt
+        BigDecimal shippingFee              // phí ship khách đang thấy; khác phí tính lại thì báo khách xem lại
 ) {
     /** Giữ constructor cũ (không có requestId) cho code / test đang dùng. */
     public CreateOrderRequest(Integer shippingAddressId, ShippingAddressInput shippingAddress, String paymentMethod,
                               String note, List<Integer> cartItemIds, List<Item> items, Integer promotionId) {
         this(shippingAddressId, shippingAddress, paymentMethod, note, cartItemIds, items, promotionId, null);
+    }
+
+    /** Giữ constructor cũ (không có phí ship) cho code / test đang dùng. */
+    public CreateOrderRequest(Integer shippingAddressId, ShippingAddressInput shippingAddress, String paymentMethod,
+                              String note, List<Integer> cartItemIds, List<Item> items, Integer promotionId,
+                              String requestId) {
+        this(shippingAddressId, shippingAddress, paymentMethod, note, cartItemIds, items, promotionId, requestId, null);
     }
 
     public record ShippingAddressInput(

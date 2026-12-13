@@ -33,6 +33,9 @@ import org.springframework.web.client.RestTemplate;
 @Component
 public class GhnClient {
     private static final Logger log = LoggerFactory.getLogger(GhnClient.class);
+    private static final java.util.regex.Pattern VIETNAMESE = java.util.regex.Pattern.compile(
+            "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
 
     /** Một dòng hàng gửi kèm vận đơn. */
     public record Item(String name, String code, int quantity, long price, int weightG) {}
@@ -94,6 +97,8 @@ public class GhnClient {
     }
 
     private final RestTemplate http;
+    /** Cho các lần gọi khách đang chờ trên trang (tính phí ship): chờ tối đa vài giây. */
+    private final RestTemplate quickHttp;
     private final ObjectMapper json = new ObjectMapper();
     private final String baseUrl;
     private final String token;
@@ -119,6 +124,8 @@ public class GhnClient {
             @Value("${thors.ghn.default-height-cm:10}") int heightCm) {
         this.http =
                 builder.setConnectTimeout(Duration.ofSeconds(5)).setReadTimeout(Duration.ofSeconds(15)).build();
+        this.quickHttp =
+                builder.setConnectTimeout(Duration.ofSeconds(3)).setReadTimeout(Duration.ofSeconds(5)).build();
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.token = token == null ? "" : token.trim();
         this.shopId = shopId == null ? "" : shopId.trim();
@@ -228,10 +235,28 @@ public class GhnClient {
 
     /** Tạo vận đơn với địa chỉ nhận theo địa giới mới (is_new_to_address = true, không có Quận/Huyện). */
     public Created create(CreateRequest r) {
+        JsonNode data = call(http, HttpMethod.POST, "/v2/shipping-order/create", shipmentBody(r), true);
+        String code = data.path("order_code").asText("");
+        if (code.isBlank()) throw new ApiException(502, "GHN", "GHN không trả về mã vận đơn.");
+        return new Created(code, data.path("total_fee").asLong(), data.path("expected_delivery_time").asText(null));
+    }
+
+    /**
+     * Phí GHN dự kiến cho một vận đơn, không tạo vận đơn thật (GHN: POST /v2/shipping-order/preview, cùng dữ
+     * liệu như lúc tạo). Dùng ở trang Đặt hàng nên chờ ngắn hơn: GHN chậm thì trang dùng phí mặc định.
+     */
+    public long previewFee(CreateRequest r) {
+        JsonNode data = call(quickHttp, HttpMethod.POST, "/v2/shipping-order/preview", shipmentBody(r), true);
+        long fee = data.path("total_fee").asLong(0);
+        if (fee <= 0) throw new ApiException(502, "GHN", "GHN không trả về phí vận chuyển.");
+        return fee;
+    }
+
+    private Map<String, Object> shipmentBody(CreateRequest r) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("payment_type_id", 1); // shop trả phí GHN; phí khách trả đã nằm trong tổng tiền đơn
         body.put("required_note", requiredNote);
-        body.put("client_order_code", r.clientOrderCode());
+        if (r.clientOrderCode() != null) body.put("client_order_code", r.clientOrderCode());
         body.put("note", r.note() == null ? "" : r.note());
         body.put("to_name", r.toName());
         body.put("to_phone", r.toPhone());
@@ -256,11 +281,7 @@ public class GhnClient {
             items.add(m);
         }
         body.put("items", items);
-
-        JsonNode data = call(HttpMethod.POST, "/v2/shipping-order/create", body, true);
-        String code = data.path("order_code").asText("");
-        if (code.isBlank()) throw new ApiException(502, "GHN", "GHN không trả về mã vận đơn.");
-        return new Created(code, data.path("total_fee").asLong(), data.path("expected_delivery_time").asText(null));
+        return body;
     }
 
     /** Trạng thái hiện tại của vận đơn trên GHN, thời điểm cập nhật (chuỗi ISO) và lý do (có thể null). */
@@ -311,6 +332,10 @@ public class GhnClient {
 
     /** Gọi GHN và trả về trường data; lỗi thì ném ApiException kèm thông báo của GHN. */
     private JsonNode call(HttpMethod method, String path, Object body, boolean withShop) {
+        return call(http, method, path, body, withShop);
+    }
+
+    private JsonNode call(RestTemplate http, HttpMethod method, String path, Object body, boolean withShop) {
         if (token.isEmpty())
             throw new ApiException(503, "GHN_NOT_CONFIGURED", "Chưa cấu hình GHN (thiếu GHN_TOKEN).");
         if (withShop && shopId.isEmpty())
@@ -343,8 +368,10 @@ public class GhnClient {
         }
         if (root.path("code").asInt() != 200) {
             String msg = root.path("code_message_value").asText("");
-            if (msg.isBlank()) msg = root.path("message").asText("Lỗi không rõ");
             log.warn("GHN {} lỗi: {} ({})", path, root.path("message").asText(""), root.path("code_message").asText(""));
+            // code_message_value của GHN là tiếng Việt; "message" thường là tiếng Anh (vd "Bad request") nên
+            // chỉ hiện cho người dùng khi có dấu tiếng Việt, còn lại dùng câu chung (bản gốc đã ghi log ở trên).
+            if (msg.isBlank() || !VIETNAMESE.matcher(msg).find()) msg = "GHN từ chối yêu cầu, vui lòng kiểm tra lại thông tin đơn và địa chỉ.";
             throw new ApiException(502, "GHN", "GHN: " + msg);
         }
         return root.path("data");

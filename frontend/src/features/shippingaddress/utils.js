@@ -1,10 +1,13 @@
 import { toLocalPhone } from 'features/account/validation';
 import { DETAIL_MAX, DETAIL_MIN, NAME_MAX, NAME_MIN } from './constants';
 
+// Ghép địa chỉ đầy đủ: số nhà, phường, tỉnh
 export const fullAddress = (detail, wardName, provinceName) => [detail, wardName, provinceName].filter(Boolean).join(', ');
 
+// Bỏ khoảng trắng thừa trong tên
 const cleanName = (name) => name.trim().replace(/\s+/g, ' ');
 
+// Địa chỉ đã lưu -> giá trị form sửa
 export const toForm = (address) => ({
   recipientName: address.recipientName,
   phone: toLocalPhone(address.phone),
@@ -14,6 +17,7 @@ export const toForm = (address) => ({
   isDefault: address.isDefault
 });
 
+// Giá trị form -> dữ liệu gửi lên server (kèm tên tỉnh, phường)
 export const toRequest = (form, province, ward) => ({
   recipientName: cleanName(form.recipientName),
   phone: form.phone,
@@ -28,6 +32,7 @@ export const toRequest = (form, province, ward) => ({
 const NAME = /^[\p{L}\p{M} ]+$/u;
 const PHONE = /^0\d{9}$/;
 
+// Kiểm tra form, trả về lỗi theo từng ô (giống kiểm tra ở server)
 export function validateAddress(form, province, ward) {
   const errors = {};
   const name = cleanName(form.recipientName);

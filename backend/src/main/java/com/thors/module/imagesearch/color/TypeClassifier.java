@@ -19,6 +19,8 @@ import java.util.Map;
  *
  * Dùng để chọn danh mục gợi ý khi shop chưa có mẫu: sản phẩm hạng 1 có thể khác loại (giày da trắng giống ảnh
  * balo da trắng hơn giày của shop). Thử nghiệm 18/11/2026: đúng loại 20/20 ảnh đồ không bán, 144/148 ảnh có bán.
+ * Có thêm lớp cho các loại shop không bán (Mũ, Kính, Đồng hồ, Trang sức, Khăn, Tất, Găng tay) để ảnh mũ không bị ép
+ * thành Áo / Váy; loại không có trong danh mục shop thì ImageSearchService trả NOT_SOLD (thử nghiệm 11/12/2026).
  */
 public final class TypeClassifier {
 

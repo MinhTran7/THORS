@@ -14,11 +14,13 @@ import { C as STORE, focusRing } from 'features/shop/storeTheme';
 import { C, RED, YELLOW, addButtonSx, cardSx } from '../theme';
 import { DefaultBadge } from './AddressDisplay';
 
+// Màu của các nút thao tác
 const TONES = {
   neutral: { color: C.text, bg: C.surface, border: C.border, hover: C.hover },
   danger: { color: RED.strong, bg: C.surface, border: RED.border, hover: RED.bg }
 };
 
+// Nút thao tác nhỏ trên thẻ địa chỉ
 function ActionButton({ tone, icon, children, ...props }) {
   const t = TONES[tone];
   return (
@@ -53,6 +55,7 @@ function ActionButton({ tone, icon, children, ...props }) {
   );
 }
 
+// Thẻ một địa chỉ trong danh sách: xem, đặt mặc định, sửa, xóa
 export function AddressCard({ address: a, onOpen, onDefault, onEdit, onDelete }) {
   return (
     <Box
@@ -138,6 +141,7 @@ export function AddressCard({ address: a, onOpen, onDefault, onEdit, onDelete })
   );
 }
 
+// Màn hình khi chưa có địa chỉ
 export function EmptyAddresses({ onAdd }) {
   return (
     <Box sx={{ ...cardSx, p: { xs: 4, md: 8 }, textAlign: 'center', boxShadow: 'none', border: `1px solid ${C.border}` }}>
@@ -168,6 +172,7 @@ export function EmptyAddresses({ onAdd }) {
   );
 }
 
+// Dải báo lỗi có nút đóng
 export function ErrorBanner({ message, onClose }) {
   if (!message) return null;
   return (

@@ -30,7 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class CheckoutService {
 
-    private static final BigDecimal SHIPPING_FEE = BigDecimal.ZERO;
     /** Đơn thanh toán online (chuyển khoản / PayOS) chỉ giữ hàng trong ngần này phút, quá hạn tự hủy. */
     public static final int ONLINE_PAYMENT_HOLD_MINUTES = 10;
 
@@ -52,22 +51,30 @@ public class CheckoutService {
     private final PromotionRepository promotionRepository;
     private final PricingService pricing;
     private final OrderService orderService;
+    private final ShippingFeeService shippingFees;
 
     public CheckoutService(CheckoutRepository checkoutRepository,
                            CartRepository cartRepository,
                            AddressRepository addressRepository,
                            PromotionRepository promotionRepository,
                            PricingService pricing,
-                           OrderService orderService) {
+                           OrderService orderService,
+                           ShippingFeeService shippingFees) {
         this.checkoutRepository = checkoutRepository;
         this.cartRepository = cartRepository;
         this.addressRepository = addressRepository;
         this.promotionRepository = promotionRepository;
         this.pricing = pricing;
         this.orderService = orderService;
+        this.shippingFees = shippingFees;
     }
 
-    private record Receiver(String name, String phone, String address) {
+    /** Phí vận chuyển tới một địa chỉ, cho trang Đặt hàng hiện trước khi khách bấm đặt. */
+    public ShippingFeeService.Quote shippingFee(String provinceName, String wardName, String addressDetail) {
+        return shippingFees.quote(provinceName, wardName, addressDetail);
+    }
+
+    private record Receiver(String name, String phone, String address, String province, String ward, String detail) {
     }
 
     private record Line(int detailId, int quantity, SalePrice price, Map<String, Object> detail) {
@@ -160,7 +167,15 @@ public class CheckoutService {
             promotionName = promo.name();
         }
 
-        BigDecimal total = itemsAmount.subtract(promotionDiscount).add(SHIPPING_FEE);
+        // Phí ship tính lại ở đây, không lấy số trang gửi lên; trang chỉ gửi phí khách đang thấy để so
+        BigDecimal shippingFee = shippingFees.quote(receiver.province(), receiver.ward(), receiver.detail()).fee();
+        if (request.shippingFee() != null && request.shippingFee().compareTo(shippingFee) != 0) {
+            throw new IllegalArgumentException("Phí vận chuyển vừa thay đổi thành "
+                    + String.format(java.util.Locale.ROOT, "%,d", shippingFee.longValue()).replace(',', '.')
+                    + "đ, vui lòng kiểm tra lại tổng tiền rồi đặt hàng.");
+        }
+
+        BigDecimal total = itemsAmount.subtract(promotionDiscount).add(shippingFee);
 
         int orderId = 0;
         String orderNumber = null;
@@ -169,7 +184,7 @@ public class CheckoutService {
             try {
                 orderId = checkoutRepository.insertOrder(orderNumber, userId,
                         receiver.name(), receiver.phone(), receiver.address(),
-                        itemsAmount, SHIPPING_FEE, total, paymentMethod,
+                        itemsAmount, shippingFee, total, paymentMethod,
                         promotionId, promotionName, promotionDiscount);
             } catch (DuplicateKeyException ex) {
                 if (attempt == 2) throw ex;
@@ -201,6 +216,7 @@ public class CheckoutService {
         result.put("id", orderId);
         result.put("orderNumber", orderNumber);
         result.put("totalAmount", total);
+        result.put("shippingFee", shippingFee);
         result.put("paymentMethod", paymentMethod);
         if ("ONLINE".equalsIgnoreCase(paymentMethod)) {
             result.put("paymentHoldMinutes", ONLINE_PAYMENT_HOLD_MINUTES);
@@ -267,7 +283,10 @@ public class CheckoutService {
             return new Receiver(
                     limit(str(a.get("recipientName")), 100),
                     limit(str(a.get("phone")), 15),
-                    limit(joinAddress(str(a.get("addressDetail")), str(a.get("wardName")), str(a.get("provinceName"))), 255));
+                    limit(joinAddress(str(a.get("addressDetail")), str(a.get("wardName")), str(a.get("provinceName"))), 255),
+                    str(a.get("provinceName")),
+                    str(a.get("wardName")),
+                    str(a.get("addressDetail")));
         }
         CreateOrderRequest.ShippingAddressInput in = request.shippingAddress();
         if (in == null) {
@@ -285,7 +304,8 @@ public class CheckoutService {
         String province = required(in.provinceName(), "Vui lòng chọn tỉnh / thành phố.");
         String ward = required(in.wardName(), "Vui lòng chọn phường / xã.");
         String detail = required(in.addressDetail(), "Vui lòng nhập địa chỉ cụ thể.");
-        return new Receiver(limit(name, 100), limit(phone, 15), limit(joinAddress(detail, ward, province), 255));
+        return new Receiver(limit(name, 100), limit(phone, 15), limit(joinAddress(detail, ward, province), 255),
+                province, ward, detail);
     }
 
     private String newOrderNumber() {

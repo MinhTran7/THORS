@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { Alert, Box, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
 import { CloseOutlined, EnvironmentOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { getImageColors, imagesForColor } from 'features/product/productDescription';
-import { ORDER_TYPE_LABEL } from '../constants';
 import { useProductInfo, useVariantStock } from '../hooks';
 import { C, NO_EFFECTS } from '../theme';
 import { isActive, money } from '../utils';
 
+// Định dạng số
 const num = (value) => Number(value || 0).toLocaleString('vi-VN');
 const sectionTitle = { fontSize: 12, fontWeight: 700, color: C.subtle, textTransform: 'uppercase', letterSpacing: 0.5, mb: 1 };
 const tableRow = {
@@ -20,6 +20,7 @@ const tableRow = {
 const headCell = { fontSize: 11.5, fontWeight: 700, color: C.subtle, textTransform: 'uppercase', letterSpacing: 0.3 };
 const cell = { fontSize: 13, color: C.text, minWidth: 0 };
 
+// Nhãn nhỏ
 function Tag({ children, bg = C.borderLight, color = C.body, sx }) {
   return (
     <Box
@@ -31,20 +32,28 @@ function Tag({ children, bg = C.borderLight, color = C.body, sx }) {
   );
 }
 
+// Ô số liệu
 function Stat({ title, value, color = C.text }) {
   return (
-    <Box sx={{ p: 1.5, borderRadius: 2.5, bgcolor: C.bg, border: `1px solid ${C.border}` }}>
+    <Box sx={{ flex: '1 1 110px', p: 1.5, borderRadius: 2.5, bgcolor: C.bg, border: `1px solid ${C.border}` }}>
       <Typography sx={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>{title}</Typography>
       <Typography sx={{ fontSize: 22, fontWeight: 800, mt: 0.25, color }}>{value}</Typography>
     </Box>
   );
 }
 
+// Dấu phép tính giữa các ô số liệu
+function Operator({ children }) {
+  return <Typography sx={{ fontSize: 20, fontWeight: 800, color: C.subtle }}>{children}</Typography>;
+}
+
+// Popup thông tin sản phẩm: biến thể, giá, tồn kho, vị trí kệ, hàng đang giữ
 export default function ProductInfoDialog({ line, draftNumber, onClose }) {
   const { data, salePrices, error } = useProductInfo(line);
   const [detailId, setDetailId] = useState(null);
   const [imageIndex, setImageIndex] = useState(0);
-  const stock = useVariantStock(detailId);
+  // Đóng popup thì bỏ mã biến thể, để lần mở sau luôn tải lại số liệu kho mới nhất
+  const stock = useVariantStock(line ? detailId : null);
 
   useEffect(() => {
     if (line) setDetailId(line.variantId);
@@ -57,6 +66,7 @@ export default function ProductInfoDialog({ line, draftNumber, onClose }) {
   const product = data?.product;
   const variants = (data?.variants || []).filter((v) => isActive(v) || v.detailId === detailId);
   const variant = variants.find((v) => v.detailId === detailId);
+  // Số còn bán được và giá bán hiện tại của một biến thể
   const sellableOf = (v) => Number(salePrices[v.detailId]?.available ?? v.sellableQuantity ?? 0);
   const salePriceOf = (v) => Number(salePrices[v.detailId]?.price ?? v.price);
 
@@ -73,11 +83,14 @@ export default function ProductInfoDialog({ line, draftNumber, onClose }) {
     ...(stock?.unassigned_quantity > 0 ? [{ label: 'Chưa xếp lên kệ', quantity: stock.unassigned_quantity, pending: true }] : [])
   ];
   const holds = stock?.holds || [];
+  // Phần hàng đang giữ cho chính hóa đơn này
   const isOwnHold = (h) => Boolean(draftNumber) && h.order_number === draftNumber;
   const ownHeld = holds.filter(isOwnHold).reduce((sum, h) => sum + Number(h.reserved_quantity || 0), 0);
-  const otherHolds = holds.filter((h) => !isOwnHold(h));
   const otherHeld = Math.max(0, (stock?.held_quantity ?? 0) - ownHeld);
-  const defective = stock?.stock_quantity != null ? stock.stock_quantity - (stock.held_quantity ?? 0) - sellableOf(variant ?? {}) : 0;
+  const total = Number(stock?.stock_quantity ?? variant?.stockQuantity ?? 0);
+  // Hàng lỗi = phần tồn không bị giữ mà cũng không bán được; còn bán = tồn - các phần đang giữ - hàng lỗi
+  const defective = stock?.stock_quantity != null ? Math.max(0, total - ownHeld - otherHeld - sellableOf(variant ?? {})) : 0;
+  const sellable = Math.max(0, total - ownHeld - otherHeld - defective);
 
   return (
     <Dialog
@@ -195,24 +208,21 @@ export default function ProductInfoDialog({ line, draftNumber, onClose }) {
 
             <Box>
               <Typography sx={sectionTitle}>Số lượng</Typography>
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.25 }}>
-                <Stat title="Tồn kho" value={num(stock?.stock_quantity ?? variant.stockQuantity)} />
-                <Stat title="Đang giữ cho đơn khác" value={num(otherHeld)} />
-                <Stat title="Có thể bán" value={num(sellableOf(variant))} color={sellableOf(variant) > 0 ? C.green : C.error} />
+              <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                <Stat title="Tồn kho" value={num(total)} />
+                <Operator>−</Operator>
+                <Stat title="Hóa đơn này giữ" value={num(ownHeld)} />
+                <Operator>−</Operator>
+                <Stat title="Đơn khác đang giữ" value={num(otherHeld)} />
+                {defective > 0 && (
+                  <>
+                    <Operator>−</Operator>
+                    <Stat title="Hàng lỗi" value={num(defective)} />
+                  </>
+                )}
+                <Operator>=</Operator>
+                <Stat title="Còn có thể bán" value={num(sellable)} color={sellable > 0 ? C.green : C.error} />
               </Box>
-              {(holds.length > 0 || defective > 0) && (
-                <Box sx={{ mt: 1.25, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                  {ownHeld > 0 && <Typography sx={{ fontSize: 13, color: C.body }}>• Hóa đơn đang mở giữ {num(ownHeld)}</Typography>}
-                  {otherHolds.map((h) => (
-                    <Typography key={h.order_item_id} sx={{ fontSize: 13, color: C.body }}>
-                      • Đơn <b>{h.order_number}</b> ({ORDER_TYPE_LABEL[h.order_type] || h.order_type}) đang giữ {num(h.reserved_quantity)}
-                    </Typography>
-                  ))}
-                  {defective > 0 && (
-                    <Typography sx={{ fontSize: 13, color: C.body }}>• {num(defective)} chiếc đang báo lỗi, chưa bán được</Typography>
-                  )}
-                </Box>
-              )}
             </Box>
 
             <Box>

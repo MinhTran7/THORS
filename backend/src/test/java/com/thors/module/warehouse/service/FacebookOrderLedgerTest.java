@@ -127,8 +127,9 @@ class FacebookOrderLedgerTest {
         confirmAll(rc);
     }
 
-    private int place(int detail, int qty) {
-        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,1,?)", detail, qty);
+    /** Ghi màu/size {@code detail} đang để ở tầng 1 (kệ chỉ ghi chỗ để, không ghi số chiếc). */
+    private int place(int detail) {
+        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,1,1)", detail);
         return db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
     }
 
@@ -152,9 +153,9 @@ class FacebookOrderLedgerTest {
     }
 
     @Test
-    void facebookOrderGetsOneLedgerRowTakesFromTheShelfAndKeepsStockAndResult() {
+    void facebookOrderGetsOneLedgerRowKeepsTheShelfAndKeepsStockAndResult() {
         receive(1, 10);
-        int loc = place(1, 7);
+        int loc = place(1);
         var fb = hooked();
         var result = order(fb, 1, 5, false);
         int orderId = (Integer) result.get("orderId");
@@ -163,10 +164,10 @@ class FacebookOrderLedgerTest {
         assertEquals("khác", fb.other(), "các hàm khác của Facebook chạy bình thường");
         assertEquals(5, stock(1), "tồn chỉ bị trừ một lần (do code Facebook)");
         assertEquals(stock(1), ledgerSum(1), "thẻ kho khớp tồn");
-        // Bán lấy từ kệ nhiều hàng nhất trước: cả 5 chiếc lấy ở kệ đang có 7, sổ ghi một dòng có kệ nguồn
-        assertEquals(-5, db.queryForObject("SELECT quantity_change FROM stock_adjustment WHERE movement_type='ORDER_OUT' AND source_location_id=?", Integer.class, loc));
-        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='ORDER_OUT' AND source_location_id IS NULL", Integer.class));
-        assertEquals(2, db.queryForObject("SELECT quantity FROM product_location WHERE product_location_id=?", Integer.class, loc));
+        // Bán chỉ trừ tổng tồn: sổ ghi một dòng không có kệ nguồn, kệ vẫn ghi đang để hàng vì còn tồn
+        assertEquals(-5, db.queryForObject("SELECT quantity_change FROM stock_adjustment WHERE movement_type='ORDER_OUT' AND source_location_id IS NULL", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='ORDER_OUT'", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT quantity FROM product_location WHERE product_location_id=?", Integer.class, loc));
         assertNotNull(db.queryForObject("SELECT stock_deducted_at FROM orders WHERE order_id=?", Object.class, orderId));
         assertTrue(new OrderRepository(db).unshippedLines(orderId).isEmpty(), "Owner xác nhận đơn sẽ không trừ lần hai");
 

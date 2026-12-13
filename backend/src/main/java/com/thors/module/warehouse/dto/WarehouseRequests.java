@@ -31,14 +31,15 @@ public final class WarehouseRequests {
     public record Reason(
             @NotBlank @Size(max = 255) String reason) {}
 
+    /** Lý do không bắt buộc (hủy phiếu trả NCC); service tự kiểm loại phiếu nào vẫn cần lý do. */
+    public record OptionalReason(@Size(max = 255) String reason) {}
+
     /**
      * Optional body of a confirm call. For a RECEIPT the client sends the "remaining on the purchase
      * order line" it displayed (keyed by source line id). When another receipt was confirmed in
      * between, the backend rejects with the fresh numbers instead of silently re-using the decision.
      */
-    public record Confirm(
-            java.util.Map<Integer, Integer> expectedRemaining,
-            @Size(max = 2000) List<@NotNull @Valid Pick> picks) {}
+    public record Confirm(java.util.Map<Integer, Integer> expectedRemaining) {}
 
     /**
      * Goods check of a receipt waiting for it: a scanned variant code {@code code} adds 1 to its line; or
@@ -63,20 +64,19 @@ public final class WarehouseRequests {
             Boolean lost,
             @Size(max = 2000) List<@NotNull @Valid Place> places) {}
 
-    /** Một phần hàng vào kho được đặt lên một tầng: màu/size, tầng, số lượng. */
+    /**
+     * Màu/size vào kho được cất ở một tầng (kho không đếm số lượng theo tầng). photoKeys: ảnh thực tế tại
+     * vị trí, không bắt buộc (lưu vào bảng media như ảnh vị trí ở sơ đồ kho).
+     */
     public record Place(
             @NotNull @Positive Integer detailId,
             @NotNull @Positive Integer shelfId,
-            @NotNull @Min(1) @Max(1000000) Integer quantity) {}
-
-    /**
-     * SUPPLIER_RETURN dispatch: how many units of one return line are physically taken from one
-     * product_location (locationId) or from the not-yet-placed stock (locationId = null).
-     */
-    public record Pick(
-            @NotNull @Positive Integer itemId,
-            @Positive Integer locationId,
-            @NotNull @Min(1) @Max(1000000) Integer quantity) {}
+            @Size(max = 8)
+            List<@Pattern(regexp = "[a-f0-9]{32}\\.(jpg|png|webp)") String> photoKeys) {
+        public Place(Integer detailId, Integer shelfId) {
+            this(detailId, shelfId, null);
+        }
+    }
 
     /**
      * One money/goods movement with a supplier. REFUND, DEBT_OFFSET, CREDIT_HOLD, EXCHANGE settle a
@@ -192,7 +192,6 @@ public final class WarehouseRequests {
             @NotNull @Positive Integer detailId,
             @Positive Integer fromLocationId,
             @Positive Integer toShelfId,
-            @NotNull @Min(1) @Max(1000000) Integer quantity,
             @Size(max = 2000) String description,
             @Size(max = 8)
             List<@Pattern(regexp = "[a-f0-9]{32}\\.(jpg|png|webp)") String> photoKeys,
@@ -200,10 +199,9 @@ public final class WarehouseRequests {
             @Pattern(regexp = "[a-f0-9-]{36}")
             String requestKey) {}
 
-    /** Stock count line: one variant at one location (locationId null = unplaced part). */
+    /** Stock count line: one variant (kho đếm theo tổng của màu/size, không theo kệ). */
     public record CountLine(
             @NotNull @Positive Integer detailId,
-            @Positive Integer locationId,
             @NotNull @Min(0) @Max(1000000) Integer counted,
             @Pattern(regexp = "COUNT_ERROR|DAMAGED|LOST|FOUND|MISSING_DOCUMENT") String reason,
             @Size(max = 255) String note) {}

@@ -8,12 +8,14 @@ import { ConditionDialog, isUpcoming, STUB_BG, timeLeft, VoucherTicket } from '.
 import { WALLET_TABS } from '../constants';
 import { useVouchers } from '../hooks';
 
+// Mã thuộc tab đang chọn: tất cả / đang diễn ra / sắp hết hạn / sắp diễn ra
 const matchTab = (p, tab) =>
   tab === 'ALL' ||
   (tab === 'ONGOING' && !isUpcoming(p)) ||
   (tab === 'EXPIRING' && !isUpcoming(p) && Boolean(timeLeft(p.endDate))) ||
   (tab === 'UPCOMING' && isUpcoming(p));
 
+// Trang ví mã giảm giá của khách
 export default function VoucherWalletPage() {
   useCrumbs(['Kho voucher']);
 

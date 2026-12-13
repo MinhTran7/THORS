@@ -18,6 +18,8 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tab,
+  Tabs,
   TextField,
   Typography
 } from '@mui/material';
@@ -25,8 +27,18 @@ import { Pager } from 'features/account/components/Blocks';
 import { statusText, number } from './model';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { BarChartOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, FileTextOutlined, StopOutlined } from '@ant-design/icons';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeftOutlined,
+  BarChartOutlined,
+  CheckCircleOutlined,
+  ClockCircleOutlined,
+  CloseOutlined,
+  FileTextOutlined,
+  StopOutlined
+} from '@ant-design/icons';
 import StatusCard from 'components/StatusCard';
+import { brand, cardSx } from 'features/account/tokens';
 export const active = (v) => Boolean(Number(v));
 /**
  * Ô tìm nhận mã từ máy quét: máy quét "gõ" mã rồi bấm Enter. Nếu ô còn mã cũ thì hai mã bị nối
@@ -60,11 +72,77 @@ export function DialogClose({ onClick, disabled }) {
     </IconButton>
   );
 }
-export function Status({ value, type }) {
+/**
+ * Thanh trạng thái dạng tab ngang (giống trang Nhập hàng), kèm số phiếu mỗi trạng thái.
+ * tabs: [[giá trị, nhãn, số phiếu], ...]; giá trị 'ALL' = tất cả (onChange nhận '').
+ */
+export function StatusTabs({ tabs, value, onChange }) {
+  return (
+    <Box sx={{ ...cardSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
+      <Tabs
+        value={value || 'ALL'}
+        onChange={(_, v) => onChange(v === 'ALL' ? '' : v)}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        sx={{
+          minHeight: 44,
+          '& .MuiTabs-indicator': { bgcolor: brand.cyan, height: 3, borderRadius: '3px 3px 0 0' },
+          '& .MuiTab-root': {
+            minHeight: 44,
+            py: 1.25,
+            px: { xs: 1.5, sm: 2.25 },
+            textTransform: 'none',
+            fontWeight: 600,
+            fontSize: 14,
+            color: brand.muted,
+            '&.Mui-selected': { color: brand.ink, fontWeight: 700 },
+            '&:hover': { color: brand.ink }
+          }
+        }}
+      >
+        {tabs.map(([v, label, count]) => (
+          <Tab
+            key={v}
+            value={v}
+            sx={{ flex: 1, minWidth: { xs: 100, sm: 120 } }}
+            label={
+              <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+                <span>{label}</span>
+                {count > 0 && (
+                  <Box
+                    component="span"
+                    sx={{
+                      minWidth: 20,
+                      height: 20,
+                      px: 0.75,
+                      borderRadius: '10px',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: brand.ink,
+                      bgcolor: brand.neutralBg
+                    }}
+                  >
+                    {count}
+                  </Box>
+                )}
+              </Box>
+            }
+          />
+        ))}
+      </Tabs>
+    </Box>
+  );
+}
+// label: tên trạng thái đã tính sẵn (vd. docStatusLabel theo người xem); không có thì lấy theo trạng thái + loại phiếu
+export function Status({ value, type, label }) {
   return (
     <Chip
       size="small"
-      label={statusText(value, type)}
+      label={label || statusText(value, type)}
       color={
         ['CONFIRMED', 'AVAILABLE'].includes(value)
           ? 'success'
@@ -80,11 +158,21 @@ export function Status({ value, type }) {
     />
   );
 }
-// eslint-disable-next-line no-unused-vars
-export function Title({ title, subtitle, action }) {
+
+// back: { to, label } → nút quay lại phía trên tiêu đề, cho trang mở từ trang khác (vd. Kiểm kê, Báo cáo mở từ Tồn kho).
+// Có ?back=... (đường dẫn nội bộ kho, như Vị trí kho) thì quay về đúng chỗ đó, giữ bộ lọc / trang đang xem.
+export function Title({ title, subtitle, action, back }) {
+  const [params] = useSearchParams();
+  const backParam = params.get('back');
+  const backTo = backParam && backParam.startsWith('/warehouse/') ? backParam : back?.to;
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', gap: 2, mb: 3 }}>
       <Box>
+        {back && (
+          <Button component={Link} to={backTo} size="small" startIcon={<ArrowLeftOutlined />} sx={{ mb: 1, ml: -1 }}>
+            {back.label}
+          </Button>
+        )}
         <Typography variant="h3" sx={pageTitleSx}>
           {title}
         </Typography>

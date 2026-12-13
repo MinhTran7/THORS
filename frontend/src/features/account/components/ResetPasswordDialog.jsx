@@ -21,7 +21,7 @@ export default function ResetPasswordDialog({ account, onClose, onDone }) {
       setError('');
       try {
         await accountsApi.resetPassword(account.id, values);
-        onDone(`Password reset for ${account.fullName}.`);
+        onDone(`Đã đặt lại mật khẩu cho ${account.fullName}.`);
       } catch (e) {
         setError(e.message);
       }
@@ -32,10 +32,10 @@ export default function ResetPasswordDialog({ account, onClose, onDone }) {
   return (
     <Dialog open={Boolean(account)} onClose={onClose} fullWidth maxWidth="xs">
       <form onSubmit={form.handleSubmit} noValidate>
-        <DialogTitle>Reset password</DialogTitle>
+        <DialogTitle>Đặt lại mật khẩu</DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ color: brand.muted, mb: 2 }}>
-            {`Set a new password for ${account?.fullName}. They will be signed out everywhere and should change it after signing in.`}
+            {`Đặt mật khẩu mới cho ${account?.fullName}. Tài khoản sẽ bị đăng xuất khỏi mọi thiết bị và nên đổi mật khẩu sau khi đăng nhập lại.`}
           </Typography>
           {error && (
             <Alert severity="error" sx={{ mb: 2 }}>
@@ -43,9 +43,9 @@ export default function ResetPasswordDialog({ account, onClose, onDone }) {
             </Alert>
           )}
           <Stack spacing={2}>
-            <FormField label="New password" error={fieldError('password')}>
+            <FormField label="Mật khẩu mới" error={fieldError('password')}>
               <PasswordInput
-                label="New password"
+                label="Mật khẩu mới"
                 name="password"
                 autoComplete="new-password"
                 value={form.values.password}
@@ -54,9 +54,9 @@ export default function ResetPasswordDialog({ account, onClose, onDone }) {
                 error={Boolean(fieldError('password'))}
               />
             </FormField>
-            <FormField label="Confirm password" error={fieldError('confirmPassword')}>
+            <FormField label="Xác nhận mật khẩu" error={fieldError('confirmPassword')}>
               <PasswordInput
-                label="Confirm password"
+                label="Xác nhận mật khẩu"
                 name="confirmPassword"
                 autoComplete="new-password"
                 value={form.values.confirmPassword}
@@ -68,9 +68,9 @@ export default function ResetPasswordDialog({ account, onClose, onDone }) {
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <OutlineButton onClick={onClose}>Cancel</OutlineButton>
+          <OutlineButton onClick={onClose}>Hủy</OutlineButton>
           <BrandButton type="submit" disabled={form.isSubmitting}>
-            {form.isSubmitting ? 'Resetting…' : 'Reset password'}
+            {form.isSubmitting ? 'Đang đặt lại…' : 'Đặt lại mật khẩu'}
           </BrandButton>
         </DialogActions>
       </form>

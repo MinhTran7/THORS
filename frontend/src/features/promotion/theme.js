@@ -1,5 +1,6 @@
 import { PAGE_TYPE } from 'themes/pageType';
 
+// Bảng màu
 export const C = {
   text: '#1E293B',
   muted: '#64748B',
@@ -22,12 +23,14 @@ export const C = {
   danger: '#DC2626'
 };
 
+// Màu theo trạng thái thời gian
 export const SCHEDULE_TONE = {
   ONGOING: { bg: C.cream, color: C.creamText },
   UPCOMING: { bg: '#E0F2FE', color: '#0369A1' },
   ENDED: { bg: C.borderLight, color: C.muted }
 };
 
+// Kiểu khung thẻ
 export const cardSx = {
   bgcolor: C.surface,
   borderRadius: 3.5,
@@ -37,6 +40,7 @@ export const cardSx = {
   mb: 2.5
 };
 
+// Kiểu bảng
 export const tableSx = {
   '& th': {
     bgcolor: C.bg,
@@ -51,6 +55,7 @@ export const tableSx = {
   '& td': { borderColor: C.borderLight, py: 1.75, fontSize: PAGE_TYPE.td, color: C.text }
 };
 
+// Kiểu nút chính
 export const primaryButtonSx = {
   bgcolor: C.cyan,
   color: C.text,
@@ -64,6 +69,7 @@ export const primaryButtonSx = {
   '&:hover': { bgcolor: C.cyanHover, boxShadow: 'none' }
 };
 
+// Kiểu nút phụ
 export const secondaryButtonSx = {
   textTransform: 'none',
   borderRadius: 2.5,
@@ -76,6 +82,7 @@ export const secondaryButtonSx = {
   '&:hover': { bgcolor: C.bg }
 };
 
+// Kiểu ô nhập
 export const fieldSx = {
   '& .MuiOutlinedInput-root': {
     bgcolor: C.surface,
@@ -90,6 +97,7 @@ export const fieldSx = {
   '& .MuiInputLabel-root.Mui-focused, & .MuiInputLabel-root.Mui-error': { color: C.muted }
 };
 
+// Kiểu ô lọc
 export const filterInputSx = {
   bgcolor: C.surface,
   borderRadius: 2.5,
@@ -100,4 +108,5 @@ export const filterInputSx = {
   '&.Mui-focused fieldset, &.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: C.cyan }
 };
 
+// Kiểu khung popup
 export const dialogPaper = { paper: { sx: { borderRadius: 3.5, border: `1px solid ${C.border}`, p: 1 } } };

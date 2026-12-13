@@ -164,23 +164,23 @@ class WarehouseBarcodesUnitTest {
   @DisplayName("lookup(Account actor, String rawCode)")
   class Lookup {
     @Test
-    @DisplayName("UTC008 - N - Người nhà quét ' th000001 ': ra biến thể và các vị trí còn hàng")
+    @DisplayName("UTC008 - N - Người nhà quét ' th000001 ': ra biến thể và các kệ đang để hàng")
     void utc008() {
       db.update("UPDATE product_detail SET barcode='TH000001',stock_quantity=20 WHERE detail_id=1");
       db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity,description) VALUES"
-          + "(1,1,5,'Vị trí A'),(1,2,7,'Vị trí B'),(1,3,0,'Đã hết')");
+          + "(1,1,1,'Vị trí A'),(1,2,1,'Vị trí B'),(1,3,0,'Đã chuyển đi')");
       var found = barcodes.lookup(FAMILY, " th000001 ");
       @SuppressWarnings("unchecked")
       var item = (Map<String, Object>) found.get("variant");
       assertEquals(1, ((Number) item.get("detail_id")).intValue());
       assertEquals("Áo thun", item.get("product_name"));
       assertEquals(150000, ((Number) item.get("price")).intValue());
-      assertEquals(12, ((Number) item.get("assigned_quantity")).intValue(), "5 + 7 chiếc trên kệ");
-      assertEquals(8, ((Number) item.get("unassigned_quantity")).intValue(), "tồn 20 − 12 trên kệ");
+      assertEquals(20, ((Number) item.get("assigned_quantity")).intValue(), "đã có kệ nên cả 20 chiếc tính là đã lên kệ");
+      assertEquals(0, ((Number) item.get("unassigned_quantity")).intValue());
       assertEquals(0, item.get("defective_quantity"));
       @SuppressWarnings("unchecked")
       var locations = (List<Map<String, Object>>) found.get("locations");
-      assertEquals(List.of("A1", "B2"), locations.stream().map(l -> l.get("tier_label")).toList(), "vị trí hết hàng bị bỏ");
+      assertEquals(List.of("A1", "B2"), locations.stream().map(l -> l.get("tier_label")).toList(), "kệ đã chuyển đi bị bỏ");
       assertEquals(20, db.queryForObject("SELECT stock_quantity FROM product_detail WHERE detail_id=1", Integer.class));
     }
 

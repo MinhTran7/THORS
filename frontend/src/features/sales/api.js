@@ -1,5 +1,6 @@
 import { api } from 'services/http';
 
+// Ghép tham số thành chuỗi ?a=1&b=2, bỏ các giá trị rỗng
 const query = (params = {}) => {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -9,6 +10,7 @@ const query = (params = {}) => {
   return text ? `?${text}` : '';
 };
 
+// Các API của bán hàng tại quầy (và vài API kho dùng chung)
 export const salesApi = {
   create: (body) => api('/sales/in-store', { method: 'POST', body }),
   detail: (orderId) => api(`/sales/in-store/${orderId}`),
@@ -16,7 +18,10 @@ export const salesApi = {
   sellers: () => api('/sales/in-store/sellers'),
   paymentSummary: ({ from, to }) => api(`/sales/in-store/payment-summary${query({ from, to })}`),
   variantSales: (productId) => api(`/sales/in-store/prices/${productId}`),
+  salePrices: () => api('/sales/in-store/prices'),
   cancel: (orderId, draftKey) => api(`/sales/in-store/${orderId}/cancel`, { method: 'POST', body: { draftKey } }),
+  keepTransfer: (orderId) => api(`/sales/in-store/${orderId}/hold`, { method: 'PUT' }),
+  simulatePaid: (orderId) => api(`/sales/in-store/${orderId}/simulate-paid`, { method: 'POST' }),
   holdDraft: (draftKey, items) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'PUT', body: { items } }),
   releaseDraft: (draftKey) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'DELETE' }),
   variantBarcodes: () => api('/warehouse/inventory?all=true').then((res) => res.items ?? []),

@@ -20,7 +20,7 @@ export default function CheckoutFooter({
 }) {
   return (
     <Box sx={{ p: 1.75, flexShrink: 0, borderTop: `1px solid ${C.border}`, bgcolor: '#fff' }}>
-      {/* Tổng tiền luôn thấy (đơn Facebook không áp mã, phí vận chuyển 0 ₫) */}
+      {/* Tổng tiền luôn thấy (đã trừ mã giảm giá; phí ship không cộng vào hóa đơn) */}
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
         <Typography sx={{ fontSize: 12.5, color: C.muted }}>
           Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
@@ -28,12 +28,18 @@ export default function CheckoutFooter({
         </Typography>
         <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
       </Stack>
-      {/* Phí ship: chỉ để ghi vào tin nhắn chốt & lưu lại thỏa thuận, không cộng vào tổng */}
+      {/* Phí ship: chỉ ghi lại thỏa thuận ai trả ship (lưu shipment.fee_payer, nhắn trong tin chốt đơn), không cộng
+          vào tổng hóa đơn; tiền ship shop tự tính với khách / đơn vị vận chuyển ở ngoài */}
       <Box sx={{ mb: 0.5 }}>
         <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
           Phí ship
         </Typography>
-        <RadioGroup row value={shippingPayer} onChange={(e) => setShippingPayer(e.target.value)} sx={{ gap: 1 }}>
+        <RadioGroup
+          row
+          value={shippingPayer}
+          onChange={(e) => setShippingPayer(e.target.value)}
+          sx={{ gap: 1 }}
+        >
           <FormControlLabel
             value="CUSTOMER"
             control={<Radio size="small" />}

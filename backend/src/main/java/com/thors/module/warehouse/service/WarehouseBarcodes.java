@@ -74,13 +74,13 @@ public class WarehouseBarcodes {
         var rows = s.jdbc().queryForList("""
                 SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.price,d.stock_quantity,d.status,p.product_name,
                   p.status AS product_status,
-                  COALESCE(l.assigned,0) AS assigned_quantity,
-                  GREATEST(0,d.stock_quantity-COALESCE(l.assigned,0)) AS unassigned_quantity,
+                  CASE WHEN COALESCE(l.shelves,0)>0 THEN GREATEST(0,d.stock_quantity) ELSE 0 END AS assigned_quantity,
+                  CASE WHEN COALESCE(l.shelves,0)=0 THEN GREATEST(0,d.stock_quantity) ELSE 0 END AS unassigned_quantity,
                   (SELECT pi.url FROM media pi
                    WHERE pi.owner_type='PRODUCT' AND pi.owner_id=d.product_id AND pi.deleted_at IS NULL
                    ORDER BY pi.is_primary DESC,pi.media_id ASC LIMIT 1) AS image_url
                 FROM product_detail d JOIN product p ON p.product_id=d.product_id
-                LEFT JOIN (SELECT detail_id,SUM(quantity) AS assigned FROM product_location WHERE quantity>0 GROUP BY detail_id) l
+                LEFT JOIN (SELECT pl.detail_id,COUNT(*) AS shelves FROM product_location pl JOIN shelf_level sl ON sl.shelf_level_id=pl.shelf_level_id JOIN rack rk ON rk.rack_id=sl.rack_id WHERE pl.quantity>0 AND COALESCE(rk.zone,'')<>'Kho tạm' GROUP BY pl.detail_id) l
                   ON l.detail_id=d.detail_id
                 WHERE d.barcode IN (?,?) AND d.status<>'DELETED' ORDER BY d.barcode=? DESC
                 """, code, rawCode.trim(), rawCode.trim()); // barcode is case-sensitive: as typed or upper case
@@ -90,7 +90,7 @@ public class WarehouseBarcodes {
         var variant = rows.get(0); // map của Spring: không phân biệt hoa thường tên cột
         variant.put("defective_quantity", s.units().openDefects(((Number) variant.get("detail_id")).intValue()));
         var locations = s.jdbc().queryForList(s.withTierLabel("""
-                SELECT l.product_location_id,l.shelf_level_id,l.quantity,l.description,
+                SELECT l.product_location_id,l.shelf_level_id,l.description,
                   r.rack_code,t.level_number,TIER_LABEL AS tier_label
                 FROM product_location l
                 JOIN shelf_level t ON t.shelf_level_id=l.shelf_level_id

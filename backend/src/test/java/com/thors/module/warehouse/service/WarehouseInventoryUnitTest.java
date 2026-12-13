@@ -133,10 +133,10 @@ class WarehouseInventoryUnitTest {
     return po;
   }
 
-  /** Xếp {@code qty} hàng chưa xếp lên tầng {@code shelf} (như một lần MOVE). */
-  private int place(int detail, int shelf, int qty) {
-    // Đặt qty chiếc của biến thể lên tầng (số theo kệ)
-    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,?,?)", detail, shelf, qty);
+  /** Ghi biến thể đang để ở tầng {@code shelf} (như một lần MOVE; kệ chỉ ghi chỗ để, không ghi số chiếc). */
+  private int place(int detail, int shelf) {
+    int qty = stock(detail);
+    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,?,1)", detail, shelf);
     int loc = db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
     db.update("INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,destination_location_id,request_key)"
         + " VALUES(?,0,'Xếp hàng',1,'MOVE',?,?,?)", detail, qty, loc, UUID.randomUUID().toString());
@@ -209,12 +209,12 @@ class WarehouseInventoryUnitTest {
     void utc001() {
       receive(1, 30, 30, 50000);
       order(1, 70, 50000);
-      place(1, 1, 20);
+      place(1, 1);
       hold(1, 4);
       var r = rowOf(listAll(OWNER), 1);
       assertEquals(30, r.get("stock_quantity"));
-      assertEquals(20, r.get("assigned_quantity"), "số chiếc đang ở các kệ");
-      assertEquals(10, r.get("unassigned_quantity"), "tồn 30 − 20 trên kệ");
+      assertEquals(30, r.get("assigned_quantity"), "đã có kệ nên cả 30 chiếc tính là đã lên kệ");
+      assertEquals(0, r.get("unassigned_quantity"));
       assertEquals(4, r.get("held_quantity"));
       assertEquals(26, r.get("available_quantity"));
       assertEquals(70L, r.get("incoming_quantity"), "phiếu đặt còn chờ, không cộng vào tồn");
@@ -247,7 +247,7 @@ class WarehouseInventoryUnitTest {
     @DisplayName("UTC003 - N - Tìm không dấu, theo mã SP và lọc màu, size, danh mục, tầng kệ")
     void utc003() {
       receive(1, 10, 10, 1000);
-      place(1, 2, 4);
+      place(1, 2);
       assertEquals(List.of(4), ids(list(OWNER, "ao so mi", null, null, null, null, null, null, null, 0, 20, false)));
       assertEquals(2, list(OWNER, "SP00012", null, null, null, null, null, null, null, 0, 20, false).get("total"));
       assertEquals(3, list(OWNER, null, "Đen", null, null, null, null, null, null, 0, 20, false).get("total"));
@@ -340,18 +340,18 @@ class WarehouseInventoryUnitTest {
     void utc011() {
       receive(1, 10, 10, 1000);
       int po = order(1, 20, 1000);
-      place(1, 2, 6);
+      place(1, 2);
       hold(1, 2);
       var d = run(() -> inventory.detail(OWNER, 1));
       assertEquals(10, d.get("stock_quantity"));
-      assertEquals(6, d.get("assigned_quantity"));
-      assertEquals(4, d.get("unassigned_quantity"));
+      assertEquals(10, d.get("assigned_quantity"));
+      assertEquals(0, d.get("unassigned_quantity"));
       assertEquals(8, d.get("available_quantity"));
       @SuppressWarnings("unchecked")
       var locations = (List<Map<String, Object>>) d.get("location_rows");
       assertEquals(1, locations.size());
       assertEquals("A2", locations.get(0).get("label"));
-      assertEquals(6, id(locations.get(0), "quantity"), "6 chiếc ở A2");
+      assertEquals(1, id(locations.get(0), "quantity"), "chỉ đánh dấu có để ở A2 (giữ cho màn bán hàng)");
       @SuppressWarnings("unchecked")
       var holds = (List<Map<String, Object>>) d.get("holds");
       assertEquals(1, holds.size());
@@ -412,7 +412,7 @@ class WarehouseInventoryUnitTest {
     @DisplayName("UTC016 - N - kind=move chỉ lấy dòng chuyển vị trí; kind=stock bỏ dòng chuyển vị trí")
     void utc016() {
       ledgerOfVariant5();
-      place(5, 1, 4);
+      place(5, 1);
       var moves = items(run(() -> inventory.history(OWNER, 5, "move", null, null, null, 0, 20)));
       assertEquals(1, moves.size());
       assertEquals("MOVE", moves.get(0).get("movement_type"));

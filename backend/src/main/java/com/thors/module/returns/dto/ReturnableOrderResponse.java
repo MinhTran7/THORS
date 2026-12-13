@@ -42,6 +42,38 @@ public class ReturnableOrderResponse {
      */
     private boolean facebookOrder;
 
+    /**
+     * Tài khoản nhận tiền hoàn khách đã khai (chỉ trả khi đã xác thực SĐT và đơn đang "Chờ hoàn tiền"):
+     * mã BIN ngân hàng, 4 số cuối STK, tên chủ TK. Null = chưa có tài khoản.
+     */
+    private String refundBankBin;
+    private String refundAccountLast4;
+    private String refundAccountName;
+
+    public String getRefundBankBin() {
+        return refundBankBin;
+    }
+
+    public void setRefundBankBin(String refundBankBin) {
+        this.refundBankBin = refundBankBin;
+    }
+
+    public String getRefundAccountLast4() {
+        return refundAccountLast4;
+    }
+
+    public void setRefundAccountLast4(String refundAccountLast4) {
+        this.refundAccountLast4 = refundAccountLast4;
+    }
+
+    public String getRefundAccountName() {
+        return refundAccountName;
+    }
+
+    public void setRefundAccountName(String refundAccountName) {
+        this.refundAccountName = refundAccountName;
+    }
+
     public boolean isFacebookOrder() {
         return facebookOrder;
     }

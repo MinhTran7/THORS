@@ -74,9 +74,18 @@ function SourceDocumentForm({
   const [excelBusy, setExcelBusy] = useState(false);
   const [importMessage, setImportMessage] = useState('');
   useAutoHide(importMessage, () => setImportMessage(''));
-  // Supplier return: which button was pressed. 'draft' only saves; 'approve' (owner) saves and
-  // approves at once; 'submit' (family) saves and sends to the owner.
+  // Supplier return: which button was pressed. 'draft' only saves; 'confirm' (owner) saves and
+  // dispatches at once (stock goes down); 'submit' (family) saves and sends to the owner.
   const returnIntent = useRef('draft');
+  // Bấm gửi / xác nhận mà thiếu lý do: bôi đỏ ô lý do cho tới khi nhập
+  const [noteMissing, setNoteMissing] = useState(false);
+  // Đưa ô lý do / ghi chú vào tầm nhìn và đặt con trỏ vào đó
+  const focusNote = () =>
+    setTimeout(() => {
+      const el = window.document.getElementById('note');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus();
+    }, 0);
 
   const initialSource =
     document?.source_receipt_id ||
@@ -186,15 +195,22 @@ function SourceDocumentForm({
 
     onSubmit: async (values) => {
       setError('');
-      const intent = type === 'SUPPLIER_RETURN' ? (owner ? returnIntent.current : 'submit') : 'draft';
+      // Phiếu trả: theo nút đã bấm (người nhà: 'draft' lưu nháp / 'submit' gửi duyệt; chủ cửa hàng: 'draft' / 'confirm')
+      const intent = type === 'SUPPLIER_RETURN' ? returnIntent.current : 'draft';
+      // Phiếu nhập của người nhà: không có lưu nháp, luôn lưu rồi gửi chủ cửa hàng xác nhận
+      const receiptIntent = 'submit';
       if (mismatch && !values.note.trim()) {
         f.setFieldTouched('note', true, false);
         setError(`Số nhận thực tế khác đơn đặt (${mismatch} sản phẩm). Nhập lý do.`);
+        focusNote();
         return;
       }
       if (intent !== 'draft' && !values.note.trim()) {
         f.setFieldTouched('note', true, false);
         setError(owner ? 'Nhập lý do trả hàng trước khi xác nhận phiếu.' : 'Nhập lý do trả hàng trước khi gửi chủ cửa hàng duyệt.');
+        // Ô lý do ở đầu form: cuộn lên, bôi đỏ và đặt con trỏ vào đó, khỏi phải tự tìm
+        setNoteMissing(true);
+        focusNote();
         return;
       }
 
@@ -304,22 +320,29 @@ function SourceDocumentForm({
                 return await api(`/warehouse/documents/${id}/${intent}`, { method: 'POST' });
               } catch (e) {
                 // The draft itself is saved; say so, so the user does not create it a second time.
-                throw new Error(`Đã lưu phiếu nháp nhưng chưa ${intent === 'approve' ? 'xác nhận' : 'gửi duyệt'} được: ${e.message}`);
+                throw new Error(`Đã lưu phiếu nháp nhưng chưa ${intent === 'confirm' ? 'xuất trả' : 'gửi duyệt'} được: ${e.message}`);
               }
             }
-            if (!owner) return api(`/warehouse/documents/${id}/submit`, { method: 'POST' });
+            if (!owner) {
+              if (receiptIntent === 'draft') return saved;
+              return api(`/warehouse/documents/${id}/submit`, { method: 'POST' });
+            }
             return api(`/warehouse/documents/${id}/confirm`, {
               method: 'POST',
               ...(sourceDocument?.receipt_type === 'PURCHASE_ORDER' ? { body: { expectedRemaining: expectedRemaining() } } : {})
             });
           },
           !isReceipt
-            ? intent === 'approve'
-              ? 'Đã xác nhận phiếu trả, chờ xuất trả.'
+            ? intent === 'confirm'
+              ? 'Đã xuất trả hàng cho nhà cung cấp.'
               : intent === 'submit'
                 ? 'Đã gửi chủ cửa hàng duyệt.'
                 : 'Đã lưu phiếu nháp.'
-            : owner ? 'Đã xác nhận phiếu nhập, chờ in tem và quét kiểm hàng.' : 'Đã gửi chủ cửa hàng xác nhận.'
+            : owner
+              ? 'Đã xác nhận phiếu nhập, chờ in tem và quét kiểm hàng.'
+              : receiptIntent === 'draft'
+                ? 'Đã lưu phiếu nháp. Bấm "Gửi chủ cửa hàng" khi sẵn sàng.'
+                : 'Đã gửi chủ cửa hàng xác nhận.'
         );
 
         onClose();
@@ -492,11 +515,13 @@ function SourceDocumentForm({
                 // Thiếu/thừa mà chưa ghi lý do: ô bôi đỏ ngay
                 error={
                   Boolean(mismatch && type === 'RECEIPT' && !f.values.note.trim()) ||
+                  (noteMissing && !f.values.note.trim()) ||
                   (f.touched.note && Boolean(f.errors.note))
                 }
                 helperText={
-                  f.touched.note &&
-                  f.errors.note
+                  noteMissing && !f.values.note.trim()
+                    ? 'Nhập lý do trả hàng ở đây rồi bấm gửi lại.'
+                    : f.touched.note && f.errors.note
                 }
                 slotProps={{
                   htmlInput: { maxLength: 255 }
@@ -897,17 +922,31 @@ function SourceDocumentForm({
                 </Typography>
               </Stack>
 
-              {error && (
-                <Alert severity="error">
-                  {error}
-                </Alert>
-              )}
             </Stack>
           </DialogContent>
 
+          {/* Báo lỗi ngay trên các nút (luôn nhìn thấy), không để dưới cuối danh sách dài */}
+          {error && (
+            <Alert severity="error" sx={{ mx: 3, mt: 1 }}>
+              {error}
+            </Alert>
+          )}
           <DialogActions>
-            {isReturn && owner ? (
+            {isReceipt && !owner ? (
               <>
+                {/* Người nhà nhận hàng: không lưu nháp, chỉ gửi chủ cửa hàng xác nhận */}
+                <Button
+                  type="submit"
+                  variant="contained"
+                  disabled={f.isSubmitting || excelBusy}
+                  onClick={() => (returnIntent.current = 'submit')}
+                >
+                  {f.isSubmitting ? 'Đang gửi…' : 'Gửi chủ cửa hàng'}
+                </Button>
+              </>
+            ) : isReturn ? (
+              <>
+                {/* Phiếu trả: cả chủ cửa hàng và người nhà đều lưu nháp được (nháp chỉ bên lập thấy) */}
                 <Button
                   type="submit"
                   variant="outlined"
@@ -916,14 +955,26 @@ function SourceDocumentForm({
                 >
                   Lưu phiếu nháp
                 </Button>
-                <Button
-                  type="submit"
-                  variant="contained"
-                  disabled={f.isSubmitting || excelBusy}
-                  onClick={() => (returnIntent.current = 'approve')}
-                >
-                  {f.isSubmitting ? 'Đang lưu…' : 'Xác nhận phiếu'}
-                </Button>
+                {owner ? (
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    disabled={f.isSubmitting || excelBusy}
+                    // Xác nhận là xuất trả luôn (tồn giảm), không còn bước "Chờ xuất trả"
+                    onClick={() => (returnIntent.current = 'confirm')}
+                  >
+                    {f.isSubmitting ? 'Đang lưu…' : 'Xác nhận và xuất trả'}
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    disabled={f.isSubmitting || excelBusy}
+                    onClick={() => (returnIntent.current = 'submit')}
+                  >
+                    {f.isSubmitting ? 'Đang gửi…' : 'Gửi chủ cửa hàng duyệt'}
+                  </Button>
+                )}
               </>
             ) : (
               <Button

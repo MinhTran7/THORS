@@ -2,7 +2,7 @@
 // (/warehouse/report) vẫn có route nhưng không hiện trong menu.
 export const warehouseMenu = [
   ['inventory', 'Tồn kho'],
-  ['orders', 'Đặt hàng nhập'],
+  ['orders', 'Đơn đặt hàng'],
   ['receipts', 'Nhập hàng'],
   ['returns', 'Trả hàng nhà cung cấp'],
   ['suppliers', 'Nhà cung cấp'],
@@ -21,20 +21,45 @@ export const statusLabel = {
   MAINTENANCE: 'Bảo trì'
 };
 export const typeLabel = { PURCHASE_ORDER: 'Phiếu đặt hàng', RECEIPT: 'Phiếu nhập hàng', SUPPLIER_RETURN: 'Phiếu trả hàng nhà cung cấp' };
-// Supplier returns: approval and physical dispatch are separate steps.
-const returnStatusLabel = { PENDING_CONFIRMATION: 'Chờ duyệt', APPROVED: 'Chờ xuất trả', CONFIRMED: 'Đã xuất trả' };
+// Phiếu đặt hàng: nháp chia "chưa gửi" / "đã gửi" chủ cửa hàng (cùng tab Nháp); không có "Từ chối".
+// CONFIRMED = đã chốt đặt với nhà cung cấp (hàng chưa chắc đã về) → "Đã đặt hàng", không dùng "Đã xác nhận" dễ hiểu nhầm
+const orderStatusLabel = { DRAFT: 'Nháp - chưa gửi', PENDING_CONFIRMATION: 'Nháp - đã gửi', CONFIRMED: 'Đã đặt hàng', REJECTED: 'Đã hủy' };
+// Phiếu trả NCC: không còn bước "Chờ xuất trả" (xác nhận là xuất trả luôn). Phiếu APPROVED cũ (nếu còn) hiện là Nháp.
+const returnStatusLabel = { PENDING_CONFIRMATION: 'Chờ duyệt', APPROVED: 'Nháp', CONFIRMED: 'Đã xuất trả' };
 // Receipts: only what matters on the receiving page – waiting, received, cancelled.
 const receiptStatusLabel = {
   DRAFT: 'Chờ nhập hàng',
   PENDING_CONFIRMATION: 'Chờ chủ cửa hàng xác nhận',
   APPROVED: 'Nhập kho',
-  CONFIRMED: 'Đã nhận',
+  CONFIRMED: 'Hoàn tất', // giống trang Phiếu nhập hàng
   REJECTED: 'Đã hủy',
   CANCELLED: 'Đã hủy'
 };
+/**
+ * Nhãn phiếu nháp (đặt hàng / nhập hàng): người nhà lưu nháp = "Nháp - chưa gửi", đã gửi chủ cửa hàng
+ * (PENDING_CONFIRMATION) = "Nháp - đã gửi" (chủ cửa hàng xem thì ghi "Family gửi"),
+ * phiếu chủ cửa hàng tự lập = "Nháp". Phiếu không còn nháp: null.
+ * Phiếu nhập người nhà đã kiểm số lượng và gửi: người nhà thấy "Đã kiểm - chờ chủ xác nhận",
+ * chủ cửa hàng thấy "Family đã kiểm - chờ xác nhận" (không phải nháp).
+ */
+export const draftLabel = (d, owner = false) =>
+  d.status === 'PENDING_CONFIRMATION'
+    ? owner
+      ? d.receipt_type === 'RECEIPT'
+        ? 'Family đã kiểm - chờ xác nhận'
+        : 'Family đặt - chờ xác nhận'
+      : d.receipt_type === 'RECEIPT'
+        ? 'Đã kiểm - chờ chủ xác nhận'
+        : 'Nháp - đã gửi'
+    : d.status === 'DRAFT'
+      ? d.creator_role === 'OWNER'
+        ? 'Nháp'
+        : 'Nháp - chưa gửi'
+      : null;
 export const statusText = (status, type) =>
   (type === 'SUPPLIER_RETURN' && returnStatusLabel[status]) ||
   (type === 'RECEIPT' && receiptStatusLabel[status]) ||
+  (type === 'PURCHASE_ORDER' && orderStatusLabel[status]) ||
   statusLabel[status] ||
   status;
 // Receipt line still returnable: received − dispatched (confirmed) returns. See returnableQty.
@@ -43,21 +68,62 @@ export const statusText = (status, type) =>
 export const returnStages = [
   ['DRAFT', 'Nháp', 'default'],
   ['PENDING_CONFIRMATION', 'Chờ duyệt', 'warning'],
-  ['APPROVED', 'Chờ xuất trả', 'info'],
   ['UNPAID', 'Chờ NCC trả tiền', 'warning'],
   ['PARTIAL', 'NCC trả một phần', 'info'],
   ['DONE', 'Hoàn tất', 'success'],
-  ['REJECTED', 'Từ chối', 'error'],
   ['CANCELLED', 'Đã hủy', 'default']
 ];
 export const returnStage = (d) =>
-  d.status !== 'CONFIRMED'
-    ? d.status
-    : Number(d.unsettled_amount || 0) <= 0
-      ? 'DONE'
-      : Number(d.settled_amount || 0) > 0
-        ? 'PARTIAL'
-        : 'UNPAID';
+  // Phiếu người nhà đã gửi duyệt (giống Đặt hàng / Nhập hàng) và phiếu cũ đã duyệt chưa xuất trả: vẫn ở tab Nháp
+  ['PENDING_CONFIRMATION', 'APPROVED'].includes(d.status)
+    ? 'DRAFT'
+    : d.status === 'REJECTED'
+      ? 'CANCELLED' // không còn "Từ chối": phiếu bị từ chối cũ xếp vào Đã hủy
+      : d.status !== 'CONFIRMED'
+        ? d.status
+        : Number(d.unsettled_amount || 0) <= 0
+          ? 'DONE'
+          : Number(d.settled_amount || 0) > 0
+            ? 'PARTIAL'
+            : 'UNPAID';
+/**
+ * Nhãn phiếu trả ở tab Nháp, tách chủ cửa hàng / người nhà như Đặt hàng và Nhập hàng:
+ * người nhà gửi duyệt = "Nháp - đã gửi" (người nhà) / "Family trả hàng - chờ duyệt" (chủ cửa hàng);
+ * người nhà chưa gửi = "Nháp - chưa gửi"; chủ cửa hàng tự lập = "Nháp".
+ * Phiếu người nhà bị chủ cửa hàng hủy: người nhà thấy "Chủ cửa hàng đã hủy" (chủ cửa hàng không thấy phiếu này).
+ * Còn lại: null (dùng nhãn theo tab).
+ */
+export const returnDraftLabel = (d, owner) =>
+  !owner && d.creator_role !== 'OWNER' && ['CANCELLED', 'REJECTED'].includes(d.status)
+    ? 'Chủ cửa hàng đã hủy'
+    : d.status === 'PENDING_CONFIRMATION'
+      ? owner
+        ? 'Family trả hàng - chờ duyệt'
+        : 'Nháp - đã gửi'
+      : d.status === 'DRAFT' && d.creator_role !== 'OWNER'
+        ? 'Nháp - chưa gửi'
+        : null;
+/**
+ * Tên trạng thái của một phiếu (đặt hàng / nhập hàng / trả NCC) theo người đang xem, giống hệt các trang
+ * Đặt hàng nhập, Phiếu nhập hàng, Trả hàng NCC: chủ cửa hàng không thấy nhãn của người nhà và ngược lại.
+ * Dùng ở chỗ gộp nhiều loại phiếu (lịch sử nhà cung cấp).
+ */
+export const docStatusLabel = (d, owner) => {
+  if (d.receipt_type === 'PURCHASE_ORDER') {
+    if (d.status === 'DRAFT' && d.creator_role === 'OWNER') return 'Nháp';
+    if (d.status === 'PENDING_CONFIRMATION') return owner ? 'Family đặt - chờ xác nhận' : 'Nháp - đã gửi';
+    return statusText(d.status, d.receipt_type);
+  }
+  if (d.receipt_type === 'RECEIPT') {
+    if (owner && d.status === 'APPROVED' && d.receive_request) return 'Xác nhận nhập hàng - family gửi';
+    return draftLabel(d, owner) || statusText(d.status, d.receipt_type);
+  }
+  if (d.receipt_type === 'SUPPLIER_RETURN') {
+    const stage = returnStage(d);
+    return returnDraftLabel(d, owner) || returnStages.find(([v]) => v === stage)?.[1] || statusText(d.status, d.receipt_type);
+  }
+  return statusText(d.status, d.receipt_type);
+};
 export const settlementStatusLabel = {
   NOT_APPLICABLE: 'Chưa xuất trả',
   UNSETTLED: 'NCC chưa trả',
@@ -77,9 +143,7 @@ export const paymentMethodLabel = { CASH: 'Tiền mặt', BANK_TRANSFER: 'Chuy�
 // Dòng phiếu nhập đã nhập kho thiếu (hàng mất trong cửa hàng): phiếu giữ số và tiền theo phiếu (quantity),
 // kho chỉ cộng số đã đếm (scanned_quantity). Chỉ dùng cho phiếu nhập đã xác nhận.
 export const lostLine = (i) =>
-  i.expected_quantity != null &&
-  Number(i.expected_quantity) === Number(i.quantity) &&
-  Number(i.scanned_quantity) < Number(i.quantity);
+  i.expected_quantity != null && Number(i.expected_quantity) === Number(i.quantity) && Number(i.scanned_quantity) < Number(i.quantity);
 // Số thực sự đã vào kho (đã dán tem) của một dòng phiếu nhập đã xác nhận.
 export const stockedQty = (i) => (lostLine(i) ? Number(i.scanned_quantity) : Number(i.quantity));
 // Còn được trả NCC: theo số thực nhận với NCC (quantity) trừ số đã trả.
@@ -150,30 +214,28 @@ export const progressColor = {
   CLOSED_SHORT: 'error'
 };
 // One combined state for the purchase-order list: document status + receiving progress.
-// Confirmed orders collapse to 4 states; draft/pending/rejected keep their document status.
+// Confirmed orders collapse to 4 states. Tab Nháp gồm cả "Nháp - chưa gửi" và "Nháp - đã gửi";
+// không có "Từ chối" (phiếu cũ hiện là Đã hủy).
 export const orderStateLabel = {
   WAITING: 'Chờ nhận hàng',
   RECEIVED: 'Đã nhận đủ',
   CLOSED_SHORT: 'Đã nhận thiếu',
   CANCELLED: 'Đã hủy',
-  DRAFT: 'Nháp',
-  PENDING_CONFIRMATION: 'Chờ xác nhận',
-  REJECTED: 'Từ chối'
+  DRAFT: 'Nháp'
 };
 export const orderStateColor = {
   WAITING: 'warning',
   RECEIVED: 'success',
   CLOSED_SHORT: 'error',
   CANCELLED: 'default',
-  DRAFT: 'default',
-  PENDING_CONFIRMATION: 'info',
-  REJECTED: 'error'
+  DRAFT: 'default'
 };
 // Combined state; the backend sends it as `state`, computed here too so the list never shows raw codes.
 // An order closed with nothing received counts as cancelled.
 export const orderState = (d) => {
   if (d.state && orderStateLabel[d.state]) return d.state;
-  if (d.status === 'CANCELLED') return 'CANCELLED';
+  if (['CANCELLED', 'REJECTED'].includes(d.status)) return 'CANCELLED';
+  if (d.status === 'PENDING_CONFIRMATION') return 'DRAFT';
   if (d.progress === 'CLOSED_SHORT') return Number(d.fulfilled_quantity) > 0 ? 'CLOSED_SHORT' : 'CANCELLED';
   if (d.progress === 'RECEIVED') return 'RECEIVED';
   if (['NOT_RECEIVED', 'PARTIAL'].includes(d.progress) || d.status === 'CONFIRMED') return 'WAITING';
@@ -197,19 +259,29 @@ export const movementLabel = {
 export const stockStateLabel = { IN: 'Còn hàng', LOW: 'Sắp hết', OUT: 'Hết hàng' };
 export const stockStateColor = { IN: 'success', LOW: 'warning', OUT: 'error' };
 export const countCode = (id) => `KK${String(id).padStart(5, '0')}`;
+// Kiểm kê theo cùng quy tắc Nhập hàng (README "quy tắc Owner / Family"): không có "Từ chối" (phiếu từ chối cũ
+// hiện như Đã hủy); phiếu người nhà đã gửi vẫn nằm ở tab Nháp; tên trạng thái theo người đang xem.
+export const countTab = (c) =>
+  ['DRAFT', 'PENDING_CONFIRMATION'].includes(c.status) ? 'DRAFT' : c.status === 'REJECTED' ? 'CANCELLED' : c.status;
+export const countStatusValue = (c) => (c.status === 'REJECTED' ? 'CANCELLED' : c.status);
+export const countStatusLabel = (c, owner) => {
+  if (c.status === 'DRAFT') return c.creator_role === 'OWNER' ? 'Nháp' : 'Nháp - chưa gửi';
+  if (c.status === 'PENDING_CONFIRMATION') return owner ? 'Family kiểm kê - chờ xác nhận' : 'Nháp - đã gửi';
+  return statusText(countStatusValue(c));
+};
 export const countReasonLabel = {
   COUNT_ERROR: 'Sai lệch ghi nhận trước đây',
   DAMAGED: 'Hàng hư hỏng',
   LOST: 'Thất lạc / mất',
   FOUND: 'Tìm lại hàng đã báo mất',
-  MISSING_DOCUMENT: 'Quên lập phiếu (nhập/bán/trả)'
+  MISSING_DOCUMENT: 'Quên lập phiếu (nhập/bán/trả)',
+  UNKNOWN_SURPLUS: 'Thừa chưa rõ nguồn gốc'
 };
-// Đếm dư: hàng tăng thêm phải có nguồn gốc → "Tìm lại hàng đã báo mất" (chỉ khi còn hàng đã báo mất chưa tìm lại,
-// openLost = số đó) hoặc "Quên lập phiếu" (lập phiếu nhập). Đếm thiếu: các lý do còn lại.
+// Như "cân bằng kho" ở các phần mềm khác: mọi chênh lệch sửa tồn bằng số đếm khi xác nhận, lý do chỉ để ghi nhận.
+// Đếm dư: "Tìm lại hàng đã báo mất" (chỉ khi còn hàng đã báo mất chưa tìm lại, openLost = số đó) hoặc "Thừa chưa rõ
+// nguồn gốc". Đếm thiếu: các lý do còn lại. "Quên lập phiếu" không còn chọn được (chỉ còn hiện ở phiếu cũ).
 export const countReasonsFor = (counted, system, openLost = 0) =>
-  Number(counted) > Number(system)
-    ? [...(openLost > 0 ? ['FOUND'] : []), 'MISSING_DOCUMENT']
-    : ['COUNT_ERROR', 'DAMAGED', 'LOST', 'MISSING_DOCUMENT'];
+  Number(counted) > Number(system) ? [...(openLost > 0 ? ['FOUND'] : []), 'UNKNOWN_SURPLUS'] : ['COUNT_ERROR', 'DAMAGED', 'LOST'];
 // Danh mục từ API kho (category_id, category_name, parent_id) -> dạng ô lọc cây danh mục CategoryTreeSelect
 export const warehouseCategories = (rows = []) =>
   rows.map((c) => ({ categoryId: c.category_id, categoryName: c.category_name, parentId: c.parent_id ?? null }));

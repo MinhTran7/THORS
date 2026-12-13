@@ -24,6 +24,23 @@ export default function usePayosQrModal(globalMutate) {
     checkNotice: ''
   });
 
+  // Khách đã trả tiền: xác nhận đơn luôn (trừ kho, chuyển "Chờ lấy hàng") bằng API xác nhận của Quản lý đơn,
+  // khỏi vào mục Đơn hàng bấm lại. Đơn đã được xác nhận trước đó (ORDER_TRANSITION) thì thôi. Trả câu báo kết quả.
+  const confirmAfterPaid = async (orderId, paidNote) => {
+    let note = paidNote;
+    try {
+      await ordersApi.changeStatus(orderId, 'AWAITING_PICKUP');
+      note += ' Đơn đã được xác nhận và trừ kho, đang chờ lấy hàng.';
+    } catch (e) {
+      note +=
+        e?.code === 'ORDER_TRANSITION'
+          ? ' Đơn đã được xác nhận trước đó.'
+          : ` Chưa tự xác nhận được đơn (${e?.message || 'lỗi không rõ'}), hãy xác nhận ở mục "Đơn hàng Facebook".`;
+    }
+    refreshAllOrders(globalMutate);
+    return note;
+  };
+
   // Tự động kiểm tra trạng thái thanh toán PayOS mỗi 4 giây khi modal QR đang mở
   useEffect(() => {
     if (!qrModal.open || !qrModal.orderId || qrModal.paid) return undefined;
@@ -32,12 +49,10 @@ export default function usePayosQrModal(globalMutate) {
       try {
         const res = await ordersApi.checkPayOSStatus(qrModal.orderId);
         if (active && res?.paid) {
-          refreshAllOrders(globalMutate);
-          setQrModal((prev) => ({
-            ...prev,
-            paid: true,
-            checkNotice: 'Đã nhận thanh toán thành công! Đơn hàng đã được tính vào doanh thu Dashboard.'
-          }));
+          active = false;
+          setQrModal((prev) => ({ ...prev, paid: true, checkNotice: 'Đã nhận thanh toán thành công! Đang xác nhận đơn...' }));
+          const note = await confirmAfterPaid(qrModal.orderId, 'Đã nhận thanh toán thành công!');
+          setQrModal((prev) => ({ ...prev, checkNotice: note }));
         }
       } catch {
         // Bỏ qua lỗi mạng khi polling ngầm
@@ -56,13 +71,9 @@ export default function usePayosQrModal(globalMutate) {
     try {
       const res = await ordersApi.checkPayOSStatus(qrModal.orderId);
       if (res?.paid) {
-        refreshAllOrders(globalMutate);
-        setQrModal((prev) => ({
-          ...prev,
-          checking: false,
-          paid: true,
-          checkNotice: 'Đã nhận thanh toán thành công! Đơn hàng đã được tính vào doanh thu Dashboard.'
-        }));
+        setQrModal((prev) => ({ ...prev, paid: true }));
+        const note = await confirmAfterPaid(qrModal.orderId, 'Đã nhận thanh toán thành công!');
+        setQrModal((prev) => ({ ...prev, checking: false, checkNotice: note }));
       } else {
         setQrModal((prev) => ({
           ...prev,
@@ -79,5 +90,24 @@ export default function usePayosQrModal(globalMutate) {
     }
   };
 
-  return { qrModal, setQrModal, handleManualPayCheck };
+  // Owner xác nhận tay đã nhận tiền (khách đã chuyển, tiền đã về tài khoản nhưng PayOS chưa tự báo)
+  const handleConfirmPaid = async () => {
+    if (!qrModal.orderId) return;
+    if (!window.confirm(`Xác nhận đã nhận đủ ${Number(qrModal.totalAmount || 0).toLocaleString('vi-VN')} đ cho đơn ${qrModal.orderNumber}?\nChỉ bấm khi đã kiểm tra tiền về tài khoản.`)) return;
+    setQrModal((prev) => ({ ...prev, checking: true, checkNotice: '' }));
+    try {
+      await ordersApi.confirmPaid(qrModal.orderId);
+      setQrModal((prev) => ({ ...prev, paid: true }));
+      const note = await confirmAfterPaid(qrModal.orderId, 'Đã ghi nhận thanh toán thủ công.');
+      setQrModal((prev) => ({ ...prev, checking: false, checkNotice: note }));
+    } catch (e) {
+      setQrModal((prev) => ({
+        ...prev,
+        checking: false,
+        checkNotice: e?.message || 'Không xác nhận được thanh toán.'
+      }));
+    }
+  };
+
+  return { qrModal, setQrModal, handleManualPayCheck, handleConfirmPaid };
 }

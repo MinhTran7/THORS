@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, IconButton, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import CloseOutlined from '@ant-design/icons/CloseOutlined';
 import MainCard from 'components/MainCard';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { active } from './components';
+import { active, PhotoPicker } from './components';
 import { docCode, locationLabel, number } from './model';
 
 /** Thông tin bước xác nhận (lý do thiếu, cách xử lý thừa) giữ tạm khi chuyển từ phiếu nhập sang sơ đồ kho. */
@@ -19,21 +19,16 @@ export const canHold = (data, t) =>
 export const TEMP_ZONE = 'Kho tạm';
 export const isTempRack = (r) => r?.zone === TEMP_ZONE;
 
-/** Cửa hàng: "kệ" mang khu vực "Cửa hàng" (hàng đang bày bán), mỗi kho một khu; bán tại quầy lấy hàng ở đây trước. */
-export const SHOP_ZONE = 'Cửa hàng';
-export const isShopRack = (r) => r?.zone === SHOP_ZONE;
-
 /** Hàng sẽ vào kho của phiếu: mỗi màu/size một dòng, số = số đã quét. */
 export const receiveLines = (doc) =>
   (doc?.items || []).filter((i) => Number(i.scanned_quantity || 0) > 0).map((i) => ({ ...i, need: Number(i.scanned_quantity) }));
 
 /**
  * Bước cất hàng khi xác nhận nhập kho, hiện trên trang sơ đồ kho (?receive=<mã phiếu>).
- * Chọn một màu/size rồi bấm vào tầng trên sơ đồ để chọn kệ, rồi ghi số chiếc để ở từng kệ.
- * Tổng số các kệ phải bằng số nhập kho của màu/size đó: mọi chiếc phải có chỗ để (kệ chính, Khu tạm hoặc Cửa hàng)
- * thì mới nhập kho, tồn mới tăng. Kho hết chỗ thì tạo Khu tạm rồi cất vào đó.
+ * Chọn một màu/size rồi bấm vào tầng trên sơ đồ để chọn chỗ để (kệ chính hoặc Khu tạm). Kho không đếm số lượng
+ * theo kệ: mỗi màu/size chỉ cần ít nhất một tầng thì mới nhập kho được. Kho hết chỗ thì tạo Khu tạm rồi cất vào đó.
  * Chủ cửa hàng bấm "Xác nhận nhập kho" thì tồn tăng và hàng lên kệ cùng lúc.
- * Người nhà bấm "Gửi chủ xác nhận": kho chưa đổi; chủ cửa hàng mở lại bước này thấy sẵn các kệ người nhà đã chọn,
+ * Người nhà bấm "Gửi chủ cửa hàng": kho chưa đổi; chủ cửa hàng mở lại bước này thấy sẵn các kệ người nhà đã chọn,
  * bấm xác nhận thì hàng mới vào kệ và tồn mới tăng.
  */
 export default function ReceivePlacement({ doc, places, setPlaces, current, setCurrent, hint }) {
@@ -42,7 +37,8 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [creatingTemp, setCreatingTemp] = useState(false);
-  const [tempChoice, setTempChoice] = useState(''); // ô Khu tạm chọn cho nút "Cất phần còn lại"
+  const [quickChoice, setQuickChoice] = useState(''); // ô chọn ở mục "Cất nhanh"
+  const [photoOpen, setPhotoOpen] = useState(''); // ô đang mở phần thêm ảnh: "<detailId>:<shelfId>"
   const back = `/warehouse/receipts?id=${doc?.receipt_id}`;
   const request = doc?.receive_request || null;
 
@@ -51,7 +47,7 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     if (!owner || !request || Object.keys(places).length > 0) return;
     const next = {};
     for (const p of request.places || []) {
-      next[p.detailId] = [...(next[p.detailId] || []), { shelfId: p.shelfId, quantity: Number(p.quantity || 0) }];
+      next[p.detailId] = [...(next[p.detailId] || []), { shelfId: p.shelfId, photoKeys: p.photoKeys || [] }];
     }
     setPlaces(next);
     // chỉ điền một lần khi mở phiếu
@@ -68,34 +64,33 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     );
 
   const lines = receiveLines(doc);
-  const placedOf = (detail) => (places[detail] || []).reduce((sum, r) => sum + Number(r.quantity || 0), 0);
-  const lineOk = (i) => placedOf(i.detail_id) === i.need && (places[i.detail_id] || []).every((r) => Number(r.quantity) > 0);
+  const lineOk = (i) => (places[i.detail_id] || []).length > 0;
   const ready = lines.every(lineOk);
-  const unplacedTotal = lines.reduce((sum, i) => sum + Math.max(0, i.need - placedOf(i.detail_id)), 0);
 
-  // Tầng còn nhận hàng; các ô Khu tạm còn nhận hàng (có thể nhiều Khu tạm). Nút "Cất phần còn lại" dùng ô đang chọn.
+  // Các ô còn nhận hàng, chia 2 nhóm: kệ chính, Khu tạm. "Cất nhanh" dùng ô đang chọn trong danh sách,
+  // khỏi phải bấm sơ đồ; mặc định là ô Khu tạm đầu tiên khi kệ chính đã hết chỗ.
   const openTiers = data.tiers.filter((t) => canHold(data, t));
-  const tempRackIds = new Set(data.racks.filter((r) => active(r.is_active) && isTempRack(r)).map((r) => r.rack_id));
-  const hasTemp = tempRackIds.size > 0;
-  const tempTiers = openTiers
-    .filter((t) => tempRackIds.has(t.rack_id))
-    .sort((a, b) => a.rack_id - b.rack_id || a.level_number - b.level_number);
-  const tempTier = tempTiers.find((t) => t.shelf_level_id === Number(tempChoice)) || tempTiers[0];
-  // Kệ chính hết chỗ (chỉ còn Khu tạm / Cửa hàng nhận hàng)
-  const shopRackIds = new Set(data.racks.filter((r) => isShopRack(r)).map((r) => r.rack_id));
-  const noRoom = openTiers.every((t) => tempRackIds.has(t.rack_id) || shopRackIds.has(t.rack_id));
-  const toTemp = (i) => {
-    const left = i.need - placedOf(i.detail_id);
-    if (!tempTier || left <= 0) return;
+  const rackById = new Map(data.racks.map((r) => [r.rack_id, r]));
+  const kindOf = (t) => (isTempRack(rackById.get(t.rack_id)) ? 'temp' : 'main');
+  const byPlace = (a, b) =>
+    String(rackById.get(a.rack_id)?.rack_code).localeCompare(String(rackById.get(b.rack_id)?.rack_code), 'vi') ||
+    a.level_number - b.level_number;
+  const groupsOfTiers = [
+    ['main', 'Kệ chính'],
+    ['temp', 'Khu tạm']
+  ].map(([kind, label]) => ({ kind, label, tiers: openTiers.filter((t) => kindOf(t) === kind).sort(byPlace) }));
+  const hasTemp = groupsOfTiers[1].tiers.length > 0;
+  const noRoom = groupsOfTiers[0].tiers.length === 0; // kệ chính hết chỗ
+  const quickTier =
+    openTiers.find((t) => t.shelf_level_id === Number(quickChoice)) || (noRoom ? groupsOfTiers[1].tiers[0] : null) || null;
+  const quickName = quickTier ? locationLabel(data, quickTier.shelf_level_id) : '';
+  // Cất một (hoặc mọi) món chưa có chỗ để vào ô "Cất nhanh"
+  const putAll = (items) => {
+    if (!quickTier) return;
     setPlaces((m) => {
-      const rows = m[i.detail_id] || [];
-      const has = rows.some((r) => r.shelfId === tempTier.shelf_level_id);
-      return {
-        ...m,
-        [i.detail_id]: has
-          ? rows.map((r) => (r.shelfId === tempTier.shelf_level_id ? { ...r, quantity: Number(r.quantity || 0) + left } : r))
-          : [...rows, { shelfId: tempTier.shelf_level_id, quantity: left }]
-      };
+      const next = { ...m };
+      for (const i of items) if (!(next[i.detail_id] || []).length) next[i.detail_id] = [{ shelfId: quickTier.shelf_level_id }];
+      return next;
     });
   };
   const createTemp = async () => {
@@ -111,11 +106,9 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     }
   };
   const remove = (detail, shelfId) => setPlaces((m) => ({ ...m, [detail]: (m[detail] || []).filter((r) => r.shelfId !== shelfId) }));
-  const setQuantity = (detail, shelfId, value) =>
-    setPlaces((m) => ({
-      ...m,
-      [detail]: (m[detail] || []).map((r) => (r.shelfId === shelfId ? { ...r, quantity: value === '' ? '' : Math.max(0, Math.floor(Number(value) || 0)) } : r))
-    }));
+  // Ảnh thực tế tại chỗ để (không bắt buộc)
+  const setPhotos = (detail, shelfId, keys) =>
+    setPlaces((m) => ({ ...m, [detail]: (m[detail] || []).map((r) => (r.shelfId === shelfId ? { ...r, photoKeys: keys } : r)) }));
 
   const confirm = async () => {
     setSaving(true);
@@ -136,7 +129,7 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
           surplus: pending.surplus || null,
           lost: Boolean(pending.lost),
           places: Object.entries(places).flatMap(([detailId, rows]) =>
-            rows.filter((r) => Number(r.quantity) > 0).map((r) => ({ detailId: Number(detailId), shelfId: r.shelfId, quantity: Number(r.quantity) }))
+            rows.map((r) => ({ detailId: Number(detailId), shelfId: r.shelfId, photoKeys: r.photoKeys || [] }))
           )
         }
       });
@@ -161,26 +154,33 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     if (g) g.items.push(i);
     else groups.push({ name: i.product_name, items: [i] });
   }
-  const doneCount = lines.filter(lineOk).length;
+  const leftLines = lines.filter((i) => !lineOk(i));
 
   return (
     <MainCard
-      title={`Cất hàng phiếu ${docCode(doc)} lên kệ`}
+      title={`Xếp hàng vào kho · Phiếu ${docCode(doc)}`}
       sx={{ width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, border: '2px solid', borderColor: 'primary.main' }}
       contentSX={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 0, '&:last-child': { pb: 0 } }}
     >
       <Stack spacing={1.5} sx={{ p: 2 }}>
-        <Typography variant="body2" color="text.secondary">
-          Chọn một màu/size rồi bấm vào tầng trên sơ đồ bên phải. Để ở nhiều kệ thì bấm nhiều tầng và sửa số chiếc ở từng kệ.
-        </Typography>
+        {/* Cách làm: các bước ngắn */}
+        <Box component="ol" sx={{ m: 0, pl: 2.5, '& li': { typography: 'body2', color: 'text.secondary', mb: 0.25 } }}>
+          <li>Bấm chọn một món ở danh sách dưới (món đang chọn có viền xanh).</li>
+          <li>
+            Bấm vào một ô trên sơ đồ (kệ chính hoặc Khu tạm) để chọn chỗ để. Để ở nhiều ô thì bấm thêm ô khác, bấm lại ô đó để bỏ.
+          </li>
+          <li>Muốn lưu ảnh hàng tại chỗ để thì bấm &quot;Thêm ảnh&quot; cạnh ô đó (không bắt buộc).</li>
+          <li>Món nào cũng có chỗ để thì bấm &quot;{owner ? 'Xác nhận nhập kho' : 'Gửi chủ cửa hàng'}&quot;.</li>
+        </Box>
+
         {owner && request && (
           <Alert severity="info">
-            {request.requester_name || 'Người nhà'} đã xếp kệ và gửi lúc {new Date(request.requested_at).toLocaleString('vi-VN')}.
-            Kiểm tra các kệ đã điền sẵn rồi bấm "Xác nhận nhập kho".
+            {request.requester_name || 'Người nhà'} đã xếp sẵn và gửi lúc {new Date(request.requested_at).toLocaleString('vi-VN')}.
+            Kiểm tra lại rồi bấm &quot;Xác nhận nhập kho&quot;.
           </Alert>
         )}
         {!owner && request && (
-          <Alert severity="info">Bạn đã gửi chủ cửa hàng xác nhận. Gửi lại thì chủ cửa hàng sẽ thấy các kệ mới nhất bạn chọn.</Alert>
+          <Alert severity="info">Bạn đã gửi chủ cửa hàng xác nhận. Gửi lại thì chủ cửa hàng sẽ thấy chỗ để mới nhất bạn chọn.</Alert>
         )}
         {hint && <Alert severity="warning">{hint}</Alert>}
         {noRoom && (
@@ -195,33 +195,63 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
             }
           >
             {hasTemp
-              ? 'Các kệ đã hết chỗ. Hãy cất phần còn lại vào Khu tạm.'
+              ? 'Kệ chính đã hết chỗ. Hãy cất vào Khu tạm.'
               : owner
-                ? 'Các kệ đã hết chỗ. Tạo Khu tạm (sàn kho, phòng sau…) để cất hàng; hàng phải có chỗ để thì mới nhập kho được.'
-                : 'Các kệ đã hết chỗ. Hãy nhờ chủ cửa hàng tạo Khu tạm để cất hàng.'}
+                ? 'Kệ chính đã hết chỗ. Tạo Khu tạm (sàn kho, phòng sau…) để cất hàng.'
+                : 'Kệ chính đã hết chỗ. Hãy nhờ chủ cửa hàng tạo Khu tạm để cất hàng.'}
           </Alert>
         )}
         {error && <Alert severity="error">{error}</Alert>}
 
-        <Typography variant="subtitle2" color={doneCount === lines.length ? 'success.main' : 'text.primary'}>
-          Đã xếp đủ {doneCount}/{lines.length} màu/size
-        </Typography>
+        {/* Tiến độ theo số món đã có chỗ để */}
+        <Box>
+          <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.5 }}>
+            <Typography variant="subtitle2" color={ready ? 'success.main' : 'text.primary'}>
+              {ready ? 'Món nào cũng có chỗ để, có thể xác nhận' : 'Đang chọn chỗ để'}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {number(lines.filter(lineOk).length)}/{number(lines.length)} món
+            </Typography>
+          </Stack>
+          <LinearProgress
+            variant="determinate"
+            color={ready ? 'success' : 'primary'}
+            value={lines.length ? (lines.filter(lineOk).length * 100) / lines.length : 0}
+            sx={{ height: 6, borderRadius: 3 }}
+          />
+        </Box>
 
-        {tempTiers.length > 1 && unplacedTotal > 0 && (
-          <TextField
-            select
-            size="small"
-            label="Cất phần còn lại vào"
-            value={tempTier?.shelf_level_id ?? ''}
-            onChange={(e) => setTempChoice(e.target.value)}
-            slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
-          >
-            {tempTiers.map((t) => (
-              <option key={t.shelf_level_id} value={t.shelf_level_id}>
-                {locationLabel(data, t.shelf_level_id)}
-              </option>
-            ))}
-          </TextField>
+        {/* Cất nhanh: chọn một ô rồi bấm nút, khỏi phải tìm trên sơ đồ */}
+        {leftLines.length > 0 && (
+          <Box sx={{ p: 1.25, borderRadius: 1, bgcolor: 'grey.50', border: '1px dashed', borderColor: 'divider' }}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="Cất nhanh vào ô"
+              value={quickTier?.shelf_level_id ?? ''}
+              onChange={(e) => setQuickChoice(e.target.value)}
+              slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+            >
+              <option value="">— Chọn ô để cất nhanh —</option>
+              {groupsOfTiers
+                .filter((g) => g.tiers.length > 0)
+                .map((g) => (
+                  <optgroup key={g.kind} label={g.label}>
+                    {g.tiers.map((t) => (
+                      <option key={t.shelf_level_id} value={t.shelf_level_id}>
+                        {locationLabel(data, t.shelf_level_id)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+            </TextField>
+            {quickTier && (
+              <Button size="small" variant="outlined" fullWidth sx={{ mt: 1 }} onClick={() => putAll(leftLines)}>
+                Cất {number(leftLines.length)} món chưa có chỗ để vào {quickName}
+              </Button>
+            )}
+          </Box>
         )}
 
         {groups.map((g) => (
@@ -231,7 +261,6 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
             </Typography>
             <Stack spacing={0.75}>
               {g.items.map((i) => {
-                const placed = placedOf(i.detail_id);
                 const done = lineOk(i);
                 const chosen = current === i.detail_id;
                 const rows = places[i.detail_id] || [];
@@ -246,67 +275,68 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
                       cursor: 'pointer',
                       border: chosen ? '2px solid' : '1px solid',
                       borderColor: chosen ? 'primary.main' : done ? 'success.light' : 'divider',
-                      bgcolor: chosen ? 'primary.lighter' : 'background.paper'
+                      bgcolor: chosen ? 'primary.lighter' : done ? 'success.lighter' : 'background.paper'
                     }}
                   >
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                       <Typography variant="body2" sx={{ flex: 1, fontWeight: chosen ? 600 : 400 }}>
                         {i.color} · {i.size}
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        {number(i.need)} chiếc
+                        <Typography component="span" variant="body2" color="text.secondary">
+                          {' '}
+                          · {number(i.need)} chiếc
+                        </Typography>
                       </Typography>
                       <Chip
                         size="small"
-                        variant="outlined"
+                        variant={done ? 'filled' : 'outlined'}
                         color={done ? 'success' : 'warning'}
-                        label={
-                          done
-                            ? 'Đủ'
-                            : placed > i.need
-                              ? `Thừa ${number(placed - i.need)}`
-                              : placed === 0
-                                  ? 'Chưa xếp'
-                                  : `Thiếu ${number(i.need - placed)}`
-                        }
+                        label={done ? 'Đã có chỗ để' : 'Chưa chọn chỗ'}
                       />
                     </Stack>
-                    {tempTier && placed < i.need && (
+                    {rows.length > 0 && (
+                      <Stack spacing={0.5} sx={{ mt: 0.75 }} onClick={(e) => e.stopPropagation()}>
+                        {rows.map((r) => {
+                          const photoKey = `${i.detail_id}:${r.shelfId}`;
+                          const photos = r.photoKeys || [];
+                          return (
+                            <Box key={r.shelfId}>
+                              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                                <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap title={locationLabel(data, r.shelfId)}>
+                                  {locationLabel(data, r.shelfId)}
+                                </Typography>
+                                <Button size="small" sx={{ minWidth: 0 }} onClick={() => setPhotoOpen(photoOpen === photoKey ? '' : photoKey)}>
+                                  {photos.length ? `${photos.length} ảnh` : 'Thêm ảnh'}
+                                </Button>
+                                <IconButton size="small" aria-label="Bỏ ô này" title="Bỏ ô này" onClick={() => remove(i.detail_id, r.shelfId)}>
+                                  <CloseOutlined />
+                                </IconButton>
+                              </Stack>
+                              {photoOpen === photoKey && (
+                                <Box sx={{ mt: 0.5 }}>
+                                  <PhotoPicker
+                                    anyone
+                                    keys={photos}
+                                    onChange={(keys) => setPhotos(i.detail_id, r.shelfId, keys)}
+                                    title="Ảnh hàng tại chỗ để (không bắt buộc · JPG/PNG, tối đa 5 MB/ảnh)"
+                                  />
+                                </Box>
+                              )}
+                            </Box>
+                          );
+                        })}
+                      </Stack>
+                    )}
+                    {quickTier && !done && (
                       <Button
                         size="small"
                         sx={{ mt: 0.5, p: 0, minWidth: 0 }}
                         onClick={(e) => {
                           e.stopPropagation();
-                          toTemp(i);
+                          putAll([i]);
                         }}
                       >
-                        Cất {number(i.need - placed)} chiếc còn lại vào {locationLabel(data, tempTier.shelf_level_id)}
+                        Cất vào {quickName}
                       </Button>
-                    )}
-                    {rows.length > 0 && (
-                      <Stack spacing={0.5} sx={{ mt: 0.75 }} onClick={(e) => e.stopPropagation()}>
-                        {rows.map((r) => (
-                          <Stack key={r.shelfId} direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-                            <Typography variant="body2" sx={{ minWidth: 56 }}>
-                              {locationLabel(data, r.shelfId)}
-                            </Typography>
-                            <TextField
-                              size="small"
-                              type="number"
-                              value={r.quantity}
-                              onChange={(e) => setQuantity(i.detail_id, r.shelfId, e.target.value)}
-                              slotProps={{ htmlInput: { min: 1, 'aria-label': 'Số chiếc ở kệ này' } }}
-                              sx={{ width: 80 }}
-                            />
-                            <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
-                              chiếc
-                            </Typography>
-                            <IconButton size="small" aria-label="Bỏ kệ này" onClick={() => remove(i.detail_id, r.shelfId)}>
-                              <CloseOutlined />
-                            </IconButton>
-                          </Stack>
-                        ))}
-                      </Stack>
                     )}
                   </Box>
                 );
@@ -318,19 +348,19 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
 
       {/* Nút luôn nằm cuối cột, không bị cuộn mất */}
       <Box sx={{ position: 'sticky', bottom: 0, p: 2, pt: 1, bgcolor: 'background.paper', borderTop: '1px solid', borderColor: 'divider' }}>
-      {unplacedTotal > 0 && (
-        <Typography variant="body2" color="warning.main" sx={{ mb: 1 }}>
-          Còn {number(unplacedTotal)} chiếc chưa có chỗ để. Hàng phải được xếp lên kệ hoặc Khu tạm thì mới nhập kho, tồn mới tăng.
-        </Typography>
-      )}
-      <Stack direction="row" spacing={1}>
-        <Button variant="outlined" component={Link} to={back} disabled={saving} sx={{ flex: 1 }}>
-          Quay lại phiếu
-        </Button>
-        <Button variant="contained" disabled={!ready || saving} onClick={confirm} sx={{ flex: 1 }}>
-          {saving ? 'Đang lưu…' : owner ? 'Xác nhận nhập kho' : 'Gửi chủ xác nhận'}
-        </Button>
-      </Stack>
+        {leftLines.length > 0 && (
+          <Typography variant="body2" color="warning.main" sx={{ mb: 1 }}>
+            Còn {number(leftLines.length)} món chưa có chỗ để. Chọn chỗ để cho mọi món thì mới nhập kho được.
+          </Typography>
+        )}
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" component={Link} to={back} disabled={saving} sx={{ flex: 1 }}>
+            Quay lại phiếu
+          </Button>
+          <Button variant="contained" disabled={!ready || saving} onClick={confirm} sx={{ flex: 1 }}>
+            {saving ? 'Đang lưu…' : owner ? 'Xác nhận nhập kho' : 'Gửi chủ cửa hàng'}
+          </Button>
+        </Stack>
       </Box>
     </MainCard>
   );

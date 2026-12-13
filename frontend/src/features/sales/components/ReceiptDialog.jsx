@@ -9,6 +9,7 @@ const buttonSx = {
   fontWeight: 600
 };
 
+// Hóa đơn thanh toán để xem và in
 export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán đơn mới', receivedAmount, changeAmount }) {
   if (!sale) return null;
 
@@ -222,6 +223,7 @@ export default function ReceiptDialog({ open, onClose, sale, closeText = 'Bán �
   );
 }
 
+// Một dòng nhãn - giá trị trên hóa đơn
 function ReceiptRow({ label, value, strong = false }) {
   return (
     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', width: '100%' }}>

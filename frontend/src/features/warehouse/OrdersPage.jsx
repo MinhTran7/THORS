@@ -24,11 +24,11 @@ import MainCard from 'components/MainCard';
 import { brand, cardSx } from 'features/account/tokens';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Title } from './components';
+import { Metrics, Title } from './components';
 import { DocumentAction } from './DocumentsPage';
 import DocumentForm from './DocumentForm';
 import OrderDetail from './OrderDetail';
-import { money, number, orderCode, orderState, orderStateColor, orderStateLabel, statusLabel, when } from './model';
+import { money, number, orderCode, orderState, orderStateColor, orderStateLabel, statusLabel, statusText, when } from './model';
 
 /** "Đặt hàng nhập" list: search, filter and paging are done by the backend. */
 
@@ -73,13 +73,23 @@ export default function OrdersPage() {
   return (
     <>
       <Title
-        title="Đặt hàng nhập"
+        title="Đơn đặt hàng"
         subtitle="Đặt theo từng màu/size với nhà cung cấp và theo dõi trạng thái nhận hàng."
         action={
           <Button variant="contained" onClick={() => setForm({})}>
             Tạo phiếu đặt hàng
           </Button>
         }
+      />
+      {/* Ô thống kê phía trên, giống trang Nhập hàng (số theo trạng thái lấy từ state_counts của backend) */}
+      <Metrics
+        loading={!data}
+        items={[
+          ['Tổng số đơn', allCount, 'Tất cả đơn đặt hàng'],
+          ['Chờ xác nhận', counts.DRAFT || 0, 'Nháp / chờ chủ cửa hàng xác nhận'],
+          ['Chờ nhận hàng', counts.WAITING || 0, 'Đã xác nhận, chờ nhà cung cấp giao'],
+          ['Đã nhận hàng', (counts.RECEIVED || 0) + (counts.CLOSED_SHORT || 0), `${number(counts.CLOSED_SHORT || 0)} đơn nhận thiếu`]
+        ]}
       />
       {/* Thanh trạng thái dạng tab phía trên (giống trang Đơn hàng online), kèm số phiếu mỗi trạng thái */}
       <Box sx={{ ...cardSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
@@ -108,10 +118,7 @@ export default function OrdersPage() {
             }
           }}
         >
-          {[['ALL', 'Tất cả', allCount], ...Object.entries(orderStateLabel)
-              // Chủ cửa hàng không có tab "Chờ xác nhận"/"Từ chối" (đã gộp vào Nháp/Đã hủy)
-              .filter(([k]) => !owner || !['PENDING_CONFIRMATION', 'REJECTED'].includes(k))
-              .map(([k, v]) => [k, v, counts[k] || 0])].map(
+          {[['ALL', 'Tất cả', allCount], ...Object.entries(orderStateLabel).map(([k, v]) => [k, v, counts[k] || 0])].map(
             ([value, label, count]) => (
               <Tab
                 key={value}
@@ -172,7 +179,9 @@ export default function OrdersPage() {
                 <TableCell>Ngày đặt</TableCell>
                 <TableCell align="right">Tổng tiền</TableCell>
                 <TableCell align="right">Đã đặt</TableCell>
-                <TableCell align="center" sx={{ pl: 6 }}>Trạng thái</TableCell>
+                <TableCell align="center" sx={{ pl: 6 }}>
+                  Trạng thái
+                </TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -194,14 +203,20 @@ export default function OrdersPage() {
                   <TableCell align="center" sx={{ pl: 6 }}>
                     <Chip
                       size="small"
-                      sx={{ width: 136, justifyContent: 'center' }}
-                      // Family chỉ lập và gửi phiếu; phiếu Family đã gửi chờ chủ cửa hàng xác nhận thì ghi "Nháp - Từ Family".
+                      // Nhãn "Family đặt - chờ xác nhận" dài hơn: ô giãn theo chữ, các nhãn khác vẫn rộng 136
+                      sx={{ minWidth: 136, justifyContent: 'center' }}
                       label={
-                        d.status === 'PENDING_CONFIRMATION' && d.creator_role === 'FAMILY_MEMBER'
-                          ? 'Nháp - Từ Family'
-                          : orderStateLabel[orderState(d)] || statusLabel[d.status] || d.status
+                        // Phiếu chủ cửa hàng tự lập chỉ ghi "Nháp"; phiếu người nhà ghi chưa gửi / đã gửi
+                        // (chủ cửa hàng xem phiếu người nhà đã gửi thì ghi "Family đặt - chờ xác nhận")
+                        d.status === 'DRAFT' && d.creator_role === 'OWNER'
+                          ? statusLabel.DRAFT
+                          : owner && d.status === 'PENDING_CONFIRMATION'
+                            ? 'Family đặt - chờ xác nhận'
+                            : ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status)
+                              ? statusText(d.status, 'PURCHASE_ORDER')
+                              : orderStateLabel[orderState(d)] || statusLabel[d.status] || d.status
                       }
-                      color={orderStateColor[orderState(d)] || 'default'}
+                      color={d.status === 'PENDING_CONFIRMATION' ? 'info' : orderStateColor[orderState(d)] || 'default'}
                     />
                   </TableCell>
                 </TableRow>

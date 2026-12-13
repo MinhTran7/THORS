@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
-import useSWR from 'swr';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { Alert, Box, Typography } from '@mui/material';
@@ -10,6 +9,7 @@ import { useCrumbs } from 'layouts/crumbs';
 import { accountsApi } from '../api';
 import { brand, cardSx } from '../tokens';
 import { fullName, newPassword, phone } from '../validation';
+import { PASSWORD_HINT } from 'features/auth/validation';
 import { BrandButton, BrandSwitch, OutlineButton } from '../components/Brand';
 import { RoleChip } from '../components/Chips';
 import { NoticeBox, PageHeader } from '../components/Blocks';
@@ -24,37 +24,19 @@ const createSchema = Yup.object({
   phone: phone.required('Vui lòng nhập số điện thoại.'),
   password: newPassword
 });
-const editSchema = Yup.object({ fullName });
 
-// Tạo mới: /family/new. Chỉnh sửa: /family/:id/edit (backend chỉ cho sửa tên).
+// Chỉ tạo mới (/family/new). Chủ cửa hàng không sửa được thông tin của thành viên gia đình, chỉ xem chi tiết.
 export default function FamilyFormPage() {
-  const { id } = useParams();
-  const editing = Boolean(id);
-  useCrumbs(['Gia đình', editing ? 'Sửa thành viên gia đình' : 'Thêm thành viên gia đình']);
+  useCrumbs(['Gia đình', 'Thêm thành viên gia đình']);
   const navigate = useNavigate();
   const [error, setError] = useState('');
-  const { data } = useSWR(editing ? ['account', id] : null, () => accountsApi.detail(id), { revalidateOnFocus: false });
 
   const form = useFormik({
-    enableReinitialize: true,
-    initialValues: editing
-      ? {
-          fullName: data?.fullName ?? '',
-          email: data?.email ?? '',
-          phone: data?.phone ?? '',
-          password: '',
-          activate: true
-        }
-      : { fullName: '', email: '', phone: '', password: '', activate: true },
-    validationSchema: editing ? editSchema : createSchema,
+    initialValues: { fullName: '', email: '', phone: '', password: '', activate: true },
+    validationSchema: createSchema,
     onSubmit: async (values) => {
       setError('');
       try {
-        if (editing) {
-          await accountsApi.rename(id, values.fullName.trim());
-          navigate(`/family/${id}`, { state: { toast: 'Đã cập nhật tài khoản.' } });
-          return;
-        }
         const created = await accountsApi.create({
           role: FAMILY_ROLE,
           fullName: values.fullName.trim(),
@@ -87,10 +69,7 @@ export default function FamilyFormPage() {
 
   return (
     <Box>
-      <PageHeader
-        title={editing ? 'Sửa thành viên gia đình' : 'Biểu mẫu thành viên gia đình'}
-        subtitle={editing ? 'Cập nhật tên hiển thị của tài khoản này.' : 'Tạo tài khoản an toàn cho thành viên gia đình.'}
-      />
+      <PageHeader title="Biểu mẫu thành viên gia đình" subtitle="Tạo tài khoản an toàn cho thành viên gia đình." />
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {error}
@@ -102,9 +81,7 @@ export default function FamilyFormPage() {
             Thông tin tài khoản
           </Typography>
           <Typography variant="caption" sx={{ color: brand.muted }}>
-            {editing
-              ? 'Không thể thay đổi email và số điện thoại tại đây.'
-              : 'Tất cả các trường đều bắt buộc. Mỗi người có một tài khoản đăng nhập riêng.'}
+            Tất cả các trường đều bắt buộc. Mỗi người có một tài khoản đăng nhập riêng.
           </Typography>
           <Stack spacing={2.5} sx={{ mt: 2.5 }}>
             <FormField label="Tên" error={fieldError('fullName')}>
@@ -112,61 +89,46 @@ export default function FamilyFormPage() {
             </FormField>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2.5 }}>
               <FormField label="Email" error={fieldError('email')}>
-                <TextInput label="Email" placeholder="name@example.com" autoComplete="off" disabled={editing} {...bind('email')} />
+                <TextInput label="Email" placeholder="name@example.com" autoComplete="off" {...bind('email')} />
               </FormField>
               <FormField label="Số điện thoại" error={fieldError('phone')}>
-                <TextInput
-                  label="Số điện thoại"
-                  placeholder="0912 345 678"
-                  autoComplete="off"
-                  disabled={editing}
-                  {...bind('phone')}
-                />
+                <TextInput label="Số điện thoại" placeholder="0912 345 678" autoComplete="off" {...bind('phone')} />
               </FormField>
             </Box>
-            {!editing && (
-              <FormField
-                label="Mật khẩu"
-                error={fieldError('password')}
-                helper="Tối thiểu 6 ký tự. Người dùng nên đổi mật khẩu sau lần đăng nhập đầu tiên."
-              >
-                <PasswordInput
-                  label="Mật khẩu"
-                  placeholder="Tạo mật khẩu tạm thời"
-                  autoComplete="new-password"
-                  {...bind('password')}
-                />
-              </FormField>
-            )}
-            {!editing && (
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                alignItems="center"
-                spacing={2}
-                sx={{ bgcolor: '#F7F8F4', borderRadius: '12px', p: 2 }}
-              >
-                <Box>
-                  <Typography variant="subtitle2" sx={{ color: brand.ink }}>
-                    Kích hoạt tài khoản ngay
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: brand.muted }}>
-                    Người dùng có thể đăng nhập ngay khi tài khoản được tạo.
-                  </Typography>
-                </Box>
-                <BrandSwitch
-                  checked={form.values.activate}
-                  onChange={(event) => form.setFieldValue('activate', event.target.checked)}
-                  slotProps={{ input: { 'aria-label': 'Kích hoạt tài khoản ngay' } }}
-                />
-              </Stack>
-            )}
+            <FormField
+              label="Mật khẩu"
+              error={fieldError('password')}
+              helper={`${PASSWORD_HINT} Người dùng nên đổi mật khẩu sau lần đăng nhập đầu tiên.`}
+            >
+              <PasswordInput label="Mật khẩu" placeholder="Tạo mật khẩu tạm thời" autoComplete="new-password" {...bind('password')} />
+            </FormField>
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              spacing={2}
+              sx={{ bgcolor: '#F7F8F4', borderRadius: '12px', p: 2 }}
+            >
+              <Box>
+                <Typography variant="subtitle2" sx={{ color: brand.ink }}>
+                  Kích hoạt tài khoản ngay
+                </Typography>
+                <Typography variant="caption" sx={{ color: brand.muted }}>
+                  Người dùng có thể đăng nhập ngay khi tài khoản được tạo.
+                </Typography>
+              </Box>
+              <BrandSwitch
+                checked={form.values.activate}
+                onChange={(event) => form.setFieldValue('activate', event.target.checked)}
+                slotProps={{ input: { 'aria-label': 'Kích hoạt tài khoản ngay' } }}
+              />
+            </Stack>
             <Stack direction="row" spacing={1.5} justifyContent="flex-end">
-              <OutlineButton component={RouterLink} to={editing ? `/family/${id}` : '/family'}>
+              <OutlineButton component={RouterLink} to="/family">
                 Hủy
               </OutlineButton>
-              <BrandButton type="submit" disabled={form.isSubmitting || (editing && !data)}>
-                {form.isSubmitting ? 'Đang lưu…' : editing ? 'Lưu thay đổi' : 'Tạo tài khoản'}
+              <BrandButton type="submit" disabled={form.isSubmitting}>
+                {form.isSubmitting ? 'Đang lưu…' : 'Tạo tài khoản'}
               </BrandButton>
             </Stack>
           </Stack>

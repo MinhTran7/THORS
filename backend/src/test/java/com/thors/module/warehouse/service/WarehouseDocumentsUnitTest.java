@@ -183,9 +183,9 @@ class WarehouseDocumentsUnitTest {
         List.of(new Line(1, qty, BigDecimal.valueOf(PRICE), line(receipt, 1)))))));
   }
 
-  /** Xếp {@code qty} chiếc biến thể 1 lên tầng 1 kệ A; trả về product_location_id. */
-  private int place(int qty) {
-    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,?)", qty);
+  /** Đặt biến thể 1 ở tầng 1 kệ A (quantity 1 = có ở đây); trả về product_location_id. */
+  private int place() {
+    db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,1)");
     return db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
   }
 
@@ -325,7 +325,7 @@ class WarehouseDocumentsUnitTest {
     void utc013() {
       int r = stockedReceipt(10);
       int first = returnDoc(r, 8, "Lỗi may");
-      run(() -> docs.confirm(OWNER, first, null, List.of(new Pick(line(first, 1), null, 8))));
+      run(() -> docs.confirm(OWNER, first, null));
       var e = fails(() -> returnDoc(r, 3, "Lỗi màu"));
       assertError(e, 409, "WAREHOUSE_CONFLICT", "Trả vượt: đã nhập 10, đã trả/đã duyệt trả 8, còn được trả 2, lần này 3.");
       int ok = returnDoc(r, 2, "Lỗi màu");
@@ -467,22 +467,21 @@ class WarehouseDocumentsUnitTest {
     }
   }
 
-  // ---------- confirm(a, id, expectedRemaining, picks): xuất trả NCC ----------
+  // ---------- confirm(a, id, expectedRemaining): xuất trả NCC ----------
 
   @Nested
-  @DisplayName("confirm(Account a, int id, Map<Integer, Integer> expectedRemaining, List<Pick> picks)")
+  @DisplayName("confirm(Account a, int id, Map<Integer, Integer> expectedRemaining)")
   class ConfirmDispatch {
     @Test
-    @DisplayName("UTC025 - N - Xác nhận và xuất trả 5 → CONFIRMED, tồn 10→5, lấy từ kệ đang có 6 → kệ còn 1")
+    @DisplayName("UTC025 - N - Xác nhận và xuất trả 5 → CONFIRMED, tồn 10→5, chỉ trừ tổng tồn, hàng vẫn ở kệ")
     void utc025() {
       int r = stockedReceipt(10);
-      int shelf = place(6);
+      int shelf = place();
       int ret = returnDoc(r, 5, "Lỗi may");
-      int item = line(ret, 1);
-      var doc = run(() -> docs.confirm(OWNER, ret, null, List.of(new Pick(item, shelf, 2), new Pick(item, null, 3))));
+      var doc = run(() -> docs.confirm(OWNER, ret, null));
       assertEquals("CONFIRMED", doc.get("status"));
       assertEquals(5, stock(1));
-      assertEquals(1, at(shelf), "hệ thống tự lấy từ kệ, không theo ô chọn gửi lên");
+      assertEquals(1, at(shelf), "kho không đếm theo kệ: còn hàng thì vẫn ở kệ");
       assertEquals(1, movements("SUPPLIER_RETURN"));
       assertEquals(1, audits("DOCUMENT_APPROVE", ret));
       assertEquals(1, audits("DOCUMENT_DISPATCH", ret));
@@ -493,9 +492,8 @@ class WarehouseDocumentsUnitTest {
     void utc026() {
       int r = stockedReceipt(10);
       int ret = returnDoc(r, 5, "Lỗi may");
-      var picks = List.of(new Pick(line(ret, 1), null, 5));
-      run(() -> docs.confirm(OWNER, ret, null, picks));
-      var doc = run(() -> docs.confirm(OWNER, ret, null, picks));
+      run(() -> docs.confirm(OWNER, ret, null));
+      var doc = run(() -> docs.confirm(OWNER, ret, null));
       assertEquals("CONFIRMED", doc.get("status"));
       assertEquals(5, stock(1));
       assertEquals(1, movements("SUPPLIER_RETURN"));
@@ -508,21 +506,23 @@ class WarehouseDocumentsUnitTest {
       int r = stockedReceipt(10);
       int ret = returnDoc(r, 5, "Lỗi may");
       db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=1"); // đã bán 7 chiếc
-      var e = fails(() -> docs.confirm(OWNER, ret, null, List.of()));
+      var e = fails(() -> docs.confirm(OWNER, ret, null));
       assertError(e, 409, "WAREHOUSE_CONFLICT", V1 + ": tồn hiện tại 3, không đủ trả 5.");
       assertEquals("DRAFT", status(ret), "duyệt bị hoàn tác cùng transaction");
       assertEquals(3, stock(1));
     }
 
     @Test
-    @DisplayName("UTC028 - B - Xuất trả không chọn vị trí lấy hàng (danh sách rỗng) → vẫn xuất trả đủ số trên phiếu")
+    @DisplayName("UTC028 - B - Trả hết 10 chiếc (tồn về 0) → xuất trả đủ, hàng được gỡ khỏi kệ")
     void utc028() {
       int r = stockedReceipt(10);
-      int ret = returnDoc(r, 5, "Lỗi may");
-      var doc = run(() -> docs.confirm(OWNER, ret, null, List.of()));
+      int shelf = place();
+      int ret = returnDoc(r, 10, "Lỗi may");
+      var doc = run(() -> docs.confirm(OWNER, ret, null));
       assertEquals("CONFIRMED", doc.get("status"));
-      assertEquals(5, stock(1));
-      assertEquals(-5, db.queryForObject("SELECT quantity_change FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'", Integer.class));
+      assertEquals(0, stock(1));
+      assertEquals(-10, db.queryForObject("SELECT quantity_change FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'", Integer.class));
+      assertEquals(0, at(shelf), "hết hàng thì không còn ở kệ");
     }
 
     @Test
@@ -530,7 +530,7 @@ class WarehouseDocumentsUnitTest {
     void utc029() {
       int r = stockedReceipt(10);
       int ret = returnDoc(r, 2, null);
-      var e = fails(() -> docs.confirm(OWNER, ret, null, List.of(new Pick(line(ret, 1), null, 2))));
+      var e = fails(() -> docs.confirm(OWNER, ret, null));
       assertError(e, 409, "WAREHOUSE_CONFLICT", "Nhập lý do trả hàng trước khi gửi duyệt hoặc xác nhận.");
     }
 
@@ -539,7 +539,7 @@ class WarehouseDocumentsUnitTest {
     void utc030() {
       int r = stockedReceipt(10);
       int ret = returnDoc(r, 2, "Lỗi may");
-      var e = fails(() -> docs.confirm(FAMILY, ret, null, List.of(new Pick(line(ret, 1), null, 2))));
+      var e = fails(() -> docs.confirm(FAMILY, ret, null));
       assertError(e, 403, "WAREHOUSE_FORBIDDEN", FORBIDDEN);
       assertEquals(10, stock(1));
     }
@@ -550,7 +550,7 @@ class WarehouseDocumentsUnitTest {
       int r = stockedReceipt(10);
       hold(1, 6);
       int ret = returnDoc(r, 5, "Lỗi may");
-      var e = fails(() -> docs.confirm(OWNER, ret, null, List.of(new Pick(line(ret, 1), null, 5))));
+      var e = fails(() -> docs.confirm(OWNER, ret, null));
       assertError(e, 409, "WAREHOUSE_CONFLICT", V1 + ": tồn 10, đang giữ cho đơn bán 6 — chỉ xuất trả được tối đa 4.");
       assertEquals(10, stock(1));
     }
@@ -561,7 +561,7 @@ class WarehouseDocumentsUnitTest {
       int r = stockedReceipt(10);
       hold(1, 5);
       int ret = returnDoc(r, 5, "Lỗi may");
-      run(() -> docs.confirm(OWNER, ret, null, List.of(new Pick(line(ret, 1), null, 5))));
+      run(() -> docs.confirm(OWNER, ret, null));
       assertEquals("CONFIRMED", status(ret));
       assertEquals(5, stock(1));
       assertEquals(1, audits("DOCUMENT_APPROVE", ret));
@@ -574,7 +574,7 @@ class WarehouseDocumentsUnitTest {
       int r = stockedReceipt(10);
       int ret = returnDoc(r, 3, "Lỗi may");
       run(() -> docs.end(OWNER, ret, "cancel", "Không trả nữa"));
-      var e = fails(() -> docs.confirm(OWNER, ret, null, List.of()));
+      var e = fails(() -> docs.confirm(OWNER, ret, null));
       assertError(e, 409, "WAREHOUSE_CONFLICT", "Chỉ xuất trả phiếu đã duyệt (chờ xuất trả).");
       assertEquals("CANCELLED", status(ret));
       assertEquals(10, stock(1));
@@ -861,7 +861,7 @@ class WarehouseDocumentsUnitTest {
     void utc057() {
       int r = stockedReceipt(10);
       int ret = returnDoc(r, 2, "Lỗi may");
-      run(() -> docs.confirm(OWNER, ret, null, List.of(new Pick(line(ret, 1), null, 2))));
+      run(() -> docs.confirm(OWNER, ret, null));
       var e = fails(() -> docs.end(OWNER, ret, "cancel", "Nhầm"));
       assertError(e, 409, "WAREHOUSE_CONFLICT",
           "Không thể hủy/từ chối phiếu đã xử lý. Phiếu nhập đã xác nhận phải dùng phiếu trả.");
@@ -870,56 +870,56 @@ class WarehouseDocumentsUnitTest {
     }
   }
 
-  // ---------- WarehouseReceiving: nhập kho kèm số lượng theo từng kệ ----------
+  // ---------- WarehouseReceiving: nhập kho kèm chọn tầng (không đếm số theo kệ) ----------
 
   @Nested
   @DisplayName("WarehouseReceiving.receive(Account a, int id, ..., List<Place> places)")
   class ReceiveOnShelves {
     /** Dịch vụ nhập kho + xếp kệ; thêm cột trạng thái kệ/tầng như DB thật để xếp hàng được. */
     private WarehouseReceiving receiving() {
-      db.execute("ALTER TABLE rack ADD (zone VARCHAR(50), coordinate_x DECIMAL(8,2) NOT NULL DEFAULT 40,"
-          + " coordinate_y DECIMAL(8,2) NOT NULL DEFAULT 40, is_active INT NOT NULL DEFAULT 1)");
-      db.execute("ALTER TABLE shelf_level ADD (status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE')");
+      db.execute("ALTER TABLE rack ADD (coordinate_x DECIMAL(8,2) NOT NULL DEFAULT 40,"
+          + " coordinate_y DECIMAL(8,2) NOT NULL DEFAULT 40)");
       var store = new WarehouseStore(db);
       var policy = new WarehousePolicy();
       var layout = new WarehouseLayout(store, policy, new WarehousePhotos(System.getProperty("java.io.tmpdir")));
       return new WarehouseReceiving(store, new WarehouseDocuments(store, policy), layout);
     }
 
+    /** 1 = biến thể #1 có ở tầng này. */
     private int onShelf(int shelf) {
       return db.queryForObject("SELECT COALESCE(SUM(quantity),0) FROM product_location WHERE detail_id=1 AND shelf_level_id=?",
           Integer.class, shelf);
     }
 
     @Test
-    @DisplayName("UTC058 - N - OWNER nhập 3 chiếc, chia 2 chiếc lên A1 và 1 chiếc lên A2 → tồn 3, A1 có 2, A2 có 1")
+    @DisplayName("UTC058 - N - OWNER nhập 3 chiếc, chọn A1 và A2 → tồn 3, màu/size có ở cả A1 và A2")
     void utc058() {
       var service = receiving();
       int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
       db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
-      var doc = run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1, 2), new Place(1, 2, 1))));
+      var doc = run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1), new Place(1, 2))));
       assertEquals("CONFIRMED", doc.get("status"));
       assertEquals(3, stock(1));
-      assertEquals(2, onShelf(1));
+      assertEquals(1, onShelf(1));
       assertEquals(1, onShelf(2));
     }
 
     @Test
-    @DisplayName("UTC059 - A - Tổng số xếp lên các kệ (2) khác số nhập kho (3) → 409, tồn và kệ không đổi")
+    @DisplayName("UTC059 - A - Chọn tầng cho màu/size không có trong lần nhập kho → 409, tồn và kệ không đổi")
     void utc059() {
       var service = receiving();
       int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
       db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
-      var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1, 2))));
+      var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1), new Place(2, 1))));
       assertEquals(409, e.status);
-      assertTrue(e.getMessage().contains("nhập kho 3 chiếc nhưng đã xếp lên kệ 2 chiếc"), e.getMessage());
+      assertTrue(e.getMessage().contains("không có trong lần nhập kho này"), e.getMessage());
       assertEquals("APPROVED", status(r));
       assertEquals(0, stock(1));
       assertEquals(0, onShelf(1));
     }
 
     @Test
-    @DisplayName("UTC060 - N - Kệ hết chỗ: xếp 2 lên A1 và 1 vào Khu tạm → tồn 3, mọi chiếc đều có chỗ, không còn hàng chưa xếp kệ")
+    @DisplayName("UTC060 - N - Kệ hết chỗ: cất vào Khu tạm → nhập kho được, tồn 3, không còn hàng chờ xếp kệ")
     void utc060() {
       var service = receiving();
       int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
@@ -927,12 +927,10 @@ class WarehouseDocumentsUnitTest {
       // Khu tạm (khu vực "Kho tạm") có ô số 90
       db.update("INSERT INTO rack(rack_id,rack_code,zone,coordinate_x) VALUES(90,'Khu tạm','Kho tạm',300)");
       db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(90,90,1)");
-      int spot = 90;
-      var doc = run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1, 2), new Place(1, spot, 1))));
+      var doc = run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 90))));
       assertEquals("CONFIRMED", doc.get("status"));
       assertEquals(3, stock(1));
-      assertEquals(2, onShelf(1));
-      assertEquals(1, onShelf(spot));
+      assertEquals(1, onShelf(90));
     }
 
     @Test
@@ -949,15 +947,14 @@ class WarehouseDocumentsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC062 - A - Xếp lên kệ 4 chiếc > 3 chiếc nhập → 409, tồn không đổi")
+    @DisplayName("UTC062 - B - Chọn cùng tầng A1 hai lần → gộp làm một vị trí, nhập kho được")
     void utc062() {
       var service = receiving();
       int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
       db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
-      var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1, 4))));
-      assertEquals(409, e.status);
-      assertTrue(e.getMessage().contains("không được nhiều hơn số nhập kho"), e.getMessage());
-      assertEquals(0, stock(1));
+      run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1), new Place(1, 1))));
+      assertEquals(3, stock(1));
+      assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM product_location WHERE detail_id=1", Integer.class));
     }
   }
 }

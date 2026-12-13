@@ -25,8 +25,7 @@ import {
 import FlashAlert, { TimedAlert } from 'components/FlashAlert';
 import { CloseOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
-import { createCategory, getCategories, sortCategoriesAsTree } from 'services/categoryService';
-import CategoryTreeSelect from './CategoryTreeSelect';
+import { createCategory, getCategories, isAssignableCategory } from 'services/categoryService';
 import { Field, DialogClose, moneyDigits, useAutoHide, ERROR_MS } from './components';
 import { money, number } from './model';
 
@@ -186,6 +185,143 @@ function SuggestField({ value, onChange, options, label, error, disabled, maxLen
   );
 }
 
+const NEW_HERE = '__new__';
+const byName = (a, b) => a.categoryName.localeCompare(b.categoryName, 'vi');
+
+/**
+ * Chọn danh mục bằng các ô nối nhau: ô đầu là danh mục lớn, chọn xong thì ô tiếp theo hiện danh mục con của nó,
+ * cứ thế đến khi gặp danh mục không còn con (số tầng theo cây danh mục, không cố định).
+ * Ô nào cũng có "+ Thêm mới ở đây" để tạo danh mục ngay trong danh mục cha của ô đó (gọi API của module Danh mục).
+ * Luật gắn sản phẩm (chỉ danh mục không có con) do máy chủ kiểm tra lại.
+ */
+function CategoryCascade({ categories, path, onPath, disabled, error, onCreate }) {
+  const [adding, setAdding] = useState(null); // số thứ tự ô đang thêm danh mục mới
+  const [text, setText] = useState('');
+  const [addError, setAddError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const byId = useMemo(() => new Map(categories.map((c) => [String(c.categoryId), c])), [categories]);
+  const childrenOf = (parentId) =>
+    categories
+      .filter((c) => (parentId == null ? !c.parentId || !byId.has(String(c.parentId)) : String(c.parentId) === String(parentId)))
+      .sort(byName);
+  const hasChildren = (id) => byId.get(String(id))?.childCount > 0 || childrenOf(id).length > 0;
+  const nameOf = (id) => byId.get(String(id))?.categoryName || '';
+  const pathText = (ids) => ids.map(nameOf).join(' › ');
+
+  // Ô i hiện khi: là ô đầu, hoặc danh mục chọn ở ô trước còn con, hoặc đang thêm con vào danh mục đó
+  const boxes = [];
+  for (let i = 0; i <= path.length; i += 1) {
+    const parentId = i === 0 ? null : path[i - 1];
+    if (i === 0 || hasChildren(parentId) || adding === i) boxes.push({ i, parentId });
+  }
+  const last = path.at(-1);
+  const lastIsLeaf = last && !hasChildren(last);
+
+  const startAdd = (i) => {
+    setAdding(i);
+    setText('');
+    setAddError('');
+  };
+  const choose = (i, value) => {
+    if (value === NEW_HERE) return startAdd(i);
+    setAdding(null);
+    onPath([...path.slice(0, i), value]);
+    return undefined;
+  };
+  const save = async () => {
+    const name = clean(text);
+    if (!name) return setAddError('Nhập tên danh mục.');
+    if (name.length > 100) return setAddError('Tên danh mục tối đa 100 ký tự.');
+    const parentId = adding === 0 ? null : path[adding - 1];
+    setSaving(true);
+    setAddError('');
+    try {
+      const created = await onCreate(name, parentId);
+      onPath([...path.slice(0, adding), String(created.categoryId)]);
+      setAdding(null);
+    } catch (e) {
+      setAddError(e.message);
+    } finally {
+      setSaving(false);
+    }
+    return undefined;
+  };
+
+  const addingParent = adding == null || adding === 0 ? null : path[adding - 1];
+  return (
+    <Box>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        {boxes.map(({ i, parentId }) => (
+          <Stack key={i} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            {i > 0 && <Typography color="text.secondary">›</Typography>}
+            <TextField
+              select
+              size="small"
+              sx={{ width: 220 }}
+              label={i === 0 ? 'Danh mục lớn' : `Trong “${nameOf(parentId)}”`}
+              value={adding === i ? NEW_HERE : path[i] || ''}
+              disabled={disabled}
+              error={error && i === boxes.length - 1}
+              onChange={(e) => choose(i, e.target.value)}
+            >
+              {childrenOf(parentId).map((c) => (
+                <MenuItem key={c.categoryId} value={String(c.categoryId)}>
+                  {c.categoryName}
+                  {hasChildren(c.categoryId) ? ' ›' : ''}
+                </MenuItem>
+              ))}
+              <MenuItem value={NEW_HERE} sx={{ color: 'primary.main', fontWeight: 600 }}>
+                + Thêm mới ở đây
+              </MenuItem>
+            </TextField>
+          </Stack>
+        ))}
+        {lastIsLeaf && adding == null && !disabled && (
+          <Button size="small" sx={{ mt: 0.5 }} onClick={() => startAdd(path.length)}>
+            + Thêm danh mục con trong “{nameOf(last)}”
+          </Button>
+        )}
+      </Stack>
+
+      {adding != null && (
+        <Box sx={{ mt: 1, p: 1.5, borderRadius: 1, border: '1px dashed', borderColor: 'primary.main', bgcolor: 'primary.lighter' }}>
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            Thêm danh mục mới {addingParent ? <>trong <b>{pathText(path.slice(0, adding))}</b></> : <>ở <b>danh mục lớn</b></>}
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+            <TextField
+              size="small"
+              autoFocus
+              sx={{ flex: 1 }}
+              placeholder="Ví dụ: Áo polo"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), save())}
+              error={Boolean(addError)}
+              helperText={addError || ' '}
+              slotProps={{ htmlInput: { maxLength: 100, 'aria-label': 'Tên danh mục mới' } }}
+            />
+            <Button disabled={saving} onClick={() => setAdding(null)}>
+              Hủy
+            </Button>
+            <Button variant="contained" disabled={saving} onClick={save}>
+              {saving ? 'Đang lưu…' : 'Lưu và chọn'}
+            </Button>
+          </Stack>
+        </Box>
+      )}
+
+      <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }} color={lastIsLeaf ? 'success.main' : 'text.secondary'}>
+        {!last
+          ? 'Chọn danh mục lớn, ô danh mục con sẽ hiện tiếp. Chưa có thì chọn “+ Thêm mới ở đây”.'
+          : lastIsLeaf
+            ? `Sản phẩm sẽ nằm trong: ${pathText(path)}`
+            : `“${nameOf(last)}” còn danh mục con — chọn tiếp ở ô bên cạnh.`}
+      </Typography>
+    </Box>
+  );
+}
+
 /**
  * Quick catalogue creation inside a purchase order. Per variant: order quantity and purchase price
  * (go to the order line, stock_receipt_item.unit_price) and an optional sale price
@@ -197,13 +333,9 @@ function SuggestField({ value, onChange, options, label, error, disabled, maxLen
  */
 export default function QuickCreateDialog({ initial = {}, variants = [], withOrderFields = true, onCreated, onClose }) {
   const [categories, setCategories] = useState([]);
-  // Ô chọn danh mục dạng cây xổ xuống (giống thanh tìm kiếm của khách); chỉ chọn được danh mục cuối (không còn danh mục con).
-  const [categoryId, setCategoryId] = useState('');
-  const [newCategory, setNewCategory] = useState(null);
-  // Danh mục cha của danh mục mới ('' = danh mục lớn)
-  const [newParentId, setNewParentId] = useState('');
-  const [categoryError, setCategoryError] = useState('');
-  const [categoryBusy, setCategoryBusy] = useState(false);
+  // Danh mục chọn theo từng ô, từ danh mục lớn đến danh mục con; sản phẩm gắn vào ô cuối cùng.
+  // Luật của module Danh mục: chỉ gắn được danh mục đang hoạt động và không có con (isAssignableCategory).
+  const [categoryPath, setCategoryPath] = useState([]);
   const [name, setName] = useState(initial.productName || '');
   const [rows, setRows] = useState([emptyRow(initial)]);
   const [similar, setSimilar] = useState([]);
@@ -214,6 +346,9 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const created = useRef(null);
+
+  const categoryId = categoryPath.at(-1) || '';
+  const chosenCategory = categories.find((c) => String(c.categoryId) === categoryId);
 
   const loadCategories = () =>
     getCategories().then((list) => {
@@ -246,12 +381,6 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
     return { color: pick('color').sort((a, b) => a.localeCompare(b, 'vi')), size: pick('size') };
   }, [variants]);
 
-  // Danh mục mới chỉ đặt vào danh mục cha đã có danh mục con (không biến danh mục đang gắn sản phẩm thành danh mục cha)
-  const parentOptions = useMemo(() => {
-    const parents = new Set(categories.map((c) => c.parentId).filter(Boolean));
-    return sortCategoriesAsTree(categories).filter((c) => parents.has(c.categoryId));
-  }, [categories]);
-
   const errors = rowErrors(rows, withOrderFields, new Set());
   const headerError = !name.trim()
     ? 'Nhập tên sản phẩm.'
@@ -259,7 +388,9 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
       ? 'Tên tối đa 200 ký tự.'
       : !categoryId
         ? 'Chọn danh mục.'
-        : '';
+        : !isAssignableCategory(chosenCategory)
+          ? 'Danh mục đã chọn còn danh mục con — chọn tiếp ở ô bên cạnh.'
+          : '';
   const exact = similar.filter((p) => p.exact);
   const lineAmount = (r) => {
     const q = parseQty(r.quantity);
@@ -271,28 +402,20 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const locked = Boolean(created.current);
   const setRow = (idx, patch) => setRows((old) => old.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
 
-  const saveCategory = async () => {
-    const categoryName = clean(newCategory);
-    setCategoryError('');
-    if (!categoryName) return setCategoryError('Nhập tên danh mục.');
-    if (categoryName.length > 100) return setCategoryError('Tên danh mục tối đa 100 ký tự.');
-    const same = categories.find((c) => clean(c.categoryName).toLocaleLowerCase('vi') === categoryName.toLocaleLowerCase('vi'));
-    if (same) return setCategoryError(`Danh mục “${same.categoryName}” đã có — hãy chọn trong danh sách.`);
-    if (categoryBusy) return undefined;
-    setCategoryBusy(true);
+  // Tạo danh mục qua API của module Danh mục (tên danh mục không được trùng trong toàn hệ thống), rồi tải lại cây.
+  const createCategoryIn = async (categoryName, parentId) => {
+    const lower = categoryName.toLocaleLowerCase('vi');
+    const same = categories.find((c) => clean(c.categoryName).toLocaleLowerCase('vi') === lower);
+    if (same) throw new Error(`Danh mục “${same.categoryName}” đã có — hãy chọn trong ô danh mục.`);
     try {
-      await createCategory({ categoryName, parentId: newParentId ? Number(newParentId) : null });
-      const list = await loadCategories();
-      const createdCategory = list.find((c) => clean(c.categoryName).toLocaleLowerCase('vi') === categoryName.toLocaleLowerCase('vi'));
-      if (createdCategory) setCategoryId(String(createdCategory.categoryId));
-      setNewCategory(null);
-      setNewParentId('');
+      await createCategory({ categoryName, parentId: parentId ? Number(parentId) : null });
     } catch (e) {
-      setCategoryError(e.code === 'CATEGORY_NAME_EXISTS' ? 'Tên danh mục đã tồn tại (có thể đang ngừng hoạt động).' : e.message);
-    } finally {
-      setCategoryBusy(false);
+      throw new Error(e.code === 'CATEGORY_NAME_EXISTS' ? 'Tên danh mục đã tồn tại (có thể đang ngừng hoạt động).' : e.message);
     }
-    return undefined;
+    const list = await loadCategories();
+    const createdCategory = list.find((c) => clean(c.categoryName).toLocaleLowerCase('vi') === lower);
+    if (!createdCategory) throw new Error('Đã tạo danh mục nhưng chưa thấy trong danh sách. Hãy mở lại hộp này.');
+    return createdCategory;
   };
 
   // Order data travels with the created variants; the catalogue API only receives the sale price.
@@ -358,67 +481,15 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
               slotProps={{ htmlInput: { maxLength: 200 } }}
             />
             <Field label="Danh mục">
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
-                <Box sx={{ flex: 1 }}>
-                  <CategoryTreeSelect
-                    categories={categories}
-                    value={categoryId}
-                    onChange={setCategoryId}
-                    disabled={locked}
-                    error={showErrors && headerError === 'Chọn danh mục.'}
-                  />
-                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                    Bấm danh mục có mũi tên để mở danh mục con; sản phẩm gắn vào danh mục cuối cùng.
-                  </Typography>
-                </Box>
-                <Button variant="outlined" disabled={locked || newCategory != null} onClick={() => setNewCategory('')}>
-                  + Thêm danh mục
-                </Button>
-              </Stack>
+              <CategoryCascade
+                categories={categories}
+                path={categoryPath}
+                onPath={setCategoryPath}
+                disabled={locked}
+                error={showErrors && Boolean(headerError) && !headerError.startsWith('Nhập tên') && !headerError.startsWith('Tên')}
+                onCreate={createCategoryIn}
+              />
             </Field>
-            {newCategory != null && (
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
-                <TextField
-                  select
-                  size="small"
-                  sx={{ minWidth: 220 }}
-                  value={newParentId}
-                  onChange={(e) => setNewParentId(e.target.value)}
-                  slotProps={{ select: { displayEmpty: true }, htmlInput: { 'aria-label': 'Nằm trong danh mục' } }}
-                >
-                  <MenuItem value="">Danh mục lớn (không có cha)</MenuItem>
-                  {parentOptions.map((c) => (
-                    <MenuItem key={c.categoryId} value={String(c.categoryId)}>
-                      {c.pathName}
-                    </MenuItem>
-                  ))}
-                </TextField>
-                <TextField
-                  size="small"
-                  autoFocus
-                  sx={{ flex: 1 }}
-                  placeholder="Tên danh mục mới"
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                  error={Boolean(categoryError)}
-                  helperText={categoryError || 'Chỉ tạo khi bấm “Lưu danh mục”.'}
-                  slotProps={{ htmlInput: { maxLength: 100, 'aria-label': 'Tên danh mục mới' } }}
-                />
-                <Button variant="contained" disabled={categoryBusy} onClick={saveCategory}>
-                  {categoryBusy ? 'Đang lưu…' : 'Lưu danh mục'}
-                </Button>
-                <Button
-                  disabled={categoryBusy}
-                  onClick={() => {
-                    setNewCategory(null);
-                    setNewParentId('');
-                    setCategoryError('');
-                  }}
-                >
-                  Hủy
-                </Button>
-              </Stack>
-            )}
             {similar.length > 0 && !locked && (
               <Alert severity={exact.length ? 'warning' : 'info'}>
                 <Typography variant="subtitle2">

@@ -26,6 +26,18 @@ public interface WarehouseNoticeRepository extends JpaRepository<WarehouseNotice
             @Param("entityType") String entityType,
             @Param("entity") int entity);
 
+    /** Một thông báo cho một người. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "INSERT INTO notification(user_id,title,message,type,related_entity_type,related_entity_id)"
+            + " VALUES(:user,:title,:message,:type,:entityType,:entity)", nativeQuery = true)
+    int toUser(
+            @Param("user") int user,
+            @Param("title") String title,
+            @Param("message") String message,
+            @Param("type") String type,
+            @Param("entityType") String entityType,
+            @Param("entity") int entity);
+
     /** Đánh dấu đã đọc (chỉ thông báo của chính người đó). SQL_v4.1: read_at NULL = chưa đọc. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE notification SET read_at=CURRENT_TIMESTAMP WHERE notification_id=:id AND user_id=:user",

@@ -262,7 +262,6 @@ public class WarehouseDefects {
 
     /**
      * Chủ cửa hàng "Bỏ hẳn" một chiếc lỗi: tồn giảm 1, chiếc thành Mất/hỏng, sổ kho ghi một dòng điều chỉnh.
-     * Lấy ra ở kệ đang nhiều hàng nhất; không còn trên kệ thì lấy ở hàng chưa lên kệ.
      */
     public Map<String, Object> discard(Account a, int unitId, String note) {
         policy.owner(a);
@@ -280,18 +279,17 @@ public class WarehouseDefects {
         if (stock - 1 < held)
             throw invalid("Biến thể này đang giữ " + held + " cho đơn bán, tồn chỉ còn " + stock
                     + ". Xử lý đơn trước rồi mới bỏ chiếc lỗi.");
-        // Lấy chiếc lỗi ra khỏi kệ đang nhiều hàng nhất (như bán hàng); không còn trên kệ thì lấy ở hàng chưa lên kệ
-        Integer location = s.takeShelves(detail, 1, stock).get(0).locationId();
+        // Kho không đếm số lượng theo kệ: chỉ trừ tổng tồn
         if (s.jpa().variants().take(detail, 1) != 1)
             throw invalid("Tồn vừa thay đổi, hãy tải lại.");
         var info = s.units().info(List.of(unitId)).get(unitId);
         String text = trim("Bỏ hàng lỗi " + code + " (" + (info == null ? null : text(info, "types")) + "): " + reason);
         // một chiếc chỉ bỏ được một lần (request_key "defect:<mã>")
         var m = StockAdjustmentEntity.of(detail, "ADJUSTMENT", -1, text, a.id(), "defect:" + unitId);
-        m.sourceLocationId = location;
         s.jpa().movements().save(m);
         s.units().discard(unitId, text, a.id(), reason);
         s.stockAlert(detail, stock);
+        s.clearShelvesIfEmpty(detail);
         s.audit(a.id(), "DEFECT_DISCARD", unitId, text);
         return one(unitId);
     }

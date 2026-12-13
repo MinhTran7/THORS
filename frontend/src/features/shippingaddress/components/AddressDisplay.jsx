@@ -4,6 +4,7 @@ import { C as STORE } from 'features/shop/storeTheme';
 import { C, YELLOW, cardSx } from '../theme';
 import { fullAddress } from '../utils';
 
+// Bản đồ Google theo địa chỉ
 export function AddressMap({ query }) {
   return (
     <Box
@@ -17,6 +18,7 @@ export function AddressMap({ query }) {
   );
 }
 
+// Nhãn Mặc định
 export function DefaultBadge({ label = 'Mặc định', fontSize = 11.5, sx }) {
   return (
     <Box
@@ -42,6 +44,7 @@ export function DefaultBadge({ label = 'Mặc định', fontSize = 11.5, sx }) {
   );
 }
 
+// Đang tải hoặc báo lỗi
 export function PageStatus({ error }) {
   if (error) return <Typography sx={{ textAlign: 'center', py: 12, color: C.error }}>{error}</Typography>;
   return (
@@ -51,6 +54,7 @@ export function PageStatus({ error }) {
   );
 }
 
+// Một dòng nhãn - nội dung
 function Row({ label, children }) {
   return (
     <Box
@@ -69,6 +73,7 @@ function Row({ label, children }) {
   );
 }
 
+// Thẻ chi tiết địa chỉ kèm bản đồ
 export function AddressDetailCard({ address }) {
   return (
     <Box sx={{ ...cardSx, boxShadow: 'none', border: `1px solid ${C.border}`, p: { xs: 2.5, sm: 4 } }}>

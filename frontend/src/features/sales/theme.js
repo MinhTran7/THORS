@@ -1,3 +1,4 @@
+// Bảng màu của trang bán hàng
 export const C = {
   text: '#0F172A',
   label: '#334155',
@@ -26,6 +27,7 @@ export const C = {
   errorText: '#991B1B'
 };
 
+// Kiểu của thông báo lỗi / thành công
 export const noticeSx = (error) => ({
   width: '100%',
   minWidth: { sm: 380 },
@@ -41,6 +43,7 @@ export const noticeSx = (error) => ({
   boxShadow: '0 4px 12px rgba(15,23,42,0.08)'
 });
 
+// Tắt hiệu ứng nút cho thao tác bán hàng nhanh
 export const NO_EFFECTS = 'pos-no-effects';
 
 export const noEffectStyles = {
@@ -49,8 +52,10 @@ export const noEffectStyles = {
   [`.${NO_EFFECTS} .MuiIconButton-root:hover, .${NO_EFFECTS} .MuiButton-text:hover`]: { backgroundColor: 'transparent !important' }
 };
 
+// Kiểu khung thẻ
 export const cardSx = { bgcolor: C.surface, borderRadius: 3.5, border: `1px solid ${C.border}`, boxShadow: '0 1px 3px rgba(0,0,0,0.02)' };
 
+// Kiểu nút chính
 export const primaryButtonSx = {
   bgcolor: C.cyan,
   color: C.text,
@@ -62,6 +67,7 @@ export const primaryButtonSx = {
   '&.Mui-disabled': { bgcolor: C.border, color: C.subtle }
 };
 
+// Kiểu nút viền
 export const outlineButtonSx = {
   bgcolor: C.surface,
   border: `1px solid ${C.border}`,
@@ -71,6 +77,7 @@ export const outlineButtonSx = {
   textTransform: 'none'
 };
 
+// Kiểu nút lựa chọn (đang chọn thì nền vàng)
 export const choiceSx = (selected) => ({
   display: 'inline-flex',
   alignItems: 'center',
@@ -85,9 +92,11 @@ export const choiceSx = (selected) => ({
   userSelect: 'none',
   bgcolor: selected ? C.yellow : C.surface,
   border: `1.5px solid ${selected ? C.yellowBorder : C.border}`,
-  color: selected ? C.yellowText : C.body
+  color: selected ? C.yellowText : C.body,
+  '&:disabled': { cursor: 'not-allowed', opacity: 0.5 }
 });
 
+// Kiểu ô lọc ở trang lịch sử
 export const filterInputSx = {
   bgcolor: C.surface,
   borderRadius: 2.5,

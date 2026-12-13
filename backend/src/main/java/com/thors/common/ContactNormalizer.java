@@ -112,9 +112,18 @@ public final class ContactNormalizer {
     return value.contains("@") ? email(value) : phone(value);
   }
 
+  // Mật khẩu MỚI (đăng ký, đặt lại, đổi mật khẩu, tạo / đặt lại tài khoản người nhà) - kiểm tra lần 2 sau Yup ở
+  // frontend (features/auth/validation.js), cùng thứ tự câu báo: 8–64 ký tự, có ít nhất 1 chữ cái và 1 chữ số,
+  // không có khoảng trắng (trước đây "   123" - 3 dấu cách + 123 - vẫn đặt được). Đăng nhập không dùng luật này
+  // nên mật khẩu cũ không đạt luật mới vẫn đăng nhập được.
   public static void password(String p) {
-    if (p == null || p.length() < 6 || p.length() > 64)
-      throw new ApiException(400, "PASSWORD", "Mật khẩu cần từ 6 đến 64 ký tự.");
+    if (p == null || p.isEmpty()) throw new ApiException(400, "PASSWORD", "Nhập mật khẩu.");
+    if (p.codePoints().anyMatch(Character::isWhitespace))
+      throw new ApiException(400, "PASSWORD", "Mật khẩu không được có khoảng trắng.");
+    if (p.length() < 8) throw new ApiException(400, "PASSWORD", "Mật khẩu cần ít nhất 8 ký tự.");
+    if (p.length() > 64) throw new ApiException(400, "PASSWORD", "Mật khẩu tối đa 64 ký tự.");
+    if (p.codePoints().noneMatch(Character::isLetter) || p.chars().noneMatch(c -> c >= '0' && c <= '9'))
+      throw new ApiException(400, "PASSWORD", "Mật khẩu phải có cả chữ và số.");
     // BCrypt chỉ dùng 72 byte đầu; chữ có dấu chiếm 2–3 byte nên mật khẩu nhiều chữ có dấu sẽ vượt giới hạn.
     if (p.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
       throw new ApiException(400, "PASSWORD",

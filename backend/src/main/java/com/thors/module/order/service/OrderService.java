@@ -136,6 +136,14 @@ public class OrderService {
         this.events = events;
     }
 
+    /** Kiểm tra hình thức giao đã khóa lúc khách đặt hàng; null trong test dựng OrderService bằng tay. */
+    private DeliveryService deliveries;
+
+    @Autowired(required = false)
+    void setDeliveryService(DeliveryService deliveries) {
+        this.deliveries = deliveries;
+    }
+
     private static boolean isStore(Account actor) {
         return STORE_ROLES.contains(actor.role());
     }
@@ -480,6 +488,9 @@ public class OrderService {
         String current = found.detail().orderStatus();
         String number = found.detail().orderNumber();
 
+        // Trang Đặt hàng đã quyết định tự giao / GHN theo quãng đường: chủ shop không chọn khác được
+        if (safeCarrier != null && deliveries != null) deliveries.requireAllowedCarrier(orderId, safeCarrier);
+
         boolean allowed =
                 (isCustomer(actor) ? CUSTOMER_FLOW : OWNER_FLOW)
                         .getOrDefault(current, List.of())
@@ -669,6 +680,8 @@ public class OrderService {
                 "Cửa hàng chưa giao được đơn " + number + " (" + safeReason + "). Cửa hàng sẽ liên hệ với bạn để giao lại.");
         notifyStoreExcept(actor.id(), orderId, "Giao hàng không thành công",
                 "Đơn " + number + " được " + actorName(actor) + " báo giao không thành công: " + safeReason + ".");
+        // Đơn Facebook: nhắn Messenger cho khách (đơn khác tự bỏ qua)
+        publishFacebookStatus(orderId, number, "DELIVERY_FAILED", safeReason, null, found.detail().totalAmount(), false, false);
         return detail(actor, orderId);
     }
 
@@ -683,6 +696,8 @@ public class OrderService {
                 "Cửa hàng đang giao lại đơn " + number + " đến bạn.");
         notifyStoreExcept(actor.id(), orderId, "Đơn hàng được giao lại",
                 "Đơn " + number + " được " + actorName(actor) + " giao lại.");
+        // Đơn Facebook: nhắn Messenger cho khách (đơn khác tự bỏ qua)
+        publishFacebookStatus(orderId, number, "REDELIVERING", null, null, found.detail().totalAmount(), false, false);
         return detail(actor, orderId);
     }
 
@@ -705,9 +720,14 @@ public class OrderService {
 
         int customerId = found.userId();
         String amount = vnd(found.detail().totalAmount());
+        // Ghi lại để nhắn Messenger cho đơn Facebook: có phải hoàn tiền không, đã có tài khoản nhận hoàn chưa
+        boolean refundNeeded = false;
+        boolean refundAccountKnown = false;
         if (orders.markRefundPendingIfPaid(orderId) > 0) {
+            refundNeeded = true;
             OrderViews.BankAccount account = usablePayerAccount(orderId);
             if (account != null) orders.saveRefundAccount(orderId, account);
+            refundAccountKnown = account != null;
             notifyOwner(orderId, "Cần hoàn tiền cho khách",
                     "Đơn " + number + " đã thanh toán " + amount
                             + " nhưng bị hủy vì giao không thành công. Hãy chuyển khoản trả lại khách rồi bấm \"Đã hoàn tiền\".");
@@ -721,6 +741,9 @@ public class OrderService {
         notifyStore(orderId, "Đơn hủy sau khi giao không thành công",
                 "Đơn " + number + " đã được " + actorName(actor) + " hủy (" + safeReason
                         + "). Hàng đã xuất kho, hãy báo bộ phận kho nhập lại hàng hoàn.");
+        // Đơn Facebook: nhắn Messenger báo hủy + hoàn tiền (đơn khác tự bỏ qua)
+        publishFacebookStatus(orderId, number, "CANCELLED", finalReason, null, found.detail().totalAmount(),
+                refundNeeded, refundAccountKnown);
         return detail(actor, orderId);
     }
 
@@ -893,6 +916,8 @@ public class OrderService {
                     due.orderId(),
                     "Đơn hàng đã hết hạn",
                     "Đơn " + due.orderNumber() + " đã quá 10 phút chưa thanh toán nên đã bị hủy.");
+            // Đơn Facebook: nhắn Messenger báo hết hạn (đơn khác tự bỏ qua)
+            publishFacebookStatus(due.orderId(), due.orderNumber(), OrderStatus.EXPIRED, null, null, 0, false, false);
             count++;
         }
         return count;
@@ -928,7 +953,7 @@ public class OrderService {
         return count;
     }
 
-    private void publishFacebookStatus(
+    void publishFacebookStatus(
             int orderId,
             String orderNumber,
             String targetStatus,

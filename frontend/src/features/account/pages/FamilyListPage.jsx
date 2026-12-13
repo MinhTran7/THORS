@@ -17,7 +17,7 @@ import {
   Typography
 } from '@mui/material';
 import { Stack } from '../components/Flex';
-import { EditOutlined, MoreOutlined, PlusOutlined, TeamOutlined, UserDeleteOutlined, UserSwitchOutlined } from '@ant-design/icons';
+import { MoreOutlined, PlusOutlined, TeamOutlined, UserDeleteOutlined, UserSwitchOutlined } from '@ant-design/icons';
 import { useCrumbs } from 'layouts/crumbs';
 import { accountsApi } from '../api';
 import { ACCOUNT_STATUS, PAGE_SIZE } from '../constants';
@@ -256,14 +256,6 @@ export default function FamilyListPage() {
                         >
                           Xem
                         </Button>
-                        <IconButton
-                          size="small"
-                          component={RouterLink}
-                          to={`/family/${account.id}/edit`}
-                          aria-label={`Chỉnh sửa ${account.fullName}`}
-                        >
-                          <EditOutlined />
-                        </IconButton>
                         <IconButton
                           size="small"
                           aria-label={`Thao tác khác cho ${account.fullName}`}

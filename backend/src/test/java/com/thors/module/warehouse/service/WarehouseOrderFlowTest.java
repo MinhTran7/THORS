@@ -452,7 +452,10 @@ class WarehouseOrderFlowTest {
         assertEquals(0L, n(view, "received_quantity"));
         assertTrue(((List<?>) view.get("related")).isEmpty());
         assertNull(db.queryForObject("SELECT confirmed_by FROM stock_receipt WHERE receipt_id=?", Integer.class, copy));
-        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.copy(FAMILY, po)).code);
+        // Người nhà cũng sao chép được; phiếu mới là nháp của người bấm
+        int familyCopy = id(run(() -> docs.copy(FAMILY, po)));
+        assertEquals("DRAFT", db.queryForObject("SELECT status FROM stock_receipt WHERE receipt_id=?", String.class, familyCopy));
+        assertEquals(FAMILY.id(), db.queryForObject("SELECT created_by FROM stock_receipt WHERE receipt_id=?", Integer.class, familyCopy));
     }
 
     @Test
@@ -657,6 +660,18 @@ class WarehouseOrderFlowTest {
     }
 
     @Test
+    void quickCreateOnlyAttachesToACategoryWithoutChildren() {
+        // Giống module Sản phẩm: "Áo" có con "Áo Nam" thì không gắn sản phẩm vào "Áo", phải chọn "Áo Nam".
+        db.update("INSERT INTO category (category_id, category_name, status, parent_id) VALUES (3, 'Áo Nam', 'ACTIVE', 1)");
+        var refused = fails(() -> catalog.createProduct(OWNER, new QuickProduct(1, "Áo thun cổ tròn", "",
+                List.of(new QuickVariant("Trắng", "M", null)), false)));
+        assertEquals("CATEGORY_HAS_CHILDREN", refused.code);
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM product WHERE product_name='Áo thun cổ tròn'", Integer.class));
+        catalog.createProduct(OWNER, new QuickProduct(3, "Áo thun cổ tròn", "", List.of(new QuickVariant("Trắng", "M", null)), false));
+        assertEquals(3, db.queryForObject("SELECT category_id FROM product WHERE product_name='Áo thun cổ tròn'", Integer.class));
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void quickCreateNormalisesWhitespaceAndKeepsDifferentColours() {
         assertEquals("CATALOG_INVALID", fails(() -> catalog.createProduct(OWNER, new QuickProduct(1, "Áo len", "",
@@ -702,12 +717,12 @@ class WarehouseOrderFlowTest {
         return db.queryForObject("SELECT receipt_item_id FROM stock_receipt_item WHERE receipt_id=?", Integer.class, ret);
     }
 
-    /** Places {@code qty} units of variant 1 on rack A, level {@code level}; returns product_location_id. */
-    private int place(int level, int qty) {
+    /** Marks variant 1 as kept on rack A, level {@code level}; returns product_location_id. */
+    private int place(int level) {
         db.update("MERGE INTO rack(rack_id,rack_code) KEY(rack_id) VALUES(1,'A')");
         db.update("INSERT INTO shelf_level(rack_id,level_number) VALUES(1,?)", level);
         int tier = db.queryForObject("SELECT MAX(shelf_level_id) FROM shelf_level", Integer.class);
-        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,?,?)", tier, qty);
+        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,?,1)", tier);
         return db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
     }
 
@@ -719,26 +734,25 @@ class WarehouseOrderFlowTest {
         return db.queryForObject("SELECT status FROM stock_receipt WHERE receipt_id=?", String.class, doc);
     }
 
-    private Map<String, Object> dispatch(int ret, Pick... picks) {
-        return run(() -> docs.confirm(OWNER, ret, null, List.of(picks)));
+    private Map<String, Object> dispatch(int ret) {
+        return run(() -> docs.confirm(OWNER, ret, null));
     }
 
     @Test
     void ownerApprovesDirectlyAndOnlyDispatchReducesStockOnce() {
         int r = receivedStock(10);
-        int shelf = place(1, 8); // 8 of the 10 pieces are on A1
+        int shelf = place(1); // the variant is kept on A1
         int ret = returnDoc(OWNER, r, 5, "Lỗi may");
         assertEquals(10, stock(1), "a draft does not touch stock");
         run(() -> docs.approve(OWNER, ret)); // owner: no submit step
         assertEquals("APPROVED", status(ret));
         assertEquals(10, stock(1), "approval does not touch stock");
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'", Integer.class));
-        int item = returnLine(ret);
-        dispatch(ret, new Pick(item, shelf, 2), new Pick(item, null, 3));
-        dispatch(ret, new Pick(item, shelf, 2), new Pick(item, null, 3)); // retry/double click
+        dispatch(ret);
+        dispatch(ret); // retry/double click
         assertEquals("CONFIRMED", status(ret));
         assertEquals(5, stock(1));
-        assertEquals(3, at(shelf), "the return takes its 5 pieces from the fullest shelf");
+        assertEquals(1, at(shelf), "stock is left, so the variant is still on A1");
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'", Integer.class));
         assertEquals(1, ((Number) db.queryForObject("SELECT confirmed_by FROM stock_receipt WHERE receipt_id=?", Integer.class, ret)).intValue());
         @SuppressWarnings("unchecked")
@@ -754,7 +768,7 @@ class WarehouseOrderFlowTest {
     void ownerCanApproveAndDispatchInOneStepUsingTheSamePath() {
         int r = receivedStock(10);
         int ret = returnDoc(OWNER, r, 4, "Sai màu");
-        dispatch(ret, new Pick(returnLine(ret), null, 4));
+        dispatch(ret);
         assertEquals("CONFIRMED", status(ret));
         assertEquals(6, stock(1));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE entity_id=? AND action_type='DOCUMENT_APPROVE'", Integer.class, ret));
@@ -771,14 +785,14 @@ class WarehouseOrderFlowTest {
         run(() -> docs.submit(FAMILY, ret));
         assertEquals("PENDING_CONFIRMATION", status(ret));
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.approve(FAMILY, ret)).code);
-        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.confirm(FAMILY, ret, null, List.of(new Pick(returnLine(ret), null, 3)))).code);
+        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.confirm(FAMILY, ret, null)).code);
         int other = returnDoc(OWNER, r, 1, "x");
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.submit(FAMILY, other)).code, "only own drafts");
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.create(STAFF, new Document("SUPPLIER_RETURN", r, null, "x",
                 List.of(new Line(1, 1, BigDecimal.valueOf(50000), line(r, 1)))))).code);
         assertEquals(10, stock(1));
         run(() -> docs.approve(OWNER, ret));
-        dispatch(ret, new Pick(returnLine(ret), null, 3));
+        dispatch(ret);
         assertEquals(7, stock(1));
     }
 
@@ -789,16 +803,16 @@ class WarehouseOrderFlowTest {
         int first = returnDoc(OWNER, r, 4, "Lỗi may");
         int second = returnDoc(OWNER, r, 6, "Lỗi may");
         int third = returnDoc(OWNER, r, 1, "Lỗi may");
-        dispatch(first, new Pick(returnLine(first), null, 4));
+        dispatch(first);
         assertTrue(fails(() -> returnDoc(OWNER, r, 7, "x")).getMessage().contains("còn được trả 6"));
         // Approval reserves nothing: only dispatched returns reduce what is still returnable.
         run(() -> docs.approve(OWNER, second));
         run(() -> docs.approve(OWNER, third));
         assertEquals("APPROVED", status(third));
-        dispatch(second, new Pick(returnLine(second), null, 6));
+        dispatch(second);
         assertEquals(0, stock(1));
         // Over-return is stopped at dispatch, against what was already dispatched.
-        var over = fails(() -> docs.confirm(OWNER, third, null, List.of(new Pick(returnLine(third), null, 1))));
+        var over = fails(() -> docs.confirm(OWNER, third, null));
         assertTrue(over.getMessage().contains("còn được trả 0"), over.getMessage());
         assertEquals("APPROVED", status(third));
         assertEquals(0, stock(1));
@@ -808,17 +822,17 @@ class WarehouseOrderFlowTest {
     }
 
     @Test
-    void dispatchTakesFromShelvesThenUnshelvedAndChecksTotalStock() {
+    void dispatchOnlyReducesTotalStockAndChecksIt() {
         int r = receivedStock(10);
-        int a1 = place(1, 1);
+        int a1 = place(1);
         int ret = returnDoc(OWNER, r, 6, "Lỗi");
-        // The system picks the shelves itself (picks sent along are ignored): 1 from A1, then 5 unshelved.
-        dispatch(ret, new Pick(returnLine(ret), a1, 4));
+        // Shelves only say where the variant is kept: the return reduces total stock, A1 stays while stock is left.
+        dispatch(ret);
         assertEquals("CONFIRMED", status(ret));
-        assertEquals(0, at(a1));
+        assertEquals(1, at(a1));
         assertEquals(4, stock(1));
-        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'", Integer.class),
-                "one ledger row per source: A1 and unshelved");
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE movement_type='SUPPLIER_RETURN'", Integer.class),
+                "one ledger row per return line");
 
         // Stock left the shop through another path: the return is refused, nothing goes negative.
         int late = returnDoc(OWNER, r, 4, "Lỗi");
@@ -851,7 +865,7 @@ class WarehouseOrderFlowTest {
             results.add(pool.submit(() -> {
                 start.await();
                 try {
-                    dispatch(ret, new Pick(returnLine(ret), null, 7));
+                    dispatch(ret);
                     return true;
                 } catch (ApiException e) {
                     return false;
@@ -870,7 +884,7 @@ class WarehouseOrderFlowTest {
 
     private int dispatchedReturn(int receipt, int qty) {
         int ret = returnDoc(OWNER, receipt, qty, "Lỗi may");
-        dispatch(ret, new Pick(returnLine(ret), null, qty));
+        dispatch(ret);
         return ret;
     }
 

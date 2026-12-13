@@ -191,11 +191,10 @@ public class NotificationRepository {
     @Transactional
     public void setMuted(int userId, String type, boolean muted) {
         // Khóa dòng user để hai lần bật/tắt cùng lúc không ghi đè nhau
-        String current = db.queryForList(
-                        "SELECT muted_notification_types FROM `user` WHERE user_id = ? FOR UPDATE", String.class, userId)
-                .stream()
-                .findFirst()
-                .orElse(null);
+        // Cột NULL (chưa tắt gì) cho một phần tử null: không dùng stream().findFirst() (ném NPE với null)
+        List<String> rows = db.queryForList(
+                "SELECT muted_notification_types FROM `user` WHERE user_id = ? FOR UPDATE", String.class, userId);
+        String current = rows.isEmpty() ? null : rows.get(0);
         var types = new LinkedHashSet<String>();
         if (current != null)
             Arrays.stream(current.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(types::add);

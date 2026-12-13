@@ -131,13 +131,12 @@ class WarehouseInventoryTest {
         return po;
     }
 
-    /** Marks the variant as kept on shelf {@code shelf}, moving {@code qty} pieces there (as a MOVE would). */
-    private int place(int detail, int shelf, int qty) {
-        // Đặt qty chiếc của biến thể lên tầng (số theo kệ)
-        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,?,?)", detail, shelf, qty);
+    /** Marks the variant as kept on shelf {@code shelf} (as a MOVE would). Kho không đếm số theo kệ: quantity 1 = có ở đây. */
+    private int place(int detail, int shelf) {
+        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(?,?,1)", detail, shelf);
         int loc = db.queryForObject("SELECT MAX(product_location_id) FROM product_location", Integer.class);
-        db.update("INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,movement_quantity,destination_location_id,request_key)"
-                + " VALUES(?,0,'Xếp hàng',1,'MOVE',?,?,?)", detail, qty, loc, UUID.randomUUID().toString());
+        db.update("INSERT INTO stock_adjustment(detail_id,quantity_change,reason,adjusted_by,movement_type,destination_location_id,request_key)"
+                + " VALUES(?,0,'Xếp hàng',1,'MOVE',?,?)", detail, loc, UUID.randomUUID().toString());
         return loc;
     }
 
@@ -166,12 +165,12 @@ class WarehouseInventoryTest {
     void totalStockShelfCountAndHoldsReduceOnlySellable() {
         receive(1, 30, 30, 50000);
         int po = order(1, 70, 50000);
-        place(1, 1, 20);
+        place(1, 1);
         hold(1, 4);
         var r = row(OWNER, 1);
         assertEquals(30, r.get("stock_quantity"));
-        assertEquals(20, r.get("assigned_quantity"), "pieces on shelves");
-        assertEquals(10, r.get("unassigned_quantity"), "stock 30 - 20 on shelves");
+        assertEquals(30, r.get("assigned_quantity"), "the variant has a shelf: all its stock counts as shelved");
+        assertEquals(0, r.get("unassigned_quantity"), "nothing waits for a shelf");
         assertEquals(4, r.get("held_quantity"));
         assertEquals(26, r.get("available_quantity"), "placed is not the same as sellable");
         assertEquals(70L, r.get("incoming_quantity"), "the open confirmed order, not added to stock");
@@ -181,8 +180,8 @@ class WarehouseInventoryTest {
         assertFalse(row(FAMILY, 1).containsKey("stock_value"));
         var m = metrics(OWNER, null);
         assertEquals(30L, m.get("stock"));
-        assertEquals(20L, m.get("assigned"));
-        assertEquals(10L, m.get("unassigned"));
+        assertEquals(30L, m.get("assigned"));
+        assertEquals(0L, m.get("unassigned"));
         assertEquals(1L, m.get("count_in"));
         assertEquals(5L, m.get("count_out"), "metrics cover every variant, not only the page of 1 row");
         assertFalse(metrics(FAMILY, null).containsKey("stock_value"));
@@ -208,7 +207,7 @@ class WarehouseInventoryTest {
     void searchFiltersSortAndPaginateOnTheBackend() {
         receive(1, 10, 10, 1000);
         receive(4, 10, 3, 1000);
-        place(4, 2, 3);
+        place(4, 2);
         db.update("UPDATE product_detail SET barcode='TH000004' WHERE detail_id=4");
         assertEquals(1, run(() -> inventory.list(OWNER, "th000004", null, null, null, null, null, null, null, 0, 20, false)).get("total"));
         assertEquals(1, run(() -> inventory.list(OWNER, "SP00011", null, null, null, null, null, null, null, 0, 20, false)).get("total"));
@@ -269,10 +268,10 @@ class WarehouseInventoryTest {
     }
 
     @Test
-    void saleTakesFromTheFullestShelfFirstAndConsumesItsOwnHoldOnce() {
+    void saleOnlyReducesTotalStockKeepsShelvesAndConsumesItsOwnHoldOnce() {
         receive(1, 20, 20, 1000);
-        int small = place(1, 1, 4);
-        int big = place(1, 2, 10);
+        int a1 = place(1, 1);
+        int a2 = place(1, 2);
         int mine = hold(1, 12);
         run(() -> {
             store.lock();
@@ -280,18 +279,27 @@ class WarehouseInventoryTest {
         });
         db.update("UPDATE order_item SET reserved_quantity=0 WHERE order_item_id=?", mine);
         assertEquals(8, stock(1));
-        assertEquals(0, at(big), "a sale takes from the fullest shelf first");
-        assertEquals(2, at(small), "then from the next shelf");
+        assertEquals(1, at(a1), "kho không đếm theo kệ: còn hàng thì vẫn ở kệ");
+        assertEquals(1, at(a2));
         assertEquals(-12, db.queryForObject("SELECT SUM(quantity_change) FROM stock_adjustment WHERE order_item_id=?", Integer.class, mine));
-        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE order_item_id=?", Integer.class, mine),
-                "one ledger row per shelf taken from");
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM stock_adjustment WHERE order_item_id=?", Integer.class, mine),
+                "one ledger row per order line");
         var r = row(OWNER, 1);
         assertEquals(0, r.get("held_quantity"));
-        assertEquals(2, r.get("assigned_quantity"));
+        assertEquals(8, r.get("assigned_quantity"));
         // A replay writing the same ledger key is refused by the unique idempotency key.
         db.update("UPDATE product_detail SET stock_quantity=6 WHERE detail_id=1");
         assertThrows(Exception.class, () -> run(() -> store.sell(1, 1, 1, 0, mine, "ORDER_OUT:item:" + mine, "lặp")));
         assertEquals(6, stock(1));
+        // Bán hết: không còn ở kệ nào
+        int last = hold(1, 6);
+        run(() -> {
+            store.lock();
+            return store.sell(1, 1, 6, 6, last, "ORDER_OUT:item:" + last, "Bán hết");
+        });
+        assertEquals(0, stock(1));
+        assertEquals(0, at(a1));
+        assertEquals(0, at(a2));
     }
 
     @Test
@@ -307,8 +315,7 @@ class WarehouseInventoryTest {
         int line = db.queryForObject("SELECT receipt_item_id FROM stock_receipt_item WHERE receipt_id=?", Integer.class, rc);
         int ret = id(run(() -> docs.create(OWNER, new Document("SUPPLIER_RETURN", rc, null, "Hàng lỗi",
                 List.of(new Line(1, 3, BigDecimal.valueOf(1000), line))))), "receipt_id");
-        int retLine = db.queryForObject("SELECT receipt_item_id FROM stock_receipt_item WHERE receipt_id=?", Integer.class, ret);
-        var e = fails(() -> docs.confirm(OWNER, ret, null, List.of(new Pick(retLine, null, 3))));
+        var e = fails(() -> docs.confirm(OWNER, ret, null));
         assertTrue(e.getMessage().contains("đang giữ cho đơn bán 8"), e.getMessage());
         assertEquals(10, stock(1));
     }
@@ -353,10 +360,9 @@ class WarehouseInventoryTest {
     @Test
     void familyCountsAndSubmitsOwnerConfirmsAndOnlyConfirmationChangesStock() {
         receive(1, 20, 20, 1000);
-        int loc = place(1, 1, 12);
-        // 12 chiếc ở kệ, 8 chiếc chưa lên kệ: đếm từng chỗ, kệ thiếu 2
-        var draft = run(() -> counts.create(FAMILY, count("Kiểm kê tháng",
-                new CountLine(1, loc, 10, "DAMAGED", "2 áo rách"), new CountLine(1, null, 8, "DAMAGED", "2 áo rách"))));
+        int loc = place(1, 1);
+        // Kho không đếm theo kệ: một dòng cho cả màu/size, đếm được 18 / 20
+        var draft = run(() -> counts.create(FAMILY, count("Kiểm kê tháng", new CountLine(1, 18, "DAMAGED", "2 áo rách"))));
         int id = id(draft, "count_id");
         assertEquals(20, stock(1), "draft never changes stock");
         assertEquals(403, fails(() -> counts.confirm(FAMILY, id)).status);
@@ -365,7 +371,7 @@ class WarehouseInventoryTest {
         assertTrue(fails(() -> counts.submit(OWNER, id)).getMessage().contains("xác nhận trực tiếp"));
         run(() -> counts.confirm(OWNER, id));
         assertEquals(18, stock(1));
-        assertEquals(10, at(loc), "the shelf gets its counted number");
+        assertEquals(1, at(loc), "still on its shelf");
         run(() -> counts.confirm(OWNER, id)); // repeated request
         assertEquals(18, stock(1), "applied once");
         @SuppressWarnings("unchecked")
@@ -376,13 +382,13 @@ class WarehouseInventoryTest {
         assertEquals(18, id(adjustment, "balance_after"));
         assertEquals("STOCK_COUNT", adjustment.get("doc_kind"));
         assertEquals(id, id(adjustment, "doc_id"));
-        assertNotNull(adjustment.get("source_label"), "the adjustment row names the shelf that was short");
+        assertNull(adjustment.get("source_label"), "a count is not tied to a shelf");
     }
 
     @Test
     void twoOwnersConfirmingTheSameCountAtOnceApplyItOnce() throws Exception {
         receive(1, 20, 20, 1000);
-        int id = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 17, "LOST", null)))), "count_id");
+        int id = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, 17, "LOST", null)))), "count_id");
         run(() -> counts.submit(FAMILY, id));
         var pool = Executors.newFixedThreadPool(2);
         var start = new CountDownLatch(1);
@@ -402,14 +408,14 @@ class WarehouseInventoryTest {
     @Test
     void ownerConfirmsDirectlyAndChangesAfterCountingBlockConfirmation() {
         receive(1, 20, 20, 1000);
-        int id = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, null, 18, "LOST", null)))), "count_id");
+        int id = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, 18, "LOST", null)))), "count_id");
         hold(1, 1);
         db.update("UPDATE product_detail SET stock_quantity=19 WHERE detail_id=1"); // a sale after counting
         var e = fails(() -> counts.confirm(OWNER, id));
         assertEquals("COUNT_STALE", e.code);
         assertTrue(e.getMessage().contains("lúc đếm 20, hiện 19"), e.getMessage());
         assertEquals(19, stock(1), "old count does not overwrite newer stock");
-        run(() -> counts.edit(OWNER, id, count(null, new CountLine(1, null, 17, "LOST", null))));
+        run(() -> counts.edit(OWNER, id, count(null, new CountLine(1, 17, "LOST", null))));
         run(() -> counts.confirm(OWNER, id));
         assertEquals(17, stock(1));
     }
@@ -417,15 +423,15 @@ class WarehouseInventoryTest {
     @Test
     void countDifferencesNeedAReasonAndMissingDocumentsMustUseTheOriginalFlow() {
         receive(1, 20, 20, 1000);
-        assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, null, null))))
+        assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, 15, null, null))))
                 .getMessage().contains("cần chọn lý do"));
-        // Quên lập phiếu: kiểm kê xác nhận được nhưng không sửa tồn (tồn sửa bằng phiếu gốc người dùng lập)
-        int forgot = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, "MISSING_DOCUMENT", "bán chưa ghi")))), "count_id");
-        run(() -> counts.confirm(OWNER, forgot));
+        // "Quên lập phiếu" không còn chọn được: mọi chênh lệch sửa tồn khi xác nhận (như cân bằng kho)
+        assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, 15, "MISSING_DOCUMENT", "bán chưa ghi"))))
+                .getMessage().contains("không còn dùng"));
         assertEquals(20, stock(1));
-        assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 20, null, null), new CountLine(1, null, 20, null, null))))
+        assertTrue(fails(() -> counts.create(FAMILY, count(null, new CountLine(1, 20, null, null), new CountLine(1, 20, null, null))))
                 .getMessage().contains("một lần"));
-        int id = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, null, 15, "DAMAGED", null)))), "count_id");
+        int id = id(run(() -> counts.create(FAMILY, count(null, new CountLine(1, 15, "DAMAGED", null)))), "count_id");
         run(() -> counts.end(FAMILY, id, "cancel", "đếm lại"));
         assertTrue(fails(() -> counts.confirm(OWNER, id)).getMessage().contains("không còn chờ"));
     }
@@ -433,7 +439,7 @@ class WarehouseInventoryTest {
     @Test
     void reportBalancesOpeningIncreaseDecreaseClosingAndIgnoresMoves() {
         receive(1, 20, 20, 1000);
-        place(1, 1, 5);
+        place(1, 1);
         int item = hold(1, 3);
         run(() -> {
             store.lock();
@@ -472,7 +478,7 @@ class WarehouseInventoryTest {
     void variantDetailListsHoldsLocationsAndOpenOrders() {
         receive(1, 10, 10, 1000);
         int po = order(1, 20, 1000);
-        place(1, 2, 6);
+        place(1, 2);
         hold(1, 2);
         var d = run(() -> inventory.detail(OWNER, 1));
         assertEquals(1, ((List<?>) d.get("holds")).size());

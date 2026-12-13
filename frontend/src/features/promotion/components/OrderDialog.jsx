@@ -5,6 +5,7 @@ import { usePromotionOrder } from '../hooks';
 import { C, dialogPaper } from '../theme';
 import { formatDateTime, money } from '../utils';
 
+// Màu theo trạng thái đơn và kênh bán
 const TONE = {
   success: { bg: '#DCFCE7', color: '#166534' },
   warning: { bg: '#FEF9C3', color: '#854D0E' },
@@ -17,8 +18,10 @@ const CHANNEL = {
   Online: { label: 'Online', bg: C.borderLight, color: '#475569' }
 };
 
+// Kiểu nhãn bo tròn
 const pillSx = { display: 'inline-block', px: 1.25, py: 0.3, borderRadius: 99, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' };
 
+// Nhãn trạng thái đơn
 export function StatusPill({ status }) {
   const meta = orderStatusMeta(status);
   const tone = TONE[meta.tone] || TONE.neutral;
@@ -29,6 +32,7 @@ export function StatusPill({ status }) {
   );
 }
 
+// Nhãn kênh bán
 export function ChannelPill({ type, sx }) {
   const ch = CHANNEL[type] || CHANNEL.Online;
   return (
@@ -38,6 +42,7 @@ export function ChannelPill({ type, sx }) {
   );
 }
 
+// Một dòng nhãn - giá trị
 function Row({ label, value, strong, color }) {
   return (
     <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.6, fontSize: strong ? 15 : 13.5 }}>
@@ -51,6 +56,7 @@ function Row({ label, value, strong, color }) {
   );
 }
 
+// Một dòng hàng của đơn
 function Line({ index, item }) {
   const discounted = item.promoted && Number(item.originalPrice) > Number(item.unitPrice);
   return (
@@ -96,6 +102,7 @@ function Line({ index, item }) {
   );
 }
 
+// Nội dung chi tiết đơn
 function OrderContent({ order }) {
   const otherDiscount = Number(order.otherDiscount);
   return (
@@ -125,6 +132,7 @@ function OrderContent({ order }) {
   );
 }
 
+// Popup chi tiết một đơn trong báo cáo
 export default function OrderDialog({ promotionId, orderId, onClose }) {
   const { order, error } = usePromotionOrder(promotionId, orderId);
   return (

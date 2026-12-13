@@ -61,7 +61,7 @@ class WarehouseDefectsTest {
         db.update("INSERT INTO shelf_level(shelf_level_id,rack_id,level_number) VALUES(1,1,1)");
         // 5 chiếc Áo thun Đen M, mã chung TH000001: 2 chiếc ở A1, 3 chiếc chưa xếp
         db.update("UPDATE product_detail SET stock_quantity=5,barcode='TH000001' WHERE detail_id=1");
-        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,2)");
+        db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,1,1)"); // A1 ghi đang để màu/size này
     }
 
     @AfterEach
@@ -161,27 +161,27 @@ class WarehouseDefectsTest {
     }
 
     @Test
-    void onlyTheOwnerDiscardsAndThatTakesOnePieceFromTheFullestShelfFirst() {
+    void onlyTheOwnerDiscardsAndThatOnlyReducesTotalStock() {
         int id = report(FAMILY, "TH000001", 1, "Rách").get(0);
         assertEquals(403, fails(() -> defects.discard(FAMILY, id, "Rách nặng")).status);
         assertTrue(fails(() -> defects.discard(OWNER, id, " ")).getMessage().contains("lý do"));
         run(() -> defects.discard(OWNER, id, "Rách nặng"));
         assertEquals(4, stock());
         assertEquals(1, db.queryForObject("SELECT quantity FROM product_location WHERE detail_id=1", Integer.class),
-                "lấy từ kệ nhiều hàng nhất trước (A1), dù còn hàng chưa lên kệ");
+                "vẫn còn hàng nên A1 vẫn ghi để màu/size này");
         assertEquals("DISCARDED", defectStatus(id));
         assertEquals(-1, db.queryForObject(
                 "SELECT quantity_change FROM stock_adjustment WHERE request_key=?", Integer.class, "defect:" + id));
     }
 
     @Test
-    void discardOfGoodsOnlyOnAShelfTakesFromThatShelf() {
-        db.update("UPDATE product_detail SET stock_quantity=2 WHERE detail_id=1"); // hàng đang để ở A1
+    void discardOfTheLastPieceClearsItsShelf() {
+        db.update("UPDATE product_detail SET stock_quantity=1 WHERE detail_id=1"); // còn đúng 1 chiếc
         int id = report(FAMILY, "TH000001", 1, "Rách").get(0);
         run(() -> defects.discard(OWNER, id, "Rách nặng"));
-        assertEquals(1, stock());
-        assertEquals(1, db.queryForObject("SELECT quantity FROM product_location WHERE detail_id=1", Integer.class),
-                "kệ A1 bớt 1 chiếc");
+        assertEquals(0, stock());
+        assertEquals(0, db.queryForObject("SELECT quantity FROM product_location WHERE detail_id=1", Integer.class),
+                "hết hàng thì A1 không còn ghi");
     }
 
     @Test

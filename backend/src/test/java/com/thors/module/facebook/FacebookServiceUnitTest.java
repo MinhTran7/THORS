@@ -23,7 +23,7 @@ import com.thors.module.account.entity.Account;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
 import com.thors.module.facebook.repository.FacebookOrderRepository.NewOrder;
 import com.thors.module.facebook.service.FacebookService;
-import com.thors.module.order.delivery.GeoClient;
+import com.thors.module.order.client.GeoClient;
 import com.thors.module.order.service.OrderService;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionRepository;
@@ -129,7 +129,7 @@ class FacebookServiceUnitTest {
 
     private Promotion voucher(int id, String type, LocalDateTime start, LocalDateTime end, Integer usageLimit) {
         return new Promotion(id, type, "Giảm 30K", null, "FIXED", BigDecimal.valueOf(30_000),
-                BigDecimal.ZERO, null, usageLimit, 0, "ALL", List.of(), start, end, "ACTIVE");
+                BigDecimal.ZERO, null, usageLimit, 0, List.of(), start, end, "ACTIVE");
     }
 
     // ===== createOrderFromFacebook =====
@@ -145,7 +145,9 @@ class FacebookServiceUnitTest {
 
         assertEquals(101, res.orderId());
         assertTrue(String.valueOf(res.orderNumber()).matches("FB-\\d{8}-[0-9A-F]{6}"), String.valueOf(res.orderNumber()));
-        assertEquals("PENDING_CONFIRMATION", res.status());
+        // COD: tạo ở "Chờ xác nhận" rồi xác nhận luôn bằng hàm của module Order (trừ kho, chờ lấy hàng)
+        assertEquals("AWAITING_PICKUP", res.status());
+        verify(orderService).changeStatus(any(), eq(101), eq("AWAITING_PICKUP"), any(), any(), any(), any(), any());
         assertEquals("COD", res.paymentMethod());
         assertEquals("0912345678", res.deliveryPhone());
         assertEquals(200_000L, res.itemsAmount());

@@ -66,7 +66,7 @@ public class AccountService {
     String name = ContactNormalizer.name(r.fullName());
     String phone = phoneChanges ? ContactNormalizer.phoneInput(r.phone()) : a.phone();
     users.updateProfile(a.id(), name, phone);
-    users.audit(a.id(), "PROFILE_UPDATE", a.id(), "Profile information updated");
+    users.audit(a.id(), "PROFILE_UPDATE", a.id(), "Cập nhật thông tin hồ sơ");
     return detail(users.byId(a.id()).orElseThrow());
   }
 
@@ -78,7 +78,7 @@ public class AccountService {
   public String setAvatar(Account actor, String url) {
     var a = users.lock(actor.id());
     users.avatar(a.id(), url);
-    users.audit(a.id(), "PROFILE_UPDATE", a.id(), url == null ? "Avatar removed" : "Avatar updated");
+    users.audit(a.id(), "PROFILE_UPDATE", a.id(), url == null ? "Xóa ảnh đại diện" : "Đổi ảnh đại diện");
     return a.avatarUrl();
   }
 
@@ -92,7 +92,7 @@ public class AccountService {
     String p = ContactNormalizer.phoneInput(input);
     if (p == null) throw new ApiException(400, "PHONE", "Nhập số điện thoại.");
     users.addPhone(a.id(), p);
-    users.audit(a.id(), "PHONE_ADDED", a.id(), "Phone added");
+    users.audit(a.id(), "PHONE_ADDED", a.id(), "Thêm số điện thoại");
     return users.byId(a.id()).orElseThrow();
   }
 
@@ -177,12 +177,15 @@ public class AccountService {
 
   @Transactional
   public Account edit(Account actor, int id, Edit r) {
+    // Chủ cửa hàng chỉ xem chi tiết thành viên gia đình / nhân viên, không sửa thông tin của họ
+    if ("OWNER".equals(actor.role()))
+      throw new ApiException(403, "ROLE", "Chủ cửa hàng chỉ được xem thông tin thành viên, không được sửa.");
     var target = target(actor, id);
     // Kiểm tra trạng thái trước khi ghi gì vào DB để lỗi 400 không để lại thay đổi dở dang.
     if (r.status() != null) checkStatus(actor, target, r.status());
     users.name(id, ContactNormalizer.name(r.fullName()));
     if (r.status() != null) applyStatus(actor, target, r.status());
-    users.audit(actor.id(), "ACCOUNT_EDIT", id, "Account details/status updated");
+    users.audit(actor.id(), "ACCOUNT_EDIT", id, "Cập nhật thông tin / trạng thái tài khoản");
     return users.byId(id).orElseThrow();
   }
 
@@ -283,7 +286,7 @@ public class AccountService {
             actor.id(),
             "PASSWORD_RESET_ADMIN",
             id,
-            "Password replaced by " + actor.role() + "; activation required; sessions revoked");
+            "Mật khẩu được đặt lại bởi " + actor.role() + "; cần kích hoạt lại; đã đăng xuất mọi phiên");
     notices.toUser(
             id,
             NotificationTypes.ACCOUNT_SECURITY,
@@ -304,7 +307,7 @@ public class AccountService {
     if (found.isEmpty()) return;
     var a = found.get();
     if (!"OWNER".equals(a.role()) || !a.active() || users.hasOpenResetRequest(a.id())) return;
-    users.audit(null, "PASSWORD_RESET_REQUEST", a.id(), "Shop Owner submitted a password reset request");
+    users.audit(null, "PASSWORD_RESET_REQUEST", a.id(), "Chủ cửa hàng gửi yêu cầu đặt lại mật khẩu");
     // Admin không có cách nào khác để biết có yêu cầu, nên báo cho mọi Admin đang hoạt động.
     notices.toRole(
             "ADMIN",
