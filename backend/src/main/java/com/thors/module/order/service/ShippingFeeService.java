@@ -118,6 +118,12 @@ public class ShippingFeeService {
         return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;
     }
 
+    /** Quãng đường đi (km, làm tròn 0,1) từ cửa hàng tới một tọa độ; null nếu không tính được. */
+    public Double drivingKmFromStore(double lat, double lng) {
+        OptionalDouble road = router.drivingKm(storeLat, storeLng, lat, lng);
+        return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;
+    }
+
     /** Phí GHN (hoặc phí mặc định), nhớ theo Phường/Xã. */
     private Cached carrierFee(String provinceName, String wardName) {
         String key = key(provinceName) + "|" + key(wardName);

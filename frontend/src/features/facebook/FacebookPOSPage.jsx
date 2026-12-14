@@ -173,7 +173,7 @@ export default function FacebookPOSPage() {
     if (!pid) return;
 
     setLoadingVariants(true);
-    Promise.all([getProductById(pid), api(`/in-store-sales/prices/${pid}`).catch(() => ({}))])
+    Promise.all([getProductById(pid), api(`/sales/in-store/prices/${pid}`).catch(() => ({}))])
       .then(([res, saleMap]) => {
         const rawList = res?.variants ?? [];
         const vList = rawList.map((v) => {
@@ -466,7 +466,8 @@ export default function FacebookPOSPage() {
   const shippingFee = shippingPayer === 'CUSTOMER' && shipQuoteReady ? shipQuote.fee : 0;
   // Chờ ngừng gõ 0,8 giây rồi mới tính. Chọn lại "Khách trả ship" là tính lại (khi lần trước lỗi)
   useEffect(() => {
-    if (shippingPayer !== 'CUSTOMER' || !addressValid) {
+    // Shop chịu ship vẫn tính: chỉ để người bán biết mình đang chịu bao nhiêu, không cộng vào tổng đơn
+    if (!addressValid) {
       setShipQuote(null);
       return undefined;
     }
@@ -476,7 +477,7 @@ export default function FacebookPOSPage() {
     const timer = setTimeout(() => {
       api(`/facebook/webhook/shipping-fee?${new URLSearchParams({ province: provinceName, ward: wardName, street })}`)
         .then((r) => {
-          if (!cancelled) setShipQuote({ status: 'ready', address, fee: Number(r?.fee) || 0, distanceKm: r?.distanceKm ?? null });
+          if (!cancelled) setShipQuote({ status: 'ready', address, fee: Number(r?.fee) || 0, distanceKm: r?.distanceKm ?? null, byStreet: Boolean(r?.byStreet), areaDistanceKm: r?.areaDistanceKm ?? null });
         })
         .catch(() => {
           if (!cancelled) setShipQuote({ status: 'error', address });
@@ -922,7 +923,7 @@ export default function FacebookPOSPage() {
     // Chưa chọn khách (không giữ hàng): đọc "Còn bán" như cũ
     const ids = cartProductKey ? cartProductKey.split(',') : [];
     if (ids.length === 0) return;
-    const maps = await Promise.all(ids.map((pid) => api(`/in-store-sales/prices/${pid}`).catch(() => null)));
+    const maps = await Promise.all(ids.map((pid) => api(`/sales/in-store/prices/${pid}`).catch(() => null)));
     const available = {};
     maps.forEach((m) => {
       Object.entries(m || {}).forEach(([detailId, info]) => {
@@ -1054,7 +1055,7 @@ export default function FacebookPOSPage() {
     try {
       const [detail, saleMap] = await Promise.all([
         getProductById(pid),
-        api(`/in-store-sales/prices/${pid}`).catch(() => ({}))
+        api(`/sales/in-store/prices/${pid}`).catch(() => ({}))
       ]);
       const variantsInStock = (detail?.variants ?? [])
         .filter((v) => (v.status ?? 'ACTIVE') === 'ACTIVE')

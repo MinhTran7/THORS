@@ -22,6 +22,15 @@ CREATE TABLE payment (
   payment_id INT PRIMARY KEY, order_id INT NOT NULL, amount DECIMAL(12,0) NOT NULL,
   refunded_amount DECIMAL(12,0) NOT NULL DEFAULT 0);
 
+CREATE TABLE return_request (return_request_id INT PRIMARY KEY, order_id INT NOT NULL, status VARCHAR(20) NOT NULL);
+CREATE TABLE return_request_item (
+  return_request_item_id INT PRIMARY KEY, return_request_id INT NOT NULL, order_item_id INT NOT NULL,
+  refund_amount DECIMAL(12,0) NOT NULL DEFAULT 0);
+CREATE TABLE stock_receipt_item (detail_id INT NOT NULL, quantity INT NOT NULL, unit_price DECIMAL(12,0));
+CREATE TABLE stock_adjustment (return_request_item_id INT, movement_type VARCHAR(20), quantity_change INT);
+CREATE TABLE media (
+  media_id INT PRIMARY KEY, owner_type VARCHAR(20), owner_id INT, url VARCHAR(500), is_primary TINYINT, deleted_at TIMESTAMP);
+
 INSERT INTO `role` VALUES (2, 'OWNER'), (3, 'FAMILY_MEMBER'), (5, 'CUSTOMER');
 INSERT INTO `user` VALUES
   (1, 2, 'Chủ shop', 'ACTIVE'),
@@ -53,3 +62,9 @@ INSERT INTO order_item VALUES
   (4, 4, 102, 2, 300000, 0),
   (5, 5, 100, 1, 100000, 0);
 INSERT INTO payment VALUES (1, 4, 600000, 100000);
+
+-- Cột thêm sau: user.role (xác định kênh bán) và tiền hàng / giảm giá của đơn (doanh thu theo sản phẩm)
+ALTER TABLE `user` ADD COLUMN role VARCHAR(20);
+UPDATE `user` u SET role = (SELECT r.role_name FROM `role` r WHERE r.role_id = u.role_id);
+ALTER TABLE orders ADD COLUMN items_amount DECIMAL(12,0) DEFAULT 0;
+ALTER TABLE orders ADD COLUMN discount_amount DECIMAL(12,0) DEFAULT 0;
