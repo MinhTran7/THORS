@@ -395,8 +395,9 @@ export default function CheckoutPage() {
     return () => clearTimeout(t);
   }, [typedDetail, selectedAddressId]);
 
-  // Phí ship tính ở backend từ chính địa chỉ đã chọn (không cho khách ghim vị trí riêng): tìm được vị trí chính
-  // xác của địa chỉ và quãng đường đi từ cửa hàng không quá 5 km thì cửa hàng tự giao, miễn phí; còn lại theo GHN.
+  // Phí ship tính ở backend từ chính địa chỉ đã chọn (không cho khách ghim vị trí riêng): vị trí chính xác của
+  // địa chỉ (không thấy trên bản đồ thì điểm giữa Phường/Xã), quãng đường đi từ cửa hàng không quá 5 km thì cửa
+  // hàng tự giao, miễn phí; còn lại theo GHN.
   // status: none (chưa chọn địa chỉ) | loading | ready | error
   const [shipFee, setShipFee] = useState({ status: 'none', fee: 0, source: null, distanceKm: null });
   const [feeReload, setFeeReload] = useState(0);
