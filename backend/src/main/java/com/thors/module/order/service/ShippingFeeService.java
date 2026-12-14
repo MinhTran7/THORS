@@ -103,6 +103,25 @@ public class ShippingFeeService {
     }
 
     /**
+     * Như {@link #quote} nhưng địa chỉ ở xa cũng có số km để người bán xem (POS Facebook): lấy quãng đường tới điểm
+     * giữa Phường/Xã. Phí và hình thức giao giữ nguyên như quote; vẫn null khi không định vị được Phường/Xã.
+     */
+    public Quote quoteWithDistance(String provinceName, String wardName, String addressDetail) {
+        Quote quote = quote(provinceName, wardName, addressDetail);
+        if (quote.distanceKm() != null) return quote;
+        Double distanceKm = geocoder.locateWard(wardName.trim(), provinceName.trim())
+                .map(this::drivingKm)
+                .orElse(null);
+        return new Quote(quote.fee(), quote.source(), distanceKm, quote.freeRadiusKm());
+    }
+
+    /** Quãng đường đi từ cửa hàng tới điểm (km, làm tròn 0,1); null nếu không tính được đường đi. */
+    private Double drivingKm(OsmGeocoder.Point point) {
+        OptionalDouble road = router.drivingKm(storeLat, storeLng, point.lat(), point.lng());
+        return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;
+    }
+
+    /**
      * Quãng đường đi thật (km, làm tròn 0,1) từ cửa hàng tới địa chỉ; null nếu không xác định được vị trí hoặc
      * không tính được đường đi.
      *
@@ -121,9 +140,7 @@ public class ShippingFeeService {
             place = geocoder.locateWard(wardName, provinceName)
                     .filter(p -> straightKm(storeLat, storeLng, p.lat(), p.lng()) <= selfRadiusKm);
         }
-        if (place.isEmpty()) return null;
-        OptionalDouble road = router.drivingKm(storeLat, storeLng, place.get().lat(), place.get().lng());
-        return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;
+        return place.map(this::drivingKm).orElse(null);
     }
 
     /** Khoảng cách đường thẳng (km) giữa hai tọa độ (công thức haversine). */

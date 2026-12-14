@@ -391,7 +391,8 @@ export default function FacebookPOSPage() {
     return null;
   }, [currentChatMessages]);
 
-  // Quét sản phẩm KHÁCH nhắc đến trong chat (10 tin gần nhất của khách), trả về NHIỀU sản phẩm:
+  // Quét sản phẩm KHÁCH nhắc đến trong chat (10 tin gần nhất của khách, chỉ trong 24 giờ qua để không gợi ý
+  // lại món khách hỏi từ mấy hôm trước), trả về NHIỀU sản phẩm:
   //  - bỏ dấu / hoa thường, chỉ khớp NGUYÊN TỪ ("ab" không khớp "abc");
   //  - tên nhiều từ: khớp đủ cụm tên, hoặc khớp phần lớn các từ (>= 2 từ và >= 2/3 số từ) để chịu gõ sai nhẹ
   //    ("áo baby boll" vẫn gợi ý "Áo baby doll"); tên 1 từ: phải khớp nguyên từ.
@@ -405,7 +406,8 @@ export default function FacebookPOSPage() {
         .replace(/đ/gi, 'd')
         .toLowerCase();
     const words = (v) => norm(v).split(/[^a-z0-9]+/).filter(Boolean);
-    const customerMsgs = currentChatMessages.filter((m) => m.from === 'CUSTOMER' && m.text).slice(-10);
+    const since = Date.now() - 24 * 60 * 60 * 1000;
+    const customerMsgs = currentChatMessages.filter((m) => m.from === 'CUSTOMER' && m.text && parseMsgTime(m) >= since).slice(-10);
     const found = new Map(); // productId -> { product, score }
     customerMsgs.forEach((msg, idx) => {
       const msgWords = words(msg.text);

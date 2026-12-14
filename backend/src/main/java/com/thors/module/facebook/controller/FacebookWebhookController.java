@@ -173,7 +173,7 @@ public class FacebookWebhookController {
         if (shippingFees == null || province.isBlank() || ward.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Chưa tính được phí ship cho địa chỉ này."));
         }
-        return ResponseEntity.ok(shippingFees.quote(province, ward, street));
+        return ResponseEntity.ok(shippingFees.quoteWithDistance(province, ward, street));
     }
 
     /**

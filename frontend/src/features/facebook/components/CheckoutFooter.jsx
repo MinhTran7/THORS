@@ -30,7 +30,7 @@ export default function CheckoutFooter({
   handleCreateOrderAndSendPayOS
 }) {
   const [discountOpen, setDiscountOpen] = useState(false);
-  const distance = shipQuote?.distanceKm != null ? ` (${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
+  const distance = shipQuote?.distanceKm != null ? ` (~${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
   // Phí ước tính shop sẽ chịu (tính theo địa chỉ, giống lúc khách trả)
   const estimate = shipQuote?.status === 'ready' && shipQuote.fee > 0 ? ` (~${money(shipQuote.fee)})` : '';
   let shipNote = `shop chịu ship${estimate}${distance}`;
