@@ -203,7 +203,7 @@ public final class WarehouseRequests {
     public record CountLine(
             @NotNull @Positive Integer detailId,
             @NotNull @Min(0) @Max(1000000) Integer counted,
-            @Pattern(regexp = "COUNT_ERROR|DAMAGED|LOST|FOUND|MISSING_DOCUMENT") String reason,
+            @Pattern(regexp = "COUNT_ERROR|DAMAGED|LOST|FOUND|MISSING_DOCUMENT|UNKNOWN_SURPLUS") String reason,
             @Size(max = 255) String note) {}
 
     public record Count(
