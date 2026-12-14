@@ -928,18 +928,6 @@ public class OrderRepository {
                 orderId);
     }
 
-    /** Số đã xuất kho còn chưa nhập lại của từng dòng đơn (để trả lại kho khi cửa hàng hủy đơn chưa giao). */
-    public List<StockLine> shippedLines(int orderId) {
-        return db.query(
-                "SELECT oi.order_item_id, oi.detail_id, -SUM(sa.quantity_change) AS quantity"
-                        + " FROM order_item oi JOIN stock_adjustment sa ON sa.order_item_id = oi.order_item_id"
-                        + " WHERE oi.order_id = ? AND sa.movement_type IN ('ORDER_OUT','RESTOCK')"
-                        + " GROUP BY oi.order_item_id, oi.detail_id HAVING -SUM(sa.quantity_change) > 0"
-                        + " ORDER BY oi.order_item_id",
-                (rs, i) -> new StockLine(rs.getInt("order_item_id"), rs.getInt("detail_id"), rs.getInt("quantity"), 0),
-                orderId);
-    }
-
     /** Đánh dấu đơn đã trừ kho; phần giữ chỗ (nếu có) đã được dùng hết. */
     public void markStockDeducted(int orderId) {
         db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
