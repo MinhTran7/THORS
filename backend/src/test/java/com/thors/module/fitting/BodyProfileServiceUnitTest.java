@@ -130,4 +130,15 @@ class BodyProfileServiceUnitTest {
         service.delete(account(7, "CUSTOMER"));
         verify(repo).delete(7);
     }
+    @Test
+    void validate_chestAbove150_throwsRange() {
+        assertApi(400, "BODY_PROFILE_INVALID", "Vòng ngực phải từ 60 đến 150 cm.",
+                () -> BodyProfileService.validate(req("MALE", "170", "65", "150.1", null, null, null, null)));
+    }
+
+    @Test
+    void validate_footLengthBelow9_throwsRange() {
+        assertApi(400, "BODY_PROFILE_INVALID", "Chiều dài bàn chân phải từ 9 đến 35 cm.",
+                () -> BodyProfileService.validate(req("FEMALE", "160", "50", null, null, null, "8.9", null)));
+    }
 }

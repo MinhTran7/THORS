@@ -303,6 +303,25 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    void transferProducts_targetNotFound_throwsTargetNotFound() {
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.transferProducts(2, transfer(999, List.of(10))));
+
+        assertApi(e, 404, "TARGET_CATEGORY_NOT_FOUND", "Không tìm thấy danh mục đích.");
+        verify(repo, never()).transferProducts(anyInt(), anyInt(), anyList());
+    }
+
+    @Test
+    void transferProducts_selectedAlreadyMovedAway_throwsNoProductsToTransfer() {
+        when(repo.transferProducts(2, 4, List.of(10, 11))).thenReturn(0);
+
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.transferProducts(2, transfer(4, List.of(10, 11))));
+
+        assertApi(e, 409, "NO_PRODUCTS_TO_TRANSFER", "Các sản phẩm đã chọn không còn nằm ở danh mục nguồn.");
+    }
+
+    @Test
     void transferProducts_someSelectedAlreadyMoved_throwsProductsChanged() {
         when(repo.transferProducts(2, 4, List.of(10, 11))).thenReturn(1);
 

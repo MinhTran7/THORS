@@ -395,6 +395,32 @@ class FacebookServiceUnitTest {
         assertEquals("Phí vận chuyển phải từ 0 đến 10.000.000 ₫.", ex.getMessage());
     }
 
+    @Test
+    void createOrder_familyMemberDiscountOverTenPercent_rejected() {
+        when(sessionAccess.current()).thenReturn(account(3, "FAMILY_MEMBER"));
+        stubVariant(variantRow(200_000L, 10));
+        Map<String, Object> req = request(List.of(line(10, 1)));
+        req.put("manualDiscount", 20_001);
+
+        ApiException ex = createFails(req);
+
+        assertEquals(400, ex.status);
+        assertEquals("DISCOUNT", ex.code);
+        assertEquals("Thành viên gia đình chỉ được giảm tối đa 10% tổng tiền hàng.", ex.getMessage());
+    }
+
+    @Test
+    void createOrder_customerName101Chars_rejected() {
+        Map<String, Object> req = request(List.of(line(10, 1)));
+        req.put("customerName", "A".repeat(101));
+
+        ApiException ex = createFails(req);
+
+        assertEquals(400, ex.status);
+        assertEquals("CUSTOMER_NAME", ex.code);
+        assertEquals("Họ tên người nhận tối đa 100 ký tự.", ex.getMessage());
+    }
+
     // ===== checkAddress =====
 
     @Test

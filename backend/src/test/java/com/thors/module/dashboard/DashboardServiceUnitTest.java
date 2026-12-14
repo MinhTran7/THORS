@@ -196,4 +196,20 @@ class DashboardServiceUnitTest {
         assertEquals("Áo thun", top.get(0).get("productName"));
         assertEquals(2L, ((Number) top.get(0).get("quantity")).longValue());
     }
+    @Test
+    void accountWithoutRoleIsForbidden() {
+        ApiException ex = assertThrows(ApiException.class, () -> service.summary(account(9, null), FROM, TO));
+        assertEquals(403, ex.status);
+        assertEquals("FORBIDDEN", ex.code);
+        assertEquals("Bạn không có quyền xem bảng điều khiển.", ex.getMessage());
+    }
+
+    @Test
+    void monthlyViewFromAfterToRejected() {
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.summary(account(1, "OWNER"), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 10, 1), true));
+        assertEquals(400, ex.status);
+        assertEquals("DATE_RANGE", ex.code);
+        assertEquals("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.", ex.getMessage());
+    }
 }
