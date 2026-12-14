@@ -5,10 +5,12 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const target = env.BACKEND_PROXY_TARGET || 'http://localhost:8080';
   const proxy = Object.fromEntries(['/api', '/oauth2', '/login/oauth2'].map((p) => [p, { target, changeOrigin: false }]));
+  // Cho phép mở trang qua tên miền ngrok (scripts/start-ngrok.ps1); ngoài ra Vite chỉ nhận localhost
+  const allowedHosts = ['.ngrok-free.app', '.ngrok-free.dev', '.ngrok.app', '.ngrok.dev'];
   return {
     plugins: [react(), jsconfigPaths()],
-    server: { port: 3000, strictPort: true, host: 'localhost', proxy },
-    preview: { port: 3000, strictPort: true, host: 'localhost', proxy },
+    server: { port: 3000, strictPort: true, host: 'localhost', proxy, allowedHosts },
+    preview: { port: 3000, strictPort: true, host: 'localhost', proxy, allowedHosts },
     build: { sourcemap: false, chunkSizeWarningLimit: 1000 }
   };
 });
