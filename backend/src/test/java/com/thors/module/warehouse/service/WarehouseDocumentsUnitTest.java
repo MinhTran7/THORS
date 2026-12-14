@@ -470,7 +470,7 @@ class WarehouseDocumentsUnitTest {
   // ---------- confirm(a, id, expectedRemaining): xuất trả NCC ----------
 
   @Nested
-  @DisplayName("confirm(Account a, int id, Map<Integer, Integer> expectedRemaining)")
+  @DisplayName("confirm(Account a, int id, Map<Integer, Integer> expectedRemaining) - xác nhận và xuất trả NCC")
   class ConfirmDispatch {
     @Test
     @DisplayName("UTC025 - N - Xác nhận và xuất trả 5 → CONFIRMED, tồn 10→5, chỉ trừ tổng tồn, hàng vẫn ở kệ")

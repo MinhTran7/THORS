@@ -9,21 +9,28 @@ import org.junit.jupiter.api.function.Executable;
 
 /**
  * Unit test cho ContactNormalizer (kiểm tra dữ liệu nhập ở backend) theo sheet "ContactNormalizer"
- * của Report-5.1_Unit Test. Mỗi test mang đúng mã Test Case ID trong sheet.
+ * của Report-5.1_Unit Test v1.4: email khi đăng nhập, email / mật khẩu / họ tên khi đăng ký.
+ * Ca newEmail có tên miền thật (gmail.com, gmail.co) cần máy test có mạng để tra bản ghi MX.
  * Loại: N = Normal, A = Abnormal, B = Boundary.
  */
 @DisplayName("ContactNormalizer Unit Test")
 class ContactNormalizerTest {
 
-  private static ApiException fails(Executable call, String code) {
-    var e = assertThrows(ApiException.class, call); // chạy call, BẮT BUỘC phải ném ApiException
-    assertEquals(400, e.status);// lỗi đó phải có status = 400
-    assertEquals(code, e.code); // và có code đúng như mong đợi
-    return e;
+  /** Gọi call, bắt buộc ném ApiException 400 với đúng code và câu báo. */
+  private static void fails(Executable call, String code, String message) {
+    var e = assertThrows(ApiException.class, call);
+    assertEquals(400, e.status);
+    assertEquals(code, e.code);
+    assertEquals(message, e.getMessage());
   }
 
+  private static final String EMAIL_BAD = "Email không hợp lệ.";
+  private static final String FORMAT = "Email chưa đúng định dạng, ví dụ: ten@gmail.com.";
+  private static final String MIX = "Mật khẩu phải có cả chữ và số.";
+  private static final String NAME_BAD = "Họ tên chỉ gồm chữ cái, không có số hay ký tự đặc biệt.";
+
   @Nested
-  @DisplayName("email(String)")
+  @DisplayName("email(String value) - email khi đăng nhập")
   class Email {
     @Test
     @DisplayName("UTC001 - N - email hợp lệ được giữ nguyên")
@@ -40,208 +47,271 @@ class ContactNormalizerTest {
     @Test
     @DisplayName("UTC003 - A - email null")
     void utc003() {
-      fails(() -> ContactNormalizer.email(null), "EMAIL");
+      fails(() -> ContactNormalizer.email(null), "EMAIL", EMAIL_BAD);
     }
 
     @Test
     @DisplayName("UTC004 - A - thiếu ký tự @")
     void utc004() {
-      fails(() -> ContactNormalizer.email("minh.thors.vn"), "EMAIL");
+      fails(() -> ContactNormalizer.email("minh.thors.vn"), "EMAIL", EMAIL_BAD);
     }
 
     @Test
     @DisplayName("UTC005 - A - có khoảng trắng ở giữa")
     void utc005() {
-      fails(() -> ContactNormalizer.email("minh tran@thors.vn"), "EMAIL");
+      fails(() -> ContactNormalizer.email("minh tran@thors.vn"), "EMAIL", EMAIL_BAD);
     }
 
     @Test
-    @DisplayName("UTC006 - A - thiếu phần tên miền sau dấu chấm")
+    @DisplayName("UTC006 - A - thiếu đuôi tên miền")
     void utc006() {
-      fails(() -> ContactNormalizer.email("minh@thors"), "EMAIL");
+      fails(() -> ContactNormalizer.email("minh@thors"), "EMAIL", EMAIL_BAD);
     }
 
     @Test
-    @DisplayName("UTC007 - A - email là chuỗi rỗng")
+    @DisplayName("UTC007 - A - chuỗi rỗng")
     void utc007() {
-      fails(() -> ContactNormalizer.email(""), "EMAIL");
+      fails(() -> ContactNormalizer.email(""), "EMAIL", EMAIL_BAD);
     }
 
     @Test
-    @DisplayName("UTC008 - A - email có 2 dấu @")
+    @DisplayName("UTC008 - A - có 2 dấu @")
     void utc008() {
-      fails(() -> ContactNormalizer.email("minh@@thors.vn"), "EMAIL");
+      fails(() -> ContactNormalizer.email("minh@@thors.vn"), "EMAIL", EMAIL_BAD);
     }
 
     @Test
     @DisplayName("UTC009 - B - email dài đúng 100 ký tự")
     void utc009() {
-      String email = "a".repeat(91) + "@thors.vn"; // 91 + 9 = 100
-      assertEquals(100, email.length());
-      assertEquals(email, ContactNormalizer.email(email));
+      String e = "a".repeat(91) + "@thors.vn";
+      assertEquals(100, e.length());
+      assertEquals(e, ContactNormalizer.email(e));
     }
 
     @Test
     @DisplayName("UTC010 - B - email dài 101 ký tự")
     void utc010() {
-      String email = "a".repeat(92) + "@thors.vn"; // 101
-      var e = fails(() -> ContactNormalizer.email(email), "EMAIL");
-      assertEquals("Email quá dài.", e.getMessage());
+      fails(() -> ContactNormalizer.email("a".repeat(92) + "@thors.vn"), "EMAIL", "Email quá dài.");
     }
   }
 
   @Nested
-  @DisplayName("password(String)")
+  @DisplayName("newEmail(String value) - email khi đăng ký")
+  class NewEmail {
+    @Test
+    @DisplayName("UTC011 - N - bỏ khoảng trắng, đổi chữ thường, tên miền nhận được email")
+    void utc011() {
+      assertEquals("minh.tran@gmail.com", ContactNormalizer.newEmail("  Minh.Tran@Gmail.com "));
+    }
+
+    @Test
+    @DisplayName("UTC012 - A - email null")
+    void utc012() {
+      fails(() -> ContactNormalizer.newEmail(null), "EMAIL", "Nhập email.");
+    }
+
+    @Test
+    @DisplayName("UTC013 - A - chỉ có dấu cách")
+    void utc013() {
+      fails(() -> ContactNormalizer.newEmail("   "), "EMAIL", "Nhập email.");
+    }
+
+    @Test
+    @DisplayName("UTC014 - A - có dấu cách ở giữa")
+    void utc014() {
+      fails(() -> ContactNormalizer.newEmail("minh tran@gmail.com"), "EMAIL", "Email không được có khoảng trắng.");
+    }
+
+    @Test
+    @DisplayName("UTC015 - A - 2 dấu chấm liền nhau")
+    void utc015() {
+      fails(() -> ContactNormalizer.newEmail("minh..tran@gmail.com"), "EMAIL",
+          "Email không được có hai dấu chấm liền nhau.");
+    }
+
+    @Test
+    @DisplayName("UTC016 - A - mở đầu bằng dấu chấm")
+    void utc016() {
+      fails(() -> ContactNormalizer.newEmail(".minh@gmail.com"), "EMAIL", FORMAT);
+    }
+
+    @Test
+    @DisplayName("UTC017 - A - có chữ có dấu")
+    void utc017() {
+      fails(() -> ContactNormalizer.newEmail("trần@gmail.com"), "EMAIL", FORMAT);
+    }
+
+    @Test
+    @DisplayName("UTC018 - B - đuôi tên miền chỉ 1 chữ")
+    void utc018() {
+      fails(() -> ContactNormalizer.newEmail("minh@gmail.c"), "EMAIL", FORMAT);
+    }
+
+    @Test
+    @DisplayName("UTC019 - B - phần trước @ đúng 64 ký tự")
+    void utc019() {
+      String e = "a".repeat(64) + "@gmail.com";
+      assertEquals(e, ContactNormalizer.newEmail(e));
+    }
+
+    @Test
+    @DisplayName("UTC020 - B - phần trước @ 65 ký tự")
+    void utc020() {
+      fails(() -> ContactNormalizer.newEmail("a".repeat(65) + "@gmail.com"), "EMAIL", "Phần trước @ tối đa 64 ký tự.");
+    }
+
+    @Test
+    @DisplayName("UTC021 - B - email dài 101 ký tự")
+    void utc021() {
+      String e = "a".repeat(91) + "@gmail.com";
+      assertEquals(101, e.length());
+      fails(() -> ContactNormalizer.newEmail(e), "EMAIL", "Email tối đa 100 ký tự.");
+    }
+
+    @Test
+    @DisplayName("UTC022 - A - tên miền khai báo không nhận email (gmail.co)")
+    void utc022() {
+      fails(() -> ContactNormalizer.newEmail("minh@gmail.co"), "EMAIL",
+          "Tên miền @gmail.co không nhận được email. Vui lòng kiểm tra lại địa chỉ email.");
+    }
+  }
+
+  @Nested
+  @DisplayName("password(String p) - mật khẩu mới khi đăng ký")
   class Password {
     @Test
-    @DisplayName("UTC011 - N - mật khẩu 8 ký tự hợp lệ")
-    void utc011() {
+    @DisplayName("UTC023 - N - mật khẩu hợp lệ 'Thors@2026'")
+    void utc023() {
+      assertDoesNotThrow(() -> ContactNormalizer.password("Thors@2026"));
+    }
+
+    @Test
+    @DisplayName("UTC024 - A - mật khẩu null")
+    void utc024() {
+      fails(() -> ContactNormalizer.password(null), "PASSWORD", "Nhập mật khẩu.");
+    }
+
+    @Test
+    @DisplayName("UTC025 - A - 8 dấu cách")
+    void utc025() {
+      fails(() -> ContactNormalizer.password("        "), "PASSWORD", "Mật khẩu không được có khoảng trắng.");
+    }
+
+    @Test
+    @DisplayName("UTC026 - A - có dấu cách ở giữa")
+    void utc026() {
+      fails(() -> ContactNormalizer.password("thors 123"), "PASSWORD", "Mật khẩu không được có khoảng trắng.");
+    }
+
+    @Test
+    @DisplayName("UTC027 - B - 7 ký tự")
+    void utc027() {
+      fails(() -> ContactNormalizer.password("thors12"), "PASSWORD", "Mật khẩu cần ít nhất 8 ký tự.");
+    }
+
+    @Test
+    @DisplayName("UTC028 - B - đúng 8 ký tự")
+    void utc028() {
       assertDoesNotThrow(() -> ContactNormalizer.password("thors123"));
     }
 
     @Test
-    @DisplayName("UTC012 - A - mật khẩu null")
-    void utc012() {
-      fails(() -> ContactNormalizer.password(null), "PASSWORD");
-    }
-
-    @Test
-    @DisplayName("UTC013 - B - mật khẩu 5 ký tự (dưới tối thiểu)")
-    void utc013() {
-      var e = fails(() -> ContactNormalizer.password("12345"), "PASSWORD");
-      assertEquals("Mật khẩu cần từ 6 đến 64 ký tự.", e.getMessage());
-    }
-
-    @Test
-    @DisplayName("UTC014 - B - mật khẩu đúng 6 ký tự (tối thiểu)")
-    void utc014() {
-      assertDoesNotThrow(() -> ContactNormalizer.password("123456"));
-    }
-
-    @Test
-    @DisplayName("UTC015 - B - mật khẩu đúng 64 ký tự (tối đa)")
-    void utc015() {
-      assertDoesNotThrow(() -> ContactNormalizer.password("a".repeat(64)));
-    }
-
-    @Test
-    @DisplayName("UTC016 - B - mật khẩu 65 ký tự (vượt tối đa)")
-    void utc016() {
-      fails(() -> ContactNormalizer.password("a".repeat(65)), "PASSWORD");
-    }
-
-    @Test
-    @DisplayName("UTC017 - B - 24 ký tự có dấu = đúng 72 byte")
-    void utc017() {
-      assertDoesNotThrow(() -> ContactNormalizer.password("ệ".repeat(24)));
-    }
-
-    @Test
-    @DisplayName("UTC018 - B - 25 ký tự có dấu = 75 byte (vượt 72 byte)")
-    void utc018() {
-      var e = fails(() -> ContactNormalizer.password("ệ".repeat(25)), "PASSWORD");
-      assertEquals("Mật khẩu có nhiều chữ có dấu nên bị quá dài. Hãy bớt chữ có dấu hoặc rút ngắn mật khẩu.", e.getMessage());
-    }
-  }
-
-  @Nested
-  @DisplayName("name(String)")
-  class Name {
-    @Test
-    @DisplayName("UTC019 - N - họ tên có dấu được bỏ khoảng trắng đầu/cuối")
-    void utc019() {
-      assertEquals("Trần Minh", ContactNormalizer.name("  Trần Minh "));
-    }
-
-    @Test
-    @DisplayName("UTC020 - A - họ tên null")
-    void utc020() {
-      fails(() -> ContactNormalizer.name(null), "NAME");
-    }
-
-    @Test
-    @DisplayName("UTC021 - A - họ tên chỉ có khoảng trắng")
-    void utc021() {
-      fails(() -> ContactNormalizer.name("   "), "NAME");
-    }
-
-    @Test
-    @DisplayName("UTC022 - B - họ tên đúng 1 ký tự (tối thiểu)")
-    void utc022() {
-      assertEquals("A", ContactNormalizer.name("A"));
-    }
-
-    @Test
-    @DisplayName("UTC023 - B - họ tên đúng 100 ký tự")
-    void utc023() {
-      assertEquals(100, ContactNormalizer.name("a".repeat(100)).length());
-    }
-
-    @Test
-    @DisplayName("UTC024 - B - họ tên 101 ký tự")
-    void utc024() {
-      fails(() -> ContactNormalizer.name("a".repeat(101)), "NAME");
-    }
-  }
-
-  @Nested
-  @DisplayName("phone(String) / identifier(String) / channel(String)")
-  class PhoneAndIdentifier {
-    @Test
-    @DisplayName("UTC025 - N - số '0912 345 678' (có dấu cách) đổi sang +84912345678")
-    void utc025() {
-      assertEquals("+84912345678", ContactNormalizer.phone("0912 345 678"));
-    }
-
-    @Test
-    @DisplayName("UTC026 - N - số trống trả về null")
-    void utc026() {
-      assertNull(ContactNormalizer.phone("  "));
-    }
-
-    @Test
-    @DisplayName("UTC027 - A - số 12345 chỉ có 5 chữ số (số VN phải đủ 10 chữ số)")
-    void utc027() {
-      var e = fails(() -> ContactNormalizer.phone("12345"), "PHONE");
-      assertEquals("Số điện thoại gồm 10 chữ số, bắt đầu bằng 0.", e.getMessage());
-    }
-
-    @Test
-    @DisplayName("UTC028 - A - identifier trống")
-    void utc028() {
-      fails(() -> ContactNormalizer.identifier(" "), "IDENTIFIER");
-    }
-
-    @Test
-    @DisplayName("UTC029 - N - channel: có @ là EMAIL, không có là SMS")
+    @DisplayName("UTC029 - B - đúng 64 ký tự")
     void utc029() {
-      assertEquals("EMAIL", ContactNormalizer.channel("minh@thors.vn"));
-      assertEquals("SMS", ContactNormalizer.channel("0912345678"));
+      assertDoesNotThrow(() -> ContactNormalizer.password("a".repeat(63) + "1"));
     }
 
     @Test
-    @DisplayName("UTC030 - B - số 9 chữ số '091234567' (thiếu 1 số) bị từ chối")
+    @DisplayName("UTC030 - B - 65 ký tự")
     void utc030() {
-      fails(() -> ContactNormalizer.phone("091234567"), "PHONE");
+      fails(() -> ContactNormalizer.password("a".repeat(64) + "1"), "PASSWORD", "Mật khẩu tối đa 64 ký tự.");
     }
 
     @Test
-    @DisplayName("UTC031 - B - số 11 chữ số '09123456789' (thừa 1 số) bị từ chối")
+    @DisplayName("UTC031 - A - chỉ có chữ")
     void utc031() {
-      fails(() -> ContactNormalizer.phone("09123456789"), "PHONE");
+      fails(() -> ContactNormalizer.password("thorsabc"), "PASSWORD", MIX);
     }
 
     @Test
-    @DisplayName("UTC032 - B - '+84' + 9 số hợp lệ; '+84' + 10 số bị từ chối")
+    @DisplayName("UTC032 - A - chỉ có số")
     void utc032() {
-      assertEquals("+84912345678", ContactNormalizer.phone("+84912345678"));
-      fails(() -> ContactNormalizer.phone("+849123456789"), "PHONE");
+      fails(() -> ContactNormalizer.password("12345678"), "PASSWORD", MIX);
     }
 
     @Test
-    @DisplayName("UTC033 - N - số '84912345678' (thiếu dấu +) vẫn được nhận")
+    @DisplayName("UTC033 - B - 26 ký tự có dấu = đúng 72 byte")
     void utc033() {
-      assertEquals("+84912345678", ContactNormalizer.phone("84912345678"));
+      String p = "ệ".repeat(23) + "123";
+      assertEquals(72, p.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+      assertDoesNotThrow(() -> ContactNormalizer.password(p));
+    }
+
+    @Test
+    @DisplayName("UTC034 - B - 25 ký tự có dấu = 73 byte")
+    void utc034() {
+      String p = "ệ".repeat(24) + "1";
+      assertEquals(73, p.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+      fails(() -> ContactNormalizer.password(p), "PASSWORD",
+          "Mật khẩu có nhiều chữ có dấu nên bị quá dài. Hãy bớt chữ có dấu hoặc rút ngắn mật khẩu.");
+    }
+  }
+
+  @Nested
+  @DisplayName("personName(String n) - họ tên khi đăng ký")
+  class PersonName {
+    @Test
+    @DisplayName("UTC035 - N - bỏ khoảng trắng đầu/cuối, gộp khoảng trắng giữa")
+    void utc035() {
+      assertEquals("Trần Minh", ContactNormalizer.personName("  Trần   Minh  "));
+    }
+
+    @Test
+    @DisplayName("UTC036 - A - họ tên null")
+    void utc036() {
+      fails(() -> ContactNormalizer.personName(null), "NAME", "Nhập họ tên.");
+    }
+
+    @Test
+    @DisplayName("UTC037 - A - chỉ có dấu cách")
+    void utc037() {
+      fails(() -> ContactNormalizer.personName("   "), "NAME", "Nhập họ tên.");
+    }
+
+    @Test
+    @DisplayName("UTC038 - B - 1 ký tự")
+    void utc038() {
+      fails(() -> ContactNormalizer.personName("A"), "NAME", "Họ tên cần ít nhất 2 ký tự.");
+    }
+
+    @Test
+    @DisplayName("UTC039 - B - 2 ký tự")
+    void utc039() {
+      assertEquals("An", ContactNormalizer.personName("An"));
+    }
+
+    @Test
+    @DisplayName("UTC040 - B - 100 ký tự")
+    void utc040() {
+      assertEquals("a".repeat(100), ContactNormalizer.personName("a".repeat(100)));
+    }
+
+    @Test
+    @DisplayName("UTC041 - B - 101 ký tự")
+    void utc041() {
+      fails(() -> ContactNormalizer.personName("a".repeat(101)), "NAME", "Họ tên tối đa 100 ký tự.");
+    }
+
+    @Test
+    @DisplayName("UTC042 - A - có số")
+    void utc042() {
+      fails(() -> ContactNormalizer.personName("Minh 123"), "NAME", NAME_BAD);
+    }
+
+    @Test
+    @DisplayName("UTC043 - A - có ký tự đặc biệt")
+    void utc043() {
+      fails(() -> ContactNormalizer.personName("Minh@Tran"), "NAME", NAME_BAD);
     }
   }
 }
