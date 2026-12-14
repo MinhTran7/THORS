@@ -35,8 +35,7 @@ public class OrderService {
             Map.of(
                     OrderStatus.PENDING_CONFIRMATION,
                     List.of(OrderStatus.AWAITING_PICKUP, OrderStatus.REJECTED),
-                    // Hàng chưa rời shop: cửa hàng còn hủy được (khách đổi ý), hàng được cộng lại kho
-                    OrderStatus.AWAITING_PICKUP, List.of(OrderStatus.SHIPPING, OrderStatus.CANCELLED),
+                    OrderStatus.AWAITING_PICKUP, List.of(OrderStatus.SHIPPING),
                     OrderStatus.SHIPPING, List.of(OrderStatus.DELIVERED));
 
     /**
@@ -498,18 +497,9 @@ public class OrderService {
                     "PAYMENT_REQUIRED",
                     "Khách chưa thanh toán đơn chuyển khoản này nên chưa xác nhận / giao hàng được.");
 
-        // Cửa hàng hủy đơn đã xác nhận (đã trừ kho) mà chưa giao
-        boolean storeCancel =
-                isStore(actor) && OrderStatus.CANCELLED.equals(target) && OrderStatus.AWAITING_PICKUP.equals(current);
-
         // Đơn đã tạo vận đơn GHN: "Đang giao" / "Đã giao" do GHN báo về (webhook / hỏi định kỳ), chủ shop
         // không tự bấm
         var shipment = found.detail().shipment();
-        if (storeCancel && shipment != null && GhnShippingService.CARRIER.equals(shipment.carrier()))
-            throw new ApiException(
-                    409,
-                    "CARRIER_MANAGED",
-                    "Đơn đã tạo vận đơn GHN. Hãy hủy vận đơn bên GHN trước, chưa hủy trực tiếp được.");
         if ((OrderStatus.SHIPPING.equals(target) || OrderStatus.DELIVERED.equals(target))
                 && shipment != null
                 && GhnShippingService.CARRIER.equals(shipment.carrier()))
@@ -527,12 +517,11 @@ public class OrderService {
 
         String finalReason = safeReason;
         if (finalReason == null && OrderStatus.REJECTED.equals(target)) finalReason = "Cửa hàng từ chối đơn";
-        if (finalReason == null && OrderStatus.CANCELLED.equals(target))
-            finalReason = storeCancel ? "Cửa hàng hủy đơn" : "Khách hủy đơn";
+        if (finalReason == null && OrderStatus.CANCELLED.equals(target)) finalReason = "Khách hủy đơn";
 
         boolean confirm = OrderStatus.AWAITING_PICKUP.equals(target);
         // Khóa kho trước khi đổi trạng thái, cùng thứ tự với các thao tác kho khác.
-        if (confirm || storeCancel) warehouse.lock();
+        if (confirm) warehouse.lock();
         if (OrderStatus.SHIPPING.equals(target) && GhnShippingService.CARRIER.equals(safeCarrier)) {
             // Tạo vận đơn GHN và lưu vào đơn; tự kiểm tra trạng thái đơn và báo lỗi nếu không được
             ghnShipping.ship(orderId, current, weightG, ghnProvinceId, ghnWardId);
@@ -551,15 +540,6 @@ public class OrderService {
                         "Xuất bán đơn online " + number);
             orders.markStockDeducted(orderId);
         }
-        if (storeCancel)
-            for (var line : orders.shippedLines(orderId))
-                warehouse.restockCancelled(
-                        actor.id(),
-                        line.detailId(),
-                        line.quantity(),
-                        line.orderItemId(),
-                        "ORDER_CANCEL:item:" + line.orderItemId(),
-                        "Hủy đơn online " + number + " trước khi giao");
 
         int customerId = found.userId();
 
@@ -580,7 +560,7 @@ public class OrderService {
                     orderId,
                     "Cần hoàn tiền cho khách",
                     "Đơn " + number + " đã thanh toán " + refundAmount + " nhưng bị "
-                            + (storeCancel ? "cửa hàng hủy" : OrderStatus.CANCELLED.equals(target) ? "khách hủy" : "từ chối")
+                            + (OrderStatus.CANCELLED.equals(target) ? "khách hủy" : "từ chối")
                             + ". Hãy chuyển khoản trả lại khách rồi bấm \"Đã hoàn tiền\".");
             notifyCustomer(customerId, orderId, "Đơn hàng đang chờ hoàn tiền",
                     account != null
@@ -618,10 +598,7 @@ public class OrderService {
                     notifyStore(orderId, "Khách đã nhận hàng", "Đơn " + number + " đã được khách xác nhận nhận hàng.");
             // Đơn hủy lúc còn chờ thanh toán thì chủ shop chưa từng được báo có đơn, nên không báo hủy
             case OrderStatus.CANCELLED -> {
-                if (storeCancel)
-                    notifyCustomer(customerId, orderId, "Đơn hàng đã bị hủy",
-                            "Đơn " + number + " đã bị cửa hàng hủy: " + finalReason);
-                else if (OrderStatus.PENDING_CONFIRMATION.equals(current))
+                if (OrderStatus.PENDING_CONFIRMATION.equals(current))
                     notifyStore(orderId, "Khách đã hủy đơn", "Đơn " + number + " đã bị khách hủy: " + finalReason);
             }
             default -> {}
@@ -639,14 +616,13 @@ public class OrderService {
                                         ? "đã được " + who + " gửi GHN"
                                         : "đã được " + who + " chuyển sang đang giao";
                         case OrderStatus.DELIVERED -> "đã được " + who + " xác nhận giao thành công";
-                        case OrderStatus.CANCELLED -> "đã bị " + who + " hủy: " + finalReason + ". Hàng đã được cộng lại kho";
                         default -> null;
                     };
             if (done != null)
                 notifyStoreExcept(actor.id(), orderId, "Đơn hàng đã được xử lý", "Đơn " + number + " " + done + ".");
         }
         if (List.of(OrderStatus.AWAITING_PICKUP, OrderStatus.REJECTED, OrderStatus.SHIPPING, OrderStatus.DELIVERED)
-                .contains(target) || storeCancel) {
+                .contains(target)) {
             publishFacebookStatus(
                     orderId,
                     number,

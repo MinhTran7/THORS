@@ -533,4 +533,29 @@ class ReturnServiceUnitTest {
 
         assertEquals("INVALID_ACCOUNT_NUMBER", ex.code);
     }
+    @Test
+    void createReturnRequest_itemNotInOrder_rejected() {
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.createReturnRequest(request("Hàng lỗi", 999, 1)));
+
+        assertEquals(400, ex.status);
+        assertEquals("ITEM_NOT_IN_ORDER", ex.code);
+        assertEquals("Sản phẩm không thuộc đơn hàng " + NUMBER, ex.getMessage());
+    }
+
+    @Test
+    void processReturnRequest_unknownAction_rejected() {
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+        existingReturn("PENDING");
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.processReturnRequest(10, action("cancel")));
+
+        assertEquals(400, ex.status);
+        assertEquals("UNKNOWN_ACTION", ex.code);
+        assertEquals("Hành động không hợp lệ: CANCEL. Hỗ trợ: APPROVE, REJECT, RECEIVE, COMPLETE.", ex.getMessage());
+        verify(repo, never()).updateReturnRequestStatus(anyInt(), any(), any(), any());
+    }
 }

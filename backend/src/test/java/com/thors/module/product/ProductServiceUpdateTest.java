@@ -223,4 +223,24 @@ class ProductServiceUpdateTest {
         order.verify(productImageRepository).softDeleteImage(PRODUCT_ID, 4);
         order.verify(productImageRepository).ensurePrimaryImage(PRODUCT_ID);
     }
+    @Test
+    void deleteImageOfAnotherProduct_imageNotFound() {
+        when(productImageRepository.existsActiveImage(PRODUCT_ID, 99)).thenReturn(false);
+
+        ApiException e = assertThrows(ApiException.class, () -> productService.deleteProductImage(PRODUCT_ID, 99));
+
+        assertEquals(404, e.status);
+        assertEquals("IMAGE_NOT_FOUND", e.code);
+        assertEquals("Không tìm thấy ảnh của sản phẩm.", e.getMessage());
+        verify(productImageRepository, never()).softDeleteImage(anyInt(), anyInt());
+    }
+
+    @Test
+    void setPrimaryImageAlreadyDeleted_imageNotFound() {
+        when(productImageRepository.existsActiveImage(PRODUCT_ID, 5)).thenReturn(false);
+
+        ApiException e = assertThrows(ApiException.class, () -> productService.setPrimaryProductImage(PRODUCT_ID, 5));
+
+        assertEquals("IMAGE_NOT_FOUND", e.code);
+    }
 }

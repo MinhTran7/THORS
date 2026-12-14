@@ -8,16 +8,7 @@ export const OWNER_ACTIONS = {
     { to: 'AWAITING_PICKUP', label: 'Xác nhận đơn', primary: true },
     { to: 'REJECTED', label: 'Từ chối đơn', askReason: true }
   ],
-  AWAITING_PICKUP: [
-    { to: 'SHIPPING', label: 'Giao hàng', primary: true, askCarrier: true },
-    // Hàng chưa rời shop nên còn hủy được (khách đổi ý); backend cộng lại kho
-    {
-      to: 'CANCELLED',
-      label: 'Hủy đơn',
-      askReason: true,
-      reasons: ['Khách đổi ý không mua nữa', 'Khách đặt nhầm sản phẩm', 'Không liên hệ được người mua', 'Hết hàng / hàng lỗi']
-    }
-  ],
+  AWAITING_PICKUP: [{ to: 'SHIPPING', label: 'Giao hàng', primary: true, askCarrier: true }],
   // askProof: phải chụp ảnh lúc giao làm minh chứng (khi database đã bật tính năng này)
   SHIPPING: [{ to: 'DELIVERED', label: 'Xác nhận đã giao', primary: true, askProof: true }]
 };
@@ -34,10 +25,8 @@ export const ownerActionsFor = (order) => {
     actions = actions.filter((a) => a.to !== 'AWAITING_PICKUP' && a.to !== 'SHIPPING');
   }
   const carrier = order?.shippingCarrier ?? order?.shipment?.carrier;
-  // Đã tạo vận đơn GHN thì không giao / hủy tay được
-  return CARRIER_MANAGED.includes(carrier)
-    ? actions.filter((a) => a.to !== 'SHIPPING' && a.to !== 'DELIVERED' && a.to !== 'CANCELLED')
-    : actions;
+  // Đã tạo vận đơn GHN thì không giao tay được
+  return CARRIER_MANAGED.includes(carrier) ? actions.filter((a) => a.to !== 'SHIPPING' && a.to !== 'DELIVERED') : actions;
 };
 
 // Giao không thành công (chỉ đơn cửa hàng tự giao; đơn GHN do GHN báo về). Các "to" này không phải trạng
@@ -77,11 +66,9 @@ const REJECT = OWNER_ACTIONS.PENDING_CONFIRMATION[1];
 export const ownerActionSlots = (order) => {
   const available = new Set(ownerActionsFor(order).map((a) => a.to));
   const next = (OWNER_ACTIONS[order?.orderStatus] ?? []).find((a) => a.primary) ?? FIRST_STEP;
-  // Nút phụ: "Từ chối đơn" khi chờ xác nhận, "Hủy đơn" khi đã xác nhận mà chưa giao
-  const second = (OWNER_ACTIONS[order?.orderStatus] ?? []).find((a) => a.to === 'CANCELLED') ?? REJECT;
   return [
     { ...next, enabled: available.has(next.to) },
-    { ...second, enabled: available.has(second.to) }
+    { ...REJECT, enabled: available.has(REJECT.to) }
   ];
 };
 
