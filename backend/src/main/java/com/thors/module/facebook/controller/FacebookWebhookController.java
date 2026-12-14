@@ -164,7 +164,8 @@ public class FacebookWebhookController {
 
     /**
      * Phí ship khách trả cho địa chỉ đang chốt (cùng cách tính với đơn web: tự giao miễn phí trong bán kính, ngoài
-     * bán kính theo phí GHN). Trả fee, source, distanceKm, freeRadiusKm.
+     * bán kính theo phí GHN; không tìm được địa chỉ chính xác thì lấy điểm giữa Phường/Xã). Trả fee, source,
+     * distanceKm, freeRadiusKm.
      */
     @GetMapping("/shipping-fee")
     public ResponseEntity<?> shippingFee(@RequestParam("province") String province,
@@ -172,7 +173,7 @@ public class FacebookWebhookController {
         if (shippingFees == null || province.isBlank() || ward.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Chưa tính được phí ship cho địa chỉ này."));
         }
-        return ResponseEntity.ok(shippingFees.quote(province, ward, street));
+        return ResponseEntity.ok(shippingFees.quoteWithDistance(province, ward, street));
     }
 
     /**

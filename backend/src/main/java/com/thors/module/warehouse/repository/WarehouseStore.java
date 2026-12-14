@@ -195,6 +195,19 @@ public class WarehouseStore {
     }
 
     /**
+     * Cửa hàng hủy đơn đã xuất bán nhưng hàng chưa rời shop: cộng lại tồn, ghi một dòng RESTOCK gắn với dòng đơn
+     * và đặt lại lên kệ cũ. {@code key} unique nên không cộng hai lần. Caller holds {@link #lock()}.
+     */
+    public void restockCancelled(int actor, int detail, int qty, int orderItem, String key, String reason) {
+        lockedStock(detail);
+        var m = StockAdjustmentEntity.of(detail, "RESTOCK", qty, reason, actor, key);
+        m.orderItemId = orderItem;
+        jpa.movements().save(m);
+        db.update("UPDATE product_detail SET stock_quantity = stock_quantity + ? WHERE detail_id = ?", qty, detail);
+        restoreLastShelf(detail);
+    }
+
+    /**
      * Ledger for a sale whose stock_quantity was already reduced by code outside the warehouse (the
      * Facebook order screen deducts on creation without a ledger row). Writes the same ORDER_OUT row
      * as {@link #sell}, but does not touch stock_quantity again. Caller holds {@link #lock()}.

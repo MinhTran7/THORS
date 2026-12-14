@@ -343,6 +343,26 @@ public class PayOSService {
     }
 
     // Thông tin link thanh toán trên PayOS; null nếu PayOS tắt hoặc không gọi được
+    /**
+     * Hỏi lần cuối trước khi hủy đơn quá hạn. true = chắc chắn chưa trả tiền; false = đã trả (đã ghi nhận luôn) hoặc
+     * không hỏi được PayOS (để lần sau, không hủy).
+     */
+    @Transactional
+    public boolean isSurelyUnpaid(int orderId) {
+        var latest = paymentRepository.findLatestByOrderId(orderId).orElse(null);
+        if (latest == null || latest.transactionRef() == null) return true;
+        if ("SUCCESS".equalsIgnoreCase(latest.paymentStatus())) {
+            orderService.onOnlinePaymentPaid(orderId);
+            return false;
+        }
+        Map<String, Object> data = fetchPaymentRequest(latest.transactionRef());
+        if (data == null) return false;
+        if (!"PAID".equalsIgnoreCase((String) data.get("status"))) return true;
+        paymentRepository.markPaymentSuccess(latest.transactionRef());
+        orderService.onOnlinePaymentPaid(orderId);
+        return false;
+    }
+
     private Map<String, Object> fetchPaymentRequest(String ref) {
         if (!properties.isEnabled() || properties.getApiKey() == null || properties.getApiKey().isBlank()) {
             return null;

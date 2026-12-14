@@ -38,8 +38,8 @@ class DashboardServiceTest {
         var dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:dash_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("dashboard-schema.sql")).execute(dataSource);
-        db = new JdbcTemplate(dataSource);
-        service = new DashboardService(db);
+        db = new H2JdbcTemplate(dataSource);
+        service = new DashboardService(db, org.mockito.Mockito.mock(com.thors.module.warehouse.service.WarehouseInventory.class));
     }
 
     @SuppressWarnings("unchecked")

@@ -14,7 +14,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
@@ -38,7 +37,7 @@ class DashboardServiceUnitTest {
         var dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:dashu_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("dashboard-schema.sql")).execute(dataSource);
-        service = new DashboardService(new JdbcTemplate(dataSource));
+        service = new DashboardService(new H2JdbcTemplate(dataSource), org.mockito.Mockito.mock(com.thors.module.warehouse.service.WarehouseInventory.class));
     }
 
     @SuppressWarnings("unchecked")

@@ -928,6 +928,18 @@ public class OrderRepository {
                 orderId);
     }
 
+    /** Số đã xuất kho còn chưa nhập lại của từng dòng đơn (để trả lại kho khi cửa hàng hủy đơn chưa giao). */
+    public List<StockLine> shippedLines(int orderId) {
+        return db.query(
+                "SELECT oi.order_item_id, oi.detail_id, -SUM(sa.quantity_change) AS quantity"
+                        + " FROM order_item oi JOIN stock_adjustment sa ON sa.order_item_id = oi.order_item_id"
+                        + " WHERE oi.order_id = ? AND sa.movement_type IN ('ORDER_OUT','RESTOCK')"
+                        + " GROUP BY oi.order_item_id, oi.detail_id HAVING -SUM(sa.quantity_change) > 0"
+                        + " ORDER BY oi.order_item_id",
+                (rs, i) -> new StockLine(rs.getInt("order_item_id"), rs.getInt("detail_id"), rs.getInt("quantity"), 0),
+                orderId);
+    }
+
     /** Đánh dấu đơn đã trừ kho; phần giữ chỗ (nếu có) đã được dùng hết. */
     public void markStockDeducted(int orderId) {
         db.update("UPDATE order_item SET reserved_quantity = 0 WHERE order_id = ?", orderId);
@@ -1008,6 +1020,18 @@ public class OrderRepository {
                   AND COALESCE(payment_expires_at, DATE_ADD(order_date, INTERVAL 10 MINUTE)) < NOW()
                 """,
                 (rs, i) -> new Due(rs.getInt("order_id"), rs.getInt("user_id"), rs.getString("order_number")));
+    }
+
+    /**
+     * Đơn Facebook chuyển khoản đã quá hạn mà chưa trả tiền. Chỉ đơn có hạn (payment_expires_at): đơn chốt trước khi
+     * có quy tắc này không bị tự hủy.
+     */
+    public List<Integer> overdueFacebookTransferOrders() {
+        return db.query(
+                "SELECT order_id FROM orders WHERE order_type = 'Online' AND facebook_psid IS NOT NULL"
+                        + " AND order_status = 'PENDING_CONFIRMATION' AND payment_method = 'ONLINE'"
+                        + " AND payment_status = 'UNPAID' AND payment_expires_at < NOW()",
+                (rs, i) -> rs.getInt("order_id"));
     }
 
     /** Đơn online đã giao quá {@code days} ngày mà khách chưa xác nhận đã nhận hàng. */

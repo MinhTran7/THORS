@@ -971,6 +971,7 @@ public class FacebookService {
         // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
         String shippingPayer = "SHOP".equalsIgnoreCase(req.shippingPayer()) ? "SHOP" : "CUSTOMER";
         orders.setShippingPayer(orderId, shippingPayer);
+        if ("ONLINE".equals(paymentMethod)) orders.setPaymentDeadline(orderId, TRANSFER_HOLD_HOURS);
 
         for (Map<String, Object> line : validItems) {
             int detailId = ((Number) line.get("detail_id")).intValue();
@@ -1007,6 +1008,9 @@ public class FacebookService {
     // ==========================================
     // HÓA ĐƠN ĐANG SOẠN: GIỮ HÀNG NGAY KHI THÊM MÓN
     // ==========================================
+
+    /** Đơn chuyển khoản giữ hàng tối đa chừng này giờ chờ khách trả tiền. */
+    public static final int TRANSFER_HOLD_HOURS = 12;
 
     /** Hóa đơn đang soạn không ai sửa quá 30 phút thì tự nhả hàng (FacebookDraftCleaner). */
     public static final int DRAFT_HOLD_MINUTES = 30;

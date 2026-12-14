@@ -23,10 +23,10 @@ import org.springframework.stereotype.Service;
  * Phí vận chuyển khách trả cho đơn online, tính theo địa chỉ nhận.
  *
  * <p>Vị trí giao lấy từ chính địa chỉ khách đã chọn (không nhận tọa độ từ trình duyệt, để khách không khai vị
- * trí khác địa chỉ): tìm vị trí chính xác của phần chi tiết địa chỉ trong Phường/Xã (OsmGeocoder.locatePlace), rồi
- * tính quãng đường đi thật từ cửa hàng (OSRM). Quãng đường không quá {@code thors.shipping.self-radius-km} (5 km)
- * thì cửa hàng tự giao, miễn phí (nguồn SELF). Không tìm được vị trí chính xác hoặc không tính được quãng đường
- * thì không miễn phí. Còn lại hỏi GHN phí dự kiến (không tạo vận đơn); GHN không trả lời được (lỗi, chậm, chưa
+ * trí khác địa chỉ): tìm vị trí chính xác của phần chi tiết địa chỉ trong Phường/Xã (OsmGeocoder.locateNear),
+ * không thấy thì lấy điểm giữa Phường/Xã (OsmGeocoder.locateWard), rồi tính quãng đường đi thật từ cửa hàng
+ * (OSRM). Quãng đường không quá {@code thors.shipping.self-radius-km} (5 km) thì cửa hàng tự giao, miễn phí
+ * (nguồn SELF). Không xác định được vị trí hoặc không tính được quãng đường thì không miễn phí. Còn lại hỏi GHN phí dự kiến (không tạo vận đơn); GHN không trả lời được (lỗi, chậm, chưa
  * cấu hình, không nhận ra địa chỉ) thì dùng phí mặc định {@code thors.shipping.default-fee} (30.000đ).
  *
  * <p>Bên cửa hàng, đơn có phí ship 0đ được chọn sẵn "Cửa hàng tự giao" (xem DeliveryService).
@@ -94,7 +94,7 @@ public class ShippingFeeService {
         if (blank(provinceName) || blank(wardName)) {
             throw new IllegalArgumentException("Vui lòng chọn địa chỉ nhận hàng để tính phí vận chuyển.");
         }
-        Double distanceKm = roadDistanceKm(wardName.trim(), addressDetail);
+        Double distanceKm = roadDistanceKm(provinceName.trim(), wardName.trim(), addressDetail);
         if (distanceKm != null && distanceKm <= selfRadiusKm) {
             return new Quote(BigDecimal.ZERO, SOURCE_SELF, distanceKm, selfRadiusKm);
         }
@@ -103,19 +103,53 @@ public class ShippingFeeService {
     }
 
     /**
-     * Quãng đường đi thật (km, làm tròn 0,1) từ cửa hàng tới vị trí chính xác của địa chỉ; null nếu không tìm
-     * được vị trí chính xác hoặc không tính được đường đi.
+     * Như {@link #quote} nhưng địa chỉ ở xa cũng có số km để người bán xem (POS Facebook): lấy quãng đường tới điểm
+     * giữa Phường/Xã. Phí và hình thức giao giữ nguyên như quote; vẫn null khi không định vị được Phường/Xã.
+     */
+    public Quote quoteWithDistance(String provinceName, String wardName, String addressDetail) {
+        Quote quote = quote(provinceName, wardName, addressDetail);
+        if (quote.distanceKm() != null) return quote;
+        Double distanceKm = geocoder.locateWard(wardName.trim(), provinceName.trim())
+                .map(this::drivingKm)
+                .orElse(null);
+        return new Quote(quote.fee(), quote.source(), distanceKm, quote.freeRadiusKm());
+    }
+
+    /** Quãng đường đi từ cửa hàng tới điểm (km, làm tròn 0,1); null nếu không tính được đường đi. */
+    private Double drivingKm(OsmGeocoder.Point point) {
+        OptionalDouble road = router.drivingKm(storeLat, storeLng, point.lat(), point.lng());
+        return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;
+    }
+
+    /**
+     * Quãng đường đi thật (km, làm tròn 0,1) từ cửa hàng tới địa chỉ; null nếu không xác định được vị trí hoặc
+     * không tính được đường đi.
+     *
+     * <p>Vị trí: ưu tiên vị trí chính xác của phần chi tiết địa chỉ; không tìm được thì lấy điểm giữa Phường/Xã
+     * (OsmGeocoder.locateWard). Trước đây không tìm được là không miễn phí, nhưng vùng quanh cửa hàng bản đồ ghi
+     * rất ít địa điểm, đến địa chỉ "Bách Hóa Xanh, Xã Bình Minh" ngay tại cửa hàng cũng bị tính phí GHN.
      *
      * <p>Đường đi luôn dài hơn hoặc bằng đường thẳng, nên địa chỉ được miễn phí chắc chắn nằm trong vòng
-     * {@code selfRadiusKm} (đường thẳng) quanh cửa hàng: chỉ cần tìm địa chỉ trong khung đó (một lần hỏi
-     * Nominatim). Không thấy trong khung thì địa chỉ ở xa, tính phí GHN và không cần biết quãng đường.
+     * {@code selfRadiusKm} (đường thẳng) quanh cửa hàng: địa chỉ chính xác chỉ tìm trong khung đó, điểm giữa xã xa
+     * hơn bán kính (đường thẳng) thì không cần hỏi đường đi.
      */
-    private Double roadDistanceKm(String wardName, String addressDetail) {
+    private Double roadDistanceKm(String provinceName, String wardName, String addressDetail) {
         Optional<OsmGeocoder.Point> place = geocoder.locateNear(
                 addressDetail, wardName, new OsmGeocoder.Point(storeLat, storeLng), selfRadiusKm);
-        if (place.isEmpty()) return null;
-        OptionalDouble road = router.drivingKm(storeLat, storeLng, place.get().lat(), place.get().lng());
-        return road.isPresent() ? Math.round(road.getAsDouble() * 10) / 10.0 : null;
+        if (place.isEmpty()) {
+            place = geocoder.locateWard(wardName, provinceName)
+                    .filter(p -> straightKm(storeLat, storeLng, p.lat(), p.lng()) <= selfRadiusKm);
+        }
+        return place.map(this::drivingKm).orElse(null);
+    }
+
+    /** Khoảng cách đường thẳng (km) giữa hai tọa độ (công thức haversine). */
+    static double straightKm(double lat1, double lng1, double lat2, double lng2) {
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLng = Math.toRadians(lng2 - lng1);
+        double a = Math.pow(Math.sin(dLat / 2), 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.pow(Math.sin(dLng / 2), 2);
+        return 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
     /** Phí GHN (hoặc phí mặc định), nhớ theo Phường/Xã. */

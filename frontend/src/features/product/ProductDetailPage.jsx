@@ -655,7 +655,7 @@ export default function ProductDetailPage() {
                 color: '#0F172A'
               }}
             >
-              Ma trận biến thể &amp; tồn kho
+              Biến thể và tồn kho
             </Typography>
           </Box>
 

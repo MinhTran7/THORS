@@ -173,7 +173,7 @@ export default function FacebookPOSPage() {
     if (!pid) return;
 
     setLoadingVariants(true);
-    Promise.all([getProductById(pid), api(`/in-store-sales/prices/${pid}`).catch(() => ({}))])
+    Promise.all([getProductById(pid), api(`/sales/in-store/prices/${pid}`).catch(() => ({}))])
       .then(([res, saleMap]) => {
         const rawList = res?.variants ?? [];
         const vList = rawList.map((v) => {
@@ -391,7 +391,8 @@ export default function FacebookPOSPage() {
     return null;
   }, [currentChatMessages]);
 
-  // Quét sản phẩm KHÁCH nhắc đến trong chat (10 tin gần nhất của khách), trả về NHIỀU sản phẩm:
+  // Quét sản phẩm KHÁCH nhắc đến trong chat (10 tin gần nhất của khách, chỉ trong 24 giờ qua để không gợi ý
+  // lại món khách hỏi từ mấy hôm trước), trả về NHIỀU sản phẩm:
   //  - bỏ dấu / hoa thường, chỉ khớp NGUYÊN TỪ ("ab" không khớp "abc");
   //  - tên nhiều từ: khớp đủ cụm tên, hoặc khớp phần lớn các từ (>= 2 từ và >= 2/3 số từ) để chịu gõ sai nhẹ
   //    ("áo baby boll" vẫn gợi ý "Áo baby doll"); tên 1 từ: phải khớp nguyên từ.
@@ -405,7 +406,8 @@ export default function FacebookPOSPage() {
         .replace(/đ/gi, 'd')
         .toLowerCase();
     const words = (v) => norm(v).split(/[^a-z0-9]+/).filter(Boolean);
-    const customerMsgs = currentChatMessages.filter((m) => m.from === 'CUSTOMER' && m.text).slice(-10);
+    const since = Date.now() - 24 * 60 * 60 * 1000;
+    const customerMsgs = currentChatMessages.filter((m) => m.from === 'CUSTOMER' && m.text && parseMsgTime(m) >= since).slice(-10);
     const found = new Map(); // productId -> { product, score }
     customerMsgs.forEach((msg, idx) => {
       const msgWords = words(msg.text);
@@ -466,7 +468,8 @@ export default function FacebookPOSPage() {
   const shippingFee = shippingPayer === 'CUSTOMER' && shipQuoteReady ? shipQuote.fee : 0;
   // Chờ ngừng gõ 0,8 giây rồi mới tính. Chọn lại "Khách trả ship" là tính lại (khi lần trước lỗi)
   useEffect(() => {
-    if (shippingPayer !== 'CUSTOMER' || !addressValid) {
+    // Shop chịu ship vẫn tính: chỉ để người bán biết mình đang chịu bao nhiêu, không cộng vào tổng đơn
+    if (!addressValid) {
       setShipQuote(null);
       return undefined;
     }
@@ -922,7 +925,7 @@ export default function FacebookPOSPage() {
     // Chưa chọn khách (không giữ hàng): đọc "Còn bán" như cũ
     const ids = cartProductKey ? cartProductKey.split(',') : [];
     if (ids.length === 0) return;
-    const maps = await Promise.all(ids.map((pid) => api(`/in-store-sales/prices/${pid}`).catch(() => null)));
+    const maps = await Promise.all(ids.map((pid) => api(`/sales/in-store/prices/${pid}`).catch(() => null)));
     const available = {};
     maps.forEach((m) => {
       Object.entries(m || {}).forEach(([detailId, info]) => {
@@ -1054,7 +1057,7 @@ export default function FacebookPOSPage() {
     try {
       const [detail, saleMap] = await Promise.all([
         getProductById(pid),
-        api(`/in-store-sales/prices/${pid}`).catch(() => ({}))
+        api(`/sales/in-store/prices/${pid}`).catch(() => ({}))
       ]);
       const variantsInStock = (detail?.variants ?? [])
         .filter((v) => (v.status ?? 'ACTIVE') === 'ACTIVE')
@@ -1295,7 +1298,8 @@ export default function FacebookPOSPage() {
         : payosFailed
           ? `\n💳 Hình thức thanh toán: Chuyển khoản. Shop sẽ gửi thông tin chuyển khoản cho bạn ngay sau tin nhắn này ạ.\n\n`
           : `\n💳 Bạn vui lòng quét mã VietQR hình bên dưới hoặc truy cập link sau để thanh toán online:\n` +
-            `${payUrl}\n\n`;
+            `${payUrl}\n` +
+            `⏰ Đơn được giữ 12 giờ, quá hạn chưa thanh toán sẽ tự hủy.\n\n`;
       const closingLine = isOnline
         ? 'Shop sẽ đóng gói và giao hàng ngay khi nhận được thanh toán ạ! ❤️'
         : 'Shop sẽ xác nhận và giao hàng cho bạn trong thời gian sớm nhất ạ! ❤️';
