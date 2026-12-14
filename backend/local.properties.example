@@ -53,6 +53,5 @@ thors.payos.checksum-key=
 # Ket noi Facebook Messenger API (THORS Fanpage)
 thors.facebook.enabled=false
 thors.facebook.page-id=1375988095602878
-thors.facebook.page-name=THORS
 thors.facebook.page-token=
 thors.facebook.webhook.verify-token=thors_secret_webhook_token_2026

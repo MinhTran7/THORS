@@ -15,7 +15,7 @@ export const parseMsgTime = (msg) => {
         const d = new Date(year, month - 1, day, hour, min, sec);
         if (!isNaN(d.getTime())) return d.getTime();
       }
-    } catch (ignored) {}
+    } catch {}
   }
   return 0;
 };

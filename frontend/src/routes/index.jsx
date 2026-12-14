@@ -14,7 +14,6 @@ import VerifyPage from 'features/auth/pages/VerifyPage';
 import ResetPage from 'features/auth/pages/ResetPage';
 import FacebookComplete from 'features/auth/pages/FacebookComplete';
 import GoogleCallback from 'features/auth/pages/GoogleCallback';
-import LegalPage from 'features/auth/pages/LegalPage';
 import ProfilePage from 'features/account/pages/ProfilePage';
 import UpdateProfilePage from 'features/account/pages/UpdateProfilePage';
 import ChangePasswordPage from 'features/account/pages/ChangePasswordPage';
@@ -95,8 +94,6 @@ export default createBrowserRouter([
   { path: '/auth/facebook/complete', element: <FacebookComplete /> },
   { path: '/auth/facebook/callback', element: <GoogleCallback provider="facebook" /> },
   { path: '/auth/google/callback', element: <GoogleCallback /> },
-  { path: '/chinh-sach-bao-mat', element: <LegalPage type="privacy" /> },
-  { path: '/xoa-du-lieu', element: <LegalPage type="deletion" /> },
 
   {
     // Khung chung: đã đăng nhập thì có sidebar + header (ThorsLayout), chưa đăng nhập thì trang trần.
@@ -185,6 +182,8 @@ export default createBrowserRouter([
               { path: '/in-store-sales/history/:orderId', element: <InStoreSaleDetailPage /> },
               { path: '/facebook', element: <FacebookPOSPage /> },
               { path: '/facebook-orders', element: <OrderListPage fixedSource="FACEBOOK" /> },
+              // Chi tiết đơn Facebook: đường dẫn riêng để menu trái và breadcrumb giữ đúng mục "Đơn hàng Facebook"
+              { path: '/facebook-orders/:id', element: <OrderDetailPage /> },
               // Tin nhắn khách gửi qua "Liên hệ người bán"
               { path: '/messages', element: <StoreChatPage /> }
             ]
@@ -195,7 +194,6 @@ export default createBrowserRouter([
               { path: '/family', element: <FamilyListPage /> },
               { path: '/family/new', element: <FamilyFormPage /> },
               { path: '/family/:id', element: <FamilyDetailPage /> },
-              { path: '/family/:id/edit', element: <FamilyFormPage /> },
               // Tin nhắn > Cài đặt tin nhắn tự động (chỉ chủ cửa hàng)
               { path: '/messages/settings', element: <ChatSettingsPage /> },
               // Category, Product & Returns (của DongNV)
@@ -231,4 +229,4 @@ export default createBrowserRouter([
       </ShopAuthShell>
     )
   }
-]);
+]);

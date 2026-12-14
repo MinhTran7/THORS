@@ -32,8 +32,8 @@ import { ordersApi } from 'features/order/api';
 import PayOSPaymentModal from 'features/order/components/PayOSPaymentModal';
 import { getPromotions } from 'services/promotionService';
 
-
-const SHIPPING_FEE = 0;
+// Phí ship do backend tính từ địa chỉ đã chọn (/checkout/shipping-fee): quãng đường đi từ cửa hàng không quá 5 km
+// thì cửa hàng tự giao, miễn phí; còn lại theo giá GHN, GHN không trả lời được thì phí mặc định 30.000đ.
 
 const PAYMENT_METHODS = [
   { value: 'COD', label: 'Thanh toán khi nhận hàng (COD)', hint: 'Trả tiền mặt cho nhân viên giao hàng.' },
@@ -375,7 +375,70 @@ export default function CheckoutPage() {
 
   const voucherResult = voucher && voucherStatus(voucher);
   const discountAmount = voucherResult?.eligible ? voucherResult.discount : 0;
-  const total = subtotal - discountAmount + SHIPPING_FEE;
+
+  // Tỉnh / Phường-Xã của địa chỉ đang chọn, để tính phí ship
+  const feeTarget =
+    selectedAddressId === NEW
+      ? { province: addr.province?.name, ward: addr.ward?.name, detail: addr.address }
+      : [oneOffAddress, ...addresses].find((a) => a && String(a.id) === selectedAddressId);
+  const feeProvince = feeTarget?.province || '';
+  const feeWard = feeTarget?.ward || '';
+  const typedDetail = (feeTarget?.detail || '').trim();
+  // Khách đang gõ địa chỉ mới: đợi ngừng gõ 0,8 giây mới tính lại phí, tránh hỏi vị trí mỗi lần gõ phím
+  const [feeDetail, setFeeDetail] = useState(typedDetail);
+  useEffect(() => {
+    if (selectedAddressId !== NEW) {
+      setFeeDetail(typedDetail);
+      return undefined;
+    }
+    const t = setTimeout(() => setFeeDetail(typedDetail), 800);
+    return () => clearTimeout(t);
+  }, [typedDetail, selectedAddressId]);
+
+  // Phí ship tính ở backend từ chính địa chỉ đã chọn (không cho khách ghim vị trí riêng): tìm được vị trí chính
+  // xác của địa chỉ và quãng đường đi từ cửa hàng không quá 5 km thì cửa hàng tự giao, miễn phí; còn lại theo GHN.
+  // status: none (chưa chọn địa chỉ) | loading | ready | error
+  const [shipFee, setShipFee] = useState({ status: 'none', fee: 0, source: null, distanceKm: null });
+  const [feeReload, setFeeReload] = useState(0);
+  useEffect(() => {
+    if (!feeProvince || !feeWard) {
+      setShipFee({ status: 'none', fee: 0, source: null, distanceKm: null });
+      return undefined;
+    }
+    let cancelled = false;
+    setShipFee((s) => ({ ...s, status: 'loading', error: null }));
+    api('/checkout/shipping-fee', {
+      method: 'POST',
+      body: { provinceName: feeProvince, wardName: feeWard, addressDetail: feeDetail }
+    })
+      .then((r) => {
+        if (!cancelled)
+          setShipFee({
+            status: 'ready',
+            fee: Number(r?.shippingFee) || 0,
+            source: r?.source ?? null,
+            distanceKm: r?.distanceKm ?? null,
+            freeRadiusKm: r?.freeRadiusKm ?? null
+          });
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        // Ghi kèm mã HTTP để biết nguyên nhân (vd 404/403: backend chưa chạy lại bản mới, 401: hết phiên đăng nhập)
+        const reason = e?.message || 'Không xử lý được yêu cầu.';
+        setShipFee({
+          status: 'error',
+          fee: 0,
+          source: null,
+          distanceKm: null,
+          error: e?.status ? `${reason} (mã lỗi ${e.status})` : reason
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [feeProvince, feeWard, feeDetail, feeReload]);
+  const shippingFee = shipFee.status === 'ready' ? shipFee.fee : 0;
+  const total = subtotal - discountAmount + shippingFee;
 
   const applyVoucher = (value) => {
     try {
@@ -505,6 +568,8 @@ export default function CheckoutPage() {
         ...addressPart,
         paymentMethod: form.paymentMethod,
         requestId: requestIdRef.current,
+        // Phí ship khách đang thấy: backend tự tính lại, khác thì báo lỗi để khách xem lại tổng tiền
+        ...(shipFee.status === 'ready' && { shippingFee: shipFee.fee }),
         ...(appliedPromoId != null && { promotionId: appliedPromoId })
       };
       const body = buyNow
@@ -550,6 +615,7 @@ export default function CheckoutPage() {
       navigate('/order-success', { replace: true, state: successState });
     } catch (e) {
       setSubmitError(e.message || 'Đặt hàng thất bại, vui lòng thử lại');
+      setFeeReload((n) => n + 1); // phí ship có thể vừa đổi: lấy lại để tổng tiền đúng
       await syncVoucher(voucher);
     } finally {
       setSubmitting(false);
@@ -870,7 +936,45 @@ export default function CheckoutPage() {
                     value={<Typography sx={{ color: '#8A2B2B', fontWeight: 700 }}>-{money(discountAmount)}</Typography>}
                   />
                 )}
-                <Row label="Phí vận chuyển" value={SHIPPING_FEE ? money(SHIPPING_FEE) : 'Miễn phí'} />
+                <Row
+                  label="Phí vận chuyển"
+                  value={
+                    shipFee.status === 'ready'
+                      ? shipFee.source === 'SELF'
+                        ? 'Miễn phí'
+                        : money(shipFee.fee)
+                      : shipFee.status === 'loading'
+                        ? 'Đang tính...'
+                        : shipFee.status === 'error'
+                          ? 'Chưa tính được'
+                          : 'Chọn địa chỉ để tính'
+                  }
+                />
+                {shipFee.status === 'ready' && shipFee.source === 'SELF' && (
+                  <Typography variant="caption" color="success.main" sx={{ mt: -1 }}>
+                    Cửa hàng tự giao (quãng đường khoảng {shipFee.distanceKm} km).
+                  </Typography>
+                )}
+                {shipFee.status === 'ready' && shipFee.source !== 'SELF' && shipFee.distanceKm != null && (
+                  <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
+                    Quãng đường khoảng {shipFee.distanceKm} km, quá {shipFee.freeRadiusKm} km nên giao qua GHN.
+                  </Typography>
+                )}
+                {shipFee.status === 'ready' && shipFee.source === 'DEFAULT' && (
+                  <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
+                    Chưa lấy được giá từ GHN nên áp dụng phí vận chuyển mặc định.
+                  </Typography>
+                )}
+                {shipFee.status === 'error' && shipFee.error && (
+                  <Typography variant="caption" color="error" sx={{ mt: -1 }}>
+                    {shipFee.error}
+                  </Typography>
+                )}
+                {shipFee.status === 'error' && (
+                  <Button size="small" sx={{ alignSelf: 'flex-end', mt: -1 }} onClick={() => setFeeReload((n) => n + 1)}>
+                    Tính lại phí vận chuyển
+                  </Button>
+                )}
                 <Divider />
                 <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
                   <Typography variant="subtitle1">Tổng thanh toán</Typography>
@@ -886,7 +990,7 @@ export default function CheckoutPage() {
               </Alert>
             )}
 
-            <Button fullWidth variant="contained" size="large" sx={{ mt: 2 }} onClick={submit} disabled={submitting || addrLoading}>
+            <Button fullWidth variant="contained" size="large" sx={{ mt: 2 }} onClick={submit} disabled={submitting || addrLoading || shipFee.status === 'loading' || shipFee.status === 'error'}>
               {submitting
                 ? 'Đang đặt hàng...'
                 : form.paymentMethod === 'ONLINE'

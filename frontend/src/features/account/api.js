@@ -27,7 +27,6 @@ export const accountsApi = {
   summary: () => api('/accounts/summary'),
   detail: (id) => api(`/accounts/${id}`),
   create: (body) => post('/accounts', body),
-  rename: (id, fullName) => patch(`/accounts/${id}`, { fullName }),
   setStatus: (id, status) => patch(`/accounts/${id}/status`, { status }),
   lock: (id) => post(`/accounts/${id}/lock`),
   unlock: (id) => post(`/accounts/${id}/unlock`),

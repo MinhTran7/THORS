@@ -6,7 +6,8 @@ import { CheckCircleOutlined, ShoppingOutlined } from '@ant-design/icons';
 import { getProducts, getProductById } from '../../services/productService';
 // Mã vạch biến thể (TH…) dùng chung với Bán hàng tại quầy: gõ / quét đúng mã là thêm thẳng vào giỏ
 import { useSaleCodes } from '../sales/hooks';
-import { normalizeCode } from '../sales/utils';
+import { discountAmount, discountError, normalizeCode } from '../sales/utils';
+import { FAMILY_DISCOUNT_PERCENT } from '../sales/constants';
 import CameraScanDialog from 'features/warehouse/CameraScanDialog';
 import AutoDismissAlert from 'components/AutoDismissAlert';
 import useBarcodeScanner from 'features/warehouse/useBarcodeScanner';
@@ -88,10 +89,13 @@ export default function FacebookPOSPage() {
   const [addressCheck, setAddressCheck] = useState(null);
   const [vouchers, setVouchers] = useState([]);
   const [selectedPromotionId, setSelectedPromotionId] = useState('');
-  const [shippingFeeInput, setShippingFeeInput] = useState('');
+  // Giảm giá người bán tự nhập (như bán tại quầy): type = amount (VNĐ) | percent
+  const [discount, setDiscount] = useState({ type: 'amount', value: '' });
+  // Phí ship khách trả, backend tính theo địa chỉ như đơn web. status: loading | ready | error
+  const [shipQuote, setShipQuote] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('ONLINE');
-  // Ai chịu phí ship (thỏa thuận qua tin nhắn): khách trả cho bên giao hàng hoặc shop chịu. Không cộng vào tổng đơn,
-  // chỉ ghi vào tin nhắn chốt + lưu vào đơn (orders.shipping_payer) để xem lại khi cần.
+  // Ai chịu phí ship (thỏa thuận qua tin nhắn): khách trả thì phí ship tính theo địa chỉ và cộng vào tổng đơn,
+  // shop chịu thì đơn để 0 ₫. Lưu vào shipment.fee_payer để xem lại khi cần.
   const [shippingPayer, setShippingPayer] = useState('CUSTOMER');
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
@@ -136,7 +140,6 @@ export default function FacebookPOSPage() {
     }
   };
 
-  // Đồng bộ thủ công toàn bộ lịch sử tin nhắn từ Facebook Graph API
   // 2. Tải danh sách sản phẩm từ kho THORS
   useEffect(() => {
     getProducts()
@@ -456,6 +459,34 @@ export default function FacebookPOSPage() {
   const nameValid = Boolean(customerName && customerName.trim().length >= 2);
   const phoneValid = normalizePhone(customerPhone) !== null;
   const addressValid = Boolean(addressParts.province && addressParts.ward && addressParts.street.trim().length >= 2);
+  const provinceName = addressParts.province?.name;
+  const wardName = addressParts.ward?.name;
+  const street = addressParts.street.trim();
+  const shipQuoteReady = shipQuote?.status === 'ready' && shipQuote.address === customerAddress;
+  const shippingFee = shippingPayer === 'CUSTOMER' && shipQuoteReady ? shipQuote.fee : 0;
+  // Chờ ngừng gõ 0,8 giây rồi mới tính. Chọn lại "Khách trả ship" là tính lại (khi lần trước lỗi)
+  useEffect(() => {
+    if (shippingPayer !== 'CUSTOMER' || !addressValid) {
+      setShipQuote(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const address = customerAddress;
+    setShipQuote({ status: 'loading', address });
+    const timer = setTimeout(() => {
+      api(`/facebook/webhook/shipping-fee?${new URLSearchParams({ province: provinceName, ward: wardName, street })}`)
+        .then((r) => {
+          if (!cancelled) setShipQuote({ status: 'ready', address, fee: Number(r?.fee) || 0, distanceKm: r?.distanceKm ?? null });
+        })
+        .catch(() => {
+          if (!cancelled) setShipQuote({ status: 'error', address });
+        });
+    }, 800);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [shippingPayer, addressValid, customerAddress, provinceName, wardName, street]);
   const cartValid = cart.length > 0;
   const customerComplete = nameValid && phoneValid && addressValid;
   const customerSummary = customerComplete && !editCustomer;
@@ -519,15 +550,15 @@ export default function FacebookPOSPage() {
     // State ở lần render này vẫn là của khách vừa rời đi
     const prevPsid = draftPsidRef.current;
     if (prevPsid && prevPsid !== selectedPsid) {
-      cartDraftsRef.current[prevPsid] = { cart, selectedPromotionId, shippingFeeInput, shippingPayer, paymentMethod };
+      cartDraftsRef.current[prevPsid] = { cart, selectedPromotionId, discount, shippingPayer, paymentMethod };
     }
     draftPsidRef.current = selectedPsid;
     const draft = (selectedPsid && cartDraftsRef.current[selectedPsid]) || {};
     setCart(draft.cart ?? []);
     setCartPsid(selectedPsid);
     setSelectedPromotionId(draft.selectedPromotionId ?? '');
-    setShippingFeeInput(draft.shippingFeeInput ?? '');
     setShippingPayer(draft.shippingPayer ?? 'CUSTOMER');
+    setDiscount(draft.discount ?? { type: 'amount', value: '' });
     setPaymentMethod(draft.paymentMethod ?? 'ONLINE');
     setSubmitAttempted(false);
 
@@ -853,9 +884,9 @@ export default function FacebookPOSPage() {
       customerAddress,
       paymentMethod,
       promotionId: selectedPromotionId ? Number(selectedPromotionId) : null,
-      shippingFee: Number(String(shippingFeeInput || '').replace(/[^0-9]/g, '')) || 0
+      shippingFee
     }),
-    [customerName, customerPhone, customerAddress, paymentMethod, selectedPromotionId, shippingFeeInput]
+    [customerName, customerPhone, customerAddress, paymentMethod, selectedPromotionId, shippingFee]
   );
   const draftSyncKey = cart.length > 0 ? `${cartHoldKey}|${JSON.stringify(draftInfo)}` : '';
   useEffect(() => {
@@ -951,11 +982,11 @@ export default function FacebookPOSPage() {
   }, [selectedVoucher, cart.length, cartTotal]);
 
   const voucherDiscount = voucherEvaluation.eligible ? voucherEvaluation.discount : 0;
-  const shippingFee = useMemo(() => {
-    const num = Number(String(shippingFeeInput || '0').replace(/[^0-9]/g, ''));
-    return Number.isFinite(num) && num >= 0 ? num : 0;
-  }, [shippingFeeInput]);
-  const finalTotal = Math.max(0, cartTotal - voucherDiscount) + shippingFee;
+  const maxPercent = account?.role === 'FAMILY_MEMBER' ? FAMILY_DISCOUNT_PERCENT : null;
+  // Bớt món làm mức giảm đã nhập không còn hợp lệ: giữ số đã nhập, báo lỗi và chặn chốt đơn
+  const discountProblem = cart.length ? discountError(discount.type, discount.value, cartTotal, maxPercent) : '';
+  const manualDiscount = discountAmount(discount.type, discount.value, cartTotal - voucherDiscount);
+  const finalTotal = Math.max(0, cartTotal - voucherDiscount - manualDiscount) + shippingFee;
 
   // 3. Gửi tin nhắn trả lời khách hàng qua Messenger API
   // Gửi ảnh từ máy cho khách (khách xin ảnh mẫu): tải lên Cloudinary rồi gửi qua Messenger, mỗi ảnh một tin
@@ -1149,6 +1180,18 @@ export default function FacebookPOSPage() {
       setErrorMsg('Vui lòng chọn Tỉnh/Thành phố, Phường/Xã và nhập số nhà, tên đường!');
       return;
     }
+    if (discountProblem) {
+      setErrorMsg(discountProblem);
+      return;
+    }
+    if (shippingPayer === 'CUSTOMER' && !shipQuoteReady) {
+      setErrorMsg(
+        shipQuote?.status === 'error'
+          ? 'Không tính được phí ship. Chọn "Shop chịu ship" rồi chọn lại "Khách trả ship" để tính lại.'
+          : 'Đang tính phí ship, vui lòng đợi vài giây rồi chốt lại.'
+      );
+      return;
+    }
     if (!cartValid) {
       setErrorMsg('Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!');
       return;
@@ -1199,14 +1242,15 @@ export default function FacebookPOSPage() {
           paymentMethod,
           promotionId: voucherEvaluation.eligible ? selectedVoucher.promotionId : null,
           shippingFee,
-          shippingPayer
+          shippingPayer,
+          manualDiscount
         }
       });
 
       const orderId = orderResult?.orderId;
       const orderNumber = orderResult?.orderNumber || `#${orderId}`;
       const itemsAmount = Number(orderResult?.itemsAmount ?? cartTotal);
-      const promoDiscountApplied = Number(orderResult?.promotionDiscountAmount ?? voucherDiscount);
+      const promoDiscountApplied = Number(orderResult?.promotionDiscountAmount ?? voucherDiscount + manualDiscount);
       const promoNameApplied = orderResult?.promotionName || selectedVoucher?.name || '';
       const shippingApplied = Number(orderResult?.shippingFee ?? shippingFee);
       const totalAmount = Number(orderResult?.totalAmount ?? finalTotal);
@@ -1238,7 +1282,7 @@ export default function FacebookPOSPage() {
               accountName: payRes.accountName || 'THORS'
             };
           }
-        } catch (ignored) {
+        } catch {
           // Trước đây tạo mã QR dẫn vào trang theo dõi đơn, nhưng trang đó không có chức năng thanh toán
           payosFailed = true;
         }
@@ -1261,14 +1305,14 @@ export default function FacebookPOSPage() {
           ? `\nTiền hàng: ${money(itemsAmount)}`
           : '') +
         (promoDiscountApplied > 0
-          ? `\n🎁 Giảm giá (${promoNameApplied}): -${money(promoDiscountApplied)}`
+          ? `\n🎁 Giảm giá${promoNameApplied ? ` (${promoNameApplied})` : ''}: -${money(promoDiscountApplied)}`
           : '') +
         (shippingApplied > 0
           ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)} (đã cộng vào tổng)`
-          : // Phí ship không tính vào đơn: ghi rõ thỏa thuận để khách không bất ngờ khi nhận hàng
+          : // Đơn 0 ₫ ship: ghi rõ lý do để khách không bất ngờ khi nhận hàng
             shippingPayer === 'SHOP'
             ? '\n🚛 Miễn phí vận chuyển (shop chịu phí ship)'
-            : '\n🚛 Phí ship bạn thanh toán trực tiếp cho bên giao hàng khi nhận hàng');
+            : '\n🚛 Miễn phí vận chuyển (gần shop, shop tự giao)');
 
       const paymentMsg =
         `🎉 Cảm ơn bạn đã đặt hàng tại THORS!\n\n` +
@@ -1313,7 +1357,7 @@ export default function FacebookPOSPage() {
               imageUrl: qrImageUrl
             }
           });
-        } catch (ignored) {}
+        } catch {}
       }
 
       // Mở modal hiển thị mã QR VietQR nếu là đơn chuyển khoản PayOS
@@ -1359,8 +1403,8 @@ export default function FacebookPOSPage() {
         );
       }
       setCart([]);
+      setDiscount({ type: 'amount', value: '' });
       setSelectedPromotionId('');
-      setShippingFeeInput('');
       setSubmitAttempted(false);
       getVouchers()
         .then((res) => setVouchers(Array.isArray(res) ? res : []))
@@ -1594,8 +1638,15 @@ export default function FacebookPOSPage() {
           <CheckoutFooter
             cartQty={cartQty}
             voucherDiscount={voucherDiscount}
+            cartTotal={cartTotal}
+            discount={discount}
+            setDiscount={setDiscount}
+            manualDiscount={manualDiscount}
+            discountProblem={discountProblem}
+            maxPercent={maxPercent}
             shippingFee={shippingFee}
             shippingPayer={shippingPayer}
+            shipQuote={shipQuote}
             finalTotal={finalTotal}
             setShippingPayer={setShippingPayer}
             paymentMethod={paymentMethod}

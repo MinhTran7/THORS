@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, Link as RouterLink, useNavigate } from 'react-router-dom';
+import { useParams, Link as RouterLink } from 'react-router-dom';
 import {
   Box,
   Container,
@@ -8,7 +8,6 @@ import {
   Stack,
   Button,
   Chip,
-  Divider,
   TextField,
   CircularProgress,
   Alert,
@@ -21,17 +20,13 @@ import {
   Stepper,
   Step,
   StepLabel,
-  Card,
-  CardContent,
   IconButton,
   Tooltip
 } from '@mui/material';
 import {
   CarOutlined,
   CheckCircleOutlined,
-  ClockCircleOutlined,
   CopyOutlined,
-  EyeInvisibleOutlined,
   LockOutlined,
   RollbackOutlined,
   SafetyCertificateOutlined,
@@ -238,7 +233,6 @@ function getActiveStepIndex(orderStatus, shipmentStatus) {
 
 export default function OrderTrackingPage() {
   const { orderNumber } = useParams();
-  const navigate = useNavigate();
 
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);

@@ -4,7 +4,7 @@ import { Box } from '@mui/material';
 import { useAuth } from 'features/auth/AuthProvider';
 import { api } from 'services/http';
 import PendingCartHandler from './PendingCartHandler';
-import { categoryTree, colorHex, fetchProductVariants } from './ShopCommon';
+import { categoryTree, colorHex, colorKey, fetchProductVariants } from './ShopCommon';
 import { ProductCard } from './ShopPage';
 import { C, SERIF, Icon, btnSx, container, focusRing, h2Sx, linkSx, srOnly } from './storeTheme';
 
@@ -44,7 +44,9 @@ const SORTS = [
 ];
 
 const FETCH_SIZE = 100;
-const PAGE_SIZE = 9; // số sản phẩm mỗi trang
+// Số sản phẩm mỗi trang: đang hiện bộ lọc lưới 3 cột (3 x 3 = 9), ẩn bộ lọc lưới 4 cột (4 x 3 = 12)
+const PAGE_SIZE_WITH_FILTERS = 9;
+const PAGE_SIZE_NO_FILTERS = 12;
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', 'FREESIZE', 'FREE SIZE'];
 
 const splitParam = (v) => (v ? v.split(',').filter(Boolean) : []);
@@ -395,28 +397,34 @@ export default function ShopCollectionPage({ collection }) {
   // Các lựa chọn size / màu lấy từ chính sản phẩm đang có
   const { sizeOptions, colorOptions } = useMemo(() => {
     const s = new Set();
-    const c = new Set();
+    // Gộp màu trùng chỉ khác hoa/thường hoặc dấu ("Đen" và "đen") thành một lựa chọn;
+    // tên hiển thị ưu tiên cách viết có chữ hoa đầu (vd. "Đen" thay vì "đen")
+    const c = new Map(); // colorKey -> tên hiển thị
     Object.values(variantMap).forEach((variants) =>
       variants.forEach((v) => {
         if (v.size) s.add(v.size);
-        if (v.color) c.add(v.color);
+        const name = String(v.color || '').trim();
+        if (!name) return;
+        const key = colorKey(name);
+        const prev = c.get(key);
+        if (!prev || (prev[0] === prev[0].toLowerCase() && name[0] !== name[0].toLowerCase())) c.set(key, name);
       })
     );
-    return { sizeOptions: sortSizes(s), colorOptions: [...c].sort((a, b) => a.localeCompare(b, 'vi')) };
+    return { sizeOptions: sortSizes(s), colorOptions: [...c.values()].sort((a, b) => a.localeCompare(b, 'vi')) };
   }, [variantMap]);
 
   const variantsLoaded = items.every((p) => variantMap[p.productId]);
 
   const filtered = useMemo(() => {
     const sizeSet = new Set(sizes);
-    const colorSet = new Set(colors);
+    const colorSet = new Set(colors.map(colorKey));
     return items.filter((p) => {
       // Trang Sale: chỉ giữ sản phẩm đang có khuyến mãi
       if (coll?.onlyPromo && !promoMap.has(p.productId)) return false;
       if (sizeSet.size || colorSet.size) {
         const variants = variantMap[p.productId];
         if (!variants) return false;
-        const ok = variants.some((v) => (!sizeSet.size || sizeSet.has(v.size)) && (!colorSet.size || colorSet.has(v.color)));
+        const ok = variants.some((v) => (!sizeSet.size || sizeSet.has(v.size)) && (!colorSet.size || colorSet.has(colorKey(v.color))));
         if (!ok) return false;
       }
       if (priceRange) {
@@ -525,7 +533,7 @@ export default function ShopCollectionPage({ collection }) {
         ) : (
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
             {colorOptions.map((c) => {
-              const on = colors.includes(c);
+              const on = colors.some((x) => colorKey(x) === colorKey(c));
               const hex = colorHex(c);
               return (
                 <Box
@@ -533,7 +541,10 @@ export default function ShopCollectionPage({ collection }) {
                   component="button"
                   type="button"
                   aria-pressed={on}
-                  onClick={() => toggleIn('color', colors, c)}
+                  onClick={() =>
+                    // Bỏ chọn: xóa mọi cách viết của màu này trên đường dẫn (vd. link cũ có "đen")
+                    on ? update('color', colors.filter((x) => colorKey(x) !== colorKey(c))) : toggleIn('color', colors, c)
+                  }
                   sx={{
                     display: 'flex',
                     alignItems: 'center',
@@ -586,6 +597,7 @@ export default function ShopCollectionPage({ collection }) {
   );
 
   // Phân trang: ?page=2 ... (trang 1 thì không ghi lên đường dẫn)
+  const PAGE_SIZE = showFilters ? PAGE_SIZE_WITH_FILTERS : PAGE_SIZE_NO_FILTERS;
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.min(Math.max(1, Number(params.get('page')) || 1), totalPages);
   const shown = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);

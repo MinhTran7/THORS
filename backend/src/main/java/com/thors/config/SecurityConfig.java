@@ -175,6 +175,9 @@ public class SecurityConfig {
                                                 // đặt hàng, sổ địa chỉ, số đo, phối đồ theo số đo, mặc thử)
                                                 .requestMatchers(HttpMethod.POST, "/api/checkout")
                                                 .hasRole("CUSTOMER")
+                                                // Tính phí ship ở trang Đặt hàng
+                                                .requestMatchers("/api/checkout/shipping-fee")
+                                                .hasRole("CUSTOMER")
                                                 .requestMatchers("/api/cart", "/api/cart/**", "/api/addresses", "/api/addresses/**",
                                                                 "/api/customer/addresses", "/api/customer/addresses/**",
                                                                 "/api/body-profile/**", "/api/try-on/**")

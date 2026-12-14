@@ -31,6 +31,10 @@ public class FacebookWebhookController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cloudinary.Cloudinary cloudinary;
 
+    // Tính phí ship theo quãng đường, dùng chung với trang Đặt hàng của web
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.thors.module.order.service.ShippingFeeService shippingFees;
+
     private static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
 
     public FacebookWebhookController(FacebookService facebookService) {
@@ -87,22 +91,6 @@ public class FacebookWebhookController {
     public ResponseEntity<Collection<Map<String, Object>>> getConversations() {
         return ResponseEntity.ok(facebookService.getConversations());
     }
-
-    /**
-     * Đồng bộ toàn bộ lịch sử tin nhắn và hội thoại từ Facebook Graph API
-     */
-    @PostMapping("/sync")
-    public ResponseEntity<Map<String, Object>> syncConversations() {
-        facebookService.syncConversationsFromFacebook();
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "conversationsCount", facebookService.getConversations().size(),
-                "messagesCount", facebookService.getRecentMessages().size()
-        ));
-    }
-
-    // (Bỏ GET /sync - 26/11/2026: đồng bộ là thao tác ghi, GET không cần CSRF nên trang lạ cũng kích hoạt được;
-    //  FacebookPOSPage chỉ gọi POST /sync.)
 
     /**
      * Gửi tin nhắn trả lời khách hàng từ hệ thống THORS
@@ -172,6 +160,19 @@ public class FacebookWebhookController {
     @GetMapping("/address-check")
     public ResponseEntity<AddressCheckResponse> checkAddress(@RequestParam("address") String address) {
         return ResponseEntity.ok(facebookService.checkAddress(address));
+    }
+
+    /**
+     * Phí ship khách trả cho địa chỉ đang chốt (cùng cách tính với đơn web: tự giao miễn phí trong bán kính, ngoài
+     * bán kính theo phí GHN). Trả fee, source, distanceKm, freeRadiusKm.
+     */
+    @GetMapping("/shipping-fee")
+    public ResponseEntity<?> shippingFee(@RequestParam("province") String province,
+            @RequestParam("ward") String ward, @RequestParam("street") String street) {
+        if (shippingFees == null || province.isBlank() || ward.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Chưa tính được phí ship cho địa chỉ này."));
+        }
+        return ResponseEntity.ok(shippingFees.quote(province, ward, street));
     }
 
     /**
