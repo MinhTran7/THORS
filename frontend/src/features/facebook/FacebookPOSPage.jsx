@@ -477,7 +477,7 @@ export default function FacebookPOSPage() {
     const timer = setTimeout(() => {
       api(`/facebook/webhook/shipping-fee?${new URLSearchParams({ province: provinceName, ward: wardName, street })}`)
         .then((r) => {
-          if (!cancelled) setShipQuote({ status: 'ready', address, fee: Number(r?.fee) || 0, distanceKm: r?.distanceKm ?? null, byStreet: Boolean(r?.byStreet), areaDistanceKm: r?.areaDistanceKm ?? null });
+          if (!cancelled) setShipQuote({ status: 'ready', address, fee: Number(r?.fee) || 0, distanceKm: r?.distanceKm ?? null });
         })
         .catch(() => {
           if (!cancelled) setShipQuote({ status: 'error', address });
@@ -1296,7 +1296,8 @@ export default function FacebookPOSPage() {
         : payosFailed
           ? `\n💳 Hình thức thanh toán: Chuyển khoản. Shop sẽ gửi thông tin chuyển khoản cho bạn ngay sau tin nhắn này ạ.\n\n`
           : `\n💳 Bạn vui lòng quét mã VietQR hình bên dưới hoặc truy cập link sau để thanh toán online:\n` +
-            `${payUrl}\n\n`;
+            `${payUrl}\n` +
+            `⏰ Đơn được giữ 12 giờ, quá hạn chưa thanh toán sẽ tự hủy.\n\n`;
       const closingLine = isOnline
         ? 'Shop sẽ đóng gói và giao hàng ngay khi nhận được thanh toán ạ! ❤️'
         : 'Shop sẽ xác nhận và giao hàng cho bạn trong thời gian sớm nhất ạ! ❤️';

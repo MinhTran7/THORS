@@ -73,6 +73,12 @@ public class FacebookOrderRepository {
     }
 
     /** Thêm đơn vào bảng orders, trả order_id vừa tạo. */
+    /** Hạn thanh toán của đơn chuyển khoản: quá hạn chưa trả thì tự hủy, mã PayOS cũng hết hiệu lực cùng lúc. */
+    public void setPaymentDeadline(int orderId, int hours) {
+        jdbc.update("UPDATE orders SET payment_expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE order_id = ?",
+                hours, orderId);
+    }
+
     public int insertOrder(NewOrder o) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update(con -> {

@@ -164,11 +164,8 @@ public class FacebookWebhookController {
 
     /**
      * Phí ship khách trả cho địa chỉ đang chốt (cùng cách tính với đơn web: tự giao miễn phí trong bán kính, ngoài
-     * bán kính theo phí GHN). Trả fee, source, distanceKm, freeRadiusKm, byStreet, areaDistanceKm.
-     *
-     * <p>Khác đơn web: không định vị được địa điểm cụ thể thì tính theo tên đường (byStreet = true, người bán đã
-     * trao đổi trực tiếp với khách nên chấp nhận sai số dọc con đường). Chỉ biết Phường/Xã thì trả areaDistanceKm
-     * để tham khảo, không dùng để miễn ship.
+     * bán kính theo phí GHN; không tìm được địa chỉ chính xác thì lấy điểm giữa Phường/Xã). Trả fee, source,
+     * distanceKm, freeRadiusKm.
      */
     @GetMapping("/shipping-fee")
     public ResponseEntity<?> shippingFee(@RequestParam("province") String province,
@@ -176,36 +173,7 @@ public class FacebookWebhookController {
         if (shippingFees == null || province.isBlank() || ward.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Chưa tính được phí ship cho địa chỉ này."));
         }
-        var quote = shippingFees.quote(province, ward, street);
-        java.math.BigDecimal fee = quote.fee();
-        String source = quote.source();
-        Double distanceKm = quote.distanceKm();
-        Double areaDistanceKm = null;
-        boolean byStreet = false;
-        if (distanceKm == null) {
-            AddressCheckResponse place = facebookService.checkAddress(street + ", " + ward + ", " + province);
-            if (place != null && place.lat() != null && place.lng() != null) {
-                Double km = shippingFees.drivingKmFromStore(place.lat(), place.lng());
-                if ("AREA".equals(place.precision())) {
-                    areaDistanceKm = km;
-                } else if (km != null) {
-                    distanceKm = km;
-                    byStreet = "STREET".equals(place.precision());
-                    if (km <= quote.freeRadiusKm()) {
-                        fee = java.math.BigDecimal.ZERO;
-                        source = com.thors.module.order.service.ShippingFeeService.SOURCE_SELF;
-                    }
-                }
-            }
-        }
-        Map<String, Object> body = new java.util.LinkedHashMap<>();
-        body.put("fee", fee);
-        body.put("source", source);
-        body.put("distanceKm", distanceKm);
-        body.put("freeRadiusKm", quote.freeRadiusKm());
-        body.put("byStreet", byStreet);
-        body.put("areaDistanceKm", areaDistanceKm);
-        return ResponseEntity.ok(body);
+        return ResponseEntity.ok(shippingFees.quote(province, ward, street));
     }
 
     /**
