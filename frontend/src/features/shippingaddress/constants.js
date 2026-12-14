@@ -1,6 +1,6 @@
 // Giới hạn số địa chỉ và độ dài các ô
 export const MAX_ADDRESSES = 5;
-export const NAME_MIN = 4;
+export const NAME_MIN = 2;
 export const NAME_MAX = 30;
 export const DETAIL_MIN = 2;
 export const DETAIL_MAX = 255;

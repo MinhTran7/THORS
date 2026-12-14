@@ -51,7 +51,8 @@ export const WALLET_TABS = [
 export const CHANNEL_FILTERS = [
   ['', 'Tất cả'],
   ['In-Store', 'Tại quầy'],
-  ['Online', 'Online']
+  ['Online', 'Online'],
+  ['Facebook', 'Facebook']
 ];
 
 // Báo cáo rỗng khi không tải được
