@@ -327,6 +327,67 @@ class PayOSServiceUnitTest {
     }
 
     // ------------------------------------------------------------------
+    // createPaymentLink: mở lại mã QR cũ khi đơn còn hạn
+
+    private static final String OLD_REF = "1765000000000";
+
+    private static PaymentRepository.SavedLink savedLink() {
+        return new PaymentRepository.SavedLink(OLD_REF, 200000, "https://pay.payos.vn/web/old", "000201old",
+                "123456789", "THORS SHOP", "970422");
+    }
+
+    @Test
+    void createLink_reopensPendingLinkInsteadOfCreatingNewOne() {
+        responses.put("/v2/payment-requests/" + OLD_REF, "{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"PENDING\"}}");
+        when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
+        when(paymentRepository.secondsUntilPaymentDeadline(10)).thenReturn(Optional.of(300L));
+        when(paymentRepository.findLatestPendingLink(10)).thenReturn(Optional.of(savedLink()));
+
+        PaymentLinkResponse res = service.createPaymentLink(account(1, "CUSTOMER"), new CreatePaymentLinkRequest(10, null, null));
+
+        assertEquals(Long.parseLong(OLD_REF), res.getOrderCode());
+        assertEquals("https://pay.payos.vn/web/old", res.getCheckoutUrl());
+        assertEquals("000201old", res.getQrCode());
+        assertEquals("970422", res.getBin());
+        assertEquals("PENDING", res.getStatus());
+        assertEquals(300L, res.getExpiresInSeconds());
+        verify(paymentRepository, never()).insertPaymentAttempt(anyInt(), anyString(), anyLong(), anyString());
+        verify(paymentRepository, never()).findOrderItems(anyInt());
+    }
+
+    @Test
+    void createLink_oldLinkCancelledOnPayosCreatesNewOne() {
+        responses.put("/v2/payment-requests/" + OLD_REF, "{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"CANCELLED\"}}");
+        responses.put("/v2/payment-requests", "{\"code\":\"00\",\"desc\":\"success\",\"data\":{"
+                + "\"checkoutUrl\":\"https://pay.payos.vn/web/new\",\"qrCode\":\"000201new\"}}");
+        when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
+        when(paymentRepository.secondsUntilPaymentDeadline(10)).thenReturn(Optional.of(300L));
+        when(paymentRepository.findLatestPendingLink(10)).thenReturn(Optional.of(savedLink()));
+        when(paymentRepository.findOrderItems(10)).thenReturn(List.of());
+
+        PaymentLinkResponse res = service.createPaymentLink(account(1, "CUSTOMER"), new CreatePaymentLinkRequest(10, null, null));
+
+        assertEquals("000201new", res.getQrCode());
+        String newRef = String.valueOf(res.getOrderCode());
+        assertNotEquals(OLD_REF, newRef);
+        verify(paymentRepository).insertPaymentAttempt(10, newRef, 200000L, "PAYOS");
+        verify(paymentRepository).saveLinkDetails(newRef, "https://pay.payos.vn/web/new", "000201new", null, null, null);
+    }
+
+    @Test
+    void createLink_oldLinkAlreadyPaidDoesNotCreateNewOne() {
+        responses.put("/v2/payment-requests/" + OLD_REF, "{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"PAID\"}}");
+        when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
+        when(paymentRepository.secondsUntilPaymentDeadline(10)).thenReturn(Optional.of(300L));
+        when(paymentRepository.findLatestPendingLink(10)).thenReturn(Optional.of(savedLink()));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.createPaymentLink(account(1, "CUSTOMER"), new CreatePaymentLinkRequest(10, null, null)));
+        assertApi(ex, 400, "ALREADY_PAID", "Đơn hàng đã được thanh toán thành công trước đó.");
+        verify(paymentRepository, never()).insertPaymentAttempt(anyInt(), anyString(), anyLong(), anyString());
+    }
+
+    // ------------------------------------------------------------------
     // handleWebhook
     // ------------------------------------------------------------------
 
