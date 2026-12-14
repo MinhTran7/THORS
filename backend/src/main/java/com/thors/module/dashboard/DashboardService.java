@@ -129,11 +129,11 @@ public class DashboardService {
         result.put("generatedAt", LocalDateTime.now().toString());
         Map<String, Object> sales = sales(fromTime, toTime, onlyCreator);
         List<Map<String, Object>> daily = daily(start, end, fromTime, toTime, onlyCreator, monthly);
-        Map<Integer, BigDecimal> soldCost = null;
+        WarehouseInventory.ProfitCosts costs = null;
         if (owner) {
-            // Lợi nhuận chỉ Owner xem (giá vốn là số liệu riêng của chủ cửa hàng)
-            soldCost = inventory.soldUnitCosts();
-            profit(sales, daily, fromTime, toTime, monthly, soldCost);
+            // Lợi nhuận chỉ Owner xem (giá vốn, hao hụt là số liệu riêng của chủ cửa hàng)
+            costs = inventory.profitCosts();
+            profit(sales, daily, fromTime, toTime, monthly, costs);
         }
         result.put("sales", sales);
         result.put("daily", daily);
@@ -144,7 +144,7 @@ public class DashboardService {
             result.put("pending", pending());
             result.put("shop", shop());
             // Thuế theo năm dương lịch: năm đang lọc (lọc theo năm) hoặc năm của ngày kết thúc
-            result.put("tax", tax(monthly ? start.getYear() : end.getYear(), soldCost));
+            result.put("tax", tax(monthly ? start.getYear() : end.getYear(), costs));
         }
         return result;
     }
@@ -263,7 +263,7 @@ public class DashboardService {
     }
 
     // ------------------------------------------------------------------
-    // Lợi nhuận gộp = doanh thu thuần − giá vốn hàng bán
+    // Lợi nhuận = doanh thu thuần − giá vốn hàng bán − hao hụt
     // ------------------------------------------------------------------
 
     /**
@@ -271,10 +271,16 @@ public class DashboardService {
      * Giá vốn đơn vị lấy theo bình quân gia quyền liên hoàn lúc xuất kho (cùng cách tính màn hình Tồn kho);
      * dòng chưa có (đơn chưa trừ kho, hoặc hàng tồn không có chứng từ giá) dùng giá nhập bình quân của
      * biến thể; không có phiếu nhập nào thì tính giá vốn 0 và đếm vào costMissingItems.
+     *
+     * <p>Hao hụt (tính vào ngày xảy ra, không theo ngày bán): hàng mất lúc nhập kho (vẫn trả NCC đủ) và kiểm kê
+     * thiếu, trừ phần kiểm kê "Tìm lại hàng đã báo mất". Thu nhập khác: kiểm kê dư "Thừa chưa rõ nguồn gốc" theo giá
+     * vốn bình quân. Lợi nhuận = doanh thu thuần − giá vốn − hao hụt + thu nhập khác.
+     * Xem {@link WarehouseInventory#profitCosts()}.
      */
     private void profit(
             Map<String, Object> sales, List<Map<String, Object>> daily, LocalDateTime from, LocalDateTime to,
-            boolean monthly, Map<Integer, BigDecimal> soldCost) {
+            boolean monthly, WarehouseInventory.ProfitCosts costs) {
+        Map<Integer, BigDecimal> soldCost = costs.sold();
 
         Map<Integer, BigDecimal> receiptAvg = new HashMap<>();
         for (Map<String, Object> r : jdbc.queryForList(
@@ -318,15 +324,43 @@ public class DashboardService {
             totalCost = totalCost.add(cost);
         }
 
+        // Hao hụt: thời điểm là giờ DB (UTC) như orders.order_date; gom ngày theo giờ Việt Nam (+7)
+        Map<String, BigDecimal> lossByDay = new HashMap<>();
+        BigDecimal lost = BigDecimal.ZERO, found = BigDecimal.ZERO, otherIncome = BigDecimal.ZERO;
+        for (WarehouseInventory.Shrink sh : costs.shrinkage()) {
+            if (sh.at() == null || sh.at().isBefore(from) || !sh.at().isBefore(to)) {
+                continue;
+            }
+            // amount âm = tiền được thêm, nên trừ vào "mất" của ngày đó (lợi nhuận ngày tăng)
+            lossByDay.merge(bucket(sh.at().plusHours(7).toLocalDate(), monthly), sh.amount(), BigDecimal::add);
+            if ("COUNT_UNKNOWN".equals(sh.kind())) {
+                otherIncome = otherIncome.add(sh.amount().negate());
+            } else if (sh.amount().signum() > 0) {
+                lost = lost.add(sh.amount());
+            } else {
+                found = found.add(sh.amount().negate());
+            }
+        }
+        BigDecimal shrinkage = lost.subtract(found);
+
         for (Map<String, Object> row : daily) {
             BigDecimal cost = costByDay.getOrDefault((String) row.get("date"), BigDecimal.ZERO);
+            BigDecimal loss = lossByDay.getOrDefault((String) row.get("date"), BigDecimal.ZERO);
             row.put("cost", cost.setScale(0, RoundingMode.HALF_UP));
-            row.put("profit", ((BigDecimal) row.get("total")).subtract(cost).setScale(0, RoundingMode.HALF_UP));
+            row.put("shrinkage", loss.setScale(0, RoundingMode.HALF_UP));
+            row.put("profit", ((BigDecimal) row.get("total")).subtract(cost).subtract(loss)
+                    .setScale(0, RoundingMode.HALF_UP));
         }
 
         BigDecimal net = (BigDecimal) sales.get("netRevenue");
-        BigDecimal profit = net.subtract(totalCost);
+        BigDecimal profit = net.subtract(totalCost).subtract(shrinkage).add(otherIncome);
         sales.put("costOfGoods", totalCost.setScale(0, RoundingMode.HALF_UP));
+        // shrinkage = hao hụt ròng; shrinkageLost = mất (nhập kho + kiểm kê thiếu); shrinkageFound = tìm lại hàng đã báo mất
+        sales.put("shrinkage", shrinkage.setScale(0, RoundingMode.HALF_UP));
+        sales.put("shrinkageLost", lost.setScale(0, RoundingMode.HALF_UP));
+        sales.put("shrinkageFound", found.setScale(0, RoundingMode.HALF_UP));
+        // Thu nhập khác: hàng kiểm kê thừa chưa rõ nguồn gốc (theo giá vốn bình quân)
+        sales.put("otherIncome", otherIncome.setScale(0, RoundingMode.HALF_UP));
         sales.put("profit", profit.setScale(0, RoundingMode.HALF_UP));
         sales.put("profitMargin", net.signum() > 0
                 ? profit.multiply(BigDecimal.valueOf(100)).divide(net, 1, RoundingMode.HALF_UP)
@@ -355,13 +389,13 @@ public class DashboardService {
      *       15% × (doanh thu − chi phí); cộng GTGT 1% × doanh thu;
      *   <li>&gt; 3 tỷ: TNCN bắt buộc theo lợi nhuận, 15% (đến 50 tỷ) hoặc 17% (trên 50 tỷ); cộng GTGT 1%.
      * </ul>
-     * Chi phí = giá vốn hàng bán (theo phiếu nhập có đơn giá). Lợi nhuận âm thì thuế TNCN theo lợi nhuận = 0.
+     * Chi phí = giá vốn hàng bán (theo phiếu nhập có đơn giá) + hao hụt. Lợi nhuận âm thì thuế TNCN theo lợi nhuận = 0.
      */
-    private Map<String, Object> tax(int year, Map<Integer, BigDecimal> soldCost) {
+    private Map<String, Object> tax(int year, WarehouseInventory.ProfitCosts costs) {
         LocalDateTime from = vnStartOfDayUtc(LocalDate.of(year, 1, 1));
         LocalDateTime to = vnStartOfDayUtc(LocalDate.of(year + 1, 1, 1));
         Map<String, Object> yearSales = sales(from, to, null);
-        profit(yearSales, new ArrayList<>(), from, to, false, soldCost);
+        profit(yearSales, new ArrayList<>(), from, to, false, costs);
 
         BigDecimal revenue = (BigDecimal) yearSales.get("netRevenue");
         BigDecimal cost = (BigDecimal) yearSales.get("costOfGoods");
@@ -400,6 +434,8 @@ public class DashboardService {
         tax.put("finished", year < LocalDate.now().getYear()); // năm chưa hết = tạm tính
         tax.put("revenue", revenue);
         tax.put("costOfGoods", cost);
+        tax.put("shrinkage", yearSales.get("shrinkage"));
+        tax.put("otherIncome", yearSales.get("otherIncome"));
         tax.put("profit", profit.setScale(0, RoundingMode.HALF_UP));
         tax.put("costMissingItems", yearSales.get("costMissingItems"));
         tax.put("bracket", bracket);

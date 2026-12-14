@@ -262,6 +262,9 @@ function TaxCard({ tax }) {
             value={money(tax.profit)}
             note={
               `Chi phí = giá vốn ${money(tax.costOfGoods)}` +
+              (toNumber(tax.shrinkage) > 0 ? ` + hao hụt ${money(tax.shrinkage)}` : '') +
+              (toNumber(tax.shrinkage) < 0 ? ` − tìm lại hàng mất ${money(-toNumber(tax.shrinkage))}` : '') +
+              (toNumber(tax.otherIncome) > 0 ? ` · Thu nhập khác (hàng thừa) ${money(tax.otherIncome)}` : '') +
               (toNumber(tax.costMissingItems) > 0 ? ` · ${count(tax.costMissingItems)} dòng chưa có giá vốn` : '')
             }
           />
@@ -417,7 +420,7 @@ function StoreDashboard({ account }) {
     rows.forEach((d) => {
       const key = String(d.date).slice(0, 7);
       const m = months.get(key) ?? { date: key };
-      ['IN_STORE', 'WEB', 'FACEBOOK', 'total', 'cost', 'profit'].forEach((k) => {
+      ['IN_STORE', 'WEB', 'FACEBOOK', 'total', 'cost', 'shrinkage', 'profit'].forEach((k) => {
         if (d[k] != null) m[k] = toNumber(m[k]) + toNumber(d[k]);
       });
       months.set(key, m);
@@ -455,10 +458,13 @@ function StoreDashboard({ account }) {
           highlight: true
         },
         {
-          label: 'Lợi nhuận gộp',
+          label: 'Lợi nhuận',
           value: sales ? money(sales.profit) : null,
           note: sales
             ? `Giá vốn ${money(sales.costOfGoods)}` +
+              (toNumber(sales.shrinkage) > 0 ? ` · Hao hụt ${money(sales.shrinkage)}` : '') +
+              (toNumber(sales.shrinkage) < 0 ? ` · Tìm lại hàng mất bù ${money(-toNumber(sales.shrinkage))}` : '') +
+              (toNumber(sales.otherIncome) > 0 ? ` · Thu nhập khác (hàng thừa) ${money(sales.otherIncome)}` : '') +
               (sales.profitMargin != null ? ` · Biên ${String(sales.profitMargin).replace('.', ',')}%` : '') +
               (toNumber(sales.costMissingItems) > 0 ? ` · ${count(sales.costMissingItems)} dòng chưa có giá vốn` : '')
             : '',
@@ -630,7 +636,7 @@ function StoreDashboard({ account }) {
             }
             subtitle={
               `Doanh thu thuần (đã thu tiền, trừ hoàn tiền) theo ${monthly ? 'tháng' : 'ngày'} đặt đơn, chia theo kênh bán` +
-              (owner ? '; cột xanh lá là lợi nhuận gộp' : '')
+              (owner ? '; cột xanh lá là lợi nhuận (đã trừ giá vốn, hao hụt; cộng hàng thừa)' : '')
             }
           >
             {!data && loading ? (

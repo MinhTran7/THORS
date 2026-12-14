@@ -29,7 +29,7 @@ public class StockCountItemEntity {
     @Column(name = "counted_quantity")
     public Integer countedQuantity;
 
-    /** Bắt buộc khi lệch: COUNT_ERROR / DAMAGED / LOST / FOUND / MISSING_DOCUMENT. */
+    /** Bắt buộc khi lệch: COUNT_ERROR / DAMAGED / LOST / FOUND / UNKNOWN_SURPLUS (MISSING_DOCUMENT: phiếu cũ). */
     @Column(name = "reason_code")
     public String reasonCode;
 

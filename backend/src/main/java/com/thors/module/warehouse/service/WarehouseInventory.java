@@ -127,20 +127,77 @@ public class WarehouseInventory {
      * quantity returns to 0 (all goods of unknown cost have left), then it starts clean again.
      */
     private Map<Integer, Cost[]> replay(LocalDateTime... cuts) {
-        return replay(new HashMap<>(), cuts);
+        return replay(new HashMap<>(), null, cuts);
     }
 
     /**
-     * Giá vốn đơn vị lúc xuất kho của từng dòng đơn (order_item_id → giá bình quân tại thời điểm ORDER_OUT),
-     * dùng cho lợi nhuận trên bảng điều khiển. Dòng không có trong map = chưa có giá vốn.
+     * Một khoản lệch kho tính vào lợi nhuận: {@code at} = giờ DB (như orders.order_date); {@code amount} &gt; 0 là
+     * tiền mất, &lt; 0 là tiền được thêm. kind:
+     *
+     * <ul>
+     *   <li>RECEIPT_LOSS: mất lúc nhập kho; COUNT_SHORT: kiểm kê thiếu (hao hụt);
+     *   <li>COUNT_SURPLUS: kiểm kê dư "Tìm lại hàng đã báo mất" (bù lại hao hụt);
+     *   <li>COUNT_UNKNOWN: kiểm kê dư "Thừa chưa rõ nguồn gốc" (thu nhập khác, không trộn vào hao hụt).
+     * </ul>
      */
-    public Map<Integer, BigDecimal> soldUnitCosts() {
+    public record Shrink(LocalDateTime at, String kind, BigDecimal amount) {}
+
+    /** sold: order_item_id → giá vốn đơn vị lúc xuất kho; shrinkage: mọi khoản hao hụt từ đầu lịch sử. */
+    public record ProfitCosts(Map<Integer, BigDecimal> sold, List<Shrink> shrinkage) {}
+
+    /**
+     * Số liệu cho lợi nhuận trên bảng điều khiển (một lần chạy lại sổ kho):
+     *
+     * <ul>
+     *   <li>Giá vốn đơn vị lúc xuất kho của từng dòng đơn (giá bình quân tại thời điểm ORDER_OUT). Dòng không có
+     *       trong map = chưa có giá vốn.
+     *   <li>Hao hụt khi nhập: phiếu nhập Owner chốt "mất hàng" giữ số và tiền trên phiếu (vẫn trả NCC đủ) nhưng
+     *       kho chỉ cộng số đã đếm; phần chênh × đơn giá nhập, tính vào lúc chốt phiếu.
+     *   <li>Kiểm kê thiếu: số thiếu × giá vốn bình quân lúc xác nhận. Kiểm kê dư lý do "Tìm lại hàng đã báo mất":
+     *       số dư × giá vốn bình quân, trừ bù vào hao hụt. "Thừa chưa rõ nguồn gốc": số dư × giá vốn bình quân, là
+     *       thu nhập khác (cộng vào lợi nhuận, ghi riêng).
+     *       Biến thể chưa có giá vốn thì bỏ qua.
+     * </ul>
+     */
+    /**
+     * Các dòng phiếu nhập bị mất hàng lúc nhập kho (Owner chốt "mất hàng"): receipt_id, detail_id, confirmed_at,
+     * unit_price, lost = số trên phiếu − số kho đã cộng. Dùng cho hao hụt trên bảng điều khiển và cho kiểm kê
+     * "Tìm lại hàng đã báo mất". Phiếu cũ (trước bước quét tem, scanned_quantity = 0) đã cộng đủ kho nên không bị
+     * tính; phiếu phải có ít nhất một lần cộng kho, để dữ liệu nhập tay không có sổ kho không bị coi là mất cả phiếu.
+     */
+    static final String RECEIPT_LOSS_SQL =
+            """
+            SELECT r.receipt_id,i.detail_id,r.confirmed_at,i.unit_price,i.quantity-COALESCE(mv.moved,0) AS lost
+            FROM stock_receipt_item i JOIN stock_receipt r ON r.receipt_id=i.receipt_id
+            LEFT JOIN (SELECT receipt_item_id,SUM(quantity_change) AS moved FROM stock_adjustment
+              WHERE movement_type='RECEIPT' GROUP BY receipt_item_id) mv ON mv.receipt_item_id=i.receipt_item_id
+            WHERE r.receipt_type='RECEIPT' AND r.confirmed_at IS NOT NULL
+              AND r.status NOT IN ('DRAFT','PENDING_CONFIRMATION','APPROVED','REJECTED','CANCELLED')
+              AND i.scanned_quantity<i.quantity AND i.quantity>COALESCE(mv.moved,0)
+              AND EXISTS (SELECT 1 FROM stock_adjustment m JOIN stock_receipt_item i2 ON i2.receipt_item_id=m.receipt_item_id
+                WHERE i2.receipt_id=r.receipt_id AND m.movement_type='RECEIPT')
+            """;
+
+    public ProfitCosts profitCosts() {
         var sold = new HashMap<Integer, BigDecimal>();
-        replay(sold);
-        return sold;
+        var shrink = new ArrayList<Shrink>();
+        replay(sold, shrink);
+        for (var r : s.migrated(() -> s.jdbc().queryForList(RECEIPT_LOSS_SQL)))
+            shrink.add(new Shrink(
+                    time(r.get("confirmed_at")),
+                    "RECEIPT_LOSS",
+                    ((BigDecimal) r.get("unit_price")).multiply(BigDecimal.valueOf(num(r, "lost")))));
+        return new ProfitCosts(sold, shrink);
     }
 
-    private Map<Integer, Cost[]> replay(Map<Integer, BigDecimal> sold, LocalDateTime... cuts) {
+    /** request_key của dòng kiểm kê là "count:{phiếu}:{dòng}" → "{phiếu}:{biến thể}"; không phải kiểm kê → null. */
+    private static String countKey(Object requestKey, int detail) {
+        if (!(requestKey instanceof String k) || !k.startsWith("count:")) return null;
+        String[] p = k.split(":");
+        return p.length < 3 ? null : p[1] + ":" + detail;
+    }
+
+    private Map<Integer, Cost[]> replay(Map<Integer, BigDecimal> sold, List<Shrink> shrink, LocalDateTime... cuts) {
         var states = new HashMap<Integer, Cost>();
         for (var v :
                 s.jdbc()
@@ -154,6 +211,12 @@ public class WarehouseInventory {
                         "%d sản phẩm tồn trước lịch sử kho, không có chứng từ giá", c.qty));
             states.put(num(v, "detail_id"), c);
         }
+        // Kiểm kê dư lý do "Tìm lại hàng đã báo mất": "phiếu kiểm kê:biến thể" (chỉ cần khi tính hao hụt)
+        var found = new HashSet<String>();
+        if (shrink != null)
+            for (var f : s.jdbc().queryForList(
+                    "SELECT DISTINCT count_id,detail_id FROM stock_count_item WHERE reason_code='FOUND'"))
+                found.add(num(f, "count_id") + ":" + num(f, "detail_id"));
         var result = new HashMap<Integer, Cost[]>();
         // sold: order_item_id -> unit cost when sold (filled for the caller)
         int next = 0;
@@ -161,7 +224,7 @@ public class WarehouseInventory {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT m.detail_id,m.quantity_change,m.movement_type,m.adjusted_at,m.order_item_id,
+                SELECT m.detail_id,m.quantity_change,m.movement_type,m.adjusted_at,m.order_item_id,m.request_key,
                   i.unit_price AS line_price,rri.order_item_id AS returned_item
                 FROM stock_adjustment m LEFT JOIN stock_receipt_item i ON i.receipt_item_id=m.receipt_item_id
                 LEFT JOIN return_request_item rri ON rri.return_request_item_id=m.return_request_item_id
@@ -192,6 +255,15 @@ public class WarehouseInventory {
                         };
                 if (unit == null) c.inUnpriced += change;
                 else c.inValue = c.inValue.add(unit.multiply(BigDecimal.valueOf(change)));
+                // Kiểm kê dư (tồn kho luôn được cộng theo giá vốn bình quân lúc đó): "Tìm lại hàng đã báo mất" bù lại
+                // hao hụt; "Thừa chưa rõ nguồn gốc" là thu nhập khác (như kế toán: tài sản thừa không rõ nguyên nhân).
+                if (shrink != null && "ADJUSTMENT".equals(type) && unit != null && c.known)
+                    shrink.add(new Shrink(
+                            at,
+                            found.contains(countKey(m.get("request_key"), num(m, "detail_id")))
+                                    ? "COUNT_SURPLUS"
+                                    : "COUNT_UNKNOWN",
+                            unit.multiply(BigDecimal.valueOf(change)).negate()));
                 if (unit == null)
                     c.unknown("RECEIPT".equals(type)
                             ? "Có lần nhập không có đơn giá"
@@ -205,6 +277,9 @@ public class WarehouseInventory {
                     if (unit == null) unit = BigDecimal.ZERO;
                     if ("ORDER_OUT".equals(type) && m.get("order_item_id") != null)
                         sold.put(num(m, "order_item_id"), unit);
+                    // Kiểm kê thiếu: mất hàng theo giá vốn bình quân lúc đó
+                    if (shrink != null && "ADJUSTMENT".equals(type) && unit.signum() > 0)
+                        shrink.add(new Shrink(at, "COUNT_SHORT", unit.multiply(BigDecimal.valueOf(q))));
                     c.value = c.value.subtract(unit.multiply(BigDecimal.valueOf(q))).max(BigDecimal.ZERO);
                 }
                 c.qty -= q;

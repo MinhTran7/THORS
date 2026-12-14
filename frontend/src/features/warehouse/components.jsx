@@ -420,7 +420,17 @@ export function PhotoPicker({ keys, onChange, anyone = false, title = 'Ảnh th�
  * children: nội dung thêm dưới câu mô tả; blocked: chưa cho bấm Xác nhận (vd còn mục chưa chọn).
  * suggestedReason: lý do ghi sẵn (sửa/xóa được); đổi gợi ý thì ô lý do đổi theo nếu người dùng chưa tự sửa.
  */
-export function ActionDialog({ title, text, reason = false, onConfirm, onClose, children = null, blocked = false, suggestedReason = '' }) {
+export function ActionDialog({
+  title,
+  text,
+  reason = false,
+  reasonLabel = 'Lý do',
+  onConfirm,
+  onClose,
+  children = null,
+  blocked = false,
+  suggestedReason = ''
+}) {
   const [value, setValue] = useState(suggestedReason);
   const [lastSuggestion, setLastSuggestion] = useState(suggestedReason);
   if (suggestedReason !== lastSuggestion) {
@@ -440,7 +450,7 @@ export function ActionDialog({ title, text, reason = false, onConfirm, onClose, 
         {reason && (
           <Field
             id="warehouse-reason"
-            label="Lý do"
+            label={reasonLabel}
             value={value}
             onChange={(e) => setValue(e.target.value)}
             multiline
