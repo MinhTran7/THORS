@@ -14,6 +14,7 @@ import VerifyPage from 'features/auth/pages/VerifyPage';
 import ResetPage from 'features/auth/pages/ResetPage';
 import FacebookComplete from 'features/auth/pages/FacebookComplete';
 import GoogleCallback from 'features/auth/pages/GoogleCallback';
+import LegalPage from 'features/auth/pages/LegalPage';
 import ProfilePage from 'features/account/pages/ProfilePage';
 import UpdateProfilePage from 'features/account/pages/UpdateProfilePage';
 import ChangePasswordPage from 'features/account/pages/ChangePasswordPage';
@@ -94,6 +95,8 @@ export default createBrowserRouter([
   { path: '/auth/facebook/complete', element: <FacebookComplete /> },
   { path: '/auth/facebook/callback', element: <GoogleCallback provider="facebook" /> },
   { path: '/auth/google/callback', element: <GoogleCallback /> },
+  { path: '/chinh-sach-bao-mat', element: <LegalPage type="privacy" /> },
+  { path: '/xoa-du-lieu', element: <LegalPage type="deletion" /> },
 
   {
     // Khung chung: đã đăng nhập thì có sidebar + header (ThorsLayout), chưa đăng nhập thì trang trần.
@@ -228,4 +231,4 @@ export default createBrowserRouter([
       </ShopAuthShell>
     )
   }
-]);
+]);

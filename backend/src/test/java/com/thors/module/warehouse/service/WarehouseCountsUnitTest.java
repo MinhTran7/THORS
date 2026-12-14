@@ -364,8 +364,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC038 - B - Đã bán hết (rời kệ A1), kiểm kê đếm dư 2 → tồn 2, hàng về lại kệ A1")
-    void utc038() {
+    @DisplayName("UTC022 - B - Đã bán hết (rời kệ A1), kiểm kê đếm dư 2 → tồn 2, hàng về lại kệ A1")
+    void utc022() {
       db.update("UPDATE product_detail SET stock_quantity=0 WHERE detail_id=1");
       db.update("UPDATE product_location SET quantity=0 WHERE product_location_id=?", loc);
       int id = create(OWNER, 2, "UNKNOWN_SURPLUS");
@@ -375,8 +375,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC022 - A - Xác nhận phiếu đã hủy → 409 WAREHOUSE_CONFLICT")
-    void utc022() {
+    @DisplayName("UTC023 - A - Xác nhận phiếu đã hủy → 409 WAREHOUSE_CONFLICT")
+    void utc023() {
       int id = create(FAMILY, 20, null);
       run(() -> counts.end(FAMILY, id, "cancel", "đếm lại"));
       var e = fails(() -> counts.confirm(OWNER, id));
@@ -384,8 +384,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC023 - B - Đếm cả biến thể còn 0: tồn về 0, gỡ khỏi kệ A1, chủ cửa hàng nhận thông báo Hết hàng")
-    void utc023() {
+    @DisplayName("UTC024 - B - Đếm cả biến thể còn 0: tồn về 0, gỡ khỏi kệ A1, chủ cửa hàng nhận thông báo Hết hàng")
+    void utc024() {
       int id = create(OWNER, 0, "LOST");
       var result = run(() -> counts.confirm(OWNER, id));
       assertEquals("CONFIRMED", result.get("status"));
@@ -399,8 +399,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC024 - B - Đếm thiếu xuống dưới số đơn bán đang giữ: vẫn xác nhận, trả cảnh báo")
-    void utc024() {
+    @DisplayName("UTC025 - B - Đếm thiếu xuống dưới số đơn bán đang giữ: vẫn xác nhận, trả cảnh báo")
+    void utc025() {
       hold(1, 15);
       int id = create(OWNER, 13, "LOST");
       var result = run(() -> counts.confirm(OWNER, id));
@@ -416,8 +416,8 @@ class WarehouseCountsUnitTest {
   @DisplayName("end(Account a, int id, String action, String reason)")
   class End {
     @Test
-    @DisplayName("UTC025 - N - Chủ cửa hàng từ chối phiếu chờ xác nhận có lý do: trạng thái Từ chối, lưu lý do")
-    void utc025() {
+    @DisplayName("UTC026 - N - Chủ cửa hàng từ chối phiếu chờ xác nhận có lý do: trạng thái Từ chối, lưu lý do")
+    void utc026() {
       int id = create(FAMILY, 18, "DAMAGED");
       run(() -> counts.submit(FAMILY, id));
       var doc = run(() -> counts.end(OWNER, id, "reject", "  Đếm sai ô  "));
@@ -428,8 +428,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC026 - A - Từ chối phiếu còn nháp (chưa gửi xác nhận) → 409 WAREHOUSE_CONFLICT")
-    void utc026() {
+    @DisplayName("UTC027 - A - Từ chối phiếu còn nháp (chưa gửi xác nhận) → 409 WAREHOUSE_CONFLICT")
+    void utc027() {
       int id = create(FAMILY, 20, null);
       error(fails(() -> counts.end(OWNER, id, "reject", "Sai")), 409, "WAREHOUSE_CONFLICT",
           "Chỉ từ chối được phiếu đang chờ xác nhận.");
@@ -437,8 +437,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC027 - A - Người nhà từ chối phiếu → 403 WAREHOUSE_FORBIDDEN")
-    void utc027() {
+    @DisplayName("UTC028 - A - Người nhà từ chối phiếu → 403 WAREHOUSE_FORBIDDEN")
+    void utc028() {
       int id = create(FAMILY, 20, null);
       run(() -> counts.submit(FAMILY, id));
       error(fails(() -> counts.end(FAMILY, id, "reject", "Sai")), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
@@ -446,8 +446,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC028 - B - Lý do chỉ có khoảng trắng → 409 WAREHOUSE_CONFLICT")
-    void utc028() {
+    @DisplayName("UTC029 - B - Lý do chỉ có khoảng trắng → 409 WAREHOUSE_CONFLICT")
+    void utc029() {
       int id = create(FAMILY, 20, null);
       run(() -> counts.submit(FAMILY, id));
       var e = fails(() -> counts.end(OWNER, id, "reject", "   "));
@@ -455,8 +455,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC029 - N - Người nhà hủy phiếu nháp của mình: trạng thái Đã hủy")
-    void utc029() {
+    @DisplayName("UTC030 - N - Người nhà hủy phiếu nháp của mình: trạng thái Đã hủy")
+    void utc030() {
       int id = create(FAMILY, 20, null);
       var doc = run(() -> counts.end(FAMILY, id, "cancel", "Đếm lại"));
       assertEquals("CANCELLED", doc.get("status"));
@@ -465,8 +465,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC030 - A - Người nhà khác hủy phiếu không phải mình lập → 403 WAREHOUSE_FORBIDDEN")
-    void utc030() {
+    @DisplayName("UTC031 - A - Người nhà khác hủy phiếu không phải mình lập → 403 WAREHOUSE_FORBIDDEN")
+    void utc031() {
       int id = create(FAMILY, 20, null);
       error(fails(() -> counts.end(FAMILY2, id, "cancel", "Đếm lại")), 403, "WAREHOUSE_FORBIDDEN",
           "Chỉ người lập phiếu hoặc chủ cửa hàng được hủy.");
@@ -474,8 +474,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC031 - A - Hủy phiếu đã xác nhận → 409 WAREHOUSE_CONFLICT, tồn giữ nguyên")
-    void utc031() {
+    @DisplayName("UTC032 - A - Hủy phiếu đã xác nhận → 409 WAREHOUSE_CONFLICT, tồn giữ nguyên")
+    void utc032() {
       int id = create(OWNER, 18, "DAMAGED");
       run(() -> counts.confirm(OWNER, id));
       error(fails(() -> counts.end(OWNER, id, "cancel", "Nhầm")), 409, "WAREHOUSE_CONFLICT",
@@ -489,8 +489,8 @@ class WarehouseCountsUnitTest {
   @DisplayName("detail(Account a, int id)")
   class Detail {
     @Test
-    @DisplayName("UTC032 - N - Xem phiếu đang mở: mỗi dòng có tồn hiện tại và cờ đã đổi sau khi đếm")
-    void utc032() {
+    @DisplayName("UTC033 - N - Xem phiếu đang mở: mỗi dòng có tồn hiện tại và cờ đã đổi sau khi đếm")
+    void utc033() {
       db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=2");
       int id = id(run(() -> counts.create(FAMILY, count(
           new CountLine(1, 20, null, null), new CountLine(2, 3, null, null)))), "count_id");
@@ -506,8 +506,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC033 - A - Xem phiếu không tồn tại → 404 NOT_FOUND")
-    void utc033() {
+    @DisplayName("UTC034 - A - Xem phiếu không tồn tại → 404 NOT_FOUND")
+    void utc034() {
       error(fails(() -> counts.detail(OWNER, 999)), 404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
     }
   }
@@ -516,8 +516,8 @@ class WarehouseCountsUnitTest {
   @DisplayName("list(Account a, Integer detail)")
   class ListCounts {
     @Test
-    @DisplayName("UTC034 - N - Danh sách lọc theo biến thể: chỉ phiếu có dòng của biến thể đó, kèm số dòng lệch")
-    void utc034() {
+    @DisplayName("UTC035 - N - Danh sách lọc theo biến thể: chỉ phiếu có dòng của biến thể đó, kèm số dòng lệch")
+    void utc035() {
       int first = create(FAMILY, 18, "DAMAGED");
       db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=2");
       run(() -> counts.create(FAMILY, count(new CountLine(2, 3, null, null))));
@@ -532,8 +532,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC035 - A - Khách hàng (CUSTOMER) xem danh sách kiểm kê → 403 WAREHOUSE_FORBIDDEN")
-    void utc035() {
+    @DisplayName("UTC036 - A - Khách hàng (CUSTOMER) xem danh sách kiểm kê → 403 WAREHOUSE_FORBIDDEN")
+    void utc036() {
       error(fails(() -> counts.list(CUSTOMER, null)), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
     }
   }
@@ -542,8 +542,8 @@ class WarehouseCountsUnitTest {
   @DisplayName("Kiểm kê theo mặt hàng: không đếm theo kệ")
   class PerItem {
     @Test
-    @DisplayName("UTC036 - N - Màu/size ở hai kệ A1, A2: một dòng đếm tổng 20, khớp tồn, không cần lý do; kệ giữ nguyên")
-    void utc036() {
+    @DisplayName("UTC037 - N - Màu/size ở hai kệ A1, A2: một dòng đếm tổng 20, khớp tồn, không cần lý do; kệ giữ nguyên")
+    void utc037() {
       db.update("INSERT INTO product_location(detail_id,shelf_level_id,quantity) VALUES(1,2,1)");
       int id = id(run(() -> counts.create(OWNER, count(new CountLine(1, 20, null, null)))), "count_id");
       run(() -> counts.confirm(OWNER, id));
@@ -554,8 +554,8 @@ class WarehouseCountsUnitTest {
     }
 
     @Test
-    @DisplayName("UTC037 - B - Biến thể chưa lên kệ nào (#2, tồn 3): vẫn đếm được, số hệ thống = tổng tồn 3")
-    void utc037() {
+    @DisplayName("UTC038 - B - Biến thể chưa lên kệ nào (#2, tồn 3): vẫn đếm được, số hệ thống = tổng tồn 3")
+    void utc038() {
       db.update("UPDATE product_detail SET stock_quantity=3 WHERE detail_id=2");
       int id = id(run(() -> counts.create(FAMILY, count(new CountLine(2, 3, null, null)))), "count_id");
       assertEquals(3, rows("SELECT system_quantity FROM stock_count_item WHERE count_id=?", id));

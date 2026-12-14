@@ -31,7 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * "WarehouseLayout" của Report-5.1_Unit Test. Chạy trên H2 trong bộ nhớ (warehouse-flow-schema.sql),
  * không đụng DB thật.
  * Dữ liệu ban đầu: kệ A tại (40,40) có 2 tầng A1, A2; kệ B tại (254,40) có 1 tầng B1 (sát cạnh A, cách
- * đúng 24 px); biến thể #1 tồn 10, trong đó 4 cái nằm ở A1 → còn 6 cái "chưa xếp".
+ * đúng 24 px); biến thể #1 tồn 10, có ở tầng A1 (kệ chỉ ghi có / không có hàng, không đếm số lượng theo kệ).
  * Kích thước kệ: rộng 190, khoảng cách tối thiểu 24, cao 134 + 44 × số tầng − 4; sơ đồ 0–1800.
  * Loại: N = Normal, A = Abnormal, B = Boundary.
  */
@@ -560,8 +560,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC067 - A - Hàng chỉ nằm ở Khu tạm vẫn tính là chưa xếp lên kệ; lên kệ chính mới tính là đã xếp")
-    void utc067() {
+    @DisplayName("UTC039 - N - Hàng chỉ nằm ở Khu tạm vẫn tính là chưa xếp lên kệ; lên kệ chính mới tính là đã xếp")
+    void utc039() {
       db.update("INSERT INTO rack(rack_code,zone,coordinate_x,coordinate_y) VALUES('Khu tạm','Kho tạm',500,40)");
       int temp = newTier(db.queryForObject("SELECT MAX(rack_id) FROM rack", Integer.class), 1);
       db.update("UPDATE product_location SET shelf_level_id=? WHERE product_location_id=?", temp, placeA1);
@@ -571,8 +571,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC063 - A - Chủ cửa hàng xác nhận yêu cầu chuyển của Family → hàng sang tầng mới, Family được báo")
-    void utc063() {
+    @DisplayName("UTC040 - N - Chủ cửa hàng xác nhận yêu cầu chuyển của Family → hàng sang tầng mới, Family được báo")
+    void utc040() {
       run(() -> layout.move(FAMILY, move(placeA1, tierA2)));
       run(() -> layout.approveRequest(OWNER, placeA1));
       assertEquals(0, at(tierA1));
@@ -584,8 +584,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC064 - A - Family xin xếp hàng chưa có kệ; chủ cửa hàng hủy → kho giữ nguyên, Family được báo")
-    void utc064() {
+    @DisplayName("UTC041 - N - Family xin xếp hàng chưa có kệ; chủ cửa hàng hủy → kho giữ nguyên, Family được báo")
+    void utc041() {
       run(() -> layout.move(FAMILY, move(null, tierB1)));
       assertEquals(0, at(tierB1), "chưa xác nhận thì chưa tính là có hàng ở tầng này");
       int row = db.queryForObject("SELECT product_location_id FROM product_location WHERE pending_action='PLACE'", Integer.class);
@@ -597,8 +597,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC065 - A - Family xin xếp hàng; chủ cửa hàng xác nhận → có hàng ở tầng đó")
-    void utc065() {
+    @DisplayName("UTC042 - N - Family xin xếp hàng; chủ cửa hàng xác nhận → có hàng ở tầng đó")
+    void utc042() {
       run(() -> layout.move(FAMILY, move(null, tierB1)));
       int row = db.queryForObject("SELECT product_location_id FROM product_location WHERE pending_action='PLACE'", Integer.class);
       run(() -> layout.approveRequest(OWNER, row));
@@ -607,8 +607,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC066 - A - Family sửa mô tả → chờ xác nhận; tự hủy được yêu cầu của mình; xác nhận thì mô tả mới áp dụng")
-    void utc066() {
+    @DisplayName("UTC043 - N - Family sửa mô tả → chờ xác nhận; tự hủy được yêu cầu của mình; xác nhận thì mô tả mới áp dụng")
+    void utc043() {
       run(() -> layout.metadata(FAMILY, placeA1, new com.thors.module.warehouse.dto.WarehouseRequests.Metadata("Góc trái", List.of(), List.of())));
       assertNull(db.queryForObject("SELECT description FROM product_location WHERE product_location_id=?", String.class, placeA1));
       run(() -> layout.cancelRequest(FAMILY, placeA1));
@@ -619,8 +619,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC039 - A - Xếp lên kệ màu/size đã hết hàng (tồn 0) → 409, không xếp")
-    void utc039() {
+    @DisplayName("UTC044 - A - Xếp lên kệ màu/size đã hết hàng (tồn 0) → 409, không xếp")
+    void utc044() {
       db.update("UPDATE product_detail SET stock_quantity=0 WHERE detail_id=1");
       conflict(fails(() -> layout.move(OWNER, move(null, tierA2))), "đã hết hàng nên không xếp lên kệ được");
       assertEquals(0, at(tierA2));
@@ -628,8 +628,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC040 - B - Thêm lại tầng A1 khi màu/size đã ở A1 → vẫn một vị trí ở A1, không tạo trùng")
-    void utc040() {
+    @DisplayName("UTC045 - B - Thêm lại tầng A1 khi màu/size đã ở A1 → vẫn một vị trí ở A1, không tạo trùng")
+    void utc045() {
       run(() -> layout.move(OWNER, move(null, tierA1)));
       assertEquals(1, at(tierA1));
       assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM product_location WHERE detail_id=1", Integer.class));
@@ -640,8 +640,8 @@ class WarehouseLayoutUnitTest {
   @DisplayName("saveTier / deleteTier - số tầng tự dồn 1, 2, 3… từ dưới lên")
   class TierNumber {
     @Test
-    @DisplayName("UTC051 - N - Đổi tầng A2 thành số 1: A2 xuống dưới cùng (số 1), A1 dồn lên số 2, tên lưu được")
-    void utc051() {
+    @DisplayName("UTC046 - N - Đổi tầng A2 thành số 1: A2 xuống dưới cùng (số 1), A1 dồn lên số 2, tên lưu được")
+    void utc046() {
       run(() -> layout.saveTier(OWNER, rackA, tierA2, new Tier(1, "AVAILABLE", true, "Quần Jin")));
       assertEquals(1, number(tierA2));
       assertEquals(2, number(tierA1));
@@ -649,9 +649,9 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC062 - N - Khu tạm 3 ô, xóa ô 2 đang trống: ô 3 dồn xuống số 2 và đổi tên \"Khu tạm · 2\"; thêm 2 ô → số 3, 4"
+    @DisplayName("UTC047 - N - Khu tạm 3 ô, xóa ô 2 đang trống: ô 3 dồn xuống số 2 và đổi tên \"Khu tạm · 2\"; thêm 2 ô → số 3, 4"
         + "; kệ đủ 10 tầng thì thêm nữa → 409")
-    void utc062() {
+    void utc047() {
       int id = (int) run(() -> layout.createTemporaryArea(OWNER, null)).get("rack_id");
       var spots = db.queryForList("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? ORDER BY level_number", Integer.class, id);
       run(() -> layout.deleteTier(OWNER, id, spots.get(1)));
@@ -666,8 +666,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC052 - N - Đặt tên \"Quần Jin\" cho tầng A2, giữ số 2 → lưu được")
-    void utc052() {
+    @DisplayName("UTC048 - N - Đặt tên \"Quần Jin\" cho tầng A2, giữ số 2 → lưu được")
+    void utc048() {
       var row = run(() -> layout.saveTier(OWNER, rackA, tierA2, new Tier(2, "AVAILABLE", true, "Quần Jin")));
       assertEquals("Quần Jin", row.get("level_name"));
     }
@@ -677,8 +677,8 @@ class WarehouseLayoutUnitTest {
   @DisplayName("deleteRack(Account a, int id)")
   class DeleteRack {
     @Test
-    @DisplayName("UTC041 - N - Owner xóa kệ B đang trống, chưa từng dùng: xóa hẳn kệ và tầng B1, ghi audit")
-    void utc041() {
+    @DisplayName("UTC049 - N - Owner xóa kệ B đang trống, chưa từng dùng: xóa hẳn kệ và tầng B1, ghi audit")
+    void utc049() {
       var result = run(() -> layout.deleteRack(OWNER, rackB));
       assertEquals("Đã xóa kệ B.", result.get("message"));
       assertEquals(1, rackCount());
@@ -687,17 +687,17 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC042 - A - Xóa kệ A khi còn hàng trên kệ → 409, kệ và hàng giữ nguyên")
-    void utc042() {
+    @DisplayName("UTC050 - A - Xóa kệ A khi còn hàng trên kệ → 409, kệ và hàng giữ nguyên")
+    void utc050() {
       conflict(fails(() -> layout.deleteRack(OWNER, rackA)), "Kệ A còn 1 mặt hàng nên chưa xóa được.");
       assertEquals(2, rackCount());
       assertEquals(1, at(tierA1));
     }
 
     @Test
-    @DisplayName("UTC043 - N - Kệ A đã chuyển hết hàng (A1 có lịch sử): ẩn kệ, giữ tên A1 cho lịch sử, mã A dùng lại được")
+    @DisplayName("UTC051 - N - Kệ A đã chuyển hết hàng (A1 có lịch sử): ẩn kệ, giữ tên A1 cho lịch sử, mã A dùng lại được")
     @SuppressWarnings("unchecked")
-    void utc043() {
+    void utc051() {
       run(() -> layout.move(OWNER, move(placeA1, tierB1)));
       run(() -> layout.deleteRack(OWNER, rackA));
 
@@ -720,8 +720,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC044 - A - Thành viên gia đình xóa kệ → 403 (chỉ Owner)")
-    void utc044() {
+    @DisplayName("UTC052 - A - Thành viên gia đình xóa kệ → 403 (chỉ Owner)")
+    void utc052() {
       forbidden(fails(() -> layout.deleteRack(FAMILY, rackB)));
       assertEquals(2, rackCount());
     }
@@ -731,8 +731,8 @@ class WarehouseLayoutUnitTest {
   @DisplayName("deleteTier(Account a, int rack, int id)")
   class DeleteTier {
     @Test
-    @DisplayName("UTC045 - N - Owner xóa tầng A2 đang trống, chưa từng dùng → xóa hẳn, kệ A còn 1 tầng")
-    void utc045() {
+    @DisplayName("UTC053 - N - Owner xóa tầng A2 đang trống, chưa từng dùng → xóa hẳn, kệ A còn 1 tầng")
+    void utc053() {
       var result = run(() -> layout.deleteTier(OWNER, rackA, tierA2));
       assertEquals("Đã xóa tầng A2.", result.get("message"));
       assertEquals(1, tierCount(rackA));
@@ -740,16 +740,16 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC046 - A - Xóa tầng A1 khi còn hàng → 409, tầng giữ nguyên")
-    void utc046() {
+    @DisplayName("UTC054 - A - Xóa tầng A1 khi còn hàng → 409, tầng giữ nguyên")
+    void utc054() {
       conflict(fails(() -> layout.deleteTier(OWNER, rackA, tierA1)), "Tầng A1 còn 1 mặt hàng nên chưa xóa được.");
       assertEquals(2, tierCount(rackA));
       assertEquals(1, at(tierA1));
     }
 
     @Test
-    @DisplayName("UTC047 - N - A1 đã chuyển hết hàng (có lịch sử): ẩn tầng, A2 dồn xuống thành tầng 1, thêm tầng mới thành tầng 2")
-    void utc047() {
+    @DisplayName("UTC055 - N - A1 đã chuyển hết hàng (có lịch sử): ẩn tầng, A2 dồn xuống thành tầng 1, thêm tầng mới thành tầng 2")
+    void utc055() {
       run(() -> layout.move(OWNER, move(placeA1, tierA2)));
       run(() -> layout.deleteTier(OWNER, rackA, tierA1));
       assertEquals("INACTIVE", db.queryForObject("SELECT status FROM shelf_level WHERE shelf_level_id=?", String.class, tierA1));
@@ -760,8 +760,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC048 - A - Xóa tầng B1 nhưng gửi kèm kệ A (tầng không thuộc kệ) → 404")
-    void utc048() {
+    @DisplayName("UTC056 - A - Xóa tầng B1 nhưng gửi kèm kệ A (tầng không thuộc kệ) → 404")
+    void utc056() {
       notFound(fails(() -> layout.deleteTier(OWNER, rackA, tierB1)));
       assertEquals(1, tierCount(rackB));
     }
@@ -771,8 +771,8 @@ class WarehouseLayoutUnitTest {
   @DisplayName("createDefaultRacks()")
   class DefaultRacks {
     @Test
-    @DisplayName("UTC049 - N - Kho chưa có kệ: tạo 4 kệ A–D, mỗi kệ 5 tầng còn chỗ; lần sau không tạo lại")
-    void utc049() {
+    @DisplayName("UTC057 - N - Kho chưa có kệ: tạo 4 kệ A–D, mỗi kệ 5 tầng còn chỗ; lần sau không tạo lại")
+    void utc057() {
       db.update("DELETE FROM product_location");
       db.update("DELETE FROM shelf_level");
       db.update("DELETE FROM rack");
@@ -789,8 +789,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC050 - B - Kho đã có kệ → không tạo thêm kệ mặc định")
-    void utc050() {
+    @DisplayName("UTC058 - B - Kho đã có kệ → không tạo thêm kệ mặc định")
+    void utc058() {
       assertFalse(run(() -> layout.createDefaultRacks()));
       assertEquals(2, rackCount());
     }
@@ -799,8 +799,8 @@ class WarehouseLayoutUnitTest {
   @DisplayName("createTemporaryArea(Account a, String name)")
   class TemporaryArea {
     @Test
-    @DisplayName("UTC053 - N - Owner tạo Khu tạm không đặt tên: khu \"Khu tạm\" (Kho tạm) có 3 ô còn chỗ, không đè kệ khác")
-    void utc053() {
+    @DisplayName("UTC059 - N - Owner tạo Khu tạm không đặt tên: khu \"Khu tạm\" (Kho tạm) có 3 ô còn chỗ, không đè kệ khác")
+    void utc059() {
       var result = run(() -> layout.createTemporaryArea(OWNER, null));
       int id = (int) result.get("rack_id");
       assertEquals("Khu tạm", result.get("rack_code"));
@@ -812,8 +812,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC054 - N - Tạo nhiều Khu tạm: lần 2 không tên → \"Khu tạm 2\"; đặt tên \"Sàn kho\" → ô \"Sàn kho · 1\"")
-    void utc054() {
+    @DisplayName("UTC060 - N - Tạo nhiều Khu tạm: lần 2 không tên → \"Khu tạm 2\"; đặt tên \"Sàn kho\" → ô \"Sàn kho · 1\"")
+    void utc060() {
       run(() -> layout.createTemporaryArea(OWNER, null));
       assertEquals("Khu tạm 2", run(() -> layout.createTemporaryArea(OWNER, " ")).get("rack_code"));
       int id = (int) run(() -> layout.createTemporaryArea(OWNER, "  Sàn   kho ")).get("rack_id");
@@ -824,8 +824,8 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC055 - A - Tên trùng kệ/khu có sẵn (\"a\") → 409; ô Khu tạm đặt là Đầy → 409; người nhà tạo → 403")
-    void utc055() {
+    @DisplayName("UTC061 - A - Tên trùng kệ/khu có sẵn (\"a\") → 409; ô Khu tạm đặt là Đầy → 409; người nhà tạo → 403")
+    void utc061() {
       conflict(fails(() -> layout.createTemporaryArea(OWNER, "a")), "Đã có kệ hoặc khu tên \"a\".");
       assertEquals(2, rackCount());
       int id = (int) run(() -> layout.createTemporaryArea(OWNER, null)).get("rack_id");
@@ -836,16 +836,16 @@ class WarehouseLayoutUnitTest {
     }
 
     @Test
-    @DisplayName("UTC056 - N - Thêm ô số 4 cho Khu tạm không đặt tên → tự đặt tên \"Khu tạm · 4\"")
-    void utc056() {
+    @DisplayName("UTC062 - N - Thêm ô số 4 cho Khu tạm không đặt tên → tự đặt tên \"Khu tạm · 4\"")
+    void utc062() {
       int id = (int) run(() -> layout.createTemporaryArea(OWNER, null)).get("rack_id");
       var row = run(() -> layout.saveTier(OWNER, id, null, new Tier(4, "AVAILABLE", true, null)));
       assertEquals("Khu tạm · 4", row.get("level_name"));
     }
 
     @Test
-    @DisplayName("UTC057 - A - Khu tạm còn hàng: xóa ô hoặc xóa cả khu → 409; chuyển hết hàng đi thì xóa được")
-    void utc057() {
+    @DisplayName("UTC063 - A - Khu tạm còn hàng: xóa ô hoặc xóa cả khu → 409; chuyển hết hàng đi thì xóa được")
+    void utc063() {
       int id = (int) run(() -> layout.createTemporaryArea(OWNER, "Sàn kho")).get("rack_id");
       int spot = db.queryForObject("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND level_number=1", Integer.class, id);
       run(() -> layout.move(OWNER, move(placeA1, spot)));
