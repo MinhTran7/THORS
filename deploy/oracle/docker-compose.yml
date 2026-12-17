@@ -1,0 +1,44 @@
+# THORS trên VPS: web + API chung một tên miền (https://DOMAIN).
+# Chạy trong thư mục này:  docker compose up -d --build
+# Cần file .env cạnh file này (copy từ .env.example) và local.properties trong SECRETS_DIR trên VPS.
+
+services:
+  backend:
+    build: ../../backend
+    restart: unless-stopped
+    environment:
+      # Các địa chỉ dưới đây lấy theo DOMAIN và được ưu tiên hơn local.properties,
+      # nên không phải sửa localhost trong local.properties khi copy lên VPS
+      THORS_FRONTEND_URL: https://${DOMAIN:?chua dien DOMAIN trong .env}
+      THORS_GOOGLE_REDIRECT_URI: https://${DOMAIN}/login/oauth2/code/google
+      FACEBOOK_REDIRECT_URI: https://${DOMAIN}/login/oauth2/code/facebook
+      # VPS 4 GB: chừa RAM cho mô hình AI tìm bằng ảnh (nằm ngoài heap của Java)
+      JAVA_TOOL_OPTIONS: "-Xmx1g -Duser.timezone=Asia/Ho_Chi_Minh"
+      IMAGE_SEARCH_CACHE_DIR: /data/image-search
+    volumes:
+      # Dockerfile đọc cấu hình bí mật ở /etc/secrets/local.properties
+      - ${SECRETS_DIR:?chua dien SECRETS_DIR trong .env}:/etc/secrets:ro
+      # Mô hình AI tìm bằng ảnh tải về 1 lần, giữ lại khi build lại
+      - image-search:/data/image-search
+    expose:
+      - "8080"
+
+  web:
+    build: ../../frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  image-search:
+  caddy-data:
+  caddy-config:
