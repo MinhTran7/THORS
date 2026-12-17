@@ -1,0 +1,18 @@
+# Caddy tự lấy chứng chỉ HTTPS (Let's Encrypt) cho tên miền trong biến DOMAIN.
+# Đường dẫn API / đăng nhập Google, Facebook chuyển vào backend (giống proxy trong frontend/vite.config.mjs);
+# còn lại là trang React.
+{$DOMAIN} {
+	encode gzip
+
+	@backend path /api /api/* /oauth2/* /login/oauth2/*
+	handle @backend {
+		reverse_proxy backend:8080
+	}
+
+	handle {
+		root * /srv
+		# Đường dẫn của React Router (vd /orders/12) không có file thật: trả index.html
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -1,96 +1,175 @@
-# Deploy THORS: Vercel (frontend) + Render (backend)
+# Deploy THORS: Vercel (frontend) + Oracle Cloud Always Free (backend)
+
+Thay cho ngrok: deploy xong thì máy bạn tắt cũng được, cả nhóm vào `https://<ten>.vercel.app` để dùng.
 
 ```
-Khách → https://<ten>.vercel.app ── trang React (Vercel)
-                    └── /api, /oauth2, /login/oauth2 ── Vercel chuyển tiếp ──→ https://<ten>.onrender.com (backend Java, Render)
-                                                                                     └── MySQL Aiven (đã online, giữ nguyên)
+Khách → https://<ten>.vercel.app ── trang React (Vercel Hobby)
+                    └── /api, /oauth2, /login/oauth2 ── chuyển tiếp ──→ https://<ten>.duckdns.org (VM Oracle)
+                                                                          Caddy (HTTPS) → backend Java (Docker)
+                                                                                           └── MySQL Aiven (giữ nguyên)
 ```
 
-Khách chỉ thấy địa chỉ Vercel; nhờ Vercel chuyển tiếp `/api` nên cookie đăng nhập và CSRF chạy như trên máy.
-Làm **Render trước** (cần địa chỉ backend để điền vào Vercel).
+Tất cả miễn phí: Vercel Hobby + máy ảo Oracle Always Free (không ngủ, đủ RAM để **bật tìm kiếm bằng ảnh**) + DuckDNS.
 
-File đã có sẵn trong repo:
+File có sẵn trong repo:
 
 | File | Dùng để |
 |---|---|
-| `backend/Dockerfile` | Render build và chạy backend |
-| `backend/.dockerignore` | Không đưa `local.properties`, `target/` vào bản build |
-| `frontend/vercel.json` | Vercel build frontend và chuyển `/api` sang Render |
+| `backend/Dockerfile` | Build backend |
+| `deploy/oracle/docker-compose.yml` | Chạy backend + Caddy trên VM |
+| `deploy/oracle/Caddyfile` | Caddy tự lấy chứng chỉ HTTPS và chuyển vào backend |
+| `deploy/oracle/.env.example` | Mẫu cấu hình (tên miền, địa chỉ Vercel) |
+| `frontend/vercel.json` | Vercel build frontend và chuyển `/api` sang backend |
 
 ---
 
-## Bước 1. Backend trên Render
+## Bước 1. Tạo tài khoản và máy ảo Oracle
 
-1. Vào https://render.com → **Get Started** → đăng nhập bằng **GitHub**.
-2. **New +** → **Web Service** → chọn repo **THORS** (nếu không thấy: *Configure account* → cho Render đọc repo).
-3. Điền:
-   - **Name**: ví dụ `thors-backend` (địa chỉ sẽ là `https://thors-backend.onrender.com`, có thể kèm vài ký tự)
-   - **Branch**: `main`
-   - **Root Directory**: `backend`
-   - **Runtime / Language**: `Docker`
-   - **Region**: `Singapore` (gần Việt Nam và gần database Aiven)
-   - **Instance Type**: `Free`
-4. **Advanced** → **Secret Files** → **Add Secret File**:
-   - **Filename**: `local.properties`
-   - **Contents**: dán toàn bộ nội dung `backend/local.properties` trên máy bạn, **rồi sửa các dòng dưới đây** (thay `<ten>.vercel.app` bằng địa chỉ Vercel; chưa biết thì để tạm, làm xong Bước 2 quay lại sửa):
-     ```properties
-     thors.google.redirect-uri=https://<ten>.vercel.app/login/oauth2/code/google
-     FACEBOOK_REDIRECT_URI=https://<ten>.vercel.app/login/oauth2/code/facebook
-     thors.image-search.enabled=false
-     ```
-     Nếu file có `thors.auth.otp-secret=` để trống, điền một chuỗi ngẫu nhiên ≥ 32 ký tự (để trống thì mỗi lần Render khởi động lại, mã OTP đang chờ bị mất hiệu lực).
-5. **Environment Variables** → **Add Environment Variable**:
-   - `THORS_FRONTEND_URL` = `https://<ten>.vercel.app`
-6. **Advanced** → **Health Check Path**: `/api/auth/csrf`
-7. Bấm **Create Web Service**. Lần đầu build mất khoảng 5–10 phút. Xong khi log có dòng `Started ThorsApplication`.
-8. Thử: mở `https://<ten-render>.onrender.com/api/auth/csrf` → thấy một đoạn JSON có `token` là backend chạy.
+1. Đăng ký https://signup.cloud.oracle.com (cần thẻ Visa/Mastercard để xác minh, không bị trừ tiền).
+   **Home Region chọn `Singapore`** — chọn rồi không đổi được, và máy free chỉ tạo được ở Home Region.
+2. Menu ☰ → **Compute** → **Instances** → **Create instance**:
+   - **Image**: `Canonical Ubuntu 24.04` (bản thường, không phải Minimal)
+   - **Shape**: *Change shape* → **Ampere** → `VM.Standard.A1.Flex`, **2 OCPU, 12 GB RAM** (hạn mức free là 4 OCPU / 24 GB)
+   - **Networking**: để mặc định (tạo VCN mới, *Assign a public IPv4 address* = Yes)
+   - **Add SSH keys**: *Generate a key pair for me* → **Save private key** (file `.key`, giữ kỹ)
+   - **Create**.
+3. Nếu báo **"Out of capacity"**: thử lại sau vài giờ, đổi *Availability domain*, hoặc nâng tài khoản lên
+   **Pay As You Go** (vẫn miễn phí nếu ở trong hạn mức, nhưng dễ tạo máy hơn hẳn).
+4. Ghi lại **Public IP address** của máy.
 
-> **Lưu ý RAM:** gói Free chỉ có 512 MB. Dockerfile đã giới hạn bộ nhớ Java, nhưng nếu log báo `OutOfMemoryError`
-> hoặc Render báo *"exceeded memory limit"* thì gói Free không đủ: dùng gói trả phí có ≥ 1 GB RAM, hoặc chuyển
-> backend sang VPS (Oracle Cloud Always Free / Azure for Students) với cùng Dockerfile.
+## Bước 2. Mở cổng 80 và 443 (2 chỗ)
 
-## Bước 2. Frontend trên Vercel
+**a) Trên Oracle Cloud:** trang instance → **Subnet** → **Security Lists** → *Default Security List* →
+**Add Ingress Rules**, thêm 2 dòng:
 
-1. Mở `frontend/vercel.json`, thay **cả 3 chỗ** `THAY-BANG-DIA-CHI-RENDER.onrender.com` bằng địa chỉ Render ở Bước 1
-   (ví dụ `thors-backend.onrender.com`, **không** có `/` ở cuối). Commit và push lên `main`.
-2. Vào https://vercel.com → **Sign Up / Log In** bằng **GitHub**.
-3. **Add New…** → **Project** → **Import** repo **THORS**.
-4. **Root Directory**: bấm **Edit** → chọn `frontend`. Framework tự nhận **Vite**. Không cần biến môi trường.
-5. **Deploy**. Khoảng 1–2 phút có địa chỉ dạng `https://<ten>.vercel.app`.
-6. Nếu ở Bước 1 bạn để tạm địa chỉ Vercel: quay lại Render → **Environment** sửa `THORS_FRONTEND_URL`, và
-   **Secret Files** sửa 2 dòng redirect, rồi **Manual Deploy** → **Deploy latest commit**.
+| Source CIDR | IP Protocol | Destination Port |
+|---|---|---|
+| `0.0.0.0/0` | TCP | `80` |
+| `0.0.0.0/0` | TCP | `443` |
 
-## Bước 3. Đổi địa chỉ ở các dịch vụ bên ngoài
+**b) Trong máy ảo** (Ubuntu của Oracle chặn sẵn bằng iptables — thiếu bước này là không vào được).
+SSH vào máy (PowerShell trên Windows):
+
+```powershell
+ssh -i C:\duong-dan\ssh-key.key ubuntu@<PUBLIC_IP>
+```
+
+Rồi chạy:
+
+```bash
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+sudo netfilter-persistent save
+```
+
+## Bước 3. Tên miền miễn phí (DuckDNS)
+
+HTTPS cần tên miền (PayOS, Facebook webhook và Vercel đều cần HTTPS).
+
+1. Vào https://www.duckdns.org → đăng nhập bằng GitHub/Google.
+2. Gõ tên (ví dụ `thors-shop`) → **add domain** → ô *current ip* điền **Public IP** của VM → **update ip**.
+3. Tên miền backend là `thors-shop.duckdns.org`.
+
+## Bước 4. Cài Docker và lấy code
+
+Trong máy ảo:
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker ubuntu
+exit
+```
+
+SSH vào lại (để quyền docker có hiệu lực), rồi:
+
+```bash
+git clone https://github.com/<to-chuc>/THORS.git
+```
+
+Repo private thì GitHub hỏi mật khẩu: dán **Personal Access Token** (GitHub → Settings → Developer settings →
+*Fine-grained tokens* → chỉ cho đọc repo THORS, quyền *Contents: Read-only*).
+
+## Bước 5. Cấu hình bí mật
+
+**Trên máy bạn** (PowerShell, ở thư mục `D:\THORS`), copy `local.properties` lên VM:
+
+```powershell
+ssh -i C:\duong-dan\ssh-key.key ubuntu@<PUBLIC_IP> "mkdir -p ~/thors-secrets"
+scp -i C:\duong-dan\ssh-key.key backend\local.properties ubuntu@<PUBLIC_IP>:~/thors-secrets/local.properties
+```
+
+**Trên VM**, sửa file (`nano ~/thors-secrets/local.properties`, lưu: Ctrl+O, Enter, Ctrl+X):
+
+```properties
+thors.google.redirect-uri=https://<ten>.vercel.app/login/oauth2/code/google
+FACEBOOK_REDIRECT_URI=https://<ten>.vercel.app/login/oauth2/code/facebook
+thors.image-search.enabled=true
+```
+
+- Chưa có địa chỉ Vercel thì để tạm, làm xong Bước 7 quay lại sửa rồi chạy lại lệnh ở Bước 6.
+- Có `thors.auth.otp-secret=` để trống thì điền chuỗi ngẫu nhiên ≥ 32 ký tự.
+
+Tạo file `.env`:
+
+```bash
+cd ~/THORS/deploy/oracle
+cp .env.example .env
+nano .env      # sửa DOMAIN=thors-shop.duckdns.org và FRONTEND_URL=https://<ten>.vercel.app
+```
+
+## Bước 6. Chạy backend
+
+```bash
+cd ~/THORS/deploy/oracle
+docker compose up -d --build
+docker compose logs -f backend      # chờ dòng "Started ThorsApplication", Ctrl+C để thoát xem log
+```
+
+Lần đầu build khoảng 5–10 phút; bật tìm kiếm bằng ảnh thì lần chạy đầu tải thêm ~360 MB mô hình AI.
+
+Thử: mở `https://thors-shop.duckdns.org/api/auth/csrf` → thấy JSON có `token` là xong
+(nếu lỗi chứng chỉ: xem `docker compose logs caddy`, thường do chưa mở cổng 80/443 ở Bước 2).
+
+Từ giờ máy ảo khởi động lại thì backend tự chạy lại (`restart: unless-stopped`).
+
+## Bước 7. Frontend trên Vercel
+
+1. Mở `frontend/vercel.json`, thay **cả 3 chỗ** `THAY-BANG-TEN-MIEN-BACKEND` bằng `thors-shop.duckdns.org`
+   (giữ nguyên `https://` phía trước, không thêm `/` ở cuối). Commit và push lên `main`.
+2. https://vercel.com → đăng nhập bằng **GitHub** → **Add New… → Project** → **Import** repo **THORS**.
+3. **Root Directory** → **Edit** → chọn `frontend`. Framework tự nhận **Vite**. Không cần biến môi trường.
+4. **Deploy** → có địa chỉ `https://<ten>.vercel.app`. Đây là địa chỉ gửi cho mọi người.
+5. Quay lại Bước 5 sửa 2 dòng redirect + `FRONTEND_URL` nếu lúc trước để tạm, rồi `docker compose up -d`.
+
+## Bước 8. Đổi địa chỉ ở các dịch vụ bên ngoài
 
 | Dịch vụ | Chỗ sửa | Giá trị mới |
 |---|---|---|
 | Google Cloud Console | OAuth Client → *Authorized redirect URIs* | `https://<ten>.vercel.app/login/oauth2/code/google` |
 | Facebook Developers | Facebook Login → *Valid OAuth Redirect URIs* | `https://<ten>.vercel.app/login/oauth2/code/facebook` |
-| Facebook Developers | Messenger → Webhooks → *Callback URL* | `https://<ten-render>.onrender.com/api/facebook/webhook` (Verify token như trong `local.properties`) |
-| PayOS (my.payos.vn) | Kênh thanh toán → *Webhook URL* | `https://<ten-render>.onrender.com/api/payment/payos/webhook` |
-| GHN (nếu dùng webhook) | Cấu hình webhook | `https://<ten-render>.onrender.com/api/ghn/webhook/<thors.ghn.webhook-secret>` |
+| Facebook Developers | Messenger → Webhooks → *Callback URL* | `https://thors-shop.duckdns.org/api/facebook/webhook` |
+| PayOS (my.payos.vn) | Kênh thanh toán → *Webhook URL* | `https://thors-shop.duckdns.org/api/payment/payos/webhook` |
+| GHN (nếu dùng webhook) | Cấu hình webhook | `https://thors-shop.duckdns.org/api/ghn/webhook/<thors.ghn.webhook-secret>` |
 
-Webhook trỏ **thẳng vào Render** (không qua Vercel). Mỗi dịch vụ chỉ có **một** địa chỉ webhook: đổi sang Render thì
-backend chạy trên máy dev không nhận webhook nữa (GHN vẫn được cập nhật nhờ hỏi định kỳ 30 giây).
+Nếu Aiven có bật danh sách IP được phép kết nối: thêm **Public IP** của VM.
 
-## Bước 4. Giữ backend luôn thức (Render Free ngủ sau ~15 phút không có truy cập)
+Sau bước này **không cần chạy ngrok nữa** (webhook đã trỏ vào VM; chạy ngrok lại sẽ cướp webhook về máy bạn).
 
-1. Đăng ký https://uptimerobot.com (miễn phí).
-2. **Add New Monitor** → *HTTP(s)* → URL `https://<ten-render>.onrender.com/api/auth/csrf` → *Interval* 5 phút.
+---
 
-Khi ngủ: lần mở đầu tiên chờ ~1 phút, webhook đến lúc đó có thể lỡ, GHN ngừng hỏi định kỳ.
+## Cập nhật code sau này
 
-## Cập nhật sau này
-
-Push lên `main` → Render và Vercel **tự build lại**. Đổi cấu hình bí mật: sửa Secret File / biến môi trường trên Render
-rồi *Manual Deploy*.
+- **Frontend**: push lên `main` → Vercel tự build lại.
+- **Backend**: không tự build. SSH vào VM rồi:
+  ```bash
+  cd ~/THORS && git pull && cd deploy/oracle && docker compose up -d --build
+  ```
 
 ## Cần biết
 
-- **Database dùng chung** với cả nhóm (Aiven): bản deploy đọc/ghi đúng dữ liệu mọi người đang thử. Nếu Aiven có
-  bật danh sách IP được phép kết nối, phải cho phép Render (Render → *Connect* → *Outbound IPs*).
-- **Tìm kiếm bằng ảnh** tắt trên Render Free (cần thêm ~700 MB RAM).
-- **Không commit `local.properties`** hay dán mật khẩu vào `vercel.json` / Dockerfile; bí mật chỉ để trong Secret File
-  của Render.
-- Mỗi lần Render khởi động lại (deploy mới, ngủ dậy) mọi người bị **đăng xuất** (phiên lưu trong bộ nhớ).
+- **Database dùng chung** với cả nhóm (Aiven): bản deploy đọc/ghi đúng dữ liệu mọi người đang thử.
+- **Không commit** `local.properties` hay `deploy/oracle/.env` (đã có trong `.gitignore`).
+- Mỗi lần backend khởi động lại (cập nhật code) mọi người bị **đăng xuất** (phiên lưu trong bộ nhớ).
+- Oracle có thể thu hồi máy free nếu **gần như không dùng CPU suốt 7 ngày**; có người vào dùng thì không sao.
+- Vercel Hobby chỉ cho dùng **phi thương mại** (đồ án: được).
 - GHN và PayOS đang dùng tài khoản thử nghiệm; chạy thật với tiền thật phải đổi token thật.
