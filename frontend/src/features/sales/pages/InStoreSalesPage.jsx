@@ -27,7 +27,7 @@ export default function InStoreSalesPage() {
 
   const [notice, setNotice] = useState({ error: '', success: '' });
   const { codes, reload } = useSaleCodes();
-  const pos = usePosOrders(account?.id, codes, (error) => setNotice({ error, success: '' }));
+  const pos = usePosOrders(account?.id, codes);
   const { activeOrder, cart } = pos;
   const idleOrder = useIdleOrder(pos.orders);
   const receipt = activeOrder.paid;
@@ -132,11 +132,10 @@ export default function InStoreSalesPage() {
     const order = pos.orders.find((o) => o.id === tabId);
     if (!order) return;
     if (tabId === activeOrder.id) setTransferOpen(false);
-    pos.reopenOrder(tabId);
     const expired = `${order.label}: hết thời gian chờ chuyển khoản nên đơn đã bị hủy.`;
     showError(expired);
     pos
-      .keepHolding(tabId)
+      .reopenAndHold(tabId)
       .then((note) => note && showError(`${expired} ${note}.`))
       .catch((err) => showError(`${expired} ${err.message || 'Không giữ lại được hàng.'}`));
   }

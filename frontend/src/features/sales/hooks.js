@@ -107,7 +107,7 @@ export function useSaleCodes() {
 }
 
 // Quản lý các tab hóa đơn ở trang bán hàng: giỏ hàng, giữ hàng, thanh toán
-export function usePosOrders(accountId, codes, onError) {
+export function usePosOrders(accountId, codes) {
   const storageKey = `pos-orders-${accountId}`;
   const [saved] = useState(() => loadSaved(storageKey));
   const [orders, setOrders] = useState(() => (saved?.orders.length ? saved.orders : [blankOrder(1, 'Hóa đơn 1')]));
@@ -116,8 +116,6 @@ export function usePosOrders(accountId, codes, onError) {
   ordersRef.current = orders;
   const codesRef = useRef(codes);
   codesRef.current = codes;
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
 
   // Cập nhật lại giá và số còn lại của các dòng trong một tab
   const refreshPrices = useCallback(async (orderId, held = true) => {
@@ -256,17 +254,36 @@ export function usePosOrders(accountId, codes, onError) {
   // Mở lại tab để sửa sau khi hủy chuyển khoản
   const reopenOrder = (id) => updateOrder(id, { transfer: null, requestId: newRequestId() });
 
-  // Gửi yêu cầu thanh toán
-  const checkout = (order, paymentMethod) => {
+  // Đơn chuyển khoản bị hủy do quá hạn: mở lại tab rồi giữ lại hàng theo số còn bán được.
+  // Trong lúc đang giữ thì không hiện popup; giữ không được thì để hết hạn để popup hiện cho người bán thử lại
+  const reopenAndHold = async (id) => {
+    updateOrder(id, { transfer: null, requestId: newRequestId(), holdUntil: Date.now() + HOLD_MS });
+    try {
+      return await keepHolding(id);
+    } catch (err) {
+      updateOrder(id, { holdUntil: Date.now() });
+      throw err;
+    }
+  };
+
+  // Gửi yêu cầu thanh toán. Trong lúc chờ không hiện popup giữ hàng (server sẽ bỏ hóa đơn chờ và
+  // giữ hàng bằng đơn mới 20 phút); lỗi thì trả lại hạn giữ cũ vì hóa đơn chờ vẫn còn nguyên
+  const checkout = async (order, paymentMethod) => {
     const totals = saleTotals(order);
-    return salesApi.create({
-      requestId: order.requestId,
-      draftKey: order.draftKey,
-      items: toItems(order.cart),
-      discountAmount: totals.discount,
-      paymentMethod,
-      expectedSubtotal: totals.subtotal
-    });
+    updateOrder(order.id, { holdUntil: Date.now() + HOLD_MS });
+    try {
+      return await salesApi.create({
+        requestId: order.requestId,
+        draftKey: order.draftKey,
+        items: toItems(order.cart),
+        discountAmount: totals.discount,
+        paymentMethod,
+        expectedSubtotal: totals.subtotal
+      });
+    } catch (err) {
+      updateOrder(order.id, { holdUntil: order.holdUntil });
+      throw err;
+    }
   };
 
   // Hủy chuyển khoản; keepItems = true thì giữ lại hàng trong giỏ theo số còn bán được.
@@ -350,6 +367,7 @@ export function usePosOrders(accountId, codes, onError) {
     keepTransfer,
     setTransfer,
     reopenOrder,
+    reopenAndHold,
     checkout,
     cancelTransfer,
     transferAccount,
