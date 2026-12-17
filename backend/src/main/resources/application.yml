@@ -56,6 +56,10 @@ spring:
     time-zone: UTC
 thors:
   frontend-url: ${THORS_FRONTEND_URL:http://localhost:3000}
+  # Các địa chỉ mở được web THORS. Đăng nhập Google/Facebook tự dùng địa chỉ trùng với trang đang mở
+  # (redirect URI + trang quay về), nên cùng cấu hình chạy được cả localhost lẫn tên miền.
+  # Mỗi địa chỉ phải khai báo ở Google Console và Facebook Developers: <địa chỉ>/login/oauth2/code/google|facebook
+  public-urls: ${THORS_PUBLIC_URLS:http://localhost:3000,https://thors-shop.duckdns.org}
   auth:
     otp-secret: ${THORS_OTP_SECRET:}
     otp-seconds: 300
