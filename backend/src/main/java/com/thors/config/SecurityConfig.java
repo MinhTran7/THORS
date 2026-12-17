@@ -5,6 +5,12 @@ import com.thors.module.account.repository.PasswordChangeRequirementRepository;
 import com.thors.module.auth.controller.GoogleLoginHandler;
 import com.thors.module.auth.controller.FacebookLoginHandler;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
+import org.springframework.beans.factory.ObjectProvider;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import java.util.ArrayList;
 import com.thors.security.*;
@@ -20,6 +26,40 @@ import org.springframework.security.web.csrf.*;
 
 @Configuration
 public class SecurityConfig {
+        /** Đường bấm "Đăng nhập bằng Google/Facebook" (Spring tạo sẵn). */
+        private static final String OAUTH_AUTHORIZATION_BASE = "/oauth2/authorization";
+        /** Google/Facebook trả người dùng về đây; phải khai báo ở Google Console / Facebook Developers. */
+        private static final String OAUTH_CALLBACK_PATH = "/login/oauth2/code/";
+
+        /**
+         * Redirect URI gửi Google/Facebook lấy theo trang người dùng đang mở (localhost hay tên miền, xem
+         * thors.public-urls). Trang mở bằng địa chỉ không có trong danh sách thì giữ redirect-uri trong cấu hình.
+         */
+        static OAuth2AuthorizationRequestResolver redirectByHost(
+                        ClientRegistrationRepository registrations, PublicUrls publicUrls) {
+                var base = new DefaultOAuth2AuthorizationRequestResolver(registrations, OAUTH_AUTHORIZATION_BASE);
+                return new OAuth2AuthorizationRequestResolver() {
+                        @Override
+                        public OAuth2AuthorizationRequest resolve(HttpServletRequest req) {
+                                return withHost(req, base.resolve(req));
+                        }
+
+                        @Override
+                        public OAuth2AuthorizationRequest resolve(HttpServletRequest req, String registrationId) {
+                                return withHost(req, base.resolve(req, registrationId));
+                        }
+
+                        private OAuth2AuthorizationRequest withHost(HttpServletRequest req, OAuth2AuthorizationRequest r) {
+                                if (r == null || !publicUrls.matches(req))
+                                        return r;
+                                String id = r.getAttribute(OAuth2ParameterNames.REGISTRATION_ID);
+                                return OAuth2AuthorizationRequest.from(r)
+                                                .redirectUri(publicUrls.baseFor(req, null) + OAUTH_CALLBACK_PATH + id)
+                                                .build();
+                        }
+                };
+        }
+
         // Bộ mã hóa mật khẩu BCrypt (độ khó 12). AuthService.authenticate dùng nó để so mật khẩu nhập vào
         // với password_hash trong bảng user.
         @Bean
@@ -75,7 +115,8 @@ public class SecurityConfig {
         @Bean
         SecurityFilterChain security(
                         HttpSecurity http, Settings settings, AccountRepository users, GoogleLoginHandler handler,
-                        FacebookLoginHandler facebookHandler, PasswordChangeRequirementRepository passwordChanges)
+                        FacebookLoginHandler facebookHandler, PasswordChangeRequirementRepository passwordChanges,
+                        PublicUrls publicUrls, ObjectProvider<ClientRegistrationRepository> oauthClients)
                         throws Exception {
                 // CSRF: mọi POST/PUT/DELETE phải gửi kèm token lấy từ GET /api/auth/csrf (frontend: http.js
                 // refreshCsrf). Token lưu trong session; thiếu hoặc sai → 403, request không tới controller.
@@ -239,7 +280,9 @@ public class SecurityConfig {
                                 org.springframework.security.web.context.SecurityContextHolderFilter.class);
                 if (settings.google().enabled() || (settings.facebook() != null && settings.facebook().enabled()))
                         http.oauth2Login(
-                                        c -> c.successHandler((req, res, auth) -> {
+                                        c -> c.authorizationEndpoint(a -> a.authorizationRequestResolver(
+                                                        redirectByHost(oauthClients.getObject(), publicUrls)))
+                                                        .successHandler((req, res, auth) -> {
                                                                            if (auth instanceof OAuth2AuthenticationToken token && "facebook"
                                                                 .equals(token.getAuthorizedClientRegistrationId()))
                                                         facebookHandler.onAuthenticationSuccess(req, res, auth);
@@ -268,7 +311,7 @@ public class SecurityConfig {
                                                                                         session.removeAttribute(
                                                                                                         "FACEBOOK_CHALLENGE");
                                                                                 }
-                                                                                res.sendRedirect(settings.frontendUrl()
+                                                                                res.sendRedirect(publicUrls.baseFor(req, settings.frontendUrl())
                                                                                                 + "/login?error="
                                                                                                 + (req.getRequestURI()
                                                                                                                 .endsWith("/facebook")
