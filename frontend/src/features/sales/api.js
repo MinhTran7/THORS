@@ -22,7 +22,7 @@ export const salesApi = {
   cancel: (orderId, draftKey) => api(`/sales/in-store/${orderId}/cancel`, { method: 'POST', body: { draftKey } }),
   keepTransfer: (orderId) => api(`/sales/in-store/${orderId}/hold`, { method: 'PUT' }),
   simulatePaid: (orderId) => api(`/sales/in-store/${orderId}/simulate-paid`, { method: 'POST' }),
-  holdDraft: (draftKey, items) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'PUT', body: { items } }),
+  holdDraft: (draftKey, items, fit = false) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'PUT', body: { items, fit } }),
   releaseDraft: (draftKey) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'DELETE' }),
   variantBarcodes: () => api('/warehouse/inventory?all=true').then((res) => res.items ?? []),
   variantInventory: (detailId) => api(`/warehouse/inventory/${detailId}`)
