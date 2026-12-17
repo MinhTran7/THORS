@@ -871,8 +871,8 @@ class WarehouseFlowIntegrationTest {
   @DisplayName("Mã vạch: tạo mã và tra cứu (Kho - Mã vạch 1.1-3.11)")
   class Barcodes {
     @Test
-    @DisplayName("IT-WH-50 - tạo mã cho biến thể chưa có: lưu dạng TH + 6 số, ghi audit")
-    void it50() throws Exception {
+    @DisplayName("IT-WH-45 - tạo mã cho biến thể chưa có: lưu dạng TH + 6 số, ghi audit")
+    void it45() throws Exception {
       ok(post("/api/warehouse/barcodes/generate"), Map.of("detailIds", List.of(2)));
       assertEquals("TH000002", db.queryForObject("SELECT barcode FROM product_detail WHERE detail_id=2", String.class));
       assertEquals(1, audits("BARCODE_GENERATE"));
@@ -880,8 +880,8 @@ class WarehouseFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-WH-51 - quét mã tra cứu: trả biến thể, tồn và vị trí trên kệ")
-    void it51() throws Exception {
+    @DisplayName("IT-WH-46 - quét mã tra cứu: trả biến thể, tồn và vị trí trên kệ")
+    void it46() throws Exception {
       var r = ok(get("/api/warehouse/barcodes/lookup").param("code", "TH000001"), null);
       assertTrue(r.toString().contains("\"detail_id\":1"), r.toString());
       assertTrue(r.toString().contains("\"stock_quantity\":10"), r.toString());
@@ -889,8 +889,8 @@ class WarehouseFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-WH-52 - mã sai định dạng: 400 INVALID_BARCODE; mã không có: 404 BARCODE_NOT_FOUND")
-    void it52() throws Exception {
+    @DisplayName("IT-WH-47 - mã sai định dạng: 400 INVALID_BARCODE; mã không có: 404 BARCODE_NOT_FOUND")
+    void it47() throws Exception {
       assertEquals("INVALID_BARCODE", fails(400, get("/api/warehouse/barcodes/lookup").param("code", "TH 01#"), null).get("code").asText());
       assertEquals("BARCODE_NOT_FOUND", fails(404, get("/api/warehouse/barcodes/lookup").param("code", "TH999999"), null).get("code").asText());
     }

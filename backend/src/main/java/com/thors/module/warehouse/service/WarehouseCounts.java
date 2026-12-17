@@ -53,7 +53,8 @@ public class WarehouseCounts {
     }
 
     /**
-     * Số hàng đã báo "Thất lạc / mất" ở các phiếu kiểm kê đã xác nhận mà chưa được tìm lại, theo màu/size.
+     * Số hàng đã báo mất mà chưa được tìm lại, theo màu/size: báo "Thất lạc / mất" ở các phiếu kiểm kê đã xác nhận
+     * cộng hàng mất lúc nhập kho (phiếu nhập Owner chốt "mất hàng"), trừ số đã "Tìm lại hàng đã báo mất".
      * Tìm lại hàng (lý do FOUND) không được vượt số này. {@code except} = phiếu đang xét (không tính chính nó).
      */
     private Map<Integer, Long> recoverable(Integer detail, Integer except) {
@@ -71,9 +72,13 @@ public class WarehouseCounts {
                 GROUP BY x.detail_id
                 """,
                 detail, detail, except, except)) {
-            long open = ((Number) row.get("open_lost")).longValue();
-            if (open > 0) result.put(num(row, "detail_id"), open);
+            result.put(num(row, "detail_id"), ((Number) row.get("open_lost")).longValue());
         }
+        // Hàng mất lúc nhập kho cũng tìm lại được
+        for (var row : s.jdbc().queryForList(WarehouseInventory.RECEIPT_LOSS_SQL))
+            if (detail == null || num(row, "detail_id") == detail)
+                result.merge(num(row, "detail_id"), ((Number) row.get("lost")).longValue(), Long::sum);
+        result.values().removeIf(open -> open <= 0);
         return result;
     }
 
@@ -84,14 +89,18 @@ public class WarehouseCounts {
         return s.migrated(() -> recoverable(null, null));
     }
 
-    /** Các phiếu kiểm kê đã báo mất màu/size này (để ghi nguồn gốc khi tìm lại). */
+    /** Các phiếu kiểm kê / phiếu nhập đã báo mất màu/size này (để ghi nguồn gốc khi tìm lại). */
     private List<String> lossCounts(int detail) {
-        return s.jdbc().queryForList(
+        var codes = new ArrayList<>(s.jdbc().queryForList(
                         "SELECT DISTINCT c.count_id FROM stock_count_item i JOIN stock_count c ON c.count_id=i.count_id"
                                 + " WHERE c.status='CONFIRMED' AND i.detail_id=? AND i.reason_code='LOST'"
                                 + " AND i.counted_quantity<i.system_quantity ORDER BY c.count_id",
                         Integer.class, detail)
-                .stream().map(WarehouseCounts::code).toList();
+                .stream().map(WarehouseCounts::code).toList());
+        new TreeSet<>(s.jdbc().queryForList(WarehouseInventory.RECEIPT_LOSS_SQL).stream()
+                        .filter(r -> num(r, "detail_id") == detail).map(r -> num(r, "receipt_id")).toList())
+                .forEach(r -> codes.add(String.format(Locale.ROOT, "PN%05d", r)));
+        return codes;
     }
 
     private void writeLines(int id, Count r) {

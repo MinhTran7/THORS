@@ -32,6 +32,9 @@ public class PromotionReportRepository {
     // Đơn tại quầy chỉ tính khi đã thanh toán xong
     private static final String PAID_IN_STORE = "(o.order_type <> 'In-Store' OR o.order_status = 'COMPLETED')";
 
+    private static final String CHANNEL = "CASE WHEN o.order_type = 'In-Store' THEN 'In-Store'"
+            + " WHEN u.role = 'CUSTOMER' THEN 'Online' ELSE 'Facebook' END";
+
     // Các đơn đã dùng mã giảm giá, mới nhất trước
     public List<VoucherReport.Order> findOrders(int promotionId) {
         return jdbc.query("""
@@ -51,17 +54,18 @@ public class PromotionReportRepository {
     // Các đơn có sản phẩm được giảm bởi khuyến mãi này (lọc theo kênh bán nếu có)
     public List<ProductDiscountReport.Order> findSaleOrders(int promotionId, String channel) {
         return jdbc.query("""
-                SELECT o.order_id, o.order_number, o.order_type, o.order_date,
+                SELECT o.order_id, o.order_number, %1$s AS channel, o.order_date,
                        SUM(oi.quantity) AS quantity,
                        SUM(COALESCE(oi.original_price, oi.unit_price) * oi.quantity) AS original_amount,
                        SUM(oi.unit_price * oi.quantity) AS revenue
                 FROM order_item oi
                 JOIN orders o ON o.order_id = oi.order_id
-                WHERE oi.promotion_id = ? AND o.%s AND %s AND (? IS NULL OR o.order_type = ?)
-                GROUP BY o.order_id, o.order_number, o.order_type, o.order_date
+                JOIN `user` u ON u.user_id = o.user_id
+                WHERE oi.promotion_id = ? AND o.%2$s AND %3$s AND (? IS NULL OR %1$s = ?)
+                GROUP BY o.order_id, o.order_number, channel, o.order_date
                 ORDER BY o.order_date DESC, o.order_id DESC
-                """.formatted(COUNTED_ORDER, PAID_IN_STORE), (rs, i) -> new ProductDiscountReport.Order(rs.getInt("order_id"),
-                        rs.getString("order_number"), rs.getString("order_type"),
+                """.formatted(CHANNEL, COUNTED_ORDER, PAID_IN_STORE), (rs, i) -> new ProductDiscountReport.Order(rs.getInt("order_id"),
+                        rs.getString("order_number"), rs.getString("channel"),
                         ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)), rs.getInt("quantity"),
                         rs.getBigDecimal("original_amount"),
                         rs.getBigDecimal("original_amount").subtract(rs.getBigDecimal("revenue")),
@@ -72,7 +76,7 @@ public class PromotionReportRepository {
     // Chi tiết một đơn dùng khuyến mãi
     public Optional<PromotionOrderDetail> findOrderDetail(int promotionId, int orderId) {
         return jdbc.query("""
-                SELECT o.order_id, o.order_number, o.order_type, o.order_date, o.order_status, o.items_amount,
+                SELECT o.order_id, o.order_number, %s AS channel, o.order_date, o.order_status, o.items_amount,
                        IF(o.promotion_id IS NULL, 0, o.discount_amount) AS voucher_discount,
                        IF(o.promotion_id IS NULL, o.discount_amount, 0) AS other_discount,
                        o.shipping_fee, o.total_amount,
@@ -82,8 +86,8 @@ public class PromotionReportRepository {
                 WHERE o.order_id = ? AND %s
                   AND (o.promotion_id = ?
                        OR EXISTS (SELECT 1 FROM order_item oi WHERE oi.order_id = o.order_id AND oi.promotion_id = ?))
-                """.formatted(PAID_IN_STORE), (rs, i) -> new PromotionOrderDetail(rs.getInt("order_id"), rs.getString("order_number"),
-                        rs.getString("order_type"), ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)),
+                """.formatted(CHANNEL, PAID_IN_STORE), (rs, i) -> new PromotionOrderDetail(rs.getInt("order_id"), rs.getString("order_number"),
+                        rs.getString("channel"), ShopTime.fromUtc(rs.getObject("order_date", LocalDateTime.class)),
                         rs.getString("customer_name"), rs.getString("order_status"), rs.getBigDecimal("items_amount"),
                         rs.getBigDecimal("voucher_discount"), rs.getBigDecimal("other_discount"),
                         rs.getBigDecimal("shipping_fee"), rs.getBigDecimal("total_amount"),

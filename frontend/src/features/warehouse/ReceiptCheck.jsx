@@ -162,6 +162,8 @@ export default function ReceiptCheck({ doc, readOnly }) {
   // Đếm thiếu (không dòng nào thừa): Owner vẫn nhập kho được, kho chỉ cộng số đã đếm, bắt buộc ghi lý do thiếu
   const shortLines = lines.filter((i) => scannedOf(i) < Number(i.quantity));
   const shortOnly = scanned > 0 && shortLines.length > 0 && !surplusLines.length;
+  // Tiền hàng mất (số thiếu × đơn giá nhập): vẫn trả nhà cung cấp, trừ vào lợi nhuận
+  const lostValue = shortLines.reduce((sum, i) => sum + (Number(i.quantity) - scannedOf(i)) * Number(i.unit_price || 0), 0);
   // Màu/size chưa lưu giá bán (lưu ở bước 1 của "In tem"): chưa cho nhập kho
   const noPrice = lines.filter((i) => !(Number(i.price) > 0));
   const canConfirm = scanned > 0 && !noPrice.length && (differences.length === 0 || (owner && shortOnly));
@@ -399,7 +401,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
         <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>
           {shortOnly
             ? owner
-              ? `Đang thiếu ${number(expected - scanned)} sản phẩm so với phiếu. Bấm "Xác nhận nhập kho": kho chỉ cộng số đã đếm và cần ghi lý do thiếu.`
+              ? `Đang thiếu ${number(expected - scanned)} sản phẩm so với phiếu. Bấm "Xác nhận nhập kho" để ghi là mất hàng: kho chỉ cộng số đã đếm, cần ghi lý do mất.`
               : `Đang thiếu ${number(expected - scanned)} sản phẩm so với phiếu. Báo chủ cửa hàng xác nhận nhập kho và ghi lý do thiếu.`
             : 'Quét đủ số trên phiếu (cột Chênh lệch về 0) rồi mới nhập kho.'}
         </Typography>
@@ -421,12 +423,15 @@ export default function ReceiptCheck({ doc, readOnly }) {
           blocked={surplusLines.some((i) => !surplus[i.receipt_item_id])}
           // Đếm thiếu: bắt buộc nhập lý do thiếu (lưu vào phiếu, xem lại ở trang Phiếu kho)
           reason={shortOnly}
+          reasonLabel={shortOnly ? 'Lý do mất hàng' : 'Lý do'}
           suggestedReason={shortOnly ? '' : surplusReason(surplusLines, surplus)}
           text={
             shortOnly
-              ? `Nhập kho ${number(scanned)} / ${number(expected)} sản phẩm đã đếm, thiếu ${number(expected - scanned)} sản phẩm ở ${number(
+              ? `Nhập kho ${number(scanned)} / ${number(expected)} sản phẩm đã đếm. ${number(expected - scanned)} sản phẩm ở ${number(
                   shortLines.length
-                )} màu/size dưới đây. Tồn kho chỉ cộng số đã đếm; phiếu nhập và tiền trả nhà cung cấp giữ nguyên.`
+                )} màu/size dưới đây được ghi là mất hàng: vẫn trả nhà cung cấp đủ tiền, tồn kho chỉ cộng số đã đếm, tiền hàng mất ${money(
+                  lostValue
+                )} bị trừ vào lợi nhuận. Sau này tìm thấy thì khi kiểm kê chọn "Tìm lại hàng đã báo mất".`
               : owner
                 ? `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Chọn chỗ để (kệ chính hoặc Khu tạm) cho từng màu/size rồi xác nhận, tồn kho tăng ngay.`
                 : `Nhập kho ${number(scanned)} sản phẩm, khớp phiếu. Chọn chỗ để (kệ chính hoặc Khu tạm) rồi gửi chủ cửa hàng; tồn kho và kệ chỉ thay đổi khi chủ cửa hàng xác nhận.`
@@ -443,7 +448,7 @@ export default function ReceiptCheck({ doc, readOnly }) {
             <>
               <ShortList lines={shortLines} />
               <Typography variant="body2" sx={{ mb: 1 }}>
-                Nhập lý do vì sao thiếu, rồi bấm Xác nhận để chọn kệ trên sơ đồ kho.
+                Nhập lý do mất hàng (ví dụ: rơi mất khi dỡ hàng, không tìm thấy), rồi bấm Xác nhận để chọn kệ trên sơ đồ kho.
               </Typography>
             </>
           )}

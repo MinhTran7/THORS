@@ -15,7 +15,8 @@ const TONE = {
 
 const CHANNEL = {
   'In-Store': { label: 'Tại quầy', bg: '#E0F2FE', color: '#0369A1' },
-  Online: { label: 'Online', bg: C.borderLight, color: '#475569' }
+  Online: { label: 'Online', bg: C.borderLight, color: '#475569' },
+  Facebook: { label: 'Facebook', bg: '#E7F0FF', color: '#1877F2' }
 };
 
 // Kiểu nhãn bo tròn

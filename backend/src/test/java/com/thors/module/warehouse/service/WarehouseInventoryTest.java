@@ -559,4 +559,61 @@ class WarehouseInventoryTest {
         assertNull(db.queryForObject("SELECT barcode FROM product_detail WHERE detail_id=4", String.class));
         assertEquals(403, fails(() -> barcodes.generate(FAMILY, null)).status);
     }
+
+    /** Tổng tiền các khoản lệch kho theo loại (dương = mất, âm = được thêm). */
+    private Map<String, BigDecimal> shrinkByKind() {
+        var sums = new HashMap<String, BigDecimal>();
+        for (var sh : run(() -> inventory.profitCosts()).shrinkage())
+            sums.merge(sh.kind(), sh.amount(), BigDecimal::add);
+        return sums;
+    }
+
+    @Test
+    void lostAtReceivingAndCountDifferencesFeedProfit() {
+        // Đặt 10 áo giá 1.000; nhập 10 nhưng dán tem chỉ đếm được 9, Owner chốt "mất hàng"
+        int po = order(1, 10, 1000);
+        int line = db.queryForObject("SELECT receipt_item_id FROM stock_receipt_item WHERE receipt_id=?", Integer.class, po);
+        int rc = id(run(() -> docs.create(OWNER, new Document("RECEIPT", po, null, null,
+                List.of(new Line(1, 10, BigDecimal.valueOf(1000), line))))), "receipt_id");
+        run(() -> docs.confirm(OWNER, rc));
+        db.update("UPDATE stock_receipt_item SET scanned_quantity=9 WHERE receipt_id=?", rc);
+        run(() -> docs.receive(OWNER, rc, "Rơi mất khi dỡ hàng", null, true));
+        assertEquals(9, stock(1));
+        assertEquals(Map.of("RECEIPT_LOSS", new BigDecimal("1000")), shrinkByKind(), "1 áo mất × giá nhập");
+
+        // Hàng mất lúc nhập kho tìm lại được khi kiểm kê
+        assertEquals(1L, run(() -> counts.recoverable(OWNER)).get(1));
+        int found = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, 10, "FOUND", null)))), "count_id");
+        run(() -> counts.confirm(OWNER, found));
+        assertEquals(10, stock(1));
+        assertNull(run(() -> counts.recoverable(OWNER)).get(1), "đã tìm lại hết");
+        assertTrue(db.queryForObject("SELECT reason FROM stock_adjustment WHERE movement_type='ADJUSTMENT'", String.class)
+                .contains(String.format("PN%05d", rc)), "thẻ kho ghi phiếu nhập đã báo mất");
+        // Tìm lại quá số đã mất thì bị chặn
+        assertTrue(fails(() -> counts.create(OWNER, count(null, new CountLine(1, 11, "FOUND", null))))
+                .getMessage().contains("tối đa 0"));
+
+        // Kiểm kê thiếu 2 (hao hụt), rồi dư 1 không rõ nguồn gốc (thu nhập khác, không bù hao hụt)
+        int shortCount = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, 8, "LOST", null)))), "count_id");
+        run(() -> counts.confirm(OWNER, shortCount));
+        int unknown = id(run(() -> counts.create(OWNER, count(null, new CountLine(1, 9, "UNKNOWN_SURPLUS", null)))), "count_id");
+        run(() -> counts.confirm(OWNER, unknown));
+        assertEquals(9, stock(1));
+
+        var sums = shrinkByKind();
+        assertEquals(0, new BigDecimal("1000").compareTo(sums.get("RECEIPT_LOSS")));
+        assertEquals(0, new BigDecimal("-1000").compareTo(sums.get("COUNT_SURPLUS")), "tìm lại 1 áo bù hao hụt");
+        assertEquals(0, new BigDecimal("2000").compareTo(sums.get("COUNT_SHORT")), "thiếu 2 áo × giá vốn");
+        assertEquals(0, new BigDecimal("-1000").compareTo(sums.get("COUNT_UNKNOWN")), "dư 1 áo không rõ nguồn gốc");
+    }
+
+    @Test
+    void countRequestAcceptsEveryReasonTheFormOffers() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (String reason : List.of("COUNT_ERROR", "DAMAGED", "LOST", "FOUND", "UNKNOWN_SURPLUS"))
+                assertTrue(validator.validate(new CountLine(1, 3, reason, null)).isEmpty(), reason);
+            assertFalse(validator.validate(new CountLine(1, 3, "OTHER", null)).isEmpty());
+        }
+    }
 }

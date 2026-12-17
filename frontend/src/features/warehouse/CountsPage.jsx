@@ -124,7 +124,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
   });
   const [error, setError] = useState('');
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
-  // Số hàng đã báo mất (ở phiếu kiểm kê đã xác nhận) mà chưa tìm lại, theo màu/size
+  // Số hàng đã báo mất (ở phiếu kiểm kê đã xác nhận hoặc mất lúc nhập kho) mà chưa tìm lại, theo màu/size
   const { data: recoverable } = useSWR('/warehouse/counts/recoverable', api);
   const openLost = (l) => Number(recoverable?.[l.detailId] || 0);
   // Đổi số đếm thì lý do phải hợp chiều lệch: chỉ còn một lý do thì tự chọn sẵn,

@@ -108,3 +108,9 @@ dist
 
 # wincompare file
 .bak
+
+# Playwright E2E
+tests/.env
+test-results/
+playwright-report/
+evidence/
