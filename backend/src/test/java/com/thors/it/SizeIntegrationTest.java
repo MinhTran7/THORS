@@ -360,4 +360,43 @@ class SizeIntegrationTest extends IntegrationTestBase {
                 400, "BODY_PROFILE_INVALID", "Cân nặng phải từ 30 đến 200 kg.");
         assertEquals(0, count("SELECT COUNT(*) FROM `user` WHERE body_profile IS NOT NULL"));
     }
+
+    @Test
+    @DisplayName("IT-SIZE-15 Khách lưu số đo không chọn giới tính: 400, không lưu")
+    void it15() throws Exception {
+        error(put("/api/body-profile/me", Map.of("heightCm", 170, "weightKg", 60), khach),
+                400, "BODY_PROFILE_INVALID", "Vui lòng chọn giới tính (Nam / Nữ).");
+        assertNull(profileJson());
+    }
+
+    @Test
+    @DisplayName("IT-SIZE-16 Bảng size nhập cùng một size 2 lần: 400, giữ bảng cũ")
+    void it16() throws Exception {
+        saveChart();
+        String before = chartJson(ao);
+        error(put("/api/products/" + ao + "/size-chart", Map.of("rows", List.of(
+                        row("M", 165, 171, 57, 65, 88, 92), row("M", 166, 172, 58, 66, 89, 93))), owner),
+                400, "SIZE_CHART_INVALID", "Size \"M\" bị nhập 2 lần.");
+        assertEquals(before, chartJson(ao));
+    }
+
+    @Test
+    @DisplayName("IT-SIZE-17 Sao chép bảng size từ chính sản phẩm đó: 400, giữ bảng cũ")
+    void it17() throws Exception {
+        saveChart();
+        String before = chartJson(ao);
+        error(post("/api/products/" + ao + "/size-chart/copy?from=" + ao, null, owner),
+                400, "SIZE_CHART_INVALID", "Hãy chọn một sản phẩm khác để sao chép.");
+        assertEquals(before, chartJson(ao));
+    }
+
+    @Test
+    @DisplayName("IT-SIZE-18 Áp dụng cho cả danh mục khi sản phẩm chưa có bảng size: 400")
+    void it18() throws Exception {
+        int other = product(aoThunNam, "Áo thun cổ tròn");
+        variant(other, "M", "Trắng", 199000, 1);
+        error(post("/api/products/" + ao + "/size-chart/apply-to-category", null, owner),
+                400, "SIZE_CHART_INVALID", "Hãy lưu bảng size cho sản phẩm này trước khi áp dụng cho cả danh mục.");
+        assertNull(chartJson(other));
+    }
 }

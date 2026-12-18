@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -143,6 +144,7 @@ class PayOSServiceUnitTest {
     // ------------------------------------------------------------------
 
     @Test
+    @DisplayName("UTC-PAY-001: PayOS disabled (PAYOS_DISABLED)")
     void createLink_disabledThrowsPayosDisabled() {
         properties.setEnabled(false);
         ApiException ex = assertThrows(ApiException.class,
@@ -152,6 +154,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-002: Blank checksum key (PAYOS_DISABLED)")
     void createLink_blankChecksumKeyThrowsPayosDisabled() {
         properties.setChecksumKey("  ");
         ApiException ex = assertThrows(ApiException.class,
@@ -161,6 +164,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-003: Unknown order (ORDER_NOT_FOUND)")
     void createLink_orderNotFound() {
         when(paymentRepository.findOrderPayable(999)).thenReturn(Optional.empty());
         ApiException ex = assertThrows(ApiException.class,
@@ -169,6 +173,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-004: Customer pays another customer's order (FORBIDDEN)")
     void createLink_customerOnOthersOrderForbidden() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(99, 100000, "UNPAID", "AWAITING_PAYMENT")));
         ApiException ex = assertThrows(ApiException.class,
@@ -178,6 +183,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-005: Admin role cannot pay (FORBIDDEN)")
     void createLink_nonStoreRoleForbidden() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 100000, "UNPAID", "AWAITING_PAYMENT")));
         ApiException ex = assertThrows(ApiException.class,
@@ -186,6 +192,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-006: Order already paid (ALREADY_PAID)")
     void createLink_alreadyPaid() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 100000, "PAID", "COMPLETED")));
         ApiException ex = assertThrows(ApiException.class,
@@ -195,6 +202,7 @@ class PayOSServiceUnitTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"CANCELLED", "REJECTED", "EXPIRED"})
+    @DisplayName("UTC-PAY-007: Closed order cannot be paid (INVALID_ORDER_STATUS)")
     void createLink_closedOrderStatusRejected(String status) {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 100000, "UNPAID", status)));
         ApiException ex = assertThrows(ApiException.class,
@@ -203,6 +211,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-008: Amount 0 (INVALID_AMOUNT)")
     void createLink_zeroAmountRejected() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 0, "UNPAID", "AWAITING_PAYMENT")));
         ApiException ex = assertThrows(ApiException.class,
@@ -211,6 +220,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-009: 10-minute hold has passed (PAYMENT_EXPIRED)")
     void createLink_paymentDeadlinePassed() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
         when(paymentRepository.secondsUntilPaymentDeadline(10)).thenReturn(Optional.of(0L));
@@ -223,6 +233,7 @@ class PayOSServiceUnitTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    @DisplayName("UTC-PAY-010: Payment link with QR is created and saved")
     void createLink_successReturnsQrAndSavesAttempt() throws Exception {
         responses.put("/v2/payment-requests", "{\"code\":\"00\",\"desc\":\"success\",\"data\":{"
                 + "\"checkoutUrl\":\"https://pay.payos.vn/web/abc\",\"qrCode\":\"000201qr\","
@@ -268,6 +279,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-011: Staff link uses default URLs and a 25-character description")
     void createLink_staffNoDeadlineUsesDefaultUrlsAndTruncatesDescription() throws Exception {
         responses.put("/v2/payment-requests", "{\"code\":\"00\",\"desc\":\"success\",\"data\":{"
                 + "\"checkoutUrl\":\"https://pay.payos.vn/web/xyz\",\"qrCode\":\"qr\"}}");
@@ -293,6 +305,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-012: PayOS rejects the request (PAYOS_API_ERROR)")
     void createLink_payosRejectsRequest() {
         responses.put("/v2/payment-requests", "{\"code\":\"20\",\"desc\":\"Invalid parameters\",\"data\":null}");
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
@@ -307,6 +320,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-013: PayOS unreachable (PAYOS_CONNECT_ERROR)")
     void createLink_payosUnreachable() throws Exception {
         int closedPort;
         try (ServerSocket s = new ServerSocket(0)) {
@@ -345,6 +359,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-014: Webhook while PayOS is disabled (PAYOS_DISABLED)")
     void webhook_disabledThrowsPayosDisabled() {
         properties.setEnabled(false);
         Map<String, Object> data = new HashMap<>(Map.of("orderCode", 1793600000L, "code", "00"));
@@ -354,6 +369,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-015: Empty webhook payload (BAD_PAYLOAD)")
     void webhook_nullPayloadOrDataThrowsBadPayload() {
         ApiException ex1 = assertThrows(ApiException.class, () -> service.handleWebhook(null));
         assertApi(ex1, 400, "BAD_PAYLOAD", "Payload webhook rỗng.");
@@ -367,6 +383,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-016: Invalid webhook signature (INVALID_SIGNATURE)")
     void webhook_invalidSignatureRejectedAndLogged() {
         Map<String, Object> data = new HashMap<>(Map.of("orderCode", 1793600000L, "code", "00"));
         PayOSWebhookPayload payload = signedPayload(data, "00");
@@ -379,6 +396,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-017: Successful webhook marks the order paid")
     void webhook_successMarksPaidSavesPayerAndNotifies() {
         Map<String, Object> data = new HashMap<>();
         data.put("orderCode", 1793600000L);
@@ -398,6 +416,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-018: Non-success code is ignored")
     void webhook_nonSuccessCodeIgnored() {
         Map<String, Object> data = new HashMap<>(Map.of("orderCode", 1793600000L, "code", "01"));
 
@@ -409,6 +428,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-019: Unknown order code is only logged")
     void webhook_unknownOrderCodeOnlyLogs() {
         Map<String, Object> data = new HashMap<>(Map.of("orderCode", 1111111111L, "code", "00"));
         when(paymentRepository.findByTransactionRef("1111111111")).thenReturn(Optional.empty());
@@ -423,6 +443,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-020: Missing data code falls back to the payload code")
     void webhook_missingDataCodeFallsBackToPayloadCode() {
         Map<String, Object> data = new HashMap<>(Map.of("orderCode", 1793600000L, "amount", 200000));
         when(paymentRepository.findByTransactionRef("1793600000")).thenReturn(Optional.of(pendingRecord()));
@@ -440,6 +461,7 @@ class PayOSServiceUnitTest {
     // ------------------------------------------------------------------
 
     @Test
+    @DisplayName("UTC-PAY-021: Check status of an unknown order (ORDER_NOT_FOUND)")
     void checkStatus_orderNotFound() {
         when(paymentRepository.findOrderPayable(999)).thenReturn(Optional.empty());
         ApiException ex = assertThrows(ApiException.class,
@@ -448,6 +470,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-022: Paid order returns paid without asking PayOS")
     void checkStatus_alreadyPaidReturnsPaid() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "PAID", "COMPLETED")));
 
@@ -459,6 +482,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-023: No payment attempt returns unpaid")
     void checkStatus_noPaymentAttemptReturnsUnpaid() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
         when(paymentRepository.findLatestByOrderId(10)).thenReturn(Optional.empty());
@@ -470,6 +494,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-024: Successful latest attempt syncs the order")
     void checkStatus_latestAttemptSuccessSyncsOrder() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
         when(paymentRepository.findLatestByOrderId(10)).thenReturn(Optional.of(new PaymentRepository.PaymentRecord(
@@ -484,6 +509,7 @@ class PayOSServiceUnitTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    @DisplayName("UTC-PAY-025: PayOS reports PAID")
     void checkStatus_payosReportsPaidMarksSuccessAndSavesPayer() {
         responses.put("/v2/payment-requests/1793600000", "{\"code\":\"00\",\"desc\":\"success\",\"data\":{"
                 + "\"status\":\"PAID\",\"transactions\":[{\"amount\":200000},"
@@ -502,6 +528,7 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-026: PayOS still pending returns unpaid")
     void checkStatus_payosStillPendingReturnsUnpaid() {
         responses.put("/v2/payment-requests/1793600000",
                 "{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"PENDING\"}}");

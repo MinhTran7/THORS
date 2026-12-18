@@ -16,6 +16,7 @@ import com.thors.security.SessionAccess;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -63,6 +64,7 @@ class ReturnFacebookNotifyTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-066: Approving a Facebook order publishes a Messenger event")
     void approveFacebookOrderPublishesEvent() {
         ret.setStatus("PENDING");
         when(repo.facebookPsid(ORDER_ID)).thenReturn("psid-123");
@@ -77,6 +79,7 @@ class ReturnFacebookNotifyTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-067: Rejecting a Facebook order sends the reason")
     void rejectFacebookOrderSendsReason() {
         ret.setStatus("PENDING");
         when(repo.facebookPsid(ORDER_ID)).thenReturn("psid-123");
@@ -90,6 +93,7 @@ class ReturnFacebookNotifyTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-068: Web order publishes no event")
     void webOrderDoesNotPublish() {
         ret.setStatus("PENDING");
         when(repo.facebookPsid(ORDER_ID)).thenReturn(null); // đơn web: không có PSID

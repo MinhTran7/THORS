@@ -30,6 +30,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -80,6 +81,7 @@ class FacebookOrderPricingTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-007: Product discount, order voucher and shipping fee are applied")
     void createOrder_appliesProductDiscountOrderVoucherAndShippingFee() {
         stubVariant(10, 5, 200_000L, 10);
 
@@ -134,6 +136,7 @@ class FacebookOrderPricingTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-027: Negative shipping fee (SHIPPING_FEE)")
     void createOrder_rejectsNegativeShippingFee() {
         stubVariant(10, 5, 200_000L, 10);
 
@@ -151,6 +154,7 @@ class FacebookOrderPricingTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-026: Voucher below the minimum order value (PROMOTION_MIN_ORDER)")
     void createOrder_rejectsVoucherWhenBelowMinOrderValue() {
         stubVariant(10, 5, 150_000L, 10);
 

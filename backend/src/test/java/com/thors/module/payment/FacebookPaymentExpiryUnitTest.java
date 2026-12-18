@@ -17,6 +17,7 @@ import com.thors.module.payment.service.PayOSService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -56,6 +57,7 @@ class FacebookPaymentExpiryUnitTest {
     // ---------------- confirmPaid() ----------------
 
     @Test
+    @DisplayName("UTC-PAY-036: Paid Facebook order is confirmed")
     void confirmPaid_paidOrder_confirmedAwaitingPickup() {
         pending(new PendingTransfer(133, 1));
         when(payos.checkPaymentStatus(OWNER, 133)).thenReturn(Map.of("paid", true, "paymentStatus", "PAID"));
@@ -66,6 +68,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-037: Unpaid Facebook order stays pending")
     void confirmPaid_notPaidYet_orderLeftPending() {
         pending(new PendingTransfer(134, 1));
         when(payos.checkPaymentStatus(OWNER, 134)).thenReturn(Map.of("paid", false, "paymentStatus", "UNPAID"));
@@ -76,6 +79,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-038: No pending orders, PayOS is not called")
     void confirmPaid_noPendingOrders_payosNotCalled() {
         pending();
 
@@ -86,6 +90,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-039: Order creator no longer exists, order skipped")
     void confirmPaid_actorNotFound_orderSkipped() {
         when(facebookOrders.pendingFacebookTransfers()).thenReturn(List.of(new PendingTransfer(135, 77)));
         when(accounts.byId(77)).thenReturn(Optional.empty());
@@ -97,6 +102,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-040: Order already confirmed by the QR dialog is skipped")
     void confirmPaid_alreadyConfirmedByDialog_ignoredAndNextOrderStillConfirmed() {
         pending(new PendingTransfer(133, 1), new PendingTransfer(135, 1));
         when(payos.checkPaymentStatus(eq(OWNER), anyInt())).thenReturn(Map.of("paid", true));
@@ -113,6 +119,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-045: Order creator gets the 'Khách đã chuyển khoản' notification")
     void confirmPaid_paidOrder_notifiesCreatorCustomerPaid() {
         pending(new PendingTransfer(133, 1));
         when(payos.checkPaymentStatus(OWNER, 133)).thenReturn(Map.of("paid", true));
@@ -124,6 +131,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-046: Unpaid order sends no notification")
     void confirmPaid_notPaid_noNotification() {
         pending(new PendingTransfer(134, 1));
         when(payos.checkPaymentStatus(OWNER, 134)).thenReturn(Map.of("paid", false));
@@ -134,6 +142,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-047: Notification failure does not stop the next order")
     void confirmPaid_notificationFails_stillNoThrowAndNextOrderConfirmed() {
         pending(new PendingTransfer(133, 1), new PendingTransfer(135, 1));
         when(payos.checkPaymentStatus(eq(OWNER), anyInt())).thenReturn(Map.of("paid", true));
@@ -146,6 +155,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-041: PayOS connection error, nothing confirmed")
     void confirmPaid_payosConnectError_noConfirmAndNoThrow() {
         pending(new PendingTransfer(133, 1));
         when(payos.checkPaymentStatus(OWNER, 133))
@@ -157,6 +167,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-042: Database error does not stop the job")
     void confirmPaid_databaseError_noThrow() {
         when(facebookOrders.pendingFacebookTransfers()).thenThrow(new IllegalStateException("DB down"));
 
@@ -168,6 +179,7 @@ class FacebookPaymentExpiryUnitTest {
     // ---------------- run() ----------------
 
     @Test
+    @DisplayName("UTC-PAY-043: Overdue and surely unpaid order expires")
     void run_overdueAndSurelyUnpaid_expired() {
         when(orders.overdueFacebookTransferOrders()).thenReturn(List.of(140));
         when(payos.isSurelyUnpaid(140)).thenReturn(true);
@@ -179,6 +191,7 @@ class FacebookPaymentExpiryUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-044: Customer may have paid, order not expired")
     void run_customerMayHavePaid_notExpired() {
         when(orders.overdueFacebookTransferOrders()).thenReturn(List.of(141));
         when(payos.isSurelyUnpaid(141)).thenReturn(false);

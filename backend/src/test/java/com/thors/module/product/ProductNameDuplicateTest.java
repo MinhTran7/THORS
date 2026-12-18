@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -96,6 +97,7 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-051: Product name key ignores case, accents and spaces")
     void nameKeyIgnoresCaseAccentsAndSpaces() {
         String key = ProductCodes.nameKey("Áo Polo Nam");
         assertEquals(key, ProductCodes.nameKey("  áo   polo  NAM "));
@@ -105,6 +107,7 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-008: Existing name in the same category (PRODUCT_NAME_EXISTS)")
     void catalogCreateRejectsExistingName() {
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(5, "Áo Polo Nam")));
 
@@ -113,10 +116,12 @@ class ProductNameDuplicateTest {
 
         assertEquals(409, e.status);
         assertEquals("PRODUCT_NAME_EXISTS", e.code);
+        assertEquals("Sản phẩm \"Áo Polo Nam\" đã tồn tại trong danh mục này.", e.getMessage());
         verify(productRepository, never()).insertProduct(any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-052: Warehouse create still allows a similar name")
     void warehouseCreateKeepsAllowingSimilarName() {
         // WarehouseCatalog gọi createProduct() sau khi người dùng đã xác nhận allowSimilar: không chặn ở đây
         lenient().when(productRepository.findAllNames()).thenReturn(List.of(nameRow(5, "Áo Polo Nam")));
@@ -126,18 +131,22 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-053: Duplicate name is rejected before uploading images")
     void createWithImagesRejectsDuplicateBeforeUploading() throws Exception {
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(5, "Áo Polo Nam")));
 
         ApiException e = assertThrows(ApiException.class,
                 () -> productService.createProductWithImages(create("Ao Polo Nam", 1), List.of(mock(MultipartFile.class))));
 
+        assertEquals(409, e.status);
         assertEquals("PRODUCT_NAME_EXISTS", e.code);
+        assertEquals("Sản phẩm \"Áo Polo Nam\" đã tồn tại trong danh mục này.", e.getMessage());
         verify(productImageService, never()).uploadImage(any());
         verify(productRepository, never()).insertProduct(any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-011: Same name in another category is allowed")
     void catalogCreateAllowsSameNameInAnotherCategory() {
         // "Áo len" đã có ở danh mục 2 (Áo nữ) -> vẫn thêm được "Áo len" ở danh mục 1 (Áo nam)
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(5, "Áo len", 2)));
@@ -147,15 +156,19 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-020: Duplicate names in the file (PRODUCT_NAME_DUPLICATED_IN_FILE)")
     void batchRejectsDuplicateNamesInsideFileSameCategory() {
         ApiException e = assertThrows(ApiException.class,
                 () -> productService.createProductsBatch(batch(create("Quần Kaki", 1), create("quan  kaki", 1))));
 
+        assertEquals(409, e.status);
         assertEquals("PRODUCT_NAME_DUPLICATED_IN_FILE", e.code);
+        assertEquals("Sản phẩm [quan  kaki]: trùng tên với sản phẩm \"Quần Kaki\" cùng danh mục trong file Excel.", e.getMessage());
         verify(productRepository, never()).insertProduct(any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-022: Same name in different categories is accepted")
     void batchAllowsSameNameAcrossCategories() {
         lenient().when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2))).thenReturn(1);
         lenient().when(jdbcTemplate.queryForObject(contains("parent_id"), eq(Integer.class), eq(2))).thenReturn(0);
@@ -168,13 +181,16 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-021: Name already in the system (PRODUCT_NAME_EXISTS)")
     void batchRejectsNameAlreadyInSystem() {
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(9, "Quần Kaki")));
 
         ApiException e = assertThrows(ApiException.class,
                 () -> productService.createProductsBatch(batch(create("Áo Polo Nam", 1), create("QUAN KAKI", 1))));
 
+        assertEquals(409, e.status);
         assertEquals("PRODUCT_NAME_EXISTS", e.code);
+        assertEquals("Sản phẩm [QUAN KAKI]: đã tồn tại trong danh mục này (\"Quần Kaki\").", e.getMessage());
         verify(productRepository, never()).insertProduct(any());
     }
 
@@ -212,17 +228,21 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-028: Rename to another product's name (PRODUCT_NAME_EXISTS)")
     void updateRejectsNameOfAnotherProduct() {
         givenProduct10();
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(10, "Áo thun"), nameRow(11, "Áo Polo Nam")));
 
         ApiException e = assertThrows(ApiException.class, () -> productService.updateProduct(10, update("áo polo nam")));
 
+        assertEquals(409, e.status);
         assertEquals("PRODUCT_NAME_EXISTS", e.code);
+        assertEquals("Sản phẩm \"Áo Polo Nam\" đã tồn tại trong danh mục này.", e.getMessage());
         verify(productRepository, never()).updateProduct(anyInt(), anyInt(), anyString(), any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-030: Rename to a name used in another category")
     void updateAllowsNameUsedInAnotherCategory() {
         givenProduct10();
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(10, "Áo thun"), nameRow(11, "Áo Polo Nam", 2)));
@@ -235,6 +255,7 @@ class ProductNameDuplicateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-029: Keeping its own name still saves")
     void updateKeepingOwnNameStillSaves() {
         givenProduct10();
         when(productRepository.findAllNames()).thenReturn(List.of(nameRow(10, "Áo thun"), nameRow(11, "Áo Polo Nam")));

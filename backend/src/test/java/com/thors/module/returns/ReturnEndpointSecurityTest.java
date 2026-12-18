@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,6 +29,7 @@ class ReturnEndpointSecurityTest {
     MockMvc mvc;
 
     @Test
+    @DisplayName("UTC-RET-072: Customer cannot use internal return APIs (403)")
     void customerCannotUseInternalReturnApis() throws Exception {
         var customer = user("khach").roles("CUSTOMER");
 
@@ -40,12 +42,14 @@ class ReturnEndpointSecurityTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-073: Family member cannot list returns (403)")
     void familyMemberCannotManageReturns() throws Exception {
         // Trang /returns chỉ dành cho Owner; Family Member không có quyền xem danh sách hoàn hàng
         mvc.perform(get("/api/returns").with(user("tv").roles("FAMILY_MEMBER"))).andExpect(status().isForbidden());
     }
 
     @Test
+    @DisplayName("UTC-RET-077: Customer can still create a return request")
     void customerCanStillCreateOwnReturnRequest() throws Exception {
         // Không bị chặn quyền (service tự kiểm tra đơn có phải của khách không)
         mvc.perform(post("/api/returns").with(user("khach").roles("CUSTOMER")).with(csrf())
@@ -54,6 +58,7 @@ class ReturnEndpointSecurityTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-074: Guest tracking and public return stay open")
     void guestTrackingStaysPublic() throws Exception {
         mvc.perform(get("/api/returns/track/ORD-1"))
                 .andExpect(result -> assertNotEquals(401, result.getResponse().getStatus()));

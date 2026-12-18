@@ -24,6 +24,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,6 +73,7 @@ class ReturnShippingReceiptTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-053: Customer submits the shipping receipt")
     void customerSubmitsReceiptWhenApproved() {
         service.submitMyShippingReceipt(ORDER_ID, receipt(" S123456 ", "32000", RECEIPT));
 
@@ -80,6 +82,7 @@ class ReturnShippingReceiptTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-054: Fee 0 needs no receipt")
     void freeShipmentNeedsNoReceipt() {
         service.submitMyShippingReceipt(ORDER_ID, receipt("VTP1", "0", null));
 
@@ -87,41 +90,67 @@ class ReturnShippingReceiptTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-055: Missing receipt or tracking code (RECEIPT_REQUIRED, TRACKING_REQUIRED)")
     void validatesInput() {
-        assertEquals("RECEIPT_REQUIRED", code(receipt("GHN1", "25000", " ")));
-        assertEquals("TRACKING_REQUIRED", code(receipt("  ", "0", null)));
-        assertEquals("INVALID_SHIPPING_FEE", code(receipt("GHN1", "-1", null)));
-        assertEquals("INVALID_SHIPPING_FEE", code(receipt("GHN1", "2000001", RECEIPT)));
-        assertEquals("INVALID_SHIPPING_FEE", code(receipt("GHN1", null, null)));
-        assertEquals("INVALID_RECEIPT", code(receipt("GHN1", "20000", "javascript:alert(1)")));
+        assertError("RECEIPT_REQUIRED", "Vui lòng tải lên ảnh biên lai cước vận chuyển.", receipt("GHN1", "25000", " "));
+        assertError("TRACKING_REQUIRED", "Vui lòng nhập mã vận đơn.", receipt("  ", "0", null));
         verify(repo, never()).updateShippingReceipt(anyInt(), any(), any(), any());
     }
 
     @Test
-    void onlyWhileApproved() {
-        ret.setStatus("PENDING");
-        assertEquals("INVALID_STATE", code(receipt("S1", "0", null)));
-        ret.setStatus("RECEIVED");
-        assertEquals("INVALID_STATE", code(receipt("S1", "0", null)));
+    @DisplayName("UTC-RET-056: Fee outside 0 - 2,000,000 (INVALID_SHIPPING_FEE)")
+    void shippingFeeMustBeBetweenZeroAndTwoMillion() {
+        String msg = "Tiền cước phải từ 0 đến 2.000.000 ₫.";
+        assertError("INVALID_SHIPPING_FEE", msg, receipt("GHN1", "-1", null));
+        assertError("INVALID_SHIPPING_FEE", msg, receipt("GHN1", "2000001", RECEIPT));
+        assertError("INVALID_SHIPPING_FEE", msg, receipt("GHN1", null, null));
+        verify(repo, never()).updateShippingReceipt(anyInt(), any(), any(), any());
     }
 
     @Test
+    @DisplayName("UTC-RET-057: Receipt URL is not an upload (INVALID_RECEIPT)")
+    void receiptMustBeHttpsUpload() {
+        assertError("INVALID_RECEIPT", "Ảnh biên lai không hợp lệ, vui lòng tải lại.", receipt("GHN1", "20000", "javascript:alert(1)"));
+        verify(repo, never()).updateShippingReceipt(anyInt(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UTC-RET-058: Shipping report outside APPROVED (INVALID_STATE)")
+    void onlyWhileApproved() {
+        String msg = "Chỉ báo gửi hàng sau khi cửa hàng đã duyệt yêu cầu trả hàng và trước khi cửa hàng nhận được hàng.";
+        ret.setStatus("PENDING");
+        assertError("INVALID_STATE", msg, receipt("S1", "0", null));
+        ret.setStatus("RECEIVED");
+        assertError("INVALID_STATE", msg, receipt("S1", "0", null));
+    }
+
+    @Test
+    @DisplayName("UTC-RET-059: Another customer's order (ORDER_NOT_FOUND)")
     void someoneElsesOrderIsNotFound() {
         when(repo.orderOwnerId(ORDER_ID)).thenReturn(99);
 
         ApiException e = assertThrows(ApiException.class, () -> service.submitMyShippingReceipt(ORDER_ID, receipt("S1", "0", null)));
         assertEquals(404, e.status);
-        assertEquals(404, assertThrows(ApiException.class, () -> service.getMyShippingReceipt(ORDER_ID)).status);
+        assertEquals("ORDER_NOT_FOUND", e.code);
+        assertEquals("Không tìm thấy đơn hàng.", e.getMessage());
+        ApiException get = assertThrows(ApiException.class, () -> service.getMyShippingReceipt(ORDER_ID));
+        assertEquals(404, get.status);
+        assertEquals("Không tìm thấy đơn hàng.", get.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-RET-060: Owner cannot use the customer endpoint (FORBIDDEN)")
     void staffCannotUseCustomerEndpoint() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
 
-        assertEquals(403, assertThrows(ApiException.class, () -> service.getMyShippingReceipt(ORDER_ID)).status);
+        ApiException e = assertThrows(ApiException.class, () -> service.getMyShippingReceipt(ORDER_ID));
+        assertEquals(403, e.status);
+        assertEquals("FORBIDDEN", e.code);
+        assertEquals("Chỉ khách hàng mới dùng được chức năng này.", e.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-RET-061: Shipping info is returned without the bank account")
     void getReturnsOnlyShippingFieldsNotBankAccount() {
         ret.setReturnTrackingCode("S1");
         ret.setCustomerShippingFee(new BigDecimal("30000"));
@@ -140,5 +169,12 @@ class ReturnShippingReceiptTest {
 
     private String code(ShippingReceiptRequest r) {
         return assertThrows(ApiException.class, () -> service.submitMyShippingReceipt(ORDER_ID, r)).code;
+    }
+
+    private void assertError(String code, String message, ShippingReceiptRequest r) {
+        ApiException e = assertThrows(ApiException.class, () -> service.submitMyShippingReceipt(ORDER_ID, r));
+        assertEquals(400, e.status);
+        assertEquals(code, e.code);
+        assertEquals(message, e.getMessage());
     }
 }

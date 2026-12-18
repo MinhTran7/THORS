@@ -36,6 +36,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -135,6 +136,7 @@ class FacebookServiceUnitTest {
     // ===== createOrderFromFacebook =====
 
     @Test
+    @DisplayName("UTC-FB-008: COD order with +84 phone waits for confirmation")
     void createOrder_codWithPlus84Phone_pendingConfirmationAndNormalizedPhone() {
         stubVariant(variantRow(200_000L, 10));
         Map<String, Object> req = request(List.of(line(10, 1)));
@@ -162,6 +164,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-009: Same variant lines above sellable stock (OUT_OF_STOCK)")
     void createOrder_sameVariantLinesOverSellable_outOfStock() {
         stubVariant(variantRow(200_000L, 5));
         when(orders.heldQuantity(10)).thenReturn(3);
@@ -175,6 +178,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-010: Same variant lines equal to sellable stock are created")
     void createOrder_sameVariantLinesEqualSellable_created() {
         stubVariant(variantRow(200_000L, 5));
         when(orders.heldQuantity(10)).thenReturn(3);
@@ -186,6 +190,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-011: Blank name defaults from the PSID")
     void createOrder_blankName_defaultsFromPsid() {
         stubVariant(variantRow(200_000L, 10));
         Map<String, Object> req = request(List.of(line(10, 1)));
@@ -202,6 +207,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-012: Customer cannot create Facebook orders (FORBIDDEN)")
     void createOrder_customerRole_forbidden() {
         when(sessionAccess.current()).thenReturn(account(9, "CUSTOMER"));
 
@@ -213,6 +219,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-013: No session (UNAUTHENTICATED)")
     void createOrder_noSession_unauthenticated() {
         FacebookService noSession = new FacebookService(orders, null, geo, orderService);
 
@@ -226,6 +233,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-014: Cash payment (PAYMENT_METHOD)")
     void createOrder_cashPayment_rejected() {
         Map<String, Object> req = request(List.of(line(10, 1)));
         req.put("paymentMethod", "CASH");
@@ -238,6 +246,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-015: Invalid phone (CUSTOMER_PHONE)")
     void createOrder_invalidPhone_rejected() {
         Map<String, Object> req = request(List.of(line(10, 1)));
         req.put("customerPhone", "123");
@@ -251,6 +260,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-016: Blank address (CUSTOMER_ADDRESS)")
     void createOrder_blankAddress_rejected() {
         Map<String, Object> req = request(List.of(line(10, 1)));
         req.put("customerAddress", "   ");
@@ -263,6 +273,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-017: Address of 256 characters (CUSTOMER_ADDRESS)")
     void createOrder_address256Chars_rejected() {
         Map<String, Object> req = request(List.of(line(10, 1)));
         req.put("customerAddress", "a".repeat(256));
@@ -275,6 +286,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-018: No items (EMPTY_CART)")
     void createOrder_emptyItems_emptyCart() {
         ApiException ex = createFails(request(List.of()));
 
@@ -284,6 +296,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-019: All quantities 0 or negative (EMPTY_CART)")
     void createOrder_allQuantitiesNotPositive_emptyCart() {
         ApiException ex = createFails(request(List.of(line(10, 0), line(11, -1))));
 
@@ -295,6 +308,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-020: Non-numeric variant id (INVALID_ITEM)")
     void createOrder_nonNumericDetailId_invalidItem() {
         // detailId sai kiểu bị Jackson chặn ngay khi đọc body (HTTP 400), không vào tới service
         assertThrows(IllegalArgumentException.class, () -> toReq(request(List.of(line("abc", 1)))));
@@ -308,6 +322,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-021: Variant without price (NO_PRICE)")
     void createOrder_variantWithoutPrice_noPrice() {
         Map<String, Object> row = variantRow(200_000L, 10);
         row.put("price", null);
@@ -321,6 +336,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-022: Inactive variant (PRODUCT_INACTIVE)")
     void createOrder_inactiveVariant_productInactive() {
         Map<String, Object> row = variantRow(200_000L, 10);
         row.put("variant_status", "INACTIVE");
@@ -334,6 +350,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-023: Product discount chosen as a voucher (PROMOTION_INVALID)")
     void createOrder_productDiscountChosenAsVoucher_promotionInvalid() {
         stubVariant(variantRow(200_000L, 10));
         LocalDateTime now = LocalDateTime.now();
@@ -350,6 +367,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-024: Expired voucher (PROMOTION_UNAVAILABLE)")
     void createOrder_expiredVoucher_promotionUnavailable() {
         stubVariant(variantRow(200_000L, 10));
         LocalDateTime now = LocalDateTime.now();
@@ -366,6 +384,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-025: Voucher usage limit reached (PROMOTION_LIMIT)")
     void createOrder_voucherUsageLimitReached_promotionLimit() {
         stubVariant(variantRow(200_000L, 10));
         LocalDateTime now = LocalDateTime.now();
@@ -383,6 +402,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-028: Shipping fee above 10,000,000 (SHIPPING_FEE)")
     void createOrder_shippingFeeAboveTenMillion_rejected() {
         stubVariant(variantRow(200_000L, 10));
         Map<String, Object> req = request(List.of(line(10, 1)));
@@ -396,6 +416,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-029: Family member discount above 10% (DISCOUNT)")
     void createOrder_familyMemberDiscountOverTenPercent_rejected() {
         when(sessionAccess.current()).thenReturn(account(3, "FAMILY_MEMBER"));
         stubVariant(variantRow(200_000L, 10));
@@ -410,6 +431,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-030: Customer name of 101 characters (CUSTOMER_NAME)")
     void createOrder_customerName101Chars_rejected() {
         Map<String, Object> req = request(List.of(line(10, 1)));
         req.put("customerName", "A".repeat(101));
@@ -424,6 +446,7 @@ class FacebookServiceUnitTest {
     // ===== checkAddress =====
 
     @Test
+    @DisplayName("UTC-FB-031: Blank address check (ADDRESS_REQUIRED)")
     void checkAddress_blank_addressRequired() {
         ApiException ex = assertThrows(ApiException.class, () -> service.checkAddress("  "));
 
@@ -434,6 +457,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-032: Address found returns the place")
     void checkAddress_found_returnsPlace() {
         when(geo.lookup("12 Nguyễn Trãi, Hà Nội")).thenReturn(new GeoClient.Lookup(Optional.of(
                 new GeoClient.Place("12 Nguyễn Trãi, Thanh Xuân, Hà Nội", 21.0, 105.8, GeoClient.Precision.HOUSE)),
@@ -449,6 +473,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-033: Address not found")
     void checkAddress_notFound_returnsNotFound() {
         when(geo.lookup("Số 999 Đường Không Tồn Tại")).thenReturn(new GeoClient.Lookup(Optional.empty(), false));
 
@@ -474,6 +499,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-034: Customer text is saved to the conversation")
     void processWebhookPayload_customerText_savedToConversation() {
         ReflectionTestUtils.setField(service, "pageId", PAGE_ID);
 
@@ -493,6 +519,7 @@ class FacebookServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-035: Message sent by the page itself is ignored")
     void processWebhookPayload_messageFromPageItself_ignored() {
         ReflectionTestUtils.setField(service, "pageId", PAGE_ID);
 
@@ -505,6 +532,7 @@ class FacebookServiceUnitTest {
     // ===== sendMessageToCustomerWithDetails =====
 
     @Test
+    @DisplayName("UTC-FB-050: Send message without a page token returns an error")
     void sendMessage_noPageToken_returnsError() {
         ReflectionTestUtils.setField(service, "pageToken", "");
 

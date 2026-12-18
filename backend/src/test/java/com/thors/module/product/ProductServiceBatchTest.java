@@ -7,6 +7,7 @@ import com.thors.module.product.repository.ProductImageRepository;
 import com.thors.module.product.repository.ProductRepository;
 import com.thors.module.product.service.ProductImageService;
 import com.thors.module.product.service.ProductService;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,6 +52,7 @@ class ProductServiceBatchTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-017: Import 2 products with 3 variants")
     void createProductsBatch_success() {
         // Arrange
         when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(1)))
@@ -107,6 +109,7 @@ class ProductServiceBatchTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-015: Empty import list is rejected")
     void createProductsBatch_emptyList_throwsException() {
         BatchCreateProductRequest batchRequest = new BatchCreateProductRequest();
         batchRequest.setProducts(List.of());
@@ -115,10 +118,11 @@ class ProductServiceBatchTest {
                 IllegalArgumentException.class,
                 () -> productService.createProductsBatch(batchRequest)
         );
-        assertTrue(ex.getMessage().contains("trống"));
+        assertEquals("Danh sách sản phẩm trống.", ex.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-PRD-054: Import into an inactive category is rejected")
     void createProductsBatch_inactiveCategory_throwsException() {
         // Category 99 returns 0 active
         when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(99)))
@@ -139,11 +143,12 @@ class ProductServiceBatchTest {
                 IllegalArgumentException.class,
                 () -> productService.createProductsBatch(batchRequest)
         );
-        assertTrue(ex.getMessage().contains("ngưng hoạt động"));
+        assertEquals("Sản phẩm [Sản phẩm lỗi]: Danh mục được chọn không tồn tại hoặc đã ngưng hoạt động.", ex.getMessage());
         verify(productRepository, never()).insertProduct(any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-018: Duplicate size + colour in one product is rejected")
     void createProductsBatch_duplicateVariantCombination_throwsException() {
         when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(1)))
                 .thenReturn(1);
@@ -169,11 +174,13 @@ class ProductServiceBatchTest {
                 IllegalArgumentException.class,
                 () -> productService.createProductsBatch(batchRequest)
         );
-        assertTrue(ex.getMessage().contains("bị trùng"));
+        assertEquals("Sản phẩm [Áo Lỗi Trùng Size]: Biến thể size \"M\" và màu \"đen\" bị trùng (không phân biệt hoa/thường và dấu).",
+                ex.getMessage());
         verify(productRepository, never()).insertProduct(any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-055: Delete an unused product")
     void deleteProduct_success() {
         Product mockProduct = new Product();
         mockProduct.setProductId(10);
@@ -187,6 +194,7 @@ class ProductServiceBatchTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-056: Product with orders and purchase documents (PRODUCT_IN_USE)")
     void deleteProduct_withTransactions_throwsException() {
         Product mockProduct = new Product();
         mockProduct.setProductId(10);
@@ -199,7 +207,9 @@ class ProductServiceBatchTest {
                 () -> productService.deleteProduct(10)
         );
         assertEquals(409, ex.status);
-        assertTrue(ex.getMessage().contains("không thể xóa vĩnh viễn"));
+        assertEquals("PRODUCT_IN_USE", ex.code);
+        assertEquals("Sản phẩm đã có đơn hàng, phiếu nhập / đặt hàng nhập nên không thể xóa vĩnh viễn. "
+                + "Hãy chuyển sang Ẩn để ngừng bán và giữ lịch sử.", ex.getMessage());
         verify(productRepository, never()).deleteProductCascaded(anyInt());
     }
 }

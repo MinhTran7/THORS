@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +68,7 @@ class SizeGuideServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-032: Guide for an unknown product (PRODUCT_NOT_FOUND)")
     void guide_productMissing_throws404() {
         when(shop.findProduct(999)).thenReturn(null);
         ApiException e = assertThrows(ApiException.class, () -> service.guide(999, null, null));
@@ -76,6 +78,7 @@ class SizeGuideServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-033: Guest custom body uses the standard chart")
     void guide_guestCustomBodyNoChart_usesStandardChart() {
         productInShop(10, List.of("Áo Phông Nữ", "Áo"), "WOMEN");
         when(charts.findByProduct(10)).thenReturn(List.of());
@@ -95,6 +98,7 @@ class SizeGuideServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-034: Customer with saved measurements gets M")
     void guide_customerWithProfile_recommendsM() {
         productInShop(10, List.of("Áo Phông Nữ", "Áo"), "WOMEN");
         when(charts.findByProduct(10)).thenReturn(List.of(
@@ -114,6 +118,7 @@ class SizeGuideServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-035: Product without sizes has no chart")
     void guide_productWithoutSizes_noChartNoRecommendation() {
         when(shop.findProduct(20)).thenReturn(Map.of("id", 20));
         when(shop.findVariants(20)).thenReturn(List.of(variant("Free", 5)));
@@ -130,6 +135,7 @@ class SizeGuideServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-036: Invalid custom body (BODY_PROFILE_INVALID)")
     void guide_invalidCustomBody_throws400() {
         when(shop.findProduct(10)).thenReturn(Map.of("id", 10));
         var custom = new BodyProfileRequest("FEMALE", d(300), d(50), null, null, null, null, null);

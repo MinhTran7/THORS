@@ -9,12 +9,14 @@ import com.thors.module.fitting.service.StandardSizeCharts;
 import com.thors.module.fitting.service.StandardSizeCharts.Kind;
 import java.math.BigDecimal;
 import java.util.List;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Bảng size chuẩn: nhận loại hàng từ danh mục, tra size chữ / size quần số, sắp thứ tự size. */
 class StandardSizeChartsTest {
 
     @Test
+    @DisplayName("UTC-FIT-021: Detect the size kind from category names")
     void detectKindFromCategoryNames() {
         assertEquals(Kind.TOP, StandardSizeCharts.detectKind(List.of("Áo Phông Nam", "Áo")));
         assertEquals(Kind.BOTTOM, StandardSizeCharts.detectKind(List.of("Quần Short Nam", "Quần")));
@@ -25,6 +27,7 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-022: Standard letter sizes for men tops")
     void letterSizesForMenTop() {
         List<SizeChartRow> rows = StandardSizeCharts.rowsFor(Kind.TOP, "MEN", List.of("S", "M", "L", "30"));
         assertEquals(3, rows.size()); // "30" trên áo không tra được -> bỏ qua
@@ -35,6 +38,7 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-042: Numeric pants size is the waist in inches")
     void numericPantsAreWaistInches() {
         SizeChartRow r = StandardSizeCharts.rowsFor(Kind.BOTTOM, "MEN", List.of("30")).get(0);
         // 30 inch = 76.2 cm, +-1.3
@@ -43,6 +47,7 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-023: Shoe sizes become foot length")
     void shoeSizesAreFootLength() {
         List<SizeChartRow> rows = StandardSizeCharts.rowsFor(Kind.SHOES, "WOMEN", List.of("37", "38", "M"));
         assertEquals(2, rows.size()); // dép size "M" không quy đổi được -> bỏ qua
@@ -56,12 +61,14 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-043: No standard chart for bags and kids clothes")
     void noStandardForBagsAndKidsClothes() {
         assertTrue(StandardSizeCharts.rowsFor(Kind.NONE, "MEN", List.of("40")).isEmpty());
         assertTrue(StandardSizeCharts.rowsFor(Kind.TOP, "KIDS", List.of("M")).isEmpty());
     }
 
     @Test
+    @DisplayName("UTC-FIT-020: Foot length 23.8 cm picks women shoe size 38")
     void footLengthPicksShoeSize() {
         var chart = StandardSizeCharts.rowsFor(Kind.SHOES, "WOMEN", List.of("36", "37", "38", "39"));
         var body = new com.thors.module.fitting.dto.BodyProfileRequest("FEMALE", BigDecimal.valueOf(160),
@@ -72,6 +79,7 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-024: Numeric pants sizes estimate height, weight and hip")
     void numericPantsAlsoEstimateHeightWeightHip() {
         // Nam size 28: cao 158-165, nặng 48-53, hông 86-89 (eo 71.1 cm + 15 ~ 86)
         SizeChartRow men = StandardSizeCharts.rowsFor(Kind.BOTTOM, "MEN", List.of("28")).get(0);
@@ -89,6 +97,7 @@ class StandardSizeChartsTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-044: Sizes are sorted logically")
     void sortSizesLogically() {
         assertEquals(List.of("S", "M", "L", "XL", "XXL"), StandardSizeCharts.sortSizes(List.of("XL", "L", "M", "S", "XXL")));
         assertEquals(List.of("28", "30", "32"), StandardSizeCharts.sortSizes(List.of("32", "28", "30")));

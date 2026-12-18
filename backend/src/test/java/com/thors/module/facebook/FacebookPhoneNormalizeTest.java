@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.thors.module.facebook.service.FacebookService;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** SĐT khách Facebook lưu thống nhất dạng 0xxxxxxxxx dù khách nhắn kiểu nào. */
 class FacebookPhoneNormalizeTest {
 
     @Test
+    @DisplayName("UTC-FB-005: Common Vietnamese phone formats are normalized")
     void acceptsCommonVietnameseFormats() {
         assertEquals("0566238971", FacebookService.normalizeVnPhone("0566238971"));
         assertEquals("0566238971", FacebookService.normalizeVnPhone("+84 566 238 971"));
@@ -19,6 +21,7 @@ class FacebookPhoneNormalizeTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-006: Invalid phone numbers return null")
     void rejectsInvalidNumbers() {
         assertNull(FacebookService.normalizeVnPhone(null));
         assertNull(FacebookService.normalizeVnPhone(""));

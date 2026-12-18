@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -89,6 +90,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ getAllCategories
 
     @Test
+    @DisplayName("UTC-CAT-001: Return every category in repository order")
     void getAllCategories_returnsRepositoryList() {
         List<Category> all = List.of(
                 category(1, "Giày", null, "ACTIVE"),
@@ -105,6 +107,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ createCategory
 
     @Test
+    @DisplayName("UTC-CAT-014: Null request is rejected (CATEGORY_REQUIRED)")
     void createCategory_nullRequest_throwsCategoryRequired() {
         ApiException e = assertThrows(ApiException.class, () -> service.createCategory(null));
 
@@ -112,6 +115,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-015: Blank name is rejected (CATEGORY_NAME_REQUIRED)")
     void createCategory_blankName_throwsNameRequired() {
         ApiException e = assertThrows(ApiException.class, () -> service.createCategory(create("   ", null)));
 
@@ -120,6 +124,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-016: Name of 101 characters is rejected (CATEGORY_NAME_LENGTH)")
     void createCategory_name101Chars_throwsNameLength() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.createCategory(create("a".repeat(101), null)));
@@ -129,6 +134,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-017: Description of 256 characters is rejected (CATEGORY_DESCRIPTION_LENGTH)")
     void createCategory_description256Chars_throwsDescriptionLength() {
         CreateCategoryRequest r = create("Phụ kiện", null);
         r.setDescription("d".repeat(256));
@@ -140,6 +146,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-018: Existing name is rejected (CATEGORY_NAME_EXISTS)")
     void createCategory_existingName_throwsNameExists() {
         when(repo.existsByName("Giày")).thenReturn(true);
 
@@ -153,6 +160,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-019: Unknown parent is rejected (PARENT_CATEGORY_NOT_FOUND)")
     void createCategory_parentNotFound_throwsParentNotFound() {
         ApiException e = assertThrows(ApiException.class, () -> service.createCategory(create("Giày nữ", 999)));
 
@@ -163,6 +171,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ updateCategory
 
     @Test
+    @DisplayName("UTC-CAT-024: Update unknown category (CATEGORY_NOT_FOUND)")
     void updateCategory_notFound_throwsCategoryNotFound() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.updateCategory(999, update("Giày", null)));
@@ -172,6 +181,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-025: Name used by another category (CATEGORY_NAME_EXISTS)")
     void updateCategory_nameUsedByAnotherCategory_throwsNameExists() {
         when(repo.existsByNameExceptId("Giày nam", 4)).thenReturn(true);
 
@@ -183,6 +193,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-026: Keeping an inactive parent still saves")
     void updateCategory_keepingInactiveParent_stillSaves() {
         when(repo.update(anyInt(), anyString(), any(), any(), any())).thenReturn(1);
 
@@ -195,6 +206,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ changeCategoryStatus
 
     @Test
+    @DisplayName("UTC-CAT-029: Invalid status is rejected (INVALID_CATEGORY_STATUS)")
     void changeCategoryStatus_invalidStatus_throwsInvalidStatus() {
         ApiException e = assertThrows(ApiException.class, () -> service.changeCategoryStatus(2, "DELETED"));
 
@@ -203,6 +215,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-030: Leaf category is deactivated")
     void changeCategoryStatus_leafToInactive_updatesStatus() {
         when(repo.countActiveChildren(2)).thenReturn(0);
         when(repo.updateStatus(2, "INACTIVE")).thenReturn(1);
@@ -213,6 +226,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-031: Change status of unknown category (CATEGORY_NOT_FOUND)")
     void changeCategoryStatus_notFound_throwsCategoryNotFound() {
         ApiException e = assertThrows(ApiException.class, () -> service.changeCategoryStatus(999, "ACTIVE"));
 
@@ -223,6 +237,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ getDirectProducts
 
     @Test
+    @DisplayName("UTC-CAT-032: Return the products directly in the category")
     void getDirectProducts_existingCategory_returnsProducts() {
         List<Map<String, Object>> rows = List.of(
                 Map.of("productId", 10, "productName", "Giày chạy bộ"),
@@ -233,6 +248,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-033: Direct products of unknown category (CATEGORY_NOT_FOUND)")
     void getDirectProducts_notFound_throwsCategoryNotFound() {
         ApiException e = assertThrows(ApiException.class, () -> service.getDirectProducts(999));
 
@@ -243,6 +259,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ transferProducts
 
     @Test
+    @DisplayName("UTC-CAT-039: Missing target category (TARGET_CATEGORY_REQUIRED)")
     void transferProducts_missingTarget_throwsTargetRequired() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.transferProducts(2, transfer(null, List.of(10))));
@@ -251,6 +268,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-040: Target equals source (CANNOT_TRANSFER_TO_SAME_CATEGORY)")
     void transferProducts_sameCategory_throwsCannotTransfer() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.transferProducts(1, transfer(1, List.of(10))));
@@ -260,6 +278,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-041: Inactive target (TARGET_CATEGORY_INACTIVE)")
     void transferProducts_targetInactive_throwsTargetInactive() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.transferProducts(2, transfer(3, List.of(20))));
@@ -269,6 +288,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-042: Target is a parent category (TARGET_CATEGORY_HAS_CHILDREN)")
     void transferProducts_targetHasChildren_throwsTargetHasChildren() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.transferProducts(4, transfer(1, List.of(30))));
@@ -279,6 +299,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-043: Only invalid product ids (PRODUCTS_REQUIRED)")
     void transferProducts_onlyInvalidProductIds_throwsProductsRequired() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.transferProducts(2, transfer(4, Arrays.asList(0, null, -1))));
@@ -289,6 +310,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-038: No product ids moves every direct product")
     void transferProducts_withoutProductIds_movesAllDirectProducts() {
         when(repo.transferProducts(2, 4)).thenReturn(3);
         when(repo.findDirectProducts(2)).thenReturn(List.of());
@@ -303,6 +325,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-045: Unknown target category (TARGET_CATEGORY_NOT_FOUND)")
     void transferProducts_targetNotFound_throwsTargetNotFound() {
         ApiException e = assertThrows(ApiException.class,
                 () -> service.transferProducts(2, transfer(999, List.of(10))));
@@ -312,6 +335,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-046: Selected products already moved away (NO_PRODUCTS_TO_TRANSFER)")
     void transferProducts_selectedAlreadyMovedAway_throwsNoProductsToTransfer() {
         when(repo.transferProducts(2, 4, List.of(10, 11))).thenReturn(0);
 
@@ -322,6 +346,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-044: Some selected products already moved (PRODUCTS_CHANGED)")
     void transferProducts_someSelectedAlreadyMoved_throwsProductsChanged() {
         when(repo.transferProducts(2, 4, List.of(10, 11))).thenReturn(1);
 
@@ -333,6 +358,7 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-037: Parent source with allowOutsideBranch moves to another leaf")
     void transferProducts_parentSourceWithAllowOutsideBranch_movesToOtherLeaf() {
         when(repo.transferProducts(1, 4, List.of(10))).thenReturn(1);
         when(repo.findDirectProducts(1)).thenReturn(List.of());
@@ -349,6 +375,7 @@ class CategoryServiceUnitTest {
     // ------------------------------------------------------------------ transferProducts: trùng tên ở danh mục đích
 
     @Test
+    @DisplayName("UTC-CAT-047: Selected product name exists in target (PRODUCT_NAME_EXISTS_IN_TARGET)")
     void transferProducts_selectedNameExistsInTarget_throwsNameExistsAndMovesNothing() {
         // Khác hoa/thường, dấu, khoảng trắng vẫn tính là trùng (cùng cách so với Sửa sản phẩm)
         when(repo.findDirectProducts(2)).thenReturn(List.of(
@@ -366,17 +393,20 @@ class CategoryServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-CAT-048: Move all with a name clash in target (PRODUCT_NAME_EXISTS_IN_TARGET)")
     void transferProducts_moveAllWithNameInTarget_throwsNameExists() {
         when(repo.findDirectProducts(2)).thenReturn(List.of(Map.of("productId", 10, "productName", "Giày lười")));
         when(repo.findDirectProducts(4)).thenReturn(List.of(Map.of("productId", 50, "productName", "Giay luoi")));
 
         ApiException e = assertThrows(ApiException.class, () -> service.transferProducts(2, transfer(4, null)));
 
-        assertEquals("PRODUCT_NAME_EXISTS_IN_TARGET", e.code);
+        assertApi(e, 409, "PRODUCT_NAME_EXISTS_IN_TARGET",
+                "Danh mục \"Thời trang\" đã có sản phẩm cùng tên: \"Giày lười\". Hãy đổi tên sản phẩm trước khi chuyển.");
         verify(repo, never()).transferProducts(anyInt(), anyInt());
     }
 
     @Test
+    @DisplayName("UTC-CAT-049: Name clash only in an unselected product still moves the selection")
     void transferProducts_clashOnlyInUnselectedProduct_stillMovesSelected() {
         // Sản phẩm 10 trùng tên ở đích nhưng không được chọn -> vẫn chuyển sản phẩm 11
         when(repo.findDirectProducts(2)).thenReturn(List.of(

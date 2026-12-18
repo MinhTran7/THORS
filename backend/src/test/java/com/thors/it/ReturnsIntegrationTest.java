@@ -166,9 +166,10 @@ class ReturnsIntegrationTest extends IntegrationTestBase {
         assertEquals(400, r.getStatus(), r.getContentAsString());
         var b = body(r);
         assertEquals("RETURN_NOT_ALLOWED", b.path("code").asText());
-        assertTrue(b.path("message").asText().startsWith("Đã quá hạn 3 ngày kể từ lúc giao hàng (hạn trả đến "),
+        // Giờ hạn trả phụ thuộc thời điểm chạy nên so khớp theo mẫu: "(hạn trả đến <giờ ngày>)"
+        assertTrue(b.path("message").asText().matches(
+                "Đã quá hạn 3 ngày kể từ lúc giao hàng \\(hạn trả đến .+\\)\\. Vui lòng liên hệ cửa hàng nếu cần hỗ trợ\\."),
                 b.toString());
-        assertTrue(b.path("message").asText().endsWith("). Vui lòng liên hệ cửa hàng nếu cần hỗ trợ."), b.toString());
         assertEquals(0, returns());
     }
 
@@ -301,5 +302,43 @@ class ReturnsIntegrationTest extends IntegrationTestBase {
                 string("SELECT reason FROM stock_adjustment WHERE detail_id = ? AND movement_type = 'RESTOCK'", detail));
         assertEquals(199000, count("SELECT refunded_amount FROM payment WHERE order_id = ?", rr[0]));
         assertEquals("PARTIALLY_REFUNDED", string("SELECT payment_status FROM orders WHERE order_id = ?", rr[0]));
+    }
+
+    @Test
+    @DisplayName("IT-RET-16 Từ chối yêu cầu với lý do dưới 5 ký tự: 400, trạng thái không đổi")
+    void it16() throws Exception {
+        int[] rr = pendingReturn();
+        error(post("/api/returns/" + rr[1] + "/process", Map.of("action", "REJECT", "note", "Ngan"), owner),
+                400, "REJECT_REASON_REQUIRED", "Vui lòng nhập lý do từ chối (ít nhất 5 ký tự) để báo cho khách.");
+        assertEquals("PENDING", string("SELECT status FROM return_request WHERE return_request_id = ?", rr[1]));
+    }
+
+    @Test
+    @DisplayName("IT-RET-17 Từ chối yêu cầu với lý do hợp lệ: 200 REJECTED, báo cho khách")
+    void it17() throws Exception {
+        int[] rr = pendingReturn();
+        var r = post("/api/returns/" + rr[1] + "/process", Map.of("action", "REJECT", "note", "Áo đã qua sử dụng"), owner);
+        assertEquals(200, r.getStatus(), r.getContentAsString());
+        assertEquals("REJECTED", body(r).path("status").asText());
+        assertEquals("REJECTED", string("SELECT status FROM return_request WHERE return_request_id = ?", rr[1]));
+        assertEquals(10, stock(detail));
+        assertTrue(notificationTitles(khachA.id()).contains("Yêu cầu trả hàng không được chấp nhận"));
+    }
+
+    @Test
+    @DisplayName("IT-RET-18 Gửi thêm yêu cầu khi đơn đang có yêu cầu PENDING: 400 RETURN_ALREADY_EXISTS, không lưu")
+    void it18() throws Exception {
+        int[] rr = pendingReturn();
+        int item = count("SELECT order_item_id FROM order_item WHERE order_id = ?", rr[0]);
+        error(postNoCsrf("/api/returns/public", publicReturn("ORD-20261125-FB1A2B", "0912345678", item, 1)),
+                400, "RETURN_ALREADY_EXISTS", "Đơn hàng này đang có một yêu cầu hoàn trả đang được xử lý.");
+        assertEquals(1, returns());
+    }
+
+    @Test
+    @DisplayName("IT-RET-19 Tra cứu mã đơn không tồn tại: 404 ORDER_NOT_FOUND")
+    void it19() throws Exception {
+        error(get("/api/returns/track/ORD-00000000-NOPE00", null), 404, "ORDER_NOT_FOUND",
+                "Không tìm thấy đơn hàng với mã: ORD-00000000-NOPE00");
     }
 }
