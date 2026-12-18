@@ -27,7 +27,7 @@ export default function InStoreSalesPage() {
 
   const [notice, setNotice] = useState({ error: '', success: '' });
   const { codes, reload } = useSaleCodes();
-  const pos = usePosOrders(account?.id, codes, (error) => setNotice({ error, success: '' }));
+  const pos = usePosOrders(account?.id, codes);
   const { activeOrder, cart } = pos;
   const idleOrder = useIdleOrder(pos.orders);
   const receipt = activeOrder.paid;
@@ -127,14 +127,17 @@ export default function InStoreSalesPage() {
     reload();
   }
 
-  // Đơn chuyển khoản bị hủy do quá hạn: mở lại tab và giữ lại hàng
+  // Đơn chuyển khoản bị hủy do quá hạn: mở lại tab và giữ lại hàng theo số còn bán được
   function transferExpired(tabId) {
     const order = pos.orders.find((o) => o.id === tabId);
     if (!order) return;
     if (tabId === activeOrder.id) setTransferOpen(false);
-    pos.reopenOrder(tabId);
-    showError(`${order.label}: hết thời gian chờ chuyển khoản nên đơn đã bị hủy.`);
-    pos.keepHolding(tabId).catch((err) => showError(`${order.label}: ${err.message || 'không giữ được hàng.'}`));
+    const expired = `${order.label}: hết thời gian chờ chuyển khoản nên đơn đã bị hủy.`;
+    showError(expired);
+    pos
+      .reopenAndHold(tabId)
+      .then((note) => note && showError(`${expired} ${note}.`))
+      .catch((err) => showError(`${expired} ${err.message || 'Không giữ lại được hàng.'}`));
   }
 
   useTransferWatcher(
@@ -151,7 +154,13 @@ export default function InStoreSalesPage() {
   // Bấm "Tiếp tục giữ" ở popup hết giờ giữ hàng
   function keepIdle(id) {
     const order = pos.orders.find((o) => o.id === id);
-    if (!order?.transfer) return guard(pos.keepHolding(id));
+    if (!order?.transfer) {
+      return guard(
+        pos
+          .keepHolding(id)
+          .then((note) => (note ? showError(`${order.label}: ${note}.`) : showSuccess(`${order.label}: đã gia hạn giữ hàng.`)))
+      );
+    }
     return guard(
       pos.keepTransfer(id).then((sale) => {
         if (isPaid(sale)) finishOrder(id, sale);
@@ -174,7 +183,7 @@ export default function InStoreSalesPage() {
     const done = () => pos.removeOrder(id).then(() => showSuccess('Đã hủy hóa đơn.'));
     if (!order?.transfer) return guard(done());
     return guard(
-      pos.cancelTransfer(id, order.transfer.orderId, false).then((sale) => {
+      pos.cancelTransfer(id, order.transfer.orderId, false).then(({ sale }) => {
         if (paidBeforeCancel(id, sale)) return undefined;
         if (id === activeOrder.id) setTransferOpen(false);
         return done();
@@ -215,11 +224,12 @@ export default function InStoreSalesPage() {
   // Bấm "Hủy thanh toán chuyển khoản": hủy QR nhưng vẫn giữ hàng để đổi sang tiền mặt
   const cancelQr = () =>
     runTransfer(async (tabId, transfer) => {
-      const sale = await pos.cancelTransfer(tabId, transfer.orderId);
+      const { sale, note } = await pos.cancelTransfer(tabId, transfer.orderId);
       if (paidBeforeCancel(tabId, sale)) return;
       pos.reopenOrder(tabId);
       setTransferOpen(false);
-      showSuccess('Đã hủy thanh toán chuyển khoản.');
+      if (note) showError(`Đã hủy thanh toán chuyển khoản. ${note}.`);
+      else showSuccess('Đã hủy thanh toán chuyển khoản.');
     });
 
   // Bấm thanh toán: tiền mặt thì hiện hóa đơn, chuyển khoản thì hiện mã QR

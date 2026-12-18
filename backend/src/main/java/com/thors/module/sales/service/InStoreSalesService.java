@@ -82,22 +82,24 @@ public class InStoreSalesService {
         this.orderService = orderService;
     }
 
-    // Giữ hàng cho giỏ đang soạn của một tab (tạo hoặc cập nhật hóa đơn chờ); giỏ rỗng thì bỏ hóa đơn chờ
+    // Giữ hàng cho giỏ đang soạn của một tab (tạo hoặc cập nhật hóa đơn chờ), đặt lại hạn giữ 20 phút; giỏ rỗng thì bỏ hóa đơn chờ.
+    // fit = true (bấm "Tiếp tục giữ"): dòng thiếu hàng giảm về số còn lại, dòng hết hàng / ngừng bán thì bỏ, không báo lỗi
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public HoldDraftResponse holdDraft(Account seller, String draftKey, HoldDraftRequest request) {
         String key = draftKey(draftKey);
         if (key == null) {
             throw invalid(BAD_DATA);
         }
-        Map<Integer, Integer> quantities = quantities(request == null ? null : request.items(), true);
+        Map<Integer, Integer> asked = quantities(request == null ? null : request.items(), true);
 
         warehouse.lock();
         Optional<InStoreOrder> draft = ownDraft(seller, key);
+        Map<Integer, Integer> own = draft.map(InStoreOrder::heldQuantities).orElse(Map.of());
+        Map<Integer, Integer> quantities = request != null && request.fitToStock() ? fitToStock(asked, own) : asked;
         if (quantities.isEmpty()) {
             draft.ifPresent(orders::delete);
             return new HoldDraftResponse(null, List.of());
         }
-        Map<Integer, Integer> own = draft.map(InStoreOrder::heldQuantities).orElse(Map.of());
         Map<Integer, Variant> variants = lockVariants(quantities.keySet(), own);
         quantities.forEach((detailId, quantity) -> {
             if (quantity > own.getOrDefault(detailId, 0)) {
@@ -109,7 +111,19 @@ public class InStoreSalesService {
                 .map(e -> new HoldDraftResponse.Line(e.getKey(), e.getValue(),
                         Math.max(e.getValue(), variants.get(e.getKey()).available())))
                 .toList();
-        return new HoldDraftResponse(order.orderNumber(), lines);
+        return new HoldDraftResponse(order.orderNumber(), lines, HOLD_RELEASE_AFTER.toSeconds());
+    }
+
+    // Số lượng giữ được theo hàng còn bán được: thiếu thì giảm về số còn lại, hết hàng / ngừng bán / không còn thì bỏ dòng
+    private Map<Integer, Integer> fitToStock(Map<Integer, Integer> asked, Map<Integer, Integer> own) {
+        orders.flush();
+        Map<Integer, Integer> result = new TreeMap<>();
+        asked.forEach((detailId, quantity) -> sales.lockVariant(detailId)
+                .filter(v -> v.active() && v.price() != null && v.price().signum() >= 0)
+                .map(v -> v.available() - warehouse.units().openDefects(detailId) + own.getOrDefault(detailId, 0))
+                .filter(available -> available > 0)
+                .ifPresent(available -> result.put(detailId, Math.min(quantity, available))));
+        return result;
     }
 
     // Bỏ hóa đơn chờ của một tab (đóng tab / xóa giỏ), hàng được trả lại kho
