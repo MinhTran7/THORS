@@ -19,6 +19,7 @@ import com.thors.module.order.service.CheckoutService;
 import com.thors.module.order.service.OrderScheduler;
 import com.thors.module.order.service.OrderMailService;
 import com.thors.module.order.service.OrderService;
+import com.thors.module.order.service.ShippingFeeService;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionRepository;
 import com.thors.module.promotion.dto.SalePrice;
@@ -72,7 +73,11 @@ class PlaceOrderFlowUnitTest {
         promotions = mock(PromotionRepository.class);
         pricing = mock(PricingService.class);
         orderService = mock(OrderService.class);
-        service = new CheckoutService(checkout, carts, addresses, promotions, pricing, orderService);
+        // Phí ship: test không gọi GHN/OSM, coi như giao trong bán kính miễn phí (0đ)
+        ShippingFeeService shippingFees = mock(ShippingFeeService.class);
+        when(shippingFees.quote(any(), any(), any()))
+                .thenReturn(new ShippingFeeService.Quote(BigDecimal.ZERO, ShippingFeeService.SOURCE_SELF, 0.0, 5.0));
+        service = new CheckoutService(checkout, carts, addresses, promotions, pricing, orderService, shippingFees);
 
         // Không có giảm giá theo sản phẩm: giá bán = giá gốc
         when(pricing.quote(anyInt(), any())).thenAnswer(inv -> notDiscounted(inv.<BigDecimal>getArgument(1)));

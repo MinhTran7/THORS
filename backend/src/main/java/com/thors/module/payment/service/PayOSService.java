@@ -99,6 +99,15 @@ public class PayOSService {
                     "Đơn hàng đã quá thời gian thanh toán (10 phút) nên không thể thanh toán nữa. Vui lòng đặt lại đơn mới.");
         }
 
+        // Đơn còn hạn giữ và đã có mã chưa trả: mở lại đúng mã cũ, không tạo mã mới (tránh khách có 2 mã cùng lúc).
+        // Chỉ áp dụng cho đơn có hạn, vì link PayOS của các đơn này hết hạn đúng lúc hết hạn giữ đơn.
+        if (secondsLeft != null) {
+            PaymentLinkResponse reused = reopenPendingLink(actor, order, secondsLeft);
+            if (reused != null) {
+                return reused;
+            }
+        }
+
         // Tạo orderCode duy nhất (13 chữ số, nhỏ hơn 9007199254740991 của JS number)
         long orderCode = System.currentTimeMillis();
 
@@ -181,8 +190,9 @@ public class PayOSService {
             String bin = (String) data.get("bin");
             String status = (String) data.getOrDefault("status", "PENDING");
 
-            // Lưu lịch sử lần thử thanh toán vào bảng payment
+            // Lưu lịch sử lần thử thanh toán vào bảng payment, kèm mã QR để lần sau mở lại đúng mã này
             paymentRepository.insertPaymentAttempt(order.orderId(), String.valueOf(orderCode), order.totalAmount(), "PAYOS");
+            paymentRepository.saveLinkDetails(String.valueOf(orderCode), checkoutUrl, qrCode, accountNumber, accountName, bin);
 
             PaymentLinkResponse linkResponse = new PaymentLinkResponse(
                     order.orderId(),
@@ -340,6 +350,45 @@ public class PayOSService {
             return Boolean.TRUE.equals(checkPaymentStatus(actor, orderId).get("paid"));
         }
         throw new ApiException(502, "PAYOS_CANCEL_ERROR", "Không hủy được mã thanh toán, vui lòng thử lại.");
+    }
+
+    /**
+     * Mã QR đã tạo trước đó cho đơn nếu vẫn dùng được; null nếu cần tạo mã mới.
+     * Hỏi PayOS trước khi dùng lại, vì khách có thể đã hủy mã trên trang PayOS.
+     */
+    private PaymentLinkResponse reopenPendingLink(Account actor, PaymentRepository.OrderPayable order, long secondsLeft) {
+        var saved = paymentRepository.findLatestPendingLink(order.orderId()).orElse(null);
+        if (saved == null || saved.amount() != order.totalAmount()) {
+            return null;
+        }
+
+        Map<String, Object> info = fetchPaymentRequest(saved.transactionRef());
+        String status = info == null ? null : (String) info.get("status");
+        if ("PAID".equalsIgnoreCase(status)) {
+            // Khách đã trả bằng mã cũ nhưng webhook chưa tới: đồng bộ lại, không tạo thêm mã
+            checkPaymentStatus(actor, order.orderId());
+            throw new ApiException(400, "ALREADY_PAID", "Đơn hàng đã được thanh toán thành công trước đó.");
+        }
+        if (!"PENDING".equalsIgnoreCase(status)) {
+            // Mã cũ đã bị hủy / hết hạn, hoặc không hỏi được PayOS: tạo mã mới
+            return null;
+        }
+
+        PaymentLinkResponse res = new PaymentLinkResponse(
+                order.orderId(),
+                order.orderNumber(),
+                Long.parseLong(saved.transactionRef()),
+                saved.amount(),
+                saved.checkoutUrl(),
+                saved.qrCode(),
+                saved.accountNumber(),
+                saved.accountName(),
+                saved.bin(),
+                "PENDING"
+        );
+        res.setExpiresInSeconds(secondsLeft);
+        log.info("PayOS: mở lại mã thanh toán cũ {} cho orderId={}", saved.transactionRef(), order.orderId());
+        return res;
     }
 
     // Thông tin link thanh toán trên PayOS; null nếu PayOS tắt hoặc không gọi được

@@ -21,6 +21,7 @@ import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.order.service.CheckoutService;
 import com.thors.module.order.service.OrderMailService;
 import com.thors.module.order.service.OrderService;
+import com.thors.module.order.service.ShippingFeeService;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionRepository;
 import com.thors.module.promotion.service.PricingService;
@@ -138,7 +139,16 @@ class PlaceOrderIntegrationTest {
         orderService = new OrderService(orderRepository, notifications, mock(GhnShippingService.class),
                 mock(WarehouseStore.class), mock(OrderMailService.class));
         checkout = new CheckoutService(checkoutRepository, new CartRepository(db), new AddressRepository(db),
-                promotions, new PricingService(promotions), orderService);
+                promotions, new PricingService(promotions), orderService, freeShipping());
+    }
+
+    /** Phí ship cố định 0đ: test không gọi GHN/OpenStreetMap thật. */
+    private static ShippingFeeService freeShipping() {
+        ShippingFeeService fees = mock(ShippingFeeService.class);
+        org.mockito.Mockito.when(fees.quote(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new ShippingFeeService.Quote(BigDecimal.ZERO, ShippingFeeService.SOURCE_SELF, 0.0, 5.0));
+        return fees;
     }
 
     /**

@@ -101,6 +101,60 @@ public class PaymentRepository {
         ), orderId);
     }
 
+    /** Mã QR / link PayOS đã tạo cho một lần thử thanh toán, để mở lại đúng mã đó thay vì tạo mã mới. */
+    public record SavedLink(
+            String transactionRef,
+            long amount,
+            String checkoutUrl,
+            String qrCode,
+            String accountNumber,
+            String accountName,
+            String bin
+    ) {}
+
+    /**
+     * Link PayOS gần nhất của đơn còn đang chờ thanh toán (PENDING) và đã lưu mã QR.
+     * Rỗng nếu chưa có, hoặc DB chưa chạy migration 2026-12-09_payment_link_reuse.sql (khi đó tạo mã mới như cũ).
+     */
+    public Optional<SavedLink> findLatestPendingLink(int orderId) {
+        String sql = """
+            SELECT transaction_ref, amount, link_checkout_url, link_qr_code,
+                   link_account_number, link_account_name, link_bank_bin
+            FROM payment
+            WHERE order_id = ? AND provider = 'PAYOS' AND payment_status = 'PENDING'
+              AND transaction_ref IS NOT NULL AND link_qr_code IS NOT NULL
+            ORDER BY payment_id DESC
+            LIMIT 1
+        """;
+        try {
+            List<SavedLink> rows = db.query(sql, (rs, i) -> new SavedLink(
+                    rs.getString("transaction_ref"),
+                    rs.getLong("amount"),
+                    rs.getString("link_checkout_url"),
+                    rs.getString("link_qr_code"),
+                    rs.getString("link_account_number"),
+                    rs.getString("link_account_name"),
+                    rs.getString("link_bank_bin")
+            ), orderId);
+            return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Lưu link và mã QR PayOS vừa tạo. Bỏ qua nếu DB chưa có các cột link_* (chưa chạy migration). */
+    public void saveLinkDetails(String transactionRef, String checkoutUrl, String qrCode,
+                                String accountNumber, String accountName, String bin) {
+        try {
+            db.update(
+                    "UPDATE payment SET link_checkout_url = ?, link_qr_code = ?, link_account_number = ?,"
+                            + " link_account_name = ?, link_bank_bin = ? WHERE transaction_ref = ?",
+                    checkoutUrl, qrCode, accountNumber, accountName, bin, transactionRef);
+        } catch (org.springframework.jdbc.BadSqlGrammarException e) {
+            // chưa chạy migration: không lưu được, lần sau sẽ tạo mã mới như trước
+        }
+    }
+
     public void insertPaymentAttempt(int orderId, String transactionRef, long amount, String provider) {
         String sql = """
             INSERT INTO payment (order_id, transaction_ref, payment_status, amount, provider, attempted_at)
