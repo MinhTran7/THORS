@@ -10,9 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.thors.common.ApiException;
 import com.thors.module.product.service.ProductCodes;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -35,7 +33,7 @@ class ProductCodesTest {
     }
 
     @Test
-    void assignsThCodeFromVariantIdLikeWarehouse() {
+    void fillsMissingVariantCodesWithThVariantIdLikeWarehouse() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList(anyString(), eq(Integer.class), eq(29))).thenReturn(List.of(58, 59));
         // TH000059 đã bị biến thể khác dùng -> TH000059-1
@@ -44,7 +42,7 @@ class ProductCodesTest {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq("TH000059-1"))).thenReturn(0);
         when(jdbc.update(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(1);
 
-        assertEquals(2, new ProductCodes(jdbc).assignVariantCodes(29));
+        assertEquals(2, new ProductCodes(jdbc).fillMissingVariantCodes(29));
         org.mockito.Mockito.verify(jdbc).update(anyString(), eq("TH000058"), eq(58));
         org.mockito.Mockito.verify(jdbc).update(anyString(), eq("TH000059-1"), eq(59));
     }
@@ -63,17 +61,5 @@ class ProductCodesTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
         assertEquals("TH000001", new ProductCodes(jdbc).suggestSku(null));
-    }
-
-    @Test
-    void variantCodeIsSkuSizeColorAndUnique() {
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        ProductCodes codes = new ProductCodes(jdbc);
-        Set<String> taken = new HashSet<>();
-
-        assertEquals("GN-0001-42-DEN", codes.uniqueVariantCode("GN-0001", "42", "Đen", taken));
-        // trùng trong cùng lần lưu -> thêm hậu tố
-        assertEquals("GN-0001-42-DEN-2", codes.uniqueVariantCode("GN-0001", "42", "đen", taken));
-        assertEquals("GN-0001-XL-XANH-LA", codes.uniqueVariantCode("GN-0001", "xl", "Xanh lá", taken));
     }
 }

@@ -18,6 +18,12 @@ export default function useFitHeight() {
       return undefined;
     }
 
+    // Trang đã vừa khít thì khoá cuộn cả trang: tooltip của bong bóng chat sát mép dưới (khi lướt nhanh)
+    // làm trang dài thêm vài px => thanh cuộn dọc hiện ra, bề ngang hụt đi, cả màn hình bị giật.
+    // Màn hình thấp (bị kẹp tối thiểu 480px) thì vẫn cho cuộn. Rời trang trả lại như cũ.
+    const html = document.documentElement;
+    const prevOverflowY = html.style.overflowY;
+
     const measure = () => {
       const el = rootRef.current;
       if (!el) return;
@@ -27,12 +33,17 @@ export default function useFitHeight() {
       const footer = document.querySelector('footer');
       const footerHeight = footer ? footer.getBoundingClientRect().height : 0;
       // Tối thiểu 480px để vẫn dùng được trên màn hình thấp (khi đó trang cuộn nhẹ)
-      setFitHeight(Math.max(480, Math.floor(window.innerHeight - top - mainPaddingBottom - footerHeight)));
+      const available = Math.floor(window.innerHeight - top - mainPaddingBottom - footerHeight);
+      setFitHeight(Math.max(480, available));
+      html.style.overflowY = available >= 480 ? 'hidden' : prevOverflowY;
     };
 
     measure();
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      html.style.overflowY = prevOverflowY;
+    };
   }, [isDesktop]);
 
   return { rootRef, fitHeight };

@@ -2,7 +2,6 @@ package com.thors.module.product.service;
 
 import com.thors.common.ApiException;
 import java.text.Normalizer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -17,8 +16,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * <ul>
  *   <li>SKU: chữ in hoa, số, dấu "-"; 3–30 ký tự; không trùng. Để trống thì tự tạo dạng TH + 6 chữ số
  *       (TH000001, TH000002…).</li>
- *   <li>Mã biến thể: SKU-SIZE-MÀU, vd TH000001-42-DEN (bỏ dấu, viết hoa), tối đa 32 ký tự (giới hạn cột barcode,
- *       khớp định dạng máy quét của module Kho). Mã đã có thì không bao giờ tự đổi để tem đã in vẫn đúng.</li>
+ *   <li>Mã biến thể: nhập tay (chữ in hoa, số, dấu "-"; 3–32 ký tự, giới hạn cột barcode) hoặc để trống thì tự tạo
+ *       dạng TH + 6 chữ số mã biến thể (biến thể #123 -> TH000123, trùng thì thêm -1, -2…), giống mã vạch module Kho.
+ *       Mã đã có thì không bao giờ tự đổi để tem đã in vẫn đúng.</li>
  * </ul>
  * Cột product.sku đến từ migration 2026-11-10_product_sku.sql; DB chưa chạy migration thì bỏ qua SKU.
  */
@@ -58,12 +58,6 @@ public class ProductCodes {
         return fold(size) + "\u0000" + fold(color);
     }
 
-    /** Chữ + số in hoa, không dấu; ký tự khác thành "-" (gộp, bỏ ở hai đầu). */
-    static String slug(String value) {
-        String s = fold(value).toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "-");
-        return s.replaceAll("^-+|-+$", "");
-    }
-
     /** null/rỗng → null (tự tạo). Sai định dạng → 400. */
     public static String normalizeSku(String raw) {
         return normalize(raw, SKU_MAX, "INVALID_SKU", "Mã sản phẩm (SKU)");
@@ -81,34 +75,6 @@ public class ProductCodes {
                     + max + " ký tự, không bắt đầu/kết thúc bằng \"-\".");
         }
         return value;
-    }
-
-    /** Tiền tố theo tên danh mục: nhiều từ → chữ cái đầu (tối đa 4), một từ → 3 chữ đầu. */
-    static String categoryPrefix(String categoryName) {
-        String[] words = slug(categoryName).split("-");
-        List<String> parts = new ArrayList<>();
-        for (String w : words) {
-            if (!w.isEmpty()) parts.add(w);
-        }
-        if (parts.isEmpty()) return "SP";
-        if (parts.size() == 1) {
-            String w = parts.get(0);
-            return w.substring(0, Math.min(3, w.length()));
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String w : parts) {
-            if (sb.length() < 4) sb.append(w.charAt(0));
-        }
-        return sb.toString();
-    }
-
-    /** Mã biến thể gợi ý: SKU-SIZE-MÀU, cắt bớt phần màu nếu quá 32 ký tự. */
-    static String defaultVariantCode(String sku, String size, String color) {
-        String base = sku + "-" + slug(size);
-        String colorPart = slug(color);
-        String code = colorPart.isEmpty() ? base : base + "-" + colorPart;
-        if (code.length() > CODE_MAX) code = code.substring(0, CODE_MAX);
-        return code.replaceAll("-+$", "");
     }
 
     // ==========================================
@@ -160,47 +126,6 @@ public class ProductCodes {
             String candidate = String.format(Locale.ROOT, "%s%06d", SKU_PREFIX, n);
             if (!skuExists(candidate, null)) return candidate;
         }
-    }
-
-    /**
-     * Gán mã cho các biến thể chưa có mã của một sản phẩm: TH + id biến thể đủ 6 chữ số (biến thể #58 -> TH000058),
-     * giống hệt cách module Kho tạo mã vạch (WarehouseBarcodes); mã đã bị dùng thì thêm hậu tố -1, -2…
-     * Mã đã có không bao giờ bị đổi để tem đã in vẫn đúng. Trả về số biến thể vừa được gán mã.
-     */
-    public int assignVariantCodes(int productId) {
-        List<Integer> ids = jdbc.queryForList(
-                "SELECT detail_id FROM product_detail WHERE product_id = ? AND (barcode IS NULL OR barcode = '')"
-                        + " ORDER BY detail_id",
-                Integer.class, productId);
-        if (ids == null) return 0;
-        int assigned = 0;
-        for (Integer id : ids) {
-            if (id == null) continue;
-            String base = String.format(Locale.ROOT, "TH%06d", id);
-            String code = base;
-            for (int n = 1; variantCodeExists(code); n++) {
-                code = base + "-" + n;
-            }
-            assigned += jdbc.update(
-                    "UPDATE product_detail SET barcode = ? WHERE detail_id = ? AND (barcode IS NULL OR barcode = '')",
-                    code, id);
-        }
-        return assigned;
-    }
-
-    /** Mã biến thể tự tạo, không trùng DB và không trùng các mã đã chọn trong cùng lần lưu. */
-    public String uniqueVariantCode(String sku, String size, String color, Set<String> taken) {
-        String base = defaultVariantCode(sku, size, color);
-        String code = base;
-        for (int n = 2; taken.contains(code) || variantCodeExists(code); n++) {
-            String suffix = "-" + n;
-            String head = base.length() + suffix.length() > CODE_MAX
-                    ? base.substring(0, CODE_MAX - suffix.length()).replaceAll("-+$", "")
-                    : base;
-            code = head + suffix;
-        }
-        taken.add(code);
-        return code;
     }
 
     /**

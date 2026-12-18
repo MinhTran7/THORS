@@ -921,6 +921,15 @@ public class ReturnRepository {
                 BigDecimal.class, orderId);
     }
 
+    /** Như trên nhưng bỏ qua một phiếu (phiếu trả tại quầy vừa lưu COMPLETED, chưa được tính là "đã hoàn" trước đó). */
+    public BigDecimal completedRefundTotal(int orderId, int excludeReturnRequestId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(rri.refund_amount), 0) FROM return_request_item rri"
+                        + " JOIN return_request rr ON rr.return_request_id = rri.return_request_id"
+                        + " WHERE rr.order_id = ? AND rr.status = 'COMPLETED' AND rr.return_request_id <> ?",
+                BigDecimal.class, orderId, excludeReturnRequestId);
+    }
+
     public Integer orderOwnerId(int orderId) {
         List<Integer> ids = jdbcTemplate.query("SELECT user_id FROM orders WHERE order_id = ?", (rs, i) -> {
             int id = rs.getInt(1);

@@ -808,14 +808,14 @@ export default function CustomerReturnDialog({
                     }}
                   >
                     {uploading ? (
-                      <Stack direction="row" spacing={1} justifyContent="center" alignItems="center">
+                      <Stack direction="row" spacing={1} sx={{ justifyContent: 'center', alignItems: 'center' }}>
                         <CircularProgress size={20} />
                         <Typography fontSize={13} color={COLORS.primary} fontWeight={600}>
                           Đang tải ảnh/video lên hệ thống... Vui lòng chờ...
                         </Typography>
                       </Stack>
                     ) : (
-                      <Stack spacing={0.5} alignItems="center">
+                      <Stack spacing={0.5} sx={{ alignItems: 'center' }}>
                         <CloudUploadOutlined style={{ fontSize: 32, color: COLORS.primary }} />
                         <Typography fontSize={13} fontWeight={600} color={COLORS.text}>
                           Bấm vào đây để chọn ảnh/video từ máy ({evidenceFiles.length}/5)
@@ -836,7 +836,7 @@ export default function CustomerReturnDialog({
 
                 {/* THUMBNAILS PREVIEW */}
                 {evidenceFiles.length > 0 && (
-                  <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+                  <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.5 }}>
                     {evidenceFiles.map((file, idx) => (
                       <Box
                         key={idx}
@@ -942,7 +942,7 @@ export default function CustomerReturnDialog({
           }}
         >
           <Stack spacing={1}>
-            <Stack direction="row" justifyContent="space-between">
+            <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
               <Typography fontSize={13} color={COLORS.muted}>
                 Tổng giá trị hàng hoàn lại:
               </Typography>
@@ -951,7 +951,7 @@ export default function CustomerReturnDialog({
               </Typography>
             </Stack>
 
-            <Stack direction="row" justifyContent="space-between">
+            <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
               <Typography fontSize={13} color={COLORS.muted}>
                 Cước phí gửi hàng về kho shop:
               </Typography>
@@ -962,7 +962,7 @@ export default function CustomerReturnDialog({
 
             <Divider />
 
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <Typography fontSize={14} fontWeight={700} color={COLORS.text}>
                 Tiền hàng Shop chuyển khoản hoàn lại:
               </Typography>

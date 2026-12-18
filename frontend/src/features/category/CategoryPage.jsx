@@ -7,13 +7,12 @@ import {
   InputAdornment,
   MenuItem,
   Select,
-  Snackbar,
   TextField,
   Typography
 } from '@mui/material';
 import { FilterResetButton } from 'features/account/components/Blocks';
 import StatusCard from 'components/StatusCard';
-import AutoDismissAlert from 'components/AutoDismissAlert';
+import { useToast } from 'features/account/components/Toast';
 
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 
@@ -59,7 +58,8 @@ export default function CategoryPage() {
   const [loading, setLoading] = useState(true);
 
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  // Thông báo kết quả thao tác: dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn
+  const [toast, showToast] = useToast();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -82,7 +82,6 @@ export default function CategoryPage() {
   const [transferDialog, setTransferDialog] = useState(null);
   const [transferring, setTransferring] = useState(false);
   const [highlightedCategoryId, setHighlightedCategoryId] = useState(null);
-  const [toast, setToast] = useState({ open: false, message: '' });
   const highlightTimerRef = useRef(null);
 
   const [viewCategory, setViewCategory] = useState(null);
@@ -236,7 +235,14 @@ export default function CategoryPage() {
       const node = build(root, 0);
       if (node) groups.push(node);
     }
-    return groups;
+
+    // Danh mục đã ngưng xuống cuối (cả gốc lẫn con trong từng nhánh); cùng trạng thái thì giữ thứ tự cũ
+    const inactiveLast = (nodes) => {
+      nodes.forEach((node) => inactiveLast(node.children));
+      nodes.sort((a, b) => (a.category.status === 'INACTIVE') - (b.category.status === 'INACTIVE'));
+      return nodes;
+    };
+    return inactiveLast(groups);
   }, [categories, childrenOf, search, statusFilter, targetFilter]);
 
   // Đang tìm kiếm / lọc thì tự mở các nhóm có danh mục con khớp
@@ -302,7 +308,6 @@ export default function CategoryPage() {
     setForm({ ...emptyForm, parentId: parent?.categoryId ? String(parent.categoryId) : '' });
     setTargetOther(false);
     setFormError('');
-    setSuccess('');
     setDialog({ mode: 'create' });
   }
 
@@ -317,7 +322,6 @@ export default function CategoryPage() {
     setTargetOther(false);
 
     setFormError('');
-    setSuccess('');
 
     setDialog({
       mode: 'edit',
@@ -427,7 +431,7 @@ export default function CategoryPage() {
       const parentName = form.parentId
         ? categories.find((item) => String(item.categoryId) === form.parentId)?.categoryName
         : '';
-      setSuccess(
+      showToast(
         isCreate
           ? parentName
             ? `Đã thêm danh mục con "${categoryName}" vào "${parentName}".`
@@ -447,7 +451,6 @@ export default function CategoryPage() {
   // ==========================================
 
   function openStatusDialog(category) {
-    setSuccess('');
     setStatusDialog({ ...category, error: '' });
   }
 
@@ -459,12 +462,11 @@ export default function CategoryPage() {
 
     setChangingStatus(true);
     setError('');
-    setSuccess('');
 
     try {
       await changeCategoryStatus(category.categoryId, newStatus);
       setStatusDialog(null);
-      setSuccess(
+      showToast(
         newStatus === 'ACTIVE'
           ? `Đã kích hoạt danh mục "${category.categoryName}".`
           : `Đã ngưng hoạt động danh mục "${category.categoryName}".`
@@ -496,10 +498,6 @@ export default function CategoryPage() {
   // ==========================================
   // TRANSFER PRODUCTS
   // ==========================================
-
-  function showToast(message) {
-    setToast({ open: true, message });
-  }
 
   function expandAncestorsOf(categoryId) {
     const byId = new Map(categories.map((c) => [c.categoryId, c]));
@@ -598,7 +596,6 @@ export default function CategoryPage() {
 
     setTransferring(true);
     setError('');
-    setSuccess('');
 
     try {
       const res = await transferProducts(sourceId, targetId, {
@@ -612,7 +609,6 @@ export default function CategoryPage() {
       const movedCount = res?.movedCount ?? transferDialog.selectedProductIds.length;
       const msg = `Đã chuyển ${movedCount} sản phẩm sang danh mục "${targetName}".`;
 
-      setSuccess(msg);
       showToast(msg);
       expandAncestorsOf(targetId);
       highlightCategory(targetId);
@@ -731,12 +727,8 @@ export default function CategoryPage() {
         </Alert>
       )}
 
-      {/* Thông báo thành công tự tắt sau 4 giây (thanh thời gian ở đáy, rê chuột để tạm dừng) */}
-      {success && (
-        <AutoDismissAlert severity="success" onClose={() => setSuccess('')} sx={{ mb: 2.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600 }}>
-          {success}
-        </AutoDismissAlert>
-      )}
+      {/* Thông báo thành công: toast chung của hệ thống */}
+      {toast}
 
       {/* THẺ TRẠNG THÁI kiêm bộ lọc trạng thái (giống trang Danh sách sản phẩm): Tất cả → Đang hoạt động → Đã ngưng */}
       <Box
@@ -926,21 +918,6 @@ export default function CategoryPage() {
         pathNameOf={pathNameOf}
       />
 
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={4500}
-        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert
-          severity="success"
-          variant="filled"
-          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-          sx={{ borderRadius: 2.5, fontWeight: 600, fontSize: 13.5 }}
-        >
-          {toast.message}
-        </Alert>
-      </Snackbar>
     </Box>
   );
 }

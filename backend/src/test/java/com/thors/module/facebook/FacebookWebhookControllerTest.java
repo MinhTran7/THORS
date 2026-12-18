@@ -14,10 +14,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class FacebookWebhookControllerTest {
-
     private FacebookWebhookController controller;
     private FacebookService facebookService;
-    private final String verifyToken = "thors_secret_webhook_token_2026";
+    // Mã giả cho test, không dùng mã thật của hệ thống (tránh lộ khi chụp evidence)
+    private final String verifyToken = "test-verify-token";
 
     @BeforeEach
     void setUp() {
@@ -37,6 +37,7 @@ class FacebookWebhookControllerTest {
     void testVerifyWebhook_InvalidToken() {
         ResponseEntity<String> response = controller.verifyWebhook("subscribe", "wrong-token", "1158201444");
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals("Mã xác thực Verify Token không khớp", response.getBody());
     }
 
     @Test

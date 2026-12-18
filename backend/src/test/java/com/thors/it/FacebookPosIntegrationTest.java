@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /**
@@ -24,6 +25,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
  * OrderService → H2 (it-v4-schema.sql). Không gọi Graph API thật (page token rỗng).
  */
 @DisplayName("Facebook POS Integration Test")
+// Mã xác thực webhook giả cho test, không dùng mã mặc định thật trong application.yml
+@TestPropertySource(properties = "thors.facebook.webhook.verify-token=test-verify-token")
 class FacebookPosIntegrationTest extends IntegrationTestBase {
 
     MockHttpSession owner;
@@ -63,7 +66,7 @@ class FacebookPosIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("IT-FB-01 Meta xác thực webhook đúng verify token: 200, trả lại challenge")
     void it01() throws Exception {
-        var r = get("/api/facebook/webhook?hub.mode=subscribe&hub.verify_token=thors_secret_webhook_token_2026"
+        var r = get("/api/facebook/webhook?hub.mode=subscribe&hub.verify_token=test-verify-token"
                 + "&hub.challenge=1158201444", null);
         assertEquals(200, r.getStatus());
         assertEquals("1158201444", r.getContentAsString());

@@ -220,6 +220,19 @@ class ReturnsIntegrationTest extends IntegrationTestBase {
         assertEquals("PARTIALLY_REFUNDED", string("SELECT payment_status FROM orders WHERE order_id = ?", o[0]));
     }
 
+    @Test
+    @DisplayName("IT-RET-15 Trả hết hàng của đơn tại quầy (quá nửa giá trị đơn): 201 COMPLETED, hoàn đủ, không báo vượt hạn mức")
+    void it15() throws Exception {
+        int[] o = order("POS-20261218-8D586B", "In-Store", ownerAccount.id(), "COMPLETED", null, null);
+        var r = post("/api/returns", Map.of("orderNumber", "POS-20261218-8D586B", "reason", "Khách trả hết",
+                "instantComplete", true, "items", List.of(Map.of("orderItemId", o[1], "quantityReturned", 2))), owner);
+        assertEquals(201, r.getStatus(), r.getContentAsString());
+        assertEquals("COMPLETED", body(r).path("status").asText());
+        assertEquals(12, stock(detail));
+        assertEquals(398000, count("SELECT refunded_amount FROM payment WHERE order_id = ?", o[0]));
+        assertEquals("REFUNDED", string("SELECT payment_status FROM orders WHERE order_id = ?", o[0]));
+    }
+
     /** Yêu cầu trả hàng công khai 1 cái của đơn ORD-20261125-FB1A2B; trả {orderId, returnRequestId, itemId}. */
     int[] pendingReturn() throws Exception {
         int[] o = order("ORD-20261125-FB1A2B", "Online", khachA.id(), "DELIVERED", "0912345678", 2);

@@ -14,6 +14,7 @@ import {
 import { useCrumbs } from 'layouts/crumbs';
 import { StoreAccountShell } from 'features/account/components/StoreAccount';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from 'features/shippingaddress/theme';
+import { useToast } from 'features/account/components/Toast';
 import { deleteBodyProfile, getBodyProfile, saveBodyProfile } from './api';
 import { BASIC_FIELDS, Choice, DETAIL_FIELDS, EMPTY, FIELDS, FITS, GENDERS, inputSx, toNumber, validate } from './bodyProfileForm';
 
@@ -26,7 +27,8 @@ export default function BodyProfilePage() {
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState({ type: '', text: '' });
+  // Thông báo kết quả thao tác: dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn
+  const [toast, showToast] = useToast();
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Lỗi xóa số đo: hiện trong hộp thoại xác nhận, đóng hộp thoại là xoá
   const [deleteError, setDeleteError] = useState('');
@@ -44,14 +46,13 @@ export default function BodyProfilePage() {
         setSaved(p);
         fill(p);
       })
-      .catch((e) => setMessage({ type: 'error', text: e.message }))
+      .catch((e) => showToast(e.message, 'error'))
       .finally(() => setLoading(false));
-  }, []);
+  }, [showToast]);
 
   const set = (key, value) => {
     setForm((f) => ({ ...f, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
-    setMessage({ type: '', text: '' });
   };
 
   const save = async () => {
@@ -65,9 +66,9 @@ export default function BodyProfilePage() {
       const p = await saveBodyProfile(body);
       setSaved(p);
       fill(p);
-      setMessage({ type: 'success', text: 'Đã lưu số đo.' });
+      showToast('Đã lưu số đo.');
     } catch (e) {
-      setMessage({ type: 'error', text: e.message || 'Không lưu được số đo.' });
+      showToast(e.message || 'Không lưu được số đo.', 'error');
     } finally {
       setSaving(false);
     }
@@ -81,7 +82,7 @@ export default function BodyProfilePage() {
       setSaved(null);
       fill(null);
       setConfirmDelete(false);
-      setMessage({ type: 'success', text: 'Đã xóa số đo.' });
+      showToast('Đã xóa số đo.');
     } catch (e) {
       setDeleteError(e.message || 'Không xóa được số đo.');
     } finally {
@@ -173,11 +174,8 @@ export default function BodyProfilePage() {
             </Box>
           </Box>
 
-          {message.text && (
-            <Typography sx={{ mt: 2.5, fontSize: 13.5, fontWeight: 600, color: message.type === 'error' ? C.error : C.teal }}>
-              {message.text}
-            </Typography>
-          )}
+          {/* Thông báo thành công / lỗi: toast chung của hệ thống */}
+          {toast}
 
           {/* color="inherit": tránh luật chữ đỏ của StorefrontLayout làm nút đỏ mất chữ */}
           <Box sx={{ display: 'flex', gap: 1.5, mt: 3, pt: 3, borderTop: `1px solid ${C.border}`, flexWrap: 'wrap' }}>

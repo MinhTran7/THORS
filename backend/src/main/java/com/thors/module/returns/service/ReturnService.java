@@ -124,10 +124,20 @@ public class ReturnService {
 
     /** Không cho tổng tiền hoàn của một đơn (các phiếu đã hoàn tất + phiếu này) vượt số khách đã trả cho tiền hàng. */
     void ensureRefundWithinPaid(int orderId, BigDecimal thisRefund) {
+        ensureRefundWithinPaid(orderId, thisRefund, null);
+    }
+
+    /**
+     * excludeReturnRequestId: phiếu đang xử lý nếu nó đã được lưu COMPLETED (trả tại quầy hoàn tất ngay), để không
+     * bị tính 2 lần (trước đây trả quá nửa đơn tại quầy luôn báo "còn hoàn tối đa 0 ₫").
+     */
+    void ensureRefundWithinPaid(int orderId, BigDecimal thisRefund, Integer excludeReturnRequestId) {
         ReturnRepository.OrderAmounts a = returnRepository.orderAmounts(orderId);
         if (a == null || a.totalAmount() == null || thisRefund == null) return;
         BigDecimal cap = a.totalAmount().subtract(a.shippingFee() != null ? a.shippingFee() : BigDecimal.ZERO);
-        BigDecimal done = returnRepository.completedRefundTotal(orderId);
+        BigDecimal done = excludeReturnRequestId != null
+                ? returnRepository.completedRefundTotal(orderId, excludeReturnRequestId)
+                : returnRepository.completedRefundTotal(orderId);
         BigDecimal remaining = cap.subtract(done != null ? done : BigDecimal.ZERO).max(BigDecimal.ZERO);
         if (thisRefund.compareTo(remaining) > 0) {
             throw new ApiException(400, "REFUND_EXCEEDS_PAID",
@@ -536,7 +546,7 @@ public class ReturnService {
         }
 
         if (isInstant) {
-            ensureRefundWithinPaid(order.getOrderId(), totalRefund);
+            ensureRefundWithinPaid(order.getOrderId(), totalRefund, returnRequestId);
             returnRepository.updateReturnRequestStatus(returnRequestId, "COMPLETED", currentUser.id(), now);
             if (totalRefund.compareTo(BigDecimal.ZERO) > 0) {
                 returnRepository.updatePaymentRefund(order.getOrderId(), totalRefund);
