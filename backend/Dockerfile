@@ -1,5 +1,4 @@
-# Backend THORS chạy trên Render (hoặc bất kỳ nơi nào chạy được Docker).
-# Render build từ thư mục backend: Root Directory = backend, Runtime = Docker.
+# Backend THORS chạy bằng Docker (máy ảo Oracle, xem DEPLOY.md và deploy/oracle/docker-compose.yml).
 
 # --- Bước 1: build file JAR ---
 FROM maven:3.9-eclipse-temurin-17 AS build
@@ -18,12 +17,12 @@ COPY --from=build /app/target/thors-backend-*.jar app.jar
 
 # Giờ máy chủ giống máy cả nhóm đang chạy (GMT+7); database vẫn lưu giờ UTC như cũ
 ENV TZ=Asia/Ho_Chi_Minh
-# Gói Render free chỉ có 512 MB RAM: giới hạn bộ nhớ Java cho vừa
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60 -XX:MaxMetaspaceSize=200m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Duser.timezone=Asia/Ho_Chi_Minh"
+# Java dùng tối đa 70% RAM của máy (tìm kiếm bằng ảnh cần thêm ~700 MB)
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -Duser.timezone=Asia/Ho_Chi_Minh"
 # Chạy sau HTTPS: cookie đăng nhập chỉ gửi qua HTTPS
 ENV SESSION_COOKIE_SECURE=true
 
-# Render tự đặt biến PORT; application.yml đọc server.port=${PORT}
+# application.yml đọc server.port=${PORT:8080}
 EXPOSE 8080
-# Cấu hình bí mật: Render "Secret Files" tên local.properties nằm ở /etc/secrets/local.properties
+# Cấu hình bí mật: docker-compose gắn thư mục chứa local.properties vào /etc/secrets
 CMD ["java", "-jar", "app.jar", "--spring.config.additional-location=optional:file:/etc/secrets/local.properties"]

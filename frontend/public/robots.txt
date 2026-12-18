@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /workspace
+Disallow: /profile
+Disallow: /cart
+Disallow: /checkout
+Disallow: /orders
+Disallow: /addresses
+Disallow: /notifications
+Disallow: /auth/
+
+Sitemap: https://thors-shop.duckdns.org/sitemap.xml
