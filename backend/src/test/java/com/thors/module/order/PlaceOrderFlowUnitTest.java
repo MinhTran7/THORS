@@ -768,11 +768,11 @@ class PlaceOrderFlowUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-PO-051: đơn COD không khuyến mãi -> trả đúng {id, orderNumber, totalAmount, paymentMethod}")
+        @DisplayName("UTC-PO-051: đơn COD không khuyến mãi -> trả đúng {id, orderNumber, totalAmount, shippingFee, paymentMethod}")
         void po051() {
             Map<String, Object> result = place(buyNow("COD", null, item(7, 1)));
 
-            assertEquals(List.of("id", "orderNumber", "totalAmount", "paymentMethod"), List.copyOf(result.keySet()));
+            assertEquals(List.of("id", "orderNumber", "totalAmount", "shippingFee", "paymentMethod"), List.copyOf(result.keySet()));
             assertEquals(ORDER_ID, result.get("id"));
             assertEquals(inserted().orderNumber(), result.get("orderNumber"));
             money("150000", (BigDecimal) result.get("totalAmount"));
