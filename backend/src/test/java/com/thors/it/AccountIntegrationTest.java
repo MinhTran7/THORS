@@ -472,4 +472,98 @@ class AccountIntegrationTest extends IntegrationTestBase {
         error(get("/api/audit-logs?from=2026-12-12&to=2026-12-01", login(admin)), 400, "DATE_RANGE",
                 "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.");
     }
+
+    // ------------------------------------------------------------------ Tab SecurityTest (TC-SEC)
+
+    static final String WRONG_LOGIN =
+            "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.";
+    static final String FORBIDDEN = "Yêu cầu không hợp lệ hoặc không có quyền truy cập.";
+
+    @Test
+    @DisplayName("TC-SEC-003: Chưa đăng nhập gọi API được bảo vệ trả 401 JSON, không chuyển hướng")
+    void tcSec003() throws Exception {
+        var r = get("/api/accounts/profile", null);
+        error(r, 401, "UNAUTHENTICATED", "Vui lòng đăng nhập.");
+        assertNull(r.getRedirectedUrl(), "Không chuyển hướng sang trang đăng nhập");
+    }
+
+    @Test
+    @DisplayName("TC-SEC-004: Request ghi dữ liệu thiếu CSRF token bị chặn")
+    void tcSec004() throws Exception {
+        var s = login(customer);
+        Map<String, Object> before = userRow(customer.id());
+        // Gửi thẳng qua MockMvc, KHÔNG kèm csrf() như hàm send()
+        var r = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/accounts/profile")
+                        .session(s)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("fullName", "Tên mới", "phone", "0911222333"))))
+                .andReturn().getResponse();
+        r.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        error(r, 403, "FORBIDDEN", FORBIDDEN);
+        assertEquals(before, userRow(customer.id()));
+    }
+
+    @Test
+    @DisplayName("TC-SEC-005: Sai email hoặc sai mật khẩu trả cùng một thông báo")
+    void tcSec005() throws Exception {
+        error(loginResponse("x@y.com", PASSWORD, new MockHttpSession()), 401, "CREDENTIALS", WRONG_LOGIN);
+        error(loginResponse(customer.email(), "Wrong-password-1", new MockHttpSession()), 401, "CREDENTIALS", WRONG_LOGIN);
+    }
+
+    @Test
+    @DisplayName("TC-SEC-006: Sai mật khẩu 5 lần liên tiếp thì tạm khóa đăng nhập 15 phút")
+    void tcSec006() throws Exception {
+        for (int i = 1; i <= 5; i++)
+            error(loginResponse(customer.email(), "Wrong-password-" + i, new MockHttpSession()), 401, "CREDENTIALS",
+                    WRONG_LOGIN);
+        error(loginResponse(customer.email(), PASSWORD, new MockHttpSession()), 429, "LOGIN_COOLDOWN",
+                "Đã nhập sai mật khẩu 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5.");
+        assertEquals(1, count("SELECT COUNT(*) FROM audit_log WHERE action_type = 'LOGIN_LOCK' AND entity_id = ?",
+                customer.id()));
+    }
+
+    @Test
+    @DisplayName("TC-SEC-007: Phiên đăng nhập bị hủy khi tài khoản bị khóa")
+    void tcSec007() throws Exception {
+        var ownerSession = login(owner);
+        assertEquals(200, get("/api/orders", ownerSession).getStatus());
+        var r = post("/api/accounts/" + owner.id() + "/lock", null, login(admin));
+        assertEquals(200, r.getStatus(), r.getContentAsString());
+        error(get("/api/orders", ownerSession), 401, "UNAUTHENTICATED", "Vui lòng đăng nhập.");
+    }
+
+    @Test
+    @DisplayName("TC-SEC-008: Owner không xem được thành viên của Owner khác")
+    void tcSec008() throws Exception {
+        Account ownerB = account("OWNER", "Chủ shop B", "owner-b@example.com", "0901000009", admin.id());
+        Account familyB = account("FAMILY_MEMBER", "Người nhà B", "family-b@example.com", "0901000010", ownerB.id());
+        error(get("/api/accounts/" + familyB.id(), login(owner)), 403, "OWNERSHIP", "Không được quản lý tài khoản này.");
+        assertEquals(200, get("/api/accounts/" + familyB.id(), login(ownerB)).getStatus());
+    }
+
+    @Test
+    @DisplayName("TC-SEC-009: Admin không tự vô hiệu hóa chính mình")
+    void tcSec009() throws Exception {
+        error(patch("/api/accounts/" + admin.id() + "/status", Map.of("status", "DISABLED"), login(admin)), 400,
+                "SELF_LOCK", "Không thể thay trạng thái tài khoản của chính mình.");
+        assertEquals("ACTIVE", userRow(admin.id()).get("account_status"));
+    }
+
+    @Test
+    @DisplayName("TC-SEC-010: File văn bản đổi đuôi .png bị chặn, không tải lên Cloudinary")
+    void tcSec010() throws Exception {
+        var fake = new MockMultipartFile("file", "avatar.png", "image/png",
+                "day la file van ban".getBytes(StandardCharsets.UTF_8));
+        error(avatar(login(customer), fake), 400, "AVATAR_INVALID", "Chỉ nhận ảnh JPG hoặc PNG hợp lệ.");
+        verify(uploader, never()).upload(any(), anyMap());
+        assertNull(userRow(customer.id()).get("avatar_url"));
+    }
+
+    @Test
+    @DisplayName("TC-SEC-012: Chỉ Admin xem được nhật ký hệ thống")
+    void tcSec012() throws Exception {
+        error(get("/api/audit-logs", login(owner)), 403, "FORBIDDEN", FORBIDDEN);
+        error(get("/api/audit-logs", login(customer)), 403, "FORBIDDEN", FORBIDDEN);
+        assertEquals(200, get("/api/audit-logs", login(admin)).getStatus());
+    }
 }
