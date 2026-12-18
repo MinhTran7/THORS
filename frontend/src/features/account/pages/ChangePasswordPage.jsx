@@ -36,7 +36,7 @@ function requirementsFor(value) {
 
 export default function ChangePasswordPage() {
   useCrumbs(['Hồ sơ', 'Đổi mật khẩu']);
-  const { account, setAccount, logout } = useAuth();
+  const { account, logout } = useAuth();
   // Tài khoản do Admin / Owner tạo: bắt buộc đổi mật khẩu trước khi dùng hệ thống
   const forced = Boolean(account.passwordChangeRequired);
   const navigate = useNavigate();
@@ -51,9 +51,10 @@ export default function ChangePasswordPage() {
       setError('');
       try {
         await accountsApi.changePassword(values);
-        setAccount(null);
         clearCsrf();
-        navigate(`/login?message=${encodeURIComponent('Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.')}`);
+        // Tải lại hẳn trang đăng nhập: nếu setAccount(null) rồi navigate trong app, RequireAuth sẽ chuyển tiếp
+        // sang /login?returnTo=... và làm mất thông báo. Phiên cũ đã bị server thu hồi nên trang mới tự ở trạng thái chưa đăng nhập.
+        window.location.replace(`/login?message=${encodeURIComponent('Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.')}`);
       } catch (e) {
         setError(e.message);
       }

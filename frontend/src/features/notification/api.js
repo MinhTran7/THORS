@@ -36,8 +36,9 @@ const ENTITY_ROUTES = {
   // Mã giảm giá online: Kho voucher của khách; khuyến mãi sản phẩm: trang Sale
   PROMOTION: () => '/promotions',
   PRODUCT_SALE: () => '/shop/sale',
-  // Yêu cầu đặt lại mật khẩu của Owner chỉ gửi cho Admin; Admin xử lý ở trang Accounts.
-  USER: () => '/accounts',
+  // Yêu cầu đặt lại mật khẩu của Owner chỉ gửi cho Admin; Admin xử lý ở trang Accounts,
+  // ?user= để trang lọc sẵn đúng tài khoản đó (Owner có thể không nằm ở trang đầu của danh sách).
+  USER: (id) => `/accounts?user=${id}`,
   // Thông báo kho: phiếu kho mở bằng ?id= (trang nào cũng mở được mọi loại phiếu), yêu cầu xếp kệ mở trang Vị trí.
   stock_receipt: (id, item) => (item.type === 'WAREHOUSE_SHORTAGE' ? `/warehouse/orders?id=${id}` : `/warehouse/receipts?id=${id}`),
   location_move_request: () => '/warehouse/locations',

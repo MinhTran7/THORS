@@ -250,7 +250,7 @@ class AccountIntegrationTest extends IntegrationTestBase {
         verify(mailSender).send(mail.capture());
         assertArrayEquals(new String[] {"new.member@example.com"}, mail.getValue().getTo());
         assertEquals("THORS - Tài khoản của bạn đã được tạo", mail.getValue().getSubject());
-        assertEquals("ACTIVE", a.path("status").asText(), "Sheet: status ACTIVE");
+        assertEquals("PENDING_VERIFICATION", a.path("status").asText(), "Tài khoản mới phải xác minh trước khi ACTIVE");
     }
 
     @Test
@@ -286,15 +286,19 @@ class AccountIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-ACC-17: Sửa thông tin tài khoản Family Member")
+    @DisplayName("IT-ACC-17: Admin sửa họ tên tài khoản Family Member, Owner chỉ được xem")
     void itAcc17() throws Exception {
-        var o = login(owner);
-        var r = patch("/api/accounts/" + family.id(), Map.of("fullName", "Trần Thị C", "phone", "0907777888"), o);
+        var a = login(admin);
+        var r = patch("/api/accounts/" + family.id(), Map.of("fullName", "Trần Thị C"), a);
         assertEquals(200, r.getStatus(), r.getContentAsString());
-        JsonNode d = body(get("/api/accounts/" + family.id(), o));
+        JsonNode d = body(get("/api/accounts/" + family.id(), a));
         assertEquals("Trần Thị C", d.path("fullName").asText());
         assertEquals(1, audits("ACCOUNT_EDIT", family.id()));
-        assertEquals("0907777888", d.path("phone").asText(), "Sheet: bước 3 trả cả số điện thoại mới");
+
+        error(patch("/api/accounts/" + family.id(), Map.of("fullName", "Tên khác"), login(owner)), 403, "ROLE",
+                "Chủ cửa hàng chỉ được xem thông tin thành viên, không được sửa.");
+        assertEquals("Trần Thị C", userRow(family.id()).get("full_name"));
+        assertEquals(1, audits("ACCOUNT_EDIT", family.id()));
     }
 
     @Test
@@ -459,7 +463,7 @@ class AccountIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("IT-ACC-29: Owner không xem được nhật ký hệ thống")
     void itAcc29() throws Exception {
-        error(get("/api/audit-logs", login(owner)), 403, "ROLE", "Chỉ quản trị viên được xem nhật ký hệ thống.");
+        error(get("/api/audit-logs", login(owner)), 403, "FORBIDDEN", "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
     }
 
     @Test

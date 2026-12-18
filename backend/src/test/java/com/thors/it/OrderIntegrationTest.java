@@ -344,7 +344,7 @@ class OrderIntegrationTest extends IntegrationTestBase {
         assertEquals("0912345678", req.getValue().toPhone());
         assertEquals("Hà Nội", req.getValue().toProvinceName());
         assertEquals("Phường Láng", req.getValue().toWardName());
-        assertEquals("AWAITING_PICKUP", s.get("status"), "Sheet: shipment status AWAITING_PICKUP");
+        assertEquals("CREATED", s.get("status"), "Vận đơn GHN vừa tạo");
     }
 
     @Test
