@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Avatar, Box, Button, Chip, CircularProgress, IconButton, InputAdornment, Stack, TextField, Typography } from '@mui/material';
 import { BulbOutlined, CheckOutlined, CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, ScanOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { C, getId, getPrice, getStock, money, variantArrowSx } from '../constants';
@@ -27,6 +28,11 @@ export default function ProductPicker({
   addToCart,
   selectedVariant
 }) {
+  // Khung "Phát hiện trong hội thoại": 5 món / trang; đổi khách (hội thoại khác) thì quay về trang đầu
+  const SUGGEST_PAGE_SIZE = 5;
+  const [suggestPage, setSuggestPage] = useState(0);
+  useEffect(() => setSuggestPage(0), [selectedPsid]);
+
   return (
     <>
       <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
@@ -39,6 +45,10 @@ export default function ProductPicker({
             !inCartIds.has(String(getId(product))) && (!selectedProduct || getId(selectedProduct) !== getId(product))
         );
         if (!suggestions.length) return null;
+        const suggestPageCount = Math.ceil(suggestions.length / SUGGEST_PAGE_SIZE);
+        // Chọn / thêm vào giỏ làm danh sách ngắn lại thì lùi về trang cuối còn món
+        const page = Math.min(suggestPage, suggestPageCount - 1);
+        const pageSuggestions = suggestions.slice(page * SUGGEST_PAGE_SIZE, (page + 1) * SUGGEST_PAGE_SIZE);
         return (
         <Box
           sx={{
@@ -51,9 +61,36 @@ export default function ProductPicker({
         >
           <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 0.5 }}>
             <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
-            <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E' }}>Phát hiện trong hội thoại:</Typography>
+            <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E', flex: 1 }}>
+              Phát hiện trong hội thoại{suggestions.length > SUGGEST_PAGE_SIZE ? ` (${suggestions.length} món)` : ''}:
+            </Typography>
+            {suggestPageCount > 1 && (
+              <Stack direction="row" sx={{ alignItems: 'center' }}>
+                <IconButton
+                  size="small"
+                  aria-label="Trang gợi ý trước"
+                  disabled={page === 0}
+                  onClick={() => setSuggestPage(page - 1)}
+                  sx={{ p: 0.4, color: '#854D0E' }}
+                >
+                  <LeftOutlined style={{ fontSize: 11 }} />
+                </IconButton>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#854D0E', minWidth: 30, textAlign: 'center' }}>
+                  {page + 1}/{suggestPageCount}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label="Trang gợi ý sau"
+                  disabled={page >= suggestPageCount - 1}
+                  onClick={() => setSuggestPage(page + 1)}
+                  sx={{ p: 0.4, color: '#854D0E' }}
+                >
+                  <RightOutlined style={{ fontSize: 11 }} />
+                </IconButton>
+              </Stack>
+            )}
           </Stack>
-          {suggestions.map(({ product }) => (
+          {pageSuggestions.map(({ product }) => (
           <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
             <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0, flex: 1 }} noWrap>
               {product.productName}

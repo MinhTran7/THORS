@@ -11,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -20,6 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+// Mã xác thực webhook giả cho test, không dùng mã mặc định thật trong application.yml
+@TestPropertySource(properties = "thors.facebook.webhook.verify-token=test-verify-token")
 class FacebookEndpointSecurityTest {
 
     @Autowired
@@ -29,7 +32,7 @@ class FacebookEndpointSecurityTest {
     void metaCanVerifyWebhookWithoutLogin() throws Exception {
         mvc.perform(get("/api/facebook/webhook")
                         .param("hub.mode", "subscribe")
-                        .param("hub.verify_token", "thors_secret_webhook_token_2026")
+                        .param("hub.verify_token", "test-verify-token")
                         .param("hub.challenge", "12345"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("12345"));

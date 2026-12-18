@@ -29,7 +29,7 @@ import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 import { SearchOutlined, PlusOutlined } from '@ant-design/icons';
 import { StatusPill } from 'features/account/components/Chips';
 import { BrandButton, OutlineButton } from 'features/account/components/Brand';
-import AutoDismissAlert from 'components/AutoDismissAlert';
+import { useToast } from 'features/account/components/Toast';
 import { getReturnRequests, getReturnRequestById } from '../../services/returnService';
 import CreateReturnDialog from './CreateReturnDialog';
 import ReturnDetailDialog from './ReturnDetailDialog';
@@ -111,7 +111,8 @@ export default function ReturnsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  // Thông báo kết quả thao tác: dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn
+  const [toast, showToast] = useToast();
 
   // Filters
   const [activeTab, setActiveTab] = useState('ALL');
@@ -264,11 +265,8 @@ export default function ReturnsPage() {
         </Alert>
       )}
 
-      {success && (
-        <AutoDismissAlert severity="success" sx={alertSx} onClose={() => setSuccess('')}>
-          {success}
-        </AutoDismissAlert>
-      )}
+      {/* Thông báo thành công: toast chung của hệ thống */}
+      {toast}
 
       {/* TAB TRẠNG THÁI: cùng kiểu trang Đơn hàng online (thẻ trắng, gạch chân cyan, các tab giãn đều) */}
       <Box sx={{ ...panelSx, p: 0.5, mb: 2, bgcolor: brand.surface, borderRadius: '12px' }}>
@@ -401,7 +399,7 @@ export default function ReturnsPage() {
               {loading && (
                 <TableRow>
                   <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
-                    <Stack alignItems="center" spacing={1}>
+                    <Stack spacing={1} sx={{ alignItems: 'center' }}>
                       <CircularProgress size={28} />
                       <Typography fontSize={PAGE_TYPE.td} color={COLORS.muted}>
                         Đang tải danh sách trả hàng...
@@ -517,7 +515,7 @@ export default function ReturnsPage() {
         open={createDialogOpen}
         onClose={() => setCreateDialogOpen(false)}
         onSuccess={(msg) => {
-          setSuccess(msg);
+          showToast(msg);
           loadData();
         }}
       />
@@ -527,7 +525,7 @@ export default function ReturnsPage() {
         onClose={() => setDetailDialogOpen(false)}
         returnData={selectedReturn}
         onProcessed={(msg) => {
-          setSuccess(msg);
+          showToast(msg);
           loadData();
         }}
       />

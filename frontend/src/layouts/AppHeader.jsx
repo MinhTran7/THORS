@@ -6,6 +6,7 @@ import { brand } from 'features/account/tokens';
 import { useAuth } from 'features/auth/AuthProvider';
 import NotificationBell from 'features/notification/NotificationBell';
 import ChatHeaderButton from 'features/chat/ChatHeaderButton';
+import FacebookHeaderButton from 'features/facebook/FacebookHeaderButton';
 import CartButton from 'components/CartButton';
 import { FontScaleButton } from 'components/FontScale';
 import UserMenu from './UserMenu';
@@ -84,6 +85,7 @@ export default function AppHeader({ crumbs, onOpenMenu, onSignOut }) {
         </Tooltip>
       )}
       <ChatHeaderButton />
+      <FacebookHeaderButton />
       <NotificationBell />
       <UserMenu onSignOut={onSignOut} />
     </Stack>

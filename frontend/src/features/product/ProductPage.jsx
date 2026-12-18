@@ -17,7 +17,6 @@ import {
   InputAdornment,
   ListItemIcon,
   Menu,
-  Snackbar,
   Stack,
   Table,
   TableBody,
@@ -54,6 +53,7 @@ import StatusCard from 'components/StatusCard';
 import { PAGE_TYPE, pageTitleSx } from 'themes/pageType';
 import { primaryButtonSx, outlineButtonSx } from '../shippingaddress/theme';
 import ProductExcelDialog from './ProductExcelDialog';
+import { useToast } from 'features/account/components/Toast';
 import { useAuth } from 'features/auth/AuthProvider';
 
 // Vai trò được vào màn Kho (khớp RequireAuth roles={['OWNER', 'FAMILY_MEMBER']} của /warehouse trong routes/index.jsx)
@@ -217,7 +217,8 @@ export default function ProductPage() {
   const [error, setError] = useState('');
   // Lỗi của hộp thoại ẩn/hiện sản phẩm hoặc bật/tắt bán online: chỉ hiện trong hộp thoại, đóng là xoá
   const [dialogError, setDialogError] = useState('');
-  const [success, setSuccess] = useState('');
+  // Thông báo kết quả thao tác: dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn
+  const [toast, showToast] = useToast();
   const [loadedAt, setLoadedAt] = useState(null);
 
   // ==========================================
@@ -449,7 +450,6 @@ export default function ProductPage() {
     if (busy || !product) return;
 
     setError('');
-    setSuccess('');
     setStatusDialogProduct(product);
   }
 
@@ -469,14 +469,13 @@ export default function ProductPage() {
     try {
       setStatusSaving(true);
       setError('');
-      setSuccess('');
 
       await changeProductStatus(productId, newStatus);
 
       setProducts((previous) => previous.map((product) => (product.productId === productId ? { ...product, status: newStatus } : product)));
 
       setStatusDialogProduct(null);
-      setSuccess(newStatus === 'ACTIVE' ? 'Đã kích hoạt sản phẩm thành công.' : 'Đã ẩn sản phẩm thành công.');
+      showToast(newStatus === 'ACTIVE' ? 'Đã kích hoạt sản phẩm thành công.' : 'Đã ẩn sản phẩm thành công.');
 
       await loadProducts({ silent: true });
     } catch (err) {
@@ -495,7 +494,6 @@ export default function ProductPage() {
     if (busy || !product) return;
 
     setError('');
-    setSuccess('');
     setOnlineDialogProduct(product);
   }
 
@@ -514,7 +512,6 @@ export default function ProductPage() {
     try {
       setOnlineSaving(true);
       setError('');
-      setSuccess('');
 
       const result = await setProductOnline(product.productId, enable);
 
@@ -525,7 +522,7 @@ export default function ProductPage() {
       );
 
       setOnlineDialogProduct(null);
-      setSuccess(
+      showToast(
         enable
           ? `Đã bật bán online cho "${product.productName}" (${result?.onlineVariantCount ?? 0}/${result?.variantCount ?? 0} biến thể).`
           : `Đã tắt bán online cho "${product.productName}".`
@@ -570,7 +567,7 @@ export default function ProductPage() {
           {/* Bỏ dòng mô tả nhỏ dưới tiêu đề trang cho gọn */}
         </Box>
 
-        <Stack direction="row" spacing={1.5} alignItems="center">
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
 
           <Button startIcon={<FileExcelOutlined />} disabled={busy} onClick={() => setExcelDialogOpen(true)} sx={outlineButtonSx}>
             Nhập từ Excel
@@ -589,24 +586,8 @@ export default function ProductPage() {
         </Alert>
       )}
 
-      {/* SUCCESS MESSAGE — nổi ở góc dưới, tự ẩn, không làm bảng bị đẩy xuống */}
-      <Snackbar
-        open={Boolean(success)}
-        autoHideDuration={3500}
-        onClose={(_, reason) => {
-          if (reason !== 'clickaway') setSuccess('');
-        }}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert
-          severity="success"
-          variant="filled"
-          onClose={() => setSuccess('')}
-          sx={{ borderRadius: 2.5, fontSize: 13.5, fontWeight: 600, bgcolor: '#168B70', boxShadow: '0 8px 24px rgba(15,23,42,0.18)' }}
-        >
-          {success}
-        </Alert>
-      </Snackbar>
+      {/* Thông báo thành công: toast chung của hệ thống */}
+      {toast}
 
       {/* QUICK FILTER TABS (chỉ trạng thái kinh doanh; theo dõi sắp hết / nhập hàng ở Kho › Tồn kho)
           Dạng thẻ trạng thái: Tất cả → Đang bán → Đã ẩn, mỗi thẻ có số, % so với tổng và thanh tỷ lệ */}
@@ -775,7 +756,7 @@ export default function ProductPage() {
               {loading && (
                 <TableRow>
                   <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
-                    <Stack alignItems="center" spacing={1.5}>
+                    <Stack spacing={1.5} sx={{ alignItems: 'center' }}>
                       <CircularProgress size={32} sx={{ color: C.cyan }} />
                       <Typography fontSize={13.5} color={C.muted}>
                         Đang tải danh sách sản phẩm...
@@ -820,7 +801,7 @@ export default function ProductPage() {
 
                       {/* PRODUCT NAME */}
                       <TableCell sx={{ pl: 3, py: 2 }}>
-                        <Stack direction="row" spacing={1.75} alignItems="center">
+                        <Stack direction="row" spacing={1.75} sx={{ alignItems: 'center' }}>
                           <Avatar
                             src={product.primaryImageUrl || undefined}
                             variant="rounded"
@@ -929,7 +910,7 @@ export default function ProductPage() {
 
                       {/* TRẠNG THÁI: đang bán / đã ẩn + online (đổi ở menu ⋯) */}
                       <TableCell>
-                        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                           <Box sx={chipSx(isActive ? '#E7F6F1' : '#F0F2F4', isActive ? '#168B70' : '#75869F')}>
                             {isActive ? 'Đang bán' : 'Đã ẩn'}
                           </Box>
@@ -945,7 +926,7 @@ export default function ProductPage() {
 
                       {/* ACTIONS */}
                       <TableCell align="right" sx={{ pr: 3 }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                        <Stack direction="row" alignItems="center" justifyContent="flex-end" spacing={0.5}>
+                        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', justifyContent: 'flex-end' }}>
                           <Tooltip title="Chỉnh sửa">
                             <IconButton
                               size="small"
@@ -1215,7 +1196,7 @@ export default function ProductPage() {
         categories={categories}
         existingProducts={products}
         onSuccess={(msg) => {
-          setSuccess(msg);
+          showToast(msg);
           loadProducts();
         }}
       />

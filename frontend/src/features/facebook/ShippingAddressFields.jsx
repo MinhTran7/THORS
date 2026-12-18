@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Autocomplete, Box, CircularProgress, TextField, Typography } from '@mui/material';
-import { CheckCircleFilled, EnvironmentOutlined, ExclamationCircleFilled, InfoCircleFilled } from '@ant-design/icons';
+import { Autocomplete, Box, TextField, Typography } from '@mui/material';
+import { ExclamationCircleFilled } from '@ant-design/icons';
 
 import { fetchProvinces, fetchWards } from '../cart/vnAddress';
 import { filterByName } from './addressParser';
@@ -28,23 +28,13 @@ const inputSx = {
   '& .MuiFormHelperText-root': { mx: 0.25, fontSize: 11 }
 };
 
-// Kết quả kiểm tra trên bản đồ => màu + nội dung hiển thị
-const CHECK_VIEW = {
-  HOUSE: { bg: '#E7F6F1', color: '#168B70', icon: <CheckCircleFilled />, text: 'Tìm thấy chính xác trên bản đồ.' },
-  STREET: { bg: '#E7F6F1', color: '#168B70', icon: <CheckCircleFilled />, text: 'Tìm thấy tên đường trên bản đồ (chưa có số nhà).' },
-  // AREA (chỉ khớp tới phường/xã): không hiện khung nhắc nữa
-  NOT_FOUND: {
-    bg: '#FEE2E2',
-    color: '#B91C1C',
-    icon: <ExclamationCircleFilled />,
-    text: 'Không tìm thấy trên bản đồ. Owner sẽ không xác nhận được đơn — hãy kiểm tra lại với khách.'
-  },
-  UNAVAILABLE: {
-    bg: '#F1F5F9',
-    color: C.muted,
-    icon: <InfoCircleFilled />,
-    text: 'Dịch vụ bản đồ (OpenStreetMap) không phản hồi, chưa kiểm tra được. Vẫn tạo đơn được.'
-  }
+// Kết quả kiểm tra trên bản đồ: chỉ hiện khi KHÔNG tìm thấy (để kiểm tra lại với khách).
+// Đang kiểm tra / tìm thấy / dịch vụ bản đồ không phản hồi thì không hiện gì: không có việc gì cần làm.
+const NOT_FOUND_VIEW = {
+  bg: '#FEE2E2',
+  color: '#B91C1C',
+  icon: <ExclamationCircleFilled />,
+  text: 'Không tìm thấy địa chỉ này trên bản đồ — hãy kiểm tra lại số nhà, tên đường với khách trước khi giao.'
 };
 
 /**
@@ -87,10 +77,7 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
   const wardError = showErrors && !ward;
   const streetError = showErrors && String(street ?? '').trim().length < 2;
 
-  const view =
-    check?.status === 'ERROR'
-      ? { ...CHECK_VIEW.UNAVAILABLE, text: `Chưa kiểm tra được địa chỉ: ${check.message}` }
-      : check?.status && (check.status === 'FOUND' ? CHECK_VIEW[check.precision] : CHECK_VIEW[check.status]);
+  const view = !check?.loading && check?.status === 'NOT_FOUND' ? NOT_FOUND_VIEW : null;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -177,14 +164,8 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
 
       {loadError && <Typography sx={{ fontSize: 11.5, color: C.error }}>{loadError}</Typography>}
 
-      {/* Kết quả kiểm tra trên bản đồ (tự chạy khi đủ 3 phần) */}
-      {check?.loading && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 11.5, color: C.muted }}>
-          <CircularProgress size={12} sx={{ color: C.muted }} />
-          Đang kiểm tra địa chỉ trên bản đồ...
-        </Box>
-      )}
-      {!check?.loading && view && (
+      {/* Cảnh báo không tìm thấy địa chỉ trên bản đồ (tự kiểm tra khi đủ 3 phần) */}
+      {view && (
         <Box
           sx={{
             display: 'flex',
@@ -205,11 +186,6 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
           </Box>
           <Box component="span">
             {view.text}
-            {check.matchedAddress && check.status === 'FOUND' && (
-              <Box component="span" sx={{ display: 'block', fontWeight: 500, opacity: 0.85, mt: 0.25 }}>
-                <EnvironmentOutlined /> {check.matchedAddress}
-              </Box>
-            )}
           </Box>
         </Box>
       )}

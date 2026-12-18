@@ -71,18 +71,20 @@ const categoryKey = (value) =>
 // Đọc ô giá bán -> { value } hoặc { error }.
 // Ô kiểu số dùng thẳng giá trị (199,5 phải báo lỗi, không được thành 1995);
 // ô kiểu chữ chỉ chấp nhận số nguyên, dấu . hoặc , phải là phân cách hàng nghìn đúng nhóm 3 chữ số ("250.000", "1,200,000 đ").
+// Giống form Thêm sản phẩm: để trống = chưa có giá (value null, chưa bán online được); đã điền thì phải > 0.
 function parsePrice(cell) {
+  const positive = (n) => (n > 0 ? { value: n } : { error: 'Giá bán phải lớn hơn 0 (hoặc để trống nếu chưa có giá)' });
   if (typeof cell === 'number') {
-    return Number.isInteger(cell) && cell >= 0 ? { value: cell } : { error: 'Giá bán phải là số nguyên không âm (không có phần lẻ)' };
+    return Number.isInteger(cell) ? positive(cell) : { error: 'Giá bán phải là số nguyên (không có phần lẻ)' };
   }
   const text = String(cell ?? '')
     .trim()
     .replace(/(vnđ|vnd|₫|đ)$/i, '')
     .replace(/\s+/g, '');
-  if (text === '') return { error: 'Thiếu giá bán' };
-  if (/^\d+$/.test(text)) return { value: Number(text) };
-  if (/^\d{1,3}(\.\d{3})+$/.test(text) || /^\d{1,3}(,\d{3})+$/.test(text)) return { value: Number(text.replace(/[.,]/g, '')) };
-  return { error: 'Giá bán phải là số nguyên không âm (vd 250000 hoặc 250.000)' };
+  if (text === '') return { value: null };
+  if (/^\d+$/.test(text)) return positive(Number(text));
+  if (/^\d{1,3}(\.\d{3})+$/.test(text) || /^\d{1,3}(,\d{3})+$/.test(text)) return positive(Number(text.replace(/[.,]/g, '')));
+  return { error: 'Giá bán phải là số nguyên lớn hơn 0 (vd 250000 hoặc 250.000)' };
 }
 
 export default function ProductExcelDialog({ open, onClose, categories = [], existingProducts = [], onSuccess }) {
@@ -191,7 +193,9 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
       ['3. Mô tả: Tùy chọn, mô tả sản phẩm.'],
       ['4. Kích cỡ: Bắt buộc, tối đa 10 ký tự (Ví dụ: S, M, L, XL, 29, 30, 31...).'],
       ['5. Màu sắc: Bắt buộc, tối đa 30 ký tự (Ví dụ: Đen, Trắng, Xanh navy, Xám tiêu...).'],
-      ['6. Giá bán (VNĐ): Bắt buộc, số nguyên không âm, không có phần lẻ (Ví dụ: 250000 hoặc 250.000).'],
+      [
+        '6. Giá bán (VNĐ): Tùy chọn. Đã điền thì phải là số nguyên lớn hơn 0, không có phần lẻ (Ví dụ: 250000 hoặc 250.000). Để trống = chưa có giá, chưa bán online được cho tới khi nhập giá.'
+      ],
       ['   Nếu một dòng của sản phẩm bị lỗi, cả sản phẩm đó sẽ chưa được nhập; sửa dòng lỗi rồi nhập lại.'],
       ['7. Link ảnh (URL): Tùy chọn. Dán đường dẫn ảnh công khai trên mạng (bắt đầu bằng http:// hoặc https://) để làm ảnh chính.'],
       ['8. Cặp (Kích cỡ, Màu sắc) trong cùng một sản phẩm không được trùng nhau.'],
@@ -332,7 +336,7 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
 
         // Validate Price (parsePrice: không tự bỏ dấu thập phân làm giá bị nhân lên)
         const priceResult = parsePrice(priceCell);
-        const numPrice = priceResult.value ?? 0;
+        const numPrice = priceResult.value ?? null;
         if (priceResult.error) {
           errors.push(priceResult.error);
         } else if (numPrice > 999999999999) {
@@ -360,8 +364,10 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
           size,
           color,
           price: numPrice,
-          // Khóa sản phẩm trong file (tên danh mục ghi trong file + tên): để bỏ cả sản phẩm khi một dòng của nó bị lỗi
-          productKey: prodName ? `${categoryKey(catName)}|||${nameKey(prodName)}` : null,
+          // Khóa sản phẩm trong file (danh mục + tên): để bỏ cả sản phẩm khi một dòng của nó bị lỗi.
+          // Theo mã danh mục đã khớp (ghi "Áo len" hay "Nữ › Áo len" vẫn là một); dòng bỏ trống / ghi sai danh mục
+          // dùng "?" => kéo theo mọi dòng cùng tên sản phẩm, tránh tạo sản phẩm thiếu biến thể
+          productKey: prodName ? `${matchedCat ? matchedCat.categoryId : '?'}|||${nameKey(prodName)}` : null,
           imageUrl: validImageUrl,
           errors,
           isValid: errors.length === 0
@@ -407,8 +413,13 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
         }
       });
       parsed.forEach((item) => {
-        if (item.isValid && errorRowsOf.has(item.productKey)) {
-          item.errors.push(`Bỏ qua cả sản phẩm vì có dòng lỗi (dòng ${errorRowsOf.get(item.productKey).join(', ')})`);
+        if (!item.isValid) return;
+        const errorRows = [
+          ...(errorRowsOf.get(item.productKey) || []),
+          ...(errorRowsOf.get(`?|||${nameKey(item.productName)}`) || [])
+        ];
+        if (errorRows.length > 0) {
+          item.errors.push(`Bỏ qua cả sản phẩm vì có dòng lỗi (dòng ${errorRows.sort((a, b) => a - b).join(', ')})`);
           item.isValid = false;
           item.skippedWithProduct = true;
         }
@@ -490,7 +501,10 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
       const res = await createProductsBatch(payload);
 
       if (onSuccess) {
-        onSuccess(res?.message || `Đã nhập thành công ${groupedProducts.length} sản phẩm!`);
+        // Backend chỉ trả câu chung "Nhập sản phẩm thành công." => ghi rõ số sản phẩm / biến thể đã nhập
+        onSuccess(
+          `Đã nhập thành công ${res?.totalProducts ?? groupedProducts.length} sản phẩm (${res?.totalVariants ?? totalVariantsCount} biến thể).`
+        );
       }
       handleClose();
     } catch (err) {
@@ -507,7 +521,7 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3.5, p: 0.5 } }}>
       <DialogTitle sx={{ fontWeight: 800, color: '#0F172A', fontSize: 18, pb: 1 }}>
-        <Stack direction="row" alignItems="center" spacing={1.5}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <FileExcelOutlined style={{ color: COLORS.green, fontSize: 24 }} />
           <span>Nhập sản phẩm hàng loạt từ Excel</span>
         </Stack>
@@ -528,7 +542,7 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
             textAlign: 'center'
           }}
         >
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="center" alignItems="center">
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'center', alignItems: 'center' }}>
             <Button
               variant="outlined"
               startIcon={<DownloadOutlined />}
@@ -586,7 +600,7 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
         {/* Thống kê sau khi parse */}
         {parsedRows.length > 0 && !parsing && (
           <Box sx={{ mb: 2 }}>
-            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2 }} flexWrap="wrap">
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 2 }}>
               <Chip
                 icon={<CheckCircleOutlined />}
                 label={`${groupedProducts.length} sản phẩm hợp lệ (${totalVariantsCount} biến thể)`}
@@ -695,13 +709,13 @@ export default function ProductExcelDialog({ open, onClose, categories = [], exi
                           </TableCell>
                           <TableCell>{p.variants.length} SKU</TableCell>
                           <TableCell>
-                            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ py: 0.5 }}>
+                            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', py: 0.5 }}>
                               {p.variants.map((v, vIdx) => (
                                 <Chip
                                   key={vIdx}
                                   size="small"
                                   variant="outlined"
-                                  label={`${v.size} - ${v.color}: ${v.price.toLocaleString('vi-VN')}₫`}
+                                  label={`${v.size} - ${v.color}: ${v.price == null ? 'chưa có giá' : `${v.price.toLocaleString('vi-VN')}₫`}`}
                                   sx={{ fontSize: 11 }}
                                 />
                               ))}

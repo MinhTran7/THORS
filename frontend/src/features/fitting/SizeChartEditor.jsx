@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import { getProducts } from 'services/productService';
 import { C, cardSx, outlineButtonSx, primaryButtonSx } from 'features/shippingaddress/theme';
+import { useToast } from 'features/account/components/Toast';
 import { applySizeChartToCategory, copySizeChart, getSizeChart, getStandardSizeChart, saveSizeChart } from './api';
 
 // Các cặp số đo trong bảng size (khớp cột product_size_chart)
@@ -110,7 +111,8 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState({ type: '', text: '' });
+  // Thông báo kết quả thao tác: dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn
+  const [toast, showToast] = useToast();
   const [products, setProducts] = useState([]);
   const [copyFrom, setCopyFrom] = useState(null);
   // Bảng size chuẩn tính theo danh mục: { kind: TOP|DRESS|BOTTOM|SHOES|NONE, rows }
@@ -140,7 +142,7 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
         .then(fill)
         .catch((e) => {
           fill([]);
-          setMessage({ type: 'error', text: e.message });
+          showToast(e.message, 'error');
         }),
       getStandardSizeChart(productId)
         .then(setStandard)
@@ -153,18 +155,17 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
   const fillStandard = () => {
     const bySize = Object.fromEntries(standard.rows.map((r) => [r.sizeLabel, r]));
     setRows((list) => list.map((r) => (bySize[r.sizeLabel] ? toFormRow(r.sizeLabel, bySize[r.sizeLabel]) : r)));
-    setMessage({ type: 'success', text: 'Đã điền theo bảng size chuẩn. Kiểm tra lại cho đúng hàng của shop rồi bấm "Lưu bảng size".' });
+    showToast('Đã điền theo bảng size chuẩn. Kiểm tra lại cho đúng hàng của shop rồi bấm "Lưu bảng size".');
   };
 
   const applyToCategory = async () => {
     setConfirmApply(false);
     setSaving(true);
-    setMessage({ type: '', text: '' });
     try {
       const { updated } = await applySizeChartToCategory(productId);
-      setMessage({ type: 'success', text: `Đã áp dụng bảng size cho ${updated} sản phẩm cùng danh mục.` });
+      showToast(`Đã áp dụng bảng size cho ${updated} sản phẩm cùng danh mục.`);
     } catch (e) {
-      setMessage({ type: 'error', text: e.message || 'Không áp dụng được.' });
+      showToast(e.message || 'Không áp dụng được.', 'error');
     } finally {
       setSaving(false);
     }
@@ -189,17 +190,15 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
 
   const set = (size, field, value) => {
     setRows((list) => list.map((r) => (r.sizeLabel === size ? { ...r, [field]: value.replace(/[^\d.,]/g, '') } : r)));
-    setMessage({ type: '', text: '' });
   };
 
   const run = async (work, success) => {
     setSaving(true);
-    setMessage({ type: '', text: '' });
     try {
       fill(await work());
-      setMessage({ type: 'success', text: success });
+      showToast(success);
     } catch (e) {
-      setMessage({ type: 'error', text: e.message || 'Không lưu được bảng size.' });
+      showToast(e.message || 'Không lưu được bảng size.', 'error');
     } finally {
       setSaving(false);
     }
@@ -330,11 +329,8 @@ export default function SizeChartEditor({ productId, sizes, canEdit }) {
         </Box>
       )}
 
-      {message.text && (
-        <Typography sx={{ mt: 2, fontSize: 13.5, fontWeight: 600, color: message.type === 'error' ? C.error : C.teal }}>
-          {message.text}
-        </Typography>
-      )}
+      {/* Thông báo thành công / lỗi: toast chung của hệ thống */}
+      {toast}
 
       {canEdit && sizes.length > 0 && !noBodySize && (
         <Box sx={{ display: 'flex', gap: 1.5, mt: 2.5, flexWrap: 'wrap', alignItems: 'center' }}>
