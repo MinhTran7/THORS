@@ -147,6 +147,7 @@ class FacebookOrderPricingTest {
         ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(toReq(req)));
         assertEquals(400, ex.status);
         assertEquals("SHIPPING_FEE", ex.code);
+        assertEquals("Phí vận chuyển phải từ 0 đến 10.000.000 ₫.", ex.getMessage());
     }
 
     @Test
@@ -171,6 +172,7 @@ class FacebookOrderPricingTest {
         ApiException ex = assertThrows(ApiException.class, () -> service.createOrderFromFacebook(toReq(req)));
         assertEquals(400, ex.status);
         assertEquals("PROMOTION_MIN_ORDER", ex.code);
+        assertEquals("Đơn hàng chưa đạt giá trị tối thiểu để áp dụng mã giảm giá.", ex.getMessage());
     }
 
     // Body JSON -> DTO giống cách Spring đọc @RequestBody (Jackson)

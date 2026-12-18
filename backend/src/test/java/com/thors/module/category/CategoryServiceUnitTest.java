@@ -345,4 +345,49 @@ class CategoryServiceUnitTest {
         assertEquals(0, result.get("remainingCount"));
         verify(repo).transferProducts(1, 4, List.of(10));
     }
+
+    // ------------------------------------------------------------------ transferProducts: trùng tên ở danh mục đích
+
+    @Test
+    void transferProducts_selectedNameExistsInTarget_throwsNameExistsAndMovesNothing() {
+        // Khác hoa/thường, dấu, khoảng trắng vẫn tính là trùng (cùng cách so với Sửa sản phẩm)
+        when(repo.findDirectProducts(2)).thenReturn(List.of(
+                Map.of("productId", 10, "productName", "Áo Polo  Classic"),
+                Map.of("productId", 11, "productName", "Quần kaki")));
+        when(repo.findDirectProducts(4)).thenReturn(List.of(Map.of("productId", 50, "productName", "ao polo classic")));
+
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.transferProducts(2, transfer(4, List.of(10, 11))));
+
+        assertApi(e, 409, "PRODUCT_NAME_EXISTS_IN_TARGET",
+                "Danh mục \"Thời trang\" đã có sản phẩm cùng tên: \"Áo Polo  Classic\". Hãy đổi tên sản phẩm trước khi chuyển.");
+        verify(repo, never()).transferProducts(anyInt(), anyInt(), anyList());
+        verify(repo, never()).transferProducts(anyInt(), anyInt());
+    }
+
+    @Test
+    void transferProducts_moveAllWithNameInTarget_throwsNameExists() {
+        when(repo.findDirectProducts(2)).thenReturn(List.of(Map.of("productId", 10, "productName", "Giày lười")));
+        when(repo.findDirectProducts(4)).thenReturn(List.of(Map.of("productId", 50, "productName", "Giay luoi")));
+
+        ApiException e = assertThrows(ApiException.class, () -> service.transferProducts(2, transfer(4, null)));
+
+        assertEquals("PRODUCT_NAME_EXISTS_IN_TARGET", e.code);
+        verify(repo, never()).transferProducts(anyInt(), anyInt());
+    }
+
+    @Test
+    void transferProducts_clashOnlyInUnselectedProduct_stillMovesSelected() {
+        // Sản phẩm 10 trùng tên ở đích nhưng không được chọn -> vẫn chuyển sản phẩm 11
+        when(repo.findDirectProducts(2)).thenReturn(List.of(
+                Map.of("productId", 10, "productName", "Áo Polo Classic"),
+                Map.of("productId", 11, "productName", "Quần kaki")));
+        when(repo.findDirectProducts(4)).thenReturn(List.of(Map.of("productId", 50, "productName", "Áo Polo Classic")));
+        when(repo.transferProducts(2, 4, List.of(11))).thenReturn(1);
+
+        Map<String, Object> result = service.transferProducts(2, transfer(4, List.of(11)));
+
+        assertEquals(1, result.get("movedCount"));
+        verify(repo).transferProducts(2, 4, List.of(11));
+    }
 }

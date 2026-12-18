@@ -49,5 +49,3 @@ export const variantArrowSx = (side) => ({
   '&:hover': { bgcolor: '#F0FCFE', borderColor: '#8EECF5' }
 });
 
-// Thông báo trên trang: cùng kiểu trang Danh mục
-export const pageAlertSx = { mb: 1.5, borderRadius: 2.5, fontSize: 13.5, fontWeight: 600, flexShrink: 0 };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { Box, Card, Chip, Divider, Stack, Typography } from '@mui/material';
 import { CheckCircleOutlined, ShoppingOutlined } from '@ant-design/icons';
@@ -9,7 +9,7 @@ import { useSaleCodes } from '../sales/hooks';
 import { discountAmount, discountError, normalizeCode } from '../sales/utils';
 import { FAMILY_DISCOUNT_PERCENT } from '../sales/constants';
 import CameraScanDialog from 'features/warehouse/CameraScanDialog';
-import AutoDismissAlert from 'components/AutoDismissAlert';
+import { useToast } from 'features/account/components/Toast';
 import useBarcodeScanner from 'features/warehouse/useBarcodeScanner';
 import { getVouchers } from '../../services/promotionService';
 import { api } from '../../services/http';
@@ -20,7 +20,7 @@ import { pageTitleSx } from 'themes/pageType';
 import { composeAddress, findPhoneInText, normalizePhone, parseAddressText, stripPhones } from './addressParser';
 
 // Hằng số / style dùng chung và các phần giao diện đã tách ra (constants.js, components/)
-import { C, EMPTY_ADDRESS, getId, getPrice, getStock, money, pageAlertSx } from './constants';
+import { C, EMPTY_ADDRESS, getId, getPrice, getStock, money } from './constants';
 import ConversationList from './components/ConversationList';
 import ChatPanel from './components/ChatPanel';
 import ReceiverSection from './components/ReceiverSection';
@@ -32,9 +32,41 @@ import usePayosQrModal from './hooks/usePayosQrModal';
 import useFitHeight from './hooks/useFitHeight';
 import useChatAutoScroll from './hooks/useChatAutoScroll';
 import { parseMsgTime, renderMessageText } from './messageUtils';
+// Mốc đã xem của từng hội thoại Messenger: dùng chung với nút Facebook trên thanh đầu trang
+import { readSeenMap, unreadPsidSet, writeSeenMap } from './unread';
 
-// Khóa localStorage lưu mốc đã xem của từng hội thoại Messenger (psid -> thời điểm tin cuối đã xem)
-const FB_SEEN_KEY = 'thors.fb.seen';
+// Thông tin người nhận nhân viên bấm "Lưu" cho từng khách (psid -> { customerName, customerPhone, customerAddress, savedAt }).
+// Lưu trên trình duyệt (không thêm gì vào DB): đổi khách / tải lại trang vẫn giữ, kể cả khi hóa đơn chưa có món
+// (hóa đơn có món thì thông tin còn được lưu kèm nháp trên server). Chốt đơn xong thì xóa; quá 30 ngày tự bỏ.
+const FB_RECEIVER_KEY = 'thors.fb.receiver';
+const RECEIVER_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+function readSavedReceivers() {
+  try {
+    const all = JSON.parse(localStorage.getItem(FB_RECEIVER_KEY)) || {};
+    const now = Date.now();
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => v && now - Number(v.savedAt || 0) < RECEIVER_KEEP_MS));
+  } catch {
+    return {};
+  }
+}
+
+function readSavedReceiver(psid) {
+  return (psid && readSavedReceivers()[psid]) || null;
+}
+
+/** value = null: xóa thông tin đã lưu của khách đó */
+function writeSavedReceiver(psid, value) {
+  if (!psid) return;
+  try {
+    const all = readSavedReceivers();
+    if (value) all[psid] = value;
+    else delete all[psid];
+    localStorage.setItem(FB_RECEIVER_KEY, JSON.stringify(all));
+  } catch {
+    // Trình duyệt chặn / hết dung lượng localStorage: bỏ qua, chỉ không nhớ được sau khi tải lại trang
+  }
+}
 
 export default function FacebookPOSPage() {
   useCrumbs(['Bán hàng Facebook']);
@@ -46,7 +78,9 @@ export default function FacebookPOSPage() {
   // Lỗi tải danh sách hội thoại (vd. phiên đăng nhập hết hạn) -> báo ở cột hội thoại thay vì hiện danh sách rỗng
   const [convLoadError, setConvLoadError] = useState('');
   const [messages, setMessages] = useState([]);
-  const [selectedPsid, setSelectedPsid] = useState(null);
+  // Mở từ thông báo tin mới trên thanh đầu trang (FacebookHeaderButton): chọn sẵn đúng khách đó
+  const location = useLocation();
+  const [selectedPsid, setSelectedPsid] = useState(() => location.state?.psid ?? null);
   const [searchConv, setSearchConv] = useState('');
   const [replyText, setReplyText] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
@@ -99,8 +133,17 @@ export default function FacebookPOSPage() {
   const [shippingPayer, setShippingPayer] = useState('CUSTOMER');
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
-  const [orderSuccessMsg, setOrderSuccessMsg] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  // Thông báo dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn.
+  // Lỗi vẫn giữ thêm dòng cảnh báo cạnh nút chốt đơn (CheckoutFooter) để nhân viên sửa xong mới tắt.
+  const [toast, showToast] = useToast();
+  const [errorMsg, setErrorMsgState] = useState('');
+  const setErrorMsg = useCallback(
+    (msg) => {
+      setErrorMsgState(msg);
+      if (msg) showToast(msg, 'error');
+    },
+    [showToast]
+  );
 
   // Dialog hiển thị Mã QR VietQR PayOS, tự kiểm tra thanh toán mỗi 4 giây (hooks/usePayosQrModal)
   const { qrModal, setQrModal, handleManualPayCheck, handleConfirmPaid } = usePayosQrModal(globalMutate);
@@ -157,8 +200,8 @@ export default function FacebookPOSPage() {
 
     fetchConversationsAndMessages();
 
-    // Thăm dò tin nhắn mới mỗi 3.5 giây (Real-time polling)
-    const interval = setInterval(fetchConversationsAndMessages, 3500);
+    // Thăm dò tin nhắn mới mỗi 2 giây (Real-time polling; backend chỉ đọc bộ nhớ nên rất nhẹ)
+    const interval = setInterval(fetchConversationsAndMessages, 2000);
     return () => clearInterval(interval);
   }, []);
 
@@ -258,22 +301,9 @@ export default function FacebookPOSPage() {
 
   // Đã đọc / chưa đọc: lưu mốc thời gian tin cuối đã xem của từng hội thoại trên trình duyệt (localStorage, không thêm gì vào DB).
   // Chưa đọc = tin cuối do KHÁCH gửi và mới hơn mốc đã xem. Mở hội thoại (khi tab đang hiển thị) là tính đã đọc.
-  const [seenMap, setSeenMap] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(FB_SEEN_KEY)) || {};
-    } catch {
-      return {};
-    }
-  });
-  const unreadPsids = useMemo(() => {
-    const set = new Set();
-    conversations.forEach((c) => {
-      if (!c.lastMessage || /^Bạn( |:)/.test(c.lastMessage)) return; // tin cuối của shop = đã xử lý
-      const t = parseMsgTime({ timestamp: c.lastTimestamp || '' });
-      if (t > (seenMap[c.psid] || 0)) set.add(c.psid);
-    });
-    return set;
-  }, [conversations, seenMap]);
+  const [seenMap, setSeenMap] = useState(readSeenMap);
+  // Tin cuối là của khách và mới hơn lần xem gần nhất (quy tắc trong unread.js)
+  const unreadPsids = useMemo(() => unreadPsidSet(conversations, seenMap), [conversations, seenMap]);
   useEffect(() => {
     if (!selectedPsid || !unreadPsids.has(selectedPsid)) return undefined;
     const markSeen = () => {
@@ -283,11 +313,8 @@ export default function FacebookPOSPage() {
       if (!t) return;
       setSeenMap((prev) => {
         const next = { ...prev, [selectedPsid]: t };
-        try {
-          localStorage.setItem(FB_SEEN_KEY, JSON.stringify(next));
-        } catch {
-          // hết dung lượng / chặn localStorage: vẫn đánh dấu trong phiên này
-        }
+        // Ghi localStorage + báo nút Facebook trên thanh đầu trang giảm số ngay
+        writeSeenMap(next);
         return next;
       });
     };
@@ -396,7 +423,8 @@ export default function FacebookPOSPage() {
   //  - bỏ dấu / hoa thường, chỉ khớp NGUYÊN TỪ ("ab" không khớp "abc");
   //  - tên nhiều từ: khớp đủ cụm tên, hoặc khớp phần lớn các từ (>= 2 từ và >= 2/3 số từ) để chịu gõ sai nhẹ
   //    ("áo baby boll" vẫn gợi ý "Áo baby doll"); tên 1 từ: phải khớp nguyên từ.
-  // Chỉ là gợi ý: nhân viên vẫn bấm "Chọn" mới thêm. Tin cũ hơn / khớp kém hơn xếp sau, tối đa 5 gợi ý.
+  // Chỉ là gợi ý: nhân viên vẫn bấm "Chọn" mới thêm. Tin cũ hơn / khớp kém hơn xếp sau, tối đa 20 gợi ý
+  // (khung gợi ý chia trang 5 món / trang, có nút ‹ › khi khách hỏi nhiều món một lúc).
   const detectedProductSuggestions = useMemo(() => {
     if (!products.length || !currentChatMessages.length) return [];
     const norm = (v) =>
@@ -431,7 +459,7 @@ export default function FacebookPOSPage() {
         if (!found.has(id) || found.get(id).score < total) found.set(id, { product: p, score: total });
       });
     });
-    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 5);
+    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 20);
   }, [products, currentChatMessages]);
 
   // Bộ lọc tìm kiếm nhanh sản phẩm
@@ -529,18 +557,55 @@ export default function FacebookPOSPage() {
   };
 
   // Thông tin giao hàng của đơn Facebook gần nhất của khách (tên / SĐT / địa chỉ): chọn khách là tự điền phần
-  // tin nhắn chưa có; tin nhắn có SĐT / địa chỉ mới thì ưu tiên tin nhắn, còn nút "Dùng thông tin đơn trước".
-  const [lastDelivery, setLastDelivery] = useState(null);
+  // tin nhắn chưa có; tin nhắn có SĐT / địa chỉ mới thì ưu tiên tin nhắn (đã bỏ nút "Dùng thông tin đơn trước":
+  // có Lưu / Hủy rồi, muốn đổi thì sửa tay).
   // psid -> đã điền lại thông tin đang soạn từ nháp trên server (khi đó không tự điền đè bằng đơn trước nữa)
   const draftInfoAppliedRef = useRef({});
-  const applyLastDelivery = () => {
-    if (!lastDelivery) return;
-    if (lastDelivery.name) setCustomerName(lastDelivery.name);
-    if (lastDelivery.phone) {
-      setCustomerPhone(lastDelivery.phone);
-      phoneManualRef.current = true;
+
+  // Nút "Lưu" ở mục Thông tin người nhận: nhớ thông tin của khách này (đổi khách / tải lại trang vẫn giữ).
+  // Coi như nhân viên đã chốt tay => khách nhắn SĐT / địa chỉ mới thì chỉ hiện nút gợi ý, không ghi đè.
+  const saveReceiver = () => {
+    if (!selectedPsid) return;
+    writeSavedReceiver(selectedPsid, {
+      customerName: customerName.trim(),
+      customerPhone: normalizePhone(customerPhone) || customerPhone.trim(),
+      customerAddress,
+      savedAt: Date.now()
+    });
+    phoneManualRef.current = true;
+    addressSourceRef.current = 'MANUAL';
+    setAddressManual(true);
+    setEditCustomer(false);
+    showToast('Đã lưu thông tin người nhận của khách này.');
+  };
+
+  // Bấm "Sửa": chụp lại thông tin đang có; bấm "Hủy" thì trả về đúng như trước khi sửa rồi thu gọn
+  // (không bắt buộc phải Lưu mới thoát được). Đã đổi sang khách khác thì chỉ thu gọn, không trả nhầm của khách cũ.
+  const editSnapshotRef = useRef(null);
+  const startEditCustomer = () => {
+    editSnapshotRef.current = {
+      psid: selectedPsid,
+      customerName,
+      customerPhone,
+      addressParts,
+      phoneManual: phoneManualRef.current,
+      addressSource: addressSourceRef.current,
+      addressManual
+    };
+    setEditCustomer(true);
+  };
+  const cancelEditCustomer = () => {
+    const snap = editSnapshotRef.current;
+    if (snap && snap.psid === selectedPsid) {
+      setCustomerName(snap.customerName);
+      setCustomerPhone(snap.customerPhone);
+      setAddressParts(snap.addressParts);
+      phoneManualRef.current = snap.phoneManual;
+      addressSourceRef.current = snap.addressSource;
+      setAddressManual(snap.addressManual);
     }
-    applyAddressText(lastDelivery.address);
+    editSnapshotRef.current = null;
+    setEditCustomer(false);
   };
 
   // Giỏ đang soạn của từng khách (psid -> giỏ, mã giảm giá, phí ship...): đổi khách thì cất giỏ khách cũ,
@@ -585,21 +650,24 @@ export default function FacebookPOSPage() {
     addressSourceRef.current = null;
     setAddressManual(false);
     setNewAddressInChat(false);
-    if (detectedAddress) applyAddressText(detectedAddress, selectedPsid);
+    // Khách đã có thông tin bấm "Lưu" thì điền lại thông tin đó (ở effect đơn trước bên dưới), không lấy địa chỉ trong chat
+    if (detectedAddress && !readSavedReceiver(selectedPsid)) applyAddressText(detectedAddress, selectedPsid);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPsid]);
 
   // Chọn khách: tải thông tin giao hàng đơn trước, điền vào những ô tin nhắn chưa điền được
   useEffect(() => {
-    setLastDelivery(null);
     if (!selectedPsid) return undefined;
     const psid = selectedPsid;
     draftInfoAppliedRef.current[psid] = false;
+    // Thông tin đã bấm "Lưu": ưu tiên hơn tin nhắn / đơn trước (đánh dấu đã điền => đơn trước không ghi đè tên).
+    // Nháp trên server (hóa đơn có món) tải sau vẫn được điền đè vì đó là bản mới nhất.
+    const savedReceiver = readSavedReceiver(psid);
+    if (savedReceiver) restoreDraftInfo(savedReceiver, psid);
     let alive = true;
     api(`/facebook/webhook/last-delivery?psid=${encodeURIComponent(psid)}`)
       .then((last) => {
         if (!alive || selectedPsidRef.current !== psid || !last?.address) return;
-        setLastDelivery(last);
         if (draftInfoAppliedRef.current[psid]) return;
         if (last.name) setCustomerName(last.name);
         if (!detectedPhone && !phoneManualRef.current && last.phone) setCustomerPhone(last.phone);
@@ -817,7 +885,7 @@ export default function FacebookPOSPage() {
         delete draftSentRef.current[p.psid];
         if (p.psid === draftPsidRef.current) setErrorMsg(e?.message || 'Không giữ được hàng cho hóa đơn, vui lòng thử lại.');
       });
-  }, [applyAvailable]);
+  }, [applyAvailable, setErrorMsg]);
 
   // Thông tin đang gõ đã lưu trong nháp trên server: điền lại (ưu tiên hơn thông tin đơn trước / tin nhắn cũ).
   // SĐT / địa chỉ coi như nhân viên đã sửa tay => khách nhắn SĐT / địa chỉ mới thì chỉ hiện nút gợi ý, không ghi đè.
@@ -1207,12 +1275,11 @@ export default function FacebookPOSPage() {
       );
       return;
     }
-    // Địa chỉ không có trên bản đồ: Owner sẽ bị chặn khi xác nhận đơn => hỏi lại trước khi tạo
+    // Địa chỉ không có trên bản đồ (dễ là khách ghi sai số nhà / tên đường) => hỏi lại trước khi tạo.
+    // Không chặn: schema v4 bỏ bước kiểm tra bản đồ khi xác nhận đơn, đơn COD vẫn được xác nhận ngay.
     if (
       addressCheck?.status === 'NOT_FOUND' &&
-      !window.confirm(
-        'Địa chỉ này không tìm thấy trên bản đồ, chủ shop sẽ không xác nhận được đơn cho tới khi sửa địa chỉ.\n\nVẫn tạo đơn?'
-      )
+      !window.confirm('Địa chỉ này không tìm thấy trên bản đồ. Bạn đã kiểm tra lại số nhà, tên đường với khách chưa?\n\nVẫn tạo đơn?')
     ) {
       return;
     }
@@ -1221,7 +1288,6 @@ export default function FacebookPOSPage() {
     setCustomerPhone(phone);
     setCreatingOrder(true);
     setErrorMsg('');
-    setOrderSuccessMsg('');
 
     try {
       if (selectedVoucher && !voucherEvaluation.eligible) {
@@ -1393,23 +1459,34 @@ export default function FacebookPOSPage() {
         orderResult?.status === 'AWAITING_PICKUP'
           ? 'Đơn đã được xác nhận và trừ kho, đang chờ lấy hàng ở mục "Đơn hàng Facebook".'
           : 'Đơn sẽ tự xác nhận (trừ kho) khi khách thanh toán xong; nếu khách trả mà đơn chưa tự đóng thì bấm "Đã nhận tiền".';
-      if (sendSuccess) {
-        setOrderSuccessMsg(`Tạo đơn ${orderNumber} thành công và ${channelNote}. ${stateNote}`);
-        if (payosFailed) {
-          setErrorMsg(
-            `Không tạo được link thanh toán PayOS cho đơn ${orderNumber}. Hãy nhắn số tài khoản cho khách thủ công, hoặc hủy đơn rồi chốt lại bằng COD.`
-          );
-        }
-      } else {
-        setOrderSuccessMsg(`Tạo đơn ${orderNumber} thành công. ${stateNote}`);
-        setErrorMsg(
-          `Chưa gửi được tin nhắn Messenger: ${sendWarningMsg || 'Khách đã quá 24h chưa nhắn tin cho Page, vui lòng bảo khách gửi 1 tin vào Page để nhận tin nhắn!'}`
-        );
+      const successText = sendSuccess
+        ? `Tạo đơn ${orderNumber} thành công và ${channelNote}. ${stateNote}`
+        : `Tạo đơn ${orderNumber} thành công. ${stateNote}`;
+      // Tạo đơn được nhưng còn trục trặc (PayOS / Messenger): toast chỉ hiện được 1 thông báo,
+      // nên gộp cả hai vào một toast màu cảnh báo; dòng cảnh báo cạnh nút chốt đơn vẫn giữ lại
+      let warning = '';
+      if (sendSuccess && payosFailed) {
+        warning = `Không tạo được link thanh toán PayOS cho đơn ${orderNumber}. Hãy nhắn số tài khoản cho khách thủ công, hoặc hủy đơn rồi chốt lại bằng COD.`;
+      } else if (!sendSuccess) {
+        warning = `Chưa gửi được tin nhắn Messenger: ${sendWarningMsg || 'Khách đã quá 24h chưa nhắn tin cho Page, vui lòng bảo khách gửi 1 tin vào Page để nhận tin nhắn!'}`;
       }
+      setErrorMsgState(warning);
+      showToast(
+        <>
+          {successText}{' '}
+          <Box component={RouterLink} to="/facebook-orders" sx={{ color: 'inherit', fontWeight: 700, whiteSpace: 'nowrap' }}>
+            Xem đơn Facebook →
+          </Box>
+          {warning && <Box sx={{ mt: 0.5, fontWeight: 600 }}>{warning}</Box>}
+        </>,
+        warning ? 'warning' : 'success'
+      );
       setCart([]);
       setDiscount({ type: 'amount', value: '' });
       setSelectedPromotionId('');
       setSubmitAttempted(false);
+      // Đã thành đơn: lần sau lấy theo "đơn trước" của khách, bỏ thông tin đã bấm Lưu
+      writeSavedReceiver(selectedPsid, null);
       getVouchers()
         .then((res) => setVouchers(Array.isArray(res) ? res : []))
         .catch(() => {});
@@ -1469,25 +1546,11 @@ export default function FacebookPOSPage() {
             />
           </Stack>
         </Box>
-        {/* Không còn giờ cập nhật + nút đồng bộ tay: trang tự tải tin mỗi 3,5 giây, backend tự kéo từ Facebook mỗi 10 giây */}
+        {/* Không còn giờ cập nhật + nút đồng bộ tay: trang tự tải tin mỗi 2 giây, backend nhận tin tức thì qua webhook và tự kéo bù từ Facebook mỗi 4 giây */}
       </Stack>
 
-      {/* Thông báo cùng kiểu trang Danh mục: chữ 13.5 đậm vừa, bo góc; tự tắt (thành công 4 giây, lỗi 6 giây),
-          thanh thời gian ở đáy, rê chuột để tạm dừng */}
-      {orderSuccessMsg && (
-        <AutoDismissAlert severity="success" onClose={() => setOrderSuccessMsg('')} sx={pageAlertSx}>
-          {orderSuccessMsg}{' '}
-          <Box component={RouterLink} to="/facebook-orders" sx={{ color: 'inherit', fontWeight: 700, whiteSpace: 'nowrap' }}>
-            Xem đơn Facebook →
-          </Box>
-        </AutoDismissAlert>
-      )}
-      {errorMsg && (
-        // Lỗi cũng tự tắt (6 giây, dài hơn thông báo thành công để kịp đọc); rê chuột để giữ lại
-        <AutoDismissAlert severity="error" duration={6000} onClose={() => setErrorMsg('')} sx={pageAlertSx}>
-          {errorMsg}
-        </AutoDismissAlert>
-      )}
+      {/* Thông báo thành công / lỗi: toast chung của hệ thống */}
+      {toast}
 
       {/* Bố cục 3 Cột chuẩn Sapo / Pancake POS — chiếm hết phần còn lại, mỗi cột tự cuộn */}
       <Box
@@ -1574,7 +1637,10 @@ export default function FacebookPOSPage() {
               customerName={customerName}
               customerPhone={customerPhone}
               addressParts={addressParts}
-              setEditCustomer={setEditCustomer}
+              onSaveReceiver={saveReceiver}
+              onStartEdit={startEditCustomer}
+              onCancelEdit={cancelEditCustomer}
+              editCustomer={editCustomer}
               customerComplete={customerComplete}
               setCustomerName={setCustomerName}
               submitAttempted={submitAttempted}
@@ -1589,8 +1655,6 @@ export default function FacebookPOSPage() {
               addressSourceRef={addressSourceRef}
               newAddressInChat={newAddressInChat}
               applyAddressText={applyAddressText}
-              lastDelivery={lastDelivery}
-              applyLastDelivery={applyLastDelivery}
               editAddressManually={editAddressManually}
               addressCheck={addressCheck}
             />

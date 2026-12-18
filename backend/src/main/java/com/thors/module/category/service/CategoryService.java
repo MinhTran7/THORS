@@ -14,6 +14,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import com.thors.common.ApiException;
 import com.thors.module.category.dto.UpdateCategoryRequest;
 import com.thors.module.category.dto.TransferCategoryProductsRequest;
+import com.thors.module.product.service.ProductCodes;
 
 /**
  * Danh mục nhiều cấp (không giới hạn): danh mục gốc (vd "Giày") → con (vd "Giày nữ") → con của con (vd "Giày cao gót").
@@ -321,6 +322,10 @@ public class CategoryService {
                     "Hãy chọn một danh mục con thuộc nhánh của danh mục nguồn.");
         }
 
+        // 2b. Danh mục đích đã có sản phẩm cùng tên thì không chuyển gì (so như Thêm / Sửa sản phẩm: ProductCodes.nameKey).
+        // Để lọt thì một danh mục có 2 sản phẩm trùng tên, và cả hai không lưu sửa được nữa (luôn báo "đã tồn tại").
+        requireNoNameClashInTarget(sourceCategoryId, targetCategoryId, request.getProductIds(), target.getCategoryName());
+
         // 3. Chuyển (toàn bộ hoặc theo danh sách sản phẩm đã chọn)
         int movedCount;
         List<Integer> selectedIds = request.getProductIds();
@@ -445,6 +450,37 @@ public class CategoryService {
             );
         }
         return value;
+    }
+
+    /**
+     * Sản phẩm sắp chuyển (productIds null = mọi sản phẩm gắn trực tiếp vào danh mục nguồn) không được trùng tên
+     * với sản phẩm đang ở danh mục đích; trùng thì báo 409 kèm tên (tối đa 5 tên) để đổi tên trước khi chuyển.
+     */
+    private void requireNoNameClashInTarget(int sourceCategoryId, int targetCategoryId,
+                                            List<Integer> productIds, String targetName) {
+        Set<String> targetKeys = new java.util.HashSet<>();
+        for (Map<String, Object> p : categoryRepository.findDirectProducts(targetCategoryId)) {
+            if (p.get("productName") != null) targetKeys.add(ProductCodes.nameKey(p.get("productName").toString()));
+        }
+        if (targetKeys.isEmpty()) return;
+
+        Set<Integer> selected = productIds == null ? null : new java.util.HashSet<>(productIds);
+        List<String> clashes = new java.util.ArrayList<>();
+        for (Map<String, Object> p : categoryRepository.findDirectProducts(sourceCategoryId)) {
+            Object id = p.get("productId");
+            if (selected != null && !(id instanceof Number n && selected.contains(n.intValue()))) continue;
+            Object name = p.get("productName");
+            if (name != null && targetKeys.contains(ProductCodes.nameKey(name.toString()))) {
+                clashes.add("\"" + name + "\"");
+            }
+        }
+        if (clashes.isEmpty()) return;
+
+        String shown = String.join(", ", clashes.subList(0, Math.min(5, clashes.size())))
+                + (clashes.size() > 5 ? " và " + (clashes.size() - 5) + " sản phẩm khác" : "");
+        throw new ApiException(409, "PRODUCT_NAME_EXISTS_IN_TARGET",
+                "Danh mục \"" + targetName + "\" đã có sản phẩm cùng tên: " + shown
+                        + ". Hãy đổi tên sản phẩm trước khi chuyển.");
     }
 
     /** Viết thường, bỏ dấu: "Trẻ Em" -> "tre em". */

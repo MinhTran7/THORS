@@ -9,6 +9,7 @@ import com.thors.module.account.entity.Account;
 import com.thors.module.account.repository.AccountRepository;
 import com.thors.module.facebook.repository.FacebookOrderRepository;
 import com.thors.module.facebook.repository.FacebookOrderRepository.PendingTransfer;
+import com.thors.module.notification.service.NotificationPublisher;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.order.service.OrderService;
 import com.thors.module.payment.service.FacebookPaymentExpiry;
@@ -29,6 +30,7 @@ class FacebookPaymentExpiryUnitTest {
     private PayOSService payos;
     private FacebookOrderRepository facebookOrders;
     private AccountRepository accounts;
+    private NotificationPublisher notifications;
     private FacebookPaymentExpiry job;
 
     @BeforeEach
@@ -38,7 +40,8 @@ class FacebookPaymentExpiryUnitTest {
         payos = mock(PayOSService.class);
         facebookOrders = mock(FacebookOrderRepository.class);
         accounts = mock(AccountRepository.class);
-        job = new FacebookPaymentExpiry(orders, orderService, payos, facebookOrders, accounts);
+        notifications = mock(NotificationPublisher.class);
+        job = new FacebookPaymentExpiry(orders, orderService, payos, facebookOrders, accounts, notifications);
     }
 
     private void pending(PendingTransfer... list) {
@@ -100,6 +103,42 @@ class FacebookPaymentExpiryUnitTest {
         when(orderService.changeStatus(OWNER, 133, "AWAITING_PICKUP", null, null, null, null, null))
                 .thenThrow(new ApiException(409, "ORDER_TRANSITION",
                         "Không thể chuyển đơn từ AWAITING_PICKUP sang AWAITING_PICKUP."));
+
+        assertDoesNotThrow(job::confirmPaid);
+
+        verify(orderService).changeStatus(OWNER, 135, "AWAITING_PICKUP", null, null, null, null, null);
+        // Đơn 133 đã được hộp thoại QR xác nhận (người tạo đã biết) -> chỉ báo cho đơn 135
+        verify(notifications, never()).toUser(anyInt(), any(), any(), any(), any(), eq(133));
+        verify(notifications).toUser(eq(1), eq("ORDER_STATUS"), eq("Khách đã chuyển khoản"), anyString(), eq("ORDER"), eq(135));
+    }
+
+    @Test
+    void confirmPaid_paidOrder_notifiesCreatorCustomerPaid() {
+        pending(new PendingTransfer(133, 1));
+        when(payos.checkPaymentStatus(OWNER, 133)).thenReturn(Map.of("paid", true));
+
+        job.confirmPaid();
+
+        verify(notifications).toUser(eq(1), eq("ORDER_STATUS"), eq("Khách đã chuyển khoản"),
+                contains("#133"), eq("ORDER"), eq(133));
+    }
+
+    @Test
+    void confirmPaid_notPaid_noNotification() {
+        pending(new PendingTransfer(134, 1));
+        when(payos.checkPaymentStatus(OWNER, 134)).thenReturn(Map.of("paid", false));
+
+        job.confirmPaid();
+
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
+    void confirmPaid_notificationFails_stillNoThrowAndNextOrderConfirmed() {
+        pending(new PendingTransfer(133, 1), new PendingTransfer(135, 1));
+        when(payos.checkPaymentStatus(eq(OWNER), anyInt())).thenReturn(Map.of("paid", true));
+        doThrow(new RuntimeException("db down")).when(notifications)
+                .toUser(anyInt(), any(), any(), any(), any(), eq(133));
 
         assertDoesNotThrow(job::confirmPaid);
 
