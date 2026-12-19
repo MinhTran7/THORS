@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -52,6 +53,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-001: Owner sees shop revenue by channel, net of refunds")
     void ownerSeesShopRevenueByChannelNetOfRefunds() {
         var result = service.summary(account(1, "OWNER"), FROM, TO);
         var sales = map(result, "sales");
@@ -74,6 +76,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-002: Daily series has a row for every day in the range")
     @SuppressWarnings("unchecked")
     void dailySeriesCoversEveryDay() {
         var daily = (List<Map<String, Object>>) service.summary(account(1, "OWNER"), FROM, TO).get("daily");
@@ -87,6 +90,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-003: Top products only count paid orders")
     @SuppressWarnings("unchecked")
     void topProductsOnlyCountPaidOrders() {
         var top = (List<Map<String, Object>>) service.summary(account(1, "OWNER"), FROM, TO).get("topProducts");
@@ -97,6 +101,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-004: Stock summary follows the warehouse formula")
     void stockFollowsWarehouseFormula() {
         var stock = map(service.summary(account(1, "OWNER"), FROM, TO), "stock");
 
@@ -109,6 +114,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-006: Owner sees pending orders and shop counts")
     void ownerSeesPendingOrdersAndRealShopCounts() {
         var result = service.summary(account(1, "OWNER"), FROM, TO);
         var pending = map(result, "pending");
@@ -123,6 +129,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-008: Family member only sees own sales")
     void familyMemberOnlySeesOwnSales() {
         var result = service.summary(account(2, "FAMILY_MEMBER"), FROM, TO);
         var sales = map(result, "sales");
@@ -135,6 +142,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-033: Reversed range, a 400-day range and a customer are all rejected")
     void rejectsInvalidRangeAndOtherRoles() {
         assertEquals("DATE_RANGE", assertThrows(ApiException.class,
                 () -> service.summary(account(1, "OWNER"), TO, FROM)).code);
@@ -145,6 +153,7 @@ class DashboardServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-020: Works on an old database without min_stock_quantity")
     void worksBeforeInventoryMigration() {
         db.execute("ALTER TABLE product_detail DROP COLUMN min_stock_quantity");
 
