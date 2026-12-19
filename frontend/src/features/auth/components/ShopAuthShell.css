@@ -1,6 +1,8 @@
 /* Màn hình đăng nhập / đăng ký / quên mật khẩu: bố cục cũ (lời chào trên nền kem + hình thẻ treo, thẻ form
    trắng bo tròn) nhưng dùng màu trang bán hàng (storeTheme.jsx): chữ đen, điểm nhấn đỏ rượu,
    font Be Vietnam Pro, logo Playfair Display. */
+
+  /*khung giao diện + ShopField (một ô nhập) */
 .shop-auth {
   --ink: #111111;
   --muted: #5c5650;

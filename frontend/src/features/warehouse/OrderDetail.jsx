@@ -25,9 +25,21 @@ import {
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Status } from './components';
+import { Status, StoppedChip } from './components';
 import DocumentHistory from './DocumentHistory';
-import { docCode, money, number, orderCode, progressColor, progressLabel, statusText, typeLabel, variantLabel, when } from './model';
+import {
+  docCode,
+  money,
+  number,
+  orderCode,
+  progressColor,
+  progressLabel,
+  statusText,
+  stoppedVariant,
+  typeLabel,
+  variantLabel,
+  when
+} from './model';
 
 export function Progress({ value }) {
   return <Chip size="small" label={progressLabel[value] || value} color={progressColor[value] || 'default'} />;
@@ -69,6 +81,11 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
   // "Nháp - chưa gửi" / "Nháp - đã gửi"; phiếu "từ chối" cũ hiện là Đã hủy
   const shownStatus = { REJECTED: 'CANCELLED' }[d.status] || d.status;
   const act = (kind) => onAction({ ...(raw || {}), ...d, receipt_type: 'PURCHASE_ORDER' }, kind);
+  // Phiếu chưa đặt có hàng ngừng kinh doanh: chưa gửi / xác nhận đặt được (bật lại hoặc xóa dòng qua "Sửa nháp").
+  // Bật lại ở tab khác rồi quay về: phiếu tự tải lại (revalidateOnFocus) nên nút mở khóa ngay.
+  const open = ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status);
+  const stoppedLines = open ? d.items.filter(stoppedVariant) : [];
+  const hasStopped = stoppedLines.length > 0;
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="xl">
@@ -157,7 +174,10 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                       <TableCell align="center" sx={{ color: 'text.secondary' }}>
                         {index + 1}
                       </TableCell>
-                      <TableCell>{variantLabel(i)}</TableCell>
+                      <TableCell>
+                        {variantLabel(i)}{' '}
+                        {open && stoppedVariant(i) && <StoppedChip row={i} then="quay lại đây, hoặc bấm Sửa nháp để xóa dòng này" />}
+                      </TableCell>
                       <TableCell align="right">{money(i.unit_price)}</TableCell>
                       <TableCell align="right">{number(i.ordered_quantity)}</TableCell>
                       {hasSub && <TableCell align="right">{dash(i.received_substitute)}</TableCell>}
@@ -172,6 +192,15 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
             <Typography variant="h5">
               Đặt {number(d.ordered_quantity)} · Tổng tiền đặt {money(d.total_amount)}
             </Typography>
+            {hasStopped && (
+              <Alert severity="warning">
+                {`Phiếu có ${number(stoppedLines.length)} màu/size đang ngừng kinh doanh: ${stoppedLines
+                  .map(variantLabel)
+                  .join('; ')}. Bấm "Ngừng kinh doanh · bật lại" để bật lại, hoặc bấm "Sửa nháp" để xóa dòng đó, rồi mới ${
+                  owner ? 'xác nhận đặt hàng' : 'gửi chủ cửa hàng'
+                } được.`}
+              </Alert>
+            )}
 
             {!d.related.length && <Typography color="text.secondary">Chưa có phiếu nhập nào.</Typography>}
             {d.related.map((r) => (
@@ -194,7 +223,7 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
         )}
         {/* Family drafts the order and sends it; the owner confirms. */}
         {!owner && mine && d.status === 'DRAFT' && (
-          <Button variant="contained" disabled={busy} onClick={() => act('submit')}>
+          <Button variant="contained" disabled={busy || hasStopped} onClick={() => act('submit')}>
             Gửi chủ cửa hàng
           </Button>
         )}
@@ -204,7 +233,7 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
           </Button>
         )}
         {owner && ['DRAFT', 'PENDING_CONFIRMATION'].includes(d.status) && (
-          <Button variant="contained" disabled={busy} onClick={() => act('confirm')}>
+          <Button variant="contained" disabled={busy || hasStopped} onClick={() => act('confirm')}>
             Xác nhận đặt hàng
           </Button>
         )}

@@ -69,10 +69,12 @@ class AuthServiceTest {
     when(users.lock(a.id())).thenReturn(a);
   }
 
-  private static ApiException fails(Executable call, int status, String code) {
+  /** Gọi call, bắt buộc ném ApiException đúng mã HTTP, mã lỗi và đúng nguyên văn câu báo. */
+  private static ApiException fails(Executable call, int status, String code, String message) {
     var e = assertThrows(ApiException.class, call);
     assertEquals(status, e.status);
     assertEquals(code, e.code);
+    assertEquals(message, e.getMessage());
     return e;
   }
 
@@ -109,7 +111,7 @@ class AuthServiceTest {
     @DisplayName("UTC002 - A - mật khẩu xác nhận không khớp")
     void utc002() {
       var e = fails(() -> service.startRegistration(register("Trần Minh", NEW_EMAIL, "thors123", "thors124")),
-          400, "PASSWORD_CONFIRM");
+          400, "PASSWORD_CONFIRM", "Mật khẩu xác nhận không khớp.");
       assertEquals("Mật khẩu xác nhận không khớp.", e.getMessage());
       verifyNoInteractions(users);
     }
@@ -117,14 +119,14 @@ class AuthServiceTest {
     @Test
     @DisplayName("UTC003 - A - không nhập ô xác nhận mật khẩu")
     void utc003() {
-      fails(() -> service.startRegistration(register("Trần Minh", NEW_EMAIL, "thors123", null)), 400, "PASSWORD_CONFIRM");
+      fails(() -> service.startRegistration(register("Trần Minh", NEW_EMAIL, "thors123", null)), 400, "PASSWORD_CONFIRM", "Mật khẩu xác nhận không khớp.");
       verifyNoInteractions(users);
     }
 
     @Test
     @DisplayName("UTC004 - B - mật khẩu 7 ký tự")
     void utc004() {
-      var e = fails(() -> service.startRegistration(register("Trần Minh", NEW_EMAIL, "thors12", "thors12")), 400, "PASSWORD");
+      var e = fails(() -> service.startRegistration(register("Trần Minh", NEW_EMAIL, "thors12", "thors12")), 400, "PASSWORD", "Mật khẩu cần ít nhất 8 ký tự.");
       assertEquals("Mật khẩu cần ít nhất 8 ký tự.", e.getMessage());
       verifyNoInteractions(users);
     }
@@ -133,7 +135,7 @@ class AuthServiceTest {
     @DisplayName("UTC005 - A - email có 2 dấu chấm liền nhau")
     void utc005() {
       var e = fails(() -> service.startRegistration(register("Trần Minh", "minh..tran@gmail.com", "thors123", "thors123")),
-          400, "EMAIL");
+          400, "EMAIL", "Email không được có hai dấu chấm liền nhau.");
       assertEquals("Email không được có hai dấu chấm liền nhau.", e.getMessage());
       verifyNoInteractions(users);
     }
@@ -141,7 +143,7 @@ class AuthServiceTest {
     @Test
     @DisplayName("UTC006 - A - họ tên có số")
     void utc006() {
-      var e = fails(() -> service.startRegistration(register("Minh 123", NEW_EMAIL, "thors123", "thors123")), 400, "NAME");
+      var e = fails(() -> service.startRegistration(register("Minh 123", NEW_EMAIL, "thors123", "thors123")), 400, "NAME", "Họ tên chỉ gồm chữ cái, không có số hay ký tự đặc biệt.");
       assertEquals("Họ tên chỉ gồm chữ cái, không có số hay ký tự đặc biệt.", e.getMessage());
       verifyNoInteractions(users);
     }
@@ -151,7 +153,7 @@ class AuthServiceTest {
     void utc007() {
       doThrow(new ApiException(503, "DELIVERY_NOT_CONFIGURED", "Dịch vụ email OTP chưa được cấu hình."))
           .when(otp).requireAvailable("EMAIL");
-      fails(() -> service.startRegistration(valid()), 503, "DELIVERY_NOT_CONFIGURED");
+      fails(() -> service.startRegistration(valid()), 503, "DELIVERY_NOT_CONFIGURED", "Dịch vụ email OTP chưa được cấu hình.");
       verifyNoInteractions(users);
     }
 
@@ -159,7 +161,7 @@ class AuthServiceTest {
     @DisplayName("UTC008 - A - email đã có tài khoản ACTIVE")
     void utc008() {
       stored(account(10, NEW_EMAIL, "ACTIVE", HASH));
-      var e = fails(() -> service.startRegistration(valid()), 409, "EMAIL_IN_USE");
+      var e = fails(() -> service.startRegistration(valid()), 409, "EMAIL_IN_USE", "Email đã được sử dụng.");
       assertEquals("Email đã được sử dụng.", e.getMessage());
     }
 
@@ -167,7 +169,7 @@ class AuthServiceTest {
     @DisplayName("UTC009 - A - email đã có tài khoản LOCKED")
     void utc009() {
       stored(account(10, NEW_EMAIL, "LOCKED", HASH));
-      fails(() -> service.startRegistration(valid()), 409, "EMAIL_IN_USE");
+      fails(() -> service.startRegistration(valid()), 409, "EMAIL_IN_USE", "Email đã được sử dụng.");
     }
 
     @Test
@@ -213,7 +215,7 @@ class AuthServiceTest {
     @DisplayName("UTC013 - A - trong lúc chờ OTP email đã được đăng ký xong")
     void utc013() {
       stored(account(10, NEW_EMAIL, "ACTIVE", HASH));
-      fails(() -> service.completeRegistration(pending()), 409, "EMAIL_IN_USE");
+      fails(() -> service.completeRegistration(pending()), 409, "EMAIL_IN_USE", "Email đã được sử dụng.");
       verify(users, never()).create(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean());
     }
   }
@@ -253,7 +255,7 @@ class AuthServiceTest {
     @DisplayName("UTC017 - A - sai mật khẩu: 401 và ghi 1 lần sai")
     void utc017() {
       stored(account(10, EMAIL, "ACTIVE", HASH));
-      var e = fails(() -> service.authenticate(EMAIL, "sai-mat-khau"), 401, "CREDENTIALS");
+      var e = fails(() -> service.authenticate(EMAIL, "sai-mat-khau"), 401, "CREDENTIALS", "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.");
       assertEquals(CRED, e.getMessage());
       verify(codes).loginFailure(10);
     }
@@ -262,7 +264,7 @@ class AuthServiceTest {
     @DisplayName("UTC018 - A - email chưa có tài khoản: cùng lỗi 401, không ghi lần sai")
     void utc018() {
       when(users.byIdentifier(EMAIL)).thenReturn(Optional.empty());
-      var e = fails(() -> service.authenticate(EMAIL, "thors123"), 401, "CREDENTIALS");
+      var e = fails(() -> service.authenticate(EMAIL, "thors123"), 401, "CREDENTIALS", "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.");
       assertEquals(CRED, e.getMessage());
       verify(codes, never()).loginFailure(anyInt());
     }
@@ -271,7 +273,7 @@ class AuthServiceTest {
     @DisplayName("UTC019 - A - tài khoản chỉ đăng nhập Google (password_hash='!GOOGLE_ONLY')")
     void utc019() {
       stored(account(10, EMAIL, "ACTIVE", "!GOOGLE_ONLY"));
-      fails(() -> service.authenticate(EMAIL, "!GOOGLE_ONLY"), 401, "CREDENTIALS");
+      fails(() -> service.authenticate(EMAIL, "!GOOGLE_ONLY"), 401, "CREDENTIALS", "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.");
       verify(codes).loginFailure(10);
     }
 
@@ -280,7 +282,7 @@ class AuthServiceTest {
     void utc020() {
       stored(account(10, EMAIL, "ACTIVE", HASH));
       when(codes.loginCoolingDown(10)).thenReturn(true);
-      var e = fails(() -> service.authenticate(EMAIL, "thors123"), 429, "LOGIN_COOLDOWN");
+      var e = fails(() -> service.authenticate(EMAIL, "thors123"), 429, "LOGIN_COOLDOWN", "Đã nhập sai mật khẩu 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5.");
       assertEquals("Đã nhập sai mật khẩu 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5.", e.getMessage());
       verify(codes, never()).loginSuccess(anyInt());
     }
@@ -290,7 +292,7 @@ class AuthServiceTest {
     void utc021() {
       stored(account(10, EMAIL, "ACTIVE", HASH));
       when(codes.loginCoolingDown(10)).thenReturn(true);
-      fails(() -> service.authenticate(EMAIL, "sai-mat-khau"), 401, "CREDENTIALS");
+      fails(() -> service.authenticate(EMAIL, "sai-mat-khau"), 401, "CREDENTIALS", "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.");
       verify(codes, never()).loginFailure(anyInt());
     }
 
@@ -298,7 +300,7 @@ class AuthServiceTest {
     @DisplayName("UTC022 - A - đúng mật khẩu nhưng tài khoản LOCKED")
     void utc022() {
       stored(account(10, EMAIL, "LOCKED", HASH));
-      var e = fails(() -> service.authenticate(EMAIL, "thors123"), 403, "ACCOUNT_BLOCKED");
+      var e = fails(() -> service.authenticate(EMAIL, "thors123"), 403, "ACCOUNT_BLOCKED", "Tài khoản đã bị khóa hoặc vô hiệu hóa.");
       assertEquals("Tài khoản đã bị khóa hoặc vô hiệu hóa.", e.getMessage());
     }
 
@@ -306,14 +308,14 @@ class AuthServiceTest {
     @DisplayName("UTC023 - A - đúng mật khẩu nhưng tài khoản DISABLED")
     void utc023() {
       stored(account(10, EMAIL, "DISABLED", HASH));
-      fails(() -> service.authenticate(EMAIL, "thors123"), 403, "ACCOUNT_BLOCKED");
+      fails(() -> service.authenticate(EMAIL, "thors123"), 403, "ACCOUNT_BLOCKED", "Tài khoản đã bị khóa hoặc vô hiệu hóa.");
     }
 
     @Test
     @DisplayName("UTC024 - B - mật khẩu null được coi như chuỗi rỗng")
     void utc024() {
       stored(account(10, EMAIL, "ACTIVE", HASH));
-      fails(() -> service.authenticate(EMAIL, null), 401, "CREDENTIALS");
+      fails(() -> service.authenticate(EMAIL, null), 401, "CREDENTIALS", "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.");
       verify(codes).loginFailure(10);
     }
 
@@ -321,14 +323,14 @@ class AuthServiceTest {
     @DisplayName("UTC025 - A - mật khẩu sai chữ hoa / thường")
     void utc025() {
       stored(account(10, EMAIL, "ACTIVE", HASH));
-      fails(() -> service.authenticate(EMAIL, "THORS123"), 401, "CREDENTIALS");
+      fails(() -> service.authenticate(EMAIL, "THORS123"), 401, "CREDENTIALS", "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.");
       verify(codes).loginFailure(10);
     }
 
     @Test
     @DisplayName("UTC026 - A - email sai dạng: 400, không tra tài khoản")
     void utc026() {
-      var e = fails(() -> service.authenticate("minh.thors.vn", "thors123"), 400, "EMAIL");
+      var e = fails(() -> service.authenticate("minh.thors.vn", "thors123"), 400, "EMAIL", "Email không hợp lệ.");
       assertEquals("Email không hợp lệ.", e.getMessage());
       verifyNoInteractions(users);
     }

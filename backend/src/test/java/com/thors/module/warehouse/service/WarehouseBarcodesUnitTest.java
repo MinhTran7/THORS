@@ -64,10 +64,12 @@ class WarehouseBarcodesUnitTest {
     return tx.execute(status -> action.get());
   }
 
-  private static void error(Runnable action, int status, String code) {
+  /** Chạy action, bắt buộc ném ApiException đúng mã HTTP, mã lỗi và đúng nguyên văn câu báo. */
+  private static void error(Runnable action, int status, String code, String message) {
     var e = assertThrows(ApiException.class, action::run);
     assertEquals(status, e.status);
     assertEquals(code, e.code);
+    assertEquals(message, e.getMessage());
   }
 
   private String code(int detail) {
@@ -153,8 +155,8 @@ class WarehouseBarcodesUnitTest {
     @Test
     @DisplayName("UTC007 - A - Người nhà và khách hàng không được tạo mã (403 WAREHOUSE_FORBIDDEN)")
     void utc007() {
-      error(() -> generate(FAMILY, null), 403, "WAREHOUSE_FORBIDDEN");
-      error(() -> generate(CUSTOMER, null), 403, "WAREHOUSE_FORBIDDEN");
+      error(() -> generate(FAMILY, null), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
+      error(() -> generate(CUSTOMER, null), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
       assertNull(code(1));
       assertEquals(0, audits());
     }
@@ -198,31 +200,31 @@ class WarehouseBarcodesUnitTest {
     @Test
     @DisplayName("UTC010 - A - Mã không có hoặc thuộc biến thể đã xóa báo 404 BARCODE_NOT_FOUND")
     void utc010() {
-      error(() -> barcodes.lookup(OWNER, "TH999999"), 404, "BARCODE_NOT_FOUND");
+      error(() -> barcodes.lookup(OWNER, "TH999999"), 404, "BARCODE_NOT_FOUND", "Không tìm thấy hàng hóa có mã vạch này.");
       db.update("UPDATE product_detail SET barcode='TH000002',status='DELETED' WHERE detail_id=2");
-      error(() -> barcodes.lookup(OWNER, "TH000002"), 404, "BARCODE_NOT_FOUND");
+      error(() -> barcodes.lookup(OWNER, "TH000002"), 404, "BARCODE_NOT_FOUND", "Không tìm thấy hàng hóa có mã vạch này.");
     }
 
     @Test
     @DisplayName("UTC011 - A - Mã chứa ký tự lạ (' OR 1=1 --) báo 400 INVALID_BARCODE")
     void utc011() {
-      error(() -> barcodes.lookup(OWNER, "' OR 1=1 --"), 400, "INVALID_BARCODE");
+      error(() -> barcodes.lookup(OWNER, "' OR 1=1 --"), 400, "INVALID_BARCODE", "Mã vạch không hợp lệ.");
     }
 
     @Test
     @DisplayName("UTC012 - B - Mã rỗng/null hoặc dài 41 ký tự báo 400; dài đúng 40 ký tự hợp lệ (không thấy thì 404)")
     void utc012() {
-      error(() -> barcodes.lookup(OWNER, "   "), 400, "INVALID_BARCODE");
-      error(() -> barcodes.lookup(OWNER, null), 400, "INVALID_BARCODE");
-      error(() -> barcodes.lookup(OWNER, "A".repeat(41)), 400, "INVALID_BARCODE");
-      error(() -> barcodes.lookup(OWNER, "A".repeat(40)), 404, "BARCODE_NOT_FOUND");
+      error(() -> barcodes.lookup(OWNER, "   "), 400, "INVALID_BARCODE", "Mã vạch không hợp lệ.");
+      error(() -> barcodes.lookup(OWNER, null), 400, "INVALID_BARCODE", "Mã vạch không hợp lệ.");
+      error(() -> barcodes.lookup(OWNER, "A".repeat(41)), 400, "INVALID_BARCODE", "Mã vạch không hợp lệ.");
+      error(() -> barcodes.lookup(OWNER, "A".repeat(40)), 404, "BARCODE_NOT_FOUND", "Không tìm thấy hàng hóa có mã vạch này.");
     }
 
     @Test
     @DisplayName("UTC013 - A - Khách hàng (CUSTOMER) không được tra mã kho")
     void utc013() {
       db.update("UPDATE product_detail SET barcode='TH000001' WHERE detail_id=1");
-      error(() -> barcodes.lookup(CUSTOMER, "TH000001"), 403, "WAREHOUSE_FORBIDDEN");
+      error(() -> barcodes.lookup(CUSTOMER, "TH000001"), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
     }
 
     @Test

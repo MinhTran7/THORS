@@ -91,8 +91,7 @@ class CategoryIntegrationTest extends IntegrationTestBase {
         category("Áo thun", null);
         int before = categories();
         var r = post("/api/categories", Map.of("categoryName", "áo thun"), owner);
-        assertEquals(409, r.getStatus(), r.getContentAsString());
-        assertEquals("CATEGORY_NAME_EXISTS", body(r).path("code").asText());
+        error(r, 409, "CATEGORY_NAME_EXISTS", "Danh mục \"áo thun\" đã tồn tại. Muốn chia theo Nam / Nữ / Trẻ em, hãy chọn \"áo thun\" làm danh mục cha và đặt tên riêng, ví dụ \"áo thun trẻ em\".");
         assertEquals(before, categories());
     }
 
@@ -203,5 +202,45 @@ class CategoryIntegrationTest extends IntegrationTestBase {
                 400, "TARGET_CATEGORY_HAS_CHILDREN",
                 "Danh mục \"Giày\" là danh mục cha. Hãy chọn một danh mục con (danh mục lá).");
         assertEquals(mu, count("SELECT category_id FROM product WHERE product_id = ?", p));
+    }
+
+    @Test
+    @DisplayName("IT-CAT-15 Owner sửa danh mục: 200, đổi tên và mô tả")
+    void it15() throws Exception {
+        var r = put("/api/categories/" + giayNu,
+                Map.of("categoryName", "Giày búp bê", "description", "Mô tả mới", "parentId", giay), owner);
+        assertEquals(200, r.getStatus(), r.getContentAsString());
+        var row = db.queryForMap("SELECT * FROM category WHERE category_id = ?", giayNu);
+        assertEquals("Giày búp bê", row.get("category_name"));
+        assertEquals("Mô tả mới", row.get("description"));
+        assertEquals(giay, ((Number) row.get("parent_id")).intValue());
+    }
+
+    @Test
+    @DisplayName("IT-CAT-16 Sửa tên trùng danh mục khác: 409, tên không đổi")
+    void it16() throws Exception {
+        error(put("/api/categories/" + giayNu, Map.of("categoryName", "phụ kiện", "parentId", giay), owner),
+                409, "CATEGORY_NAME_EXISTS", "Tên danh mục đã tồn tại.");
+        assertEquals("Giày nữ", string("SELECT category_name FROM category WHERE category_id = ?", giayNu));
+    }
+
+    @Test
+    @DisplayName("IT-CAT-17 Chuyển sản phẩm nhưng không chọn sản phẩm nào: 400, không chuyển")
+    void it17() throws Exception {
+        int p = product(giay, "Giày A");
+        error(post("/api/categories/" + giay + "/transfer-products",
+                Map.of("targetCategoryId", giayNu, "productIds", List.of()), owner),
+                400, "PRODUCTS_REQUIRED", "Vui lòng chọn ít nhất một sản phẩm để chuyển.");
+        assertEquals(giay, count("SELECT category_id FROM product WHERE product_id = ?", p));
+    }
+
+    @Test
+    @DisplayName("IT-CAT-18 Danh mục đích đang ngưng: 400, không chuyển sản phẩm nào")
+    void it18() throws Exception {
+        int p = product(giay, "Giày A");
+        error(post("/api/categories/" + giay + "/transfer-products",
+                Map.of("targetCategoryId", phuKien, "productIds", List.of(p)), owner),
+                400, "TARGET_CATEGORY_INACTIVE", "Danh mục đích \"Phụ kiện\" đang ngưng hoạt động.");
+        assertEquals(giay, count("SELECT category_id FROM product WHERE product_id = ?", p));
     }
 }

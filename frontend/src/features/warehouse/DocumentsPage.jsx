@@ -51,6 +51,9 @@ import {
   draftLabel
 } from './model';
 
+// Trạng thái phiếu nhập còn chờ chủ cửa hàng xác nhận (chưa in tem / quét kiểm)
+const REVIEW_STATUSES = ['DRAFT', 'PENDING_CONFIRMATION'];
+
 /** Nút quay lại đơn đặt hàng đã mở trang này (chỉ hiện khi có ?back=). */
 function BackToOrder({ to }) {
   if (!to) return null;
@@ -85,6 +88,25 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   const returnFull = canReturn && d.items.every((i) => returnableQty(i) - reservedReturnQty(documents, i.receipt_item_id) <= 0);
   // Confirmed receipt waiting for its labels to be scanned; stock is unchanged until the check is closed.
   const checking = d.receipt_type === 'RECEIPT' && d.status === 'APPROVED';
+  // Phiếu nhập chưa xác nhận (người nhà đã kiểm và gửi): hiện giống hệt form "Nhận hàng" của chủ cửa hàng
+  // (Số lượng đặt / Số lượng thực nhận kèm thiếu, thừa / Đơn giá / Thành tiền), không hiện cột trả NCC.
+  const reviewing = d.receipt_type === 'RECEIPT' && REVIEW_STATUSES.includes(d.status);
+  const exchange = source?.receipt_type === 'SUPPLIER_RETURN';
+  const sourceLineOf = (i) => (source?.items || []).find((x) => x.receipt_item_id === i.source_receipt_item_id);
+  // Số còn chờ nhận của dòng phiếu nguồn, tính như form nhận hàng
+  const openOf = (line) => (exchange ? Number(line.exchanged_quantity) : Number(line.quantity)) - Number(line.handled_quantity);
+  const [shortBy, overBy] = reviewing
+    ? d.items.reduce(
+        ([lack, extra], i) => {
+          const line = sourceLineOf(i);
+          if (!line || exchange) return [lack, extra];
+          const diff = Number(i.quantity) - openOf(line);
+          return [lack + Math.max(0, -diff), extra + Math.max(0, diff)];
+        },
+        [0, 0]
+      )
+    : [0, 0];
+  const mismatch = [shortBy > 0 && `thiếu ${number(shortBy)}`, overBy > 0 && `thừa ${number(overBy)}`].filter(Boolean).join(', ');
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ pr: 7 }}>
@@ -127,7 +149,14 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
               Xác nhận: {d.confirmer_name} · {when(d.confirmed_at)}
             </Typography>
           )}
-          {d.note && <Typography>Ghi chú: {d.note}</Typography>}
+          {d.note && (
+            <Typography>
+              {reviewing && mismatch
+                ? `Lý do nhận ${shortBy && overBy ? 'thiếu/thừa' : shortBy ? 'thiếu' : 'thừa'} (${mismatch} sản phẩm)`
+                : 'Ghi chú'}
+              : {d.note}
+            </Typography>
+          )}
           {d.rejection_reason && <Alert severity="warning">Lý do: {d.rejection_reason}</Alert>}
           {d.close_reason && (
             <Alert severity="info">
@@ -137,6 +166,43 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
           {d.receive_note && <Alert severity="warning">Ghi nhận khi nhập kho: {d.receive_note}</Alert>}
           {checking ? (
             <ReceiptCheck doc={d} readOnly={!canAct} />
+          ) : reviewing ? (
+            <DataTable
+              rows={d.items.map((i) => ({ ...i, _key: i.receipt_item_id }))}
+              columns={[
+                { key: 'product', label: 'Sản phẩm · màu · size', render: variantLabel },
+                {
+                  key: 'ordered',
+                  label: 'Số lượng đặt',
+                  align: 'right',
+                  render: (i) => {
+                    const line = sourceLineOf(i);
+                    return line ? number(openOf(line)) : '—';
+                  }
+                },
+                {
+                  key: 'quantity',
+                  label: 'Số lượng thực nhận',
+                  align: 'right',
+                  render: (i) => {
+                    const line = sourceLineOf(i);
+                    const diff = line && !exchange ? Number(i.quantity) - openOf(line) : 0;
+                    return (
+                      <>
+                        {number(i.quantity)}
+                        {diff !== 0 && (
+                          <Typography variant="caption" color="warning.main" component="div">
+                            {diff > 0 ? `Thừa ${number(diff)} sản phẩm.` : `Thiếu ${number(-diff)} sản phẩm.`}
+                          </Typography>
+                        )}
+                      </>
+                    );
+                  }
+                },
+                { key: 'unit_price', label: 'Đơn giá nhập', align: 'right', render: (i) => money(i.unit_price) },
+                { key: 'amount', label: 'Thành tiền', align: 'right', render: (i) => money(i.quantity * i.unit_price) }
+              ]}
+            />
           ) : (
             <DataTable
               rows={d.items.map((i) => ({ ...i, _key: i.receipt_item_id }))}
@@ -180,29 +246,20 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
                         render: (i) => number(stockedQty(i))
                       }
                     ]
-                  : []),
-                ...(d.receipt_type !== 'SUPPLIER_RETURN'
-                  ? [
-                      {
-                        key: 'handled_quantity',
-                        label: d.receipt_type === 'PURCHASE_ORDER' ? 'Đã nhận' : 'Đã trả NCC',
-                        align: 'right',
-                        render: (i) => number(i.handled_quantity)
-                      },
-                      {
-                        key: 'remaining',
-                        label: d.receipt_type === 'PURCHASE_ORDER' ? 'Còn thiếu' : 'Còn được trả',
-                        align: 'right',
-                        render: (i) => number(d.receipt_type === 'PURCHASE_ORDER' ? i.quantity - i.handled_quantity : returnableQty(i))
-                      }
-                    ]
                   : [])
               ]}
             />
           )}
-          <Typography variant="h5">
-            Tổng: {number(totalQty(d))} sản phẩm · {money(d.total_amount)}
-          </Typography>
+          {reviewing ? (
+            <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
+              <Typography variant="h5">Tổng số lượng: {number(totalQty(d))}</Typography>
+              <Typography variant="h5">Tổng tiền: {money(d.total_amount)}</Typography>
+            </Stack>
+          ) : (
+            <Typography variant="h5">
+              Tổng: {number(totalQty(d))} sản phẩm · {money(d.total_amount)}
+            </Typography>
+          )}
           {d.receipt_type === 'RECEIPT' && ['APPROVED', 'CONFIRMED'].includes(d.status) && <SettlementPanel doc={d} readOnly={readOnly} />}
           {d.receipt_type === 'PURCHASE_ORDER' && <Typography variant="subtitle2">Các đợt nhập liên quan</Typography>}
           {d.receipt_type === 'PURCHASE_ORDER' &&
@@ -902,7 +959,7 @@ export default function DocumentsPage({ type }) {
                             />
                             {/* Nút "Hủy phiếu" chỉ để trong chi tiết phiếu, không để ngoài danh sách */}
                           </Stack>
-                          {owner && d.status === 'APPROVED' && (
+                          {d.status === 'APPROVED' && (
                             <Typography variant="caption" color="text.secondary" component="div">
                               Đã quét {number(d.items.reduce((n, i) => n + Number(i.scanned_quantity || 0), 0))} / {number(totalQty(d))}
                             </Typography>

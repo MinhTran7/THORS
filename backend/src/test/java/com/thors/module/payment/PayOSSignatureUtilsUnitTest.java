@@ -6,6 +6,7 @@ import com.thors.module.payment.util.PayOSSignatureUtils;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Bổ sung cho PayOSSignatureUtilsTest: vector chuẩn, chuỗi ký đúng thứ tự, các nhánh null / rỗng. */
@@ -14,6 +15,7 @@ class PayOSSignatureUtilsUnitTest {
     private final String checksumKey = "ad6ef479d6609c2abb01733a5b4a148b0a739f3b094984d606ca57c3e618041a";
 
     @Test
+    @DisplayName("UTC-PAY-027: HMAC-SHA256 matches the known vector")
     void computeHmacSha256_matchesKnownVector() {
         // Vector chuẩn HMAC-SHA256 (RFC 2104 / Wikipedia)
         String sig = PayOSSignatureUtils.computeHmacSha256("The quick brown fox jumps over the lazy dog", "key");
@@ -23,6 +25,7 @@ class PayOSSignatureUtilsUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-028: Null data or key throws IllegalArgumentException")
     void computeHmacSha256_nullDataOrKeyThrows() {
         IllegalArgumentException e1 = assertThrows(IllegalArgumentException.class,
                 () -> PayOSSignatureUtils.computeHmacSha256(null, checksumKey));
@@ -33,6 +36,7 @@ class PayOSSignatureUtilsUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-029: Payment link signature uses keys in A-Z order")
     void createPaymentLinkSignature_signsAlphabeticalQueryString() {
         String sig = PayOSSignatureUtils.createPaymentLinkSignature(
                 250000, "http://localhost:3000/orders/1", "DH ORD1", 1793600000L,
@@ -45,6 +49,7 @@ class PayOSSignatureUtilsUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-030: Null text fields are treated as empty")
     void createPaymentLinkSignature_nullTextFieldsTreatedAsEmpty() {
         String sig = PayOSSignatureUtils.createPaymentLinkSignature(1000, null, null, 1L, null, checksumKey);
         String expected = PayOSSignatureUtils.computeHmacSha256(
@@ -53,12 +58,14 @@ class PayOSSignatureUtilsUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-031: Null or empty data returns an empty signature")
     void createDataSignature_nullOrEmptyMapReturnsEmptyString() {
         assertEquals("", PayOSSignatureUtils.createDataSignature(null, checksumKey));
         assertEquals("", PayOSSignatureUtils.createDataSignature(new HashMap<>(), checksumKey));
     }
 
     @Test
+    @DisplayName("UTC-PAY-032: Data signature sorts keys and skips null / nested values")
     void createDataSignature_sortsKeysAndSkipsNullAndNestedValues() {
         Map<String, Object> data = new HashMap<>();
         data.put("orderCode", 123L);
@@ -73,6 +80,7 @@ class PayOSSignatureUtilsUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-035: Null or blank signature or null data returns false")
     void verifyWebhookSignature_nullOrBlankSignatureOrNullDataReturnsFalse() {
         Map<String, Object> data = new HashMap<>();
         data.put("orderCode", 1793600000L);

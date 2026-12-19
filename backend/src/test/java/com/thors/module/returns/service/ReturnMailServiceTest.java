@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.thors.module.returns.dto.ReturnRequestResponse;
 import java.math.BigDecimal;
 import java.util.List;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Nội dung email "đã hoàn tiền" gửi khách khi hoàn tất yêu cầu đổi trả. */
@@ -31,6 +32,7 @@ class ReturnMailServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-069: Refund email lists items, total and a masked account")
     void bodyListsItemsTotalAndMaskedAccount() {
         String body = ReturnMailService.refundedBody(new ReturnMailService.Recipient("Đông", "a@b.vn"), completed(BigDecimal.ZERO));
 
@@ -44,6 +46,7 @@ class ReturnMailServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-070: Shipping reimbursement is added to the total")
     void shippingReimbursementAddedToTotal() {
         String body = ReturnMailService.refundedBody(new ReturnMailService.Recipient(null, "a@b.vn"), completed(new BigDecimal("30000")));
 
@@ -53,6 +56,7 @@ class ReturnMailServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-071: Mask an account number")
     void maskShortAccountUnchanged() {
         assertEquals("1234", ReturnMailService.maskAccount("1234"));
         assertEquals("****5678", ReturnMailService.maskAccount("12345678"));

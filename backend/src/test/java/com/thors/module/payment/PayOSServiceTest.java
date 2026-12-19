@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,6 +57,7 @@ class PayOSServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-048: Customer pays another customer's order without URLs (FORBIDDEN)")
     void testCreatePaymentLink_CustomerCannotAccessOthersOrder() {
         PaymentRepository.OrderPayable order = new PaymentRepository.OrderPayable(
                 10, "ORD-10", 99, 100000, "UNPAID", "AWAITING_PAYMENT", "ONLINE", "Receiver", "0912345678", "Address"
@@ -65,9 +67,12 @@ class PayOSServiceTest {
         CreatePaymentLinkRequest req = new CreatePaymentLinkRequest(10, null, null);
         ApiException ex = assertThrows(ApiException.class, () -> service.createPaymentLink(customer, req));
         assertEquals(403, ex.status);
+        assertEquals("FORBIDDEN", ex.code);
+        assertEquals("Bạn không có quyền truy cập đơn hàng này.", ex.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-PAY-049: Completed paid order (ALREADY_PAID)")
     void testCreatePaymentLink_OrderAlreadyPaid() {
         PaymentRepository.OrderPayable order = new PaymentRepository.OrderPayable(
                 10, "ORD-10", 1, 100000, "PAID", "COMPLETED", "ONLINE", "Receiver", "0912345678", "Address"
@@ -76,10 +81,13 @@ class PayOSServiceTest {
 
         CreatePaymentLinkRequest req = new CreatePaymentLinkRequest(10, null, null);
         ApiException ex = assertThrows(ApiException.class, () -> service.createPaymentLink(customer, req));
+        assertEquals(400, ex.status);
         assertEquals("ALREADY_PAID", ex.code);
+        assertEquals("Đơn hàng đã được thanh toán thành công trước đó.", ex.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-PAY-050: Signed webhook code 00 marks payment and order paid")
     void testHandleWebhook_Success() {
         Map<String, Object> data = new HashMap<>();
         data.put("orderCode", 1793600000L);
@@ -107,6 +115,7 @@ class PayOSServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-051: Webhook without amount and bad signature (INVALID_SIGNATURE)")
     void testHandleWebhook_InvalidSignatureThrows() {
         Map<String, Object> data = new HashMap<>();
         data.put("orderCode", 1793600000L);
@@ -118,6 +127,8 @@ class PayOSServiceTest {
         payload.setSignature("bad-signature");
 
         ApiException ex = assertThrows(ApiException.class, () -> service.handleWebhook(payload));
+        assertEquals(400, ex.status);
         assertEquals("INVALID_SIGNATURE", ex.code);
+        assertEquals("Chữ ký webhook PayOS không hợp lệ.", ex.getMessage());
     }
 }

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -30,6 +31,7 @@ class ProductEndpointSecurityTest {
     MockMvc mvc;
 
     @Test
+    @DisplayName("UTC-PRD-048: Customer cannot write products or categories (403)")
     void customerCannotWriteProducts() throws Exception {
         var customer = user("khach").roles("CUSTOMER");
 
@@ -55,6 +57,7 @@ class ProductEndpointSecurityTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-058: Customer cannot read the admin product list (403)")
     void customerCannotReadAdminProductList() throws Exception {
         var customer = user("khach").roles("CUSTOMER");
 
@@ -66,6 +69,7 @@ class ProductEndpointSecurityTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-059: Family member can create but not edit categories")
     void staffCanOnlyCreateCategories() throws Exception {
         var staff = user("nhanvien").roles("FAMILY_MEMBER");
 
@@ -80,6 +84,7 @@ class ProductEndpointSecurityTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-060: Anonymous user cannot write products (401)")
     void anonymousCannotWriteProducts() throws Exception {
         mvc.perform(put("/api/products/1").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))

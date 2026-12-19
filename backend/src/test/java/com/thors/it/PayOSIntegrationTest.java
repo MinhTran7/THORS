@@ -162,9 +162,7 @@ class PayOSIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("IT-PAY-02 Thiếu orderId: 400, không gọi PayOS, không lưu")
     void it02() throws Exception {
-        var r = createLink(null, sessionA);
-        assertEquals(400, r.getStatus(), r.getContentAsString());
-        assertTrue(r.getContentAsString().contains("orderId không được để trống"), r.getContentAsString());
+        error(createLink(null, sessionA), 400, "VALIDATION", "orderId không được để trống");
         assertEquals(0, payments());
     }
 
@@ -297,5 +295,45 @@ class PayOSIntegrationTest extends IntegrationTestBase {
         assertEquals("0123456789", p.get("payer_account_number"));
         assertEquals("PAID", string("SELECT payment_status FROM orders WHERE order_id = ?", (int) l[0]));
         assertEquals("PENDING_CONFIRMATION", string("SELECT order_status FROM orders WHERE order_id = ?", (int) l[0]));
+    }
+
+    @Test
+    @DisplayName("IT-PAY-13 Webhook đúng chữ ký nhưng code khác '00' (thanh toán không thành công): 200, đơn không đổi")
+    void it13() throws Exception {
+        long[] l = linked();
+        var data = paidData(l[1], 428000);
+        data.put("code", "01");
+        data.put("desc", "failed");
+        var r = webhook(data, PayOSSignatureUtils.createDataSignature(data, CHECKSUM));
+        assertEquals(200, r.getStatus(), r.getContentAsString());
+        assertEquals(0, body(r).path("error").asInt());
+        assertEquals("PENDING", string("SELECT payment_status FROM payment WHERE order_id = ?", (int) l[0]));
+        assertEquals("UNPAID", string("SELECT payment_status FROM orders WHERE order_id = ?", (int) l[0]));
+    }
+
+    @Test
+    @DisplayName("IT-PAY-14 Kiểm tra trạng thái khi PayOS chưa nhận tiền: 200, paid = false, đơn vẫn UNPAID")
+    void it14() throws Exception {
+        long[] l = linked();
+        var r = get("/api/payment/payos/status/" + l[0], sessionA);
+        assertEquals(200, r.getStatus(), r.getContentAsString());
+        assertEquals(false, body(r).path("paid").asBoolean());
+        assertEquals("UNPAID", body(r).path("paymentStatus").asText());
+        assertEquals("PENDING", string("SELECT payment_status FROM payment WHERE order_id = ?", (int) l[0]));
+    }
+
+    @Test
+    @DisplayName("IT-PAY-15 Kiểm tra trạng thái đơn không tồn tại: 404 ORDER_NOT_FOUND")
+    void it15() throws Exception {
+        error(get("/api/payment/payos/status/999999", sessionA), 404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.");
+    }
+
+    @Test
+    @DisplayName("IT-PAY-16 Khách B kiểm tra trạng thái đơn của khách A: 403 FORBIDDEN")
+    void it16() throws Exception {
+        int id = order("ORD-20261128-AB12CD", khachA.id(), "AWAITING_PAYMENT", "UNPAID", 10);
+        account("CUSTOMER", "Khach B", "khachb@thors.vn");
+        error(get("/api/payment/payos/status/" + id, login("khachb@thors.vn")), 403, "FORBIDDEN",
+                "Bạn không có quyền truy cập đơn hàng này.");
     }
 }

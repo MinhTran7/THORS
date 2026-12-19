@@ -20,6 +20,7 @@ import com.thors.security.SessionAccess;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -60,15 +61,23 @@ class ReturnRejectReasonTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-038: Reject without a 5-character reason (REJECT_REASON_REQUIRED)")
     void rejectNeedsReason() {
         ret.setStatus("APPROVED");
 
-        assertEquals("REJECT_REASON_REQUIRED", assertThrows(ApiException.class, () -> service.processReturnRequest(RETURN_ID, reject(null))).code);
-        assertEquals("REJECT_REASON_REQUIRED", assertThrows(ApiException.class, () -> service.processReturnRequest(RETURN_ID, reject("  ab  "))).code);
+        String msg = "Vui lòng nhập lý do từ chối (ít nhất 5 ký tự) để báo cho khách.";
+        ApiException none = assertThrows(ApiException.class, () -> service.processReturnRequest(RETURN_ID, reject(null)));
+        assertEquals(400, none.status);
+        assertEquals("REJECT_REASON_REQUIRED", none.code);
+        assertEquals(msg, none.getMessage());
+        ApiException tooShort = assertThrows(ApiException.class, () -> service.processReturnRequest(RETURN_ID, reject("  ab  ")));
+        assertEquals("REJECT_REASON_REQUIRED", tooShort.code);
+        assertEquals(msg, tooShort.getMessage());
         verify(repo, never()).updateReturnRequestStatus(anyInt(), eq("REJECTED"), any(), any());
     }
 
     @Test
+    @DisplayName("UTC-RET-039: Reject stores the trimmed reason in the audit log")
     void rejectStoresReasonInAuditLog() {
         ret.setStatus("PENDING");
 
@@ -79,10 +88,14 @@ class ReturnRejectReasonTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-040: Reject a completed request (INVALID_STATE)")
     void cannotRejectFinishedRequest() {
         ret.setStatus("COMPLETED");
 
-        assertEquals("INVALID_STATE", assertThrows(ApiException.class,
-                () -> service.processReturnRequest(RETURN_ID, reject("Sản phẩm đã qua sử dụng"))).code);
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.processReturnRequest(RETURN_ID, reject("Sản phẩm đã qua sử dụng")));
+        assertEquals(400, e.status);
+        assertEquals("INVALID_STATE", e.code);
+        assertEquals("Không thể từ chối yêu cầu đã hoàn tất hoặc đã bị từ chối.", e.getMessage());
     }
 }

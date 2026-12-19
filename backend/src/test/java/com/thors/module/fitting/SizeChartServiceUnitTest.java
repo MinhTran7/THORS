@@ -18,6 +18,7 @@ import com.thors.module.fitting.service.SizeChartService;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -51,12 +52,14 @@ class SizeChartServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-026: Size not in the product (SIZE_CHART_INVALID)")
     void validate_sizeNotInProduct_throwsSizeChartInvalid() {
         assertApi(400, "SIZE_CHART_INVALID", "Size \"XL\" không có trong sản phẩm này.",
                 () -> SizeChartService.validate(List.of(shirt("XL", 98, 104)), Set.of("S", "M")));
     }
 
     @Test
+    @DisplayName("UTC-FIT-027: Unknown product (PRODUCT_NOT_FOUND)")
     void get_productMissing_throws404() {
         when(charts.productExists(10)).thenReturn(false);
         assertApi(404, "PRODUCT_NOT_FOUND", "Không tìm thấy sản phẩm.", () -> service.get(10));
@@ -64,6 +67,7 @@ class SizeChartServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-028: Foot length column missing (SIZE_CHART_UNAVAILABLE)")
     void save_footRowsWithoutFootColumn_throws503() {
         when(charts.productExists(10)).thenReturn(true);
         when(charts.sizesOf(10)).thenReturn(List.of("38"));
@@ -76,12 +80,14 @@ class SizeChartServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-029: Copy from the same product (SIZE_CHART_INVALID)")
     void copyFrom_sameProduct_throwsSizeChartInvalid() {
         assertApi(400, "SIZE_CHART_INVALID", "Hãy chọn một sản phẩm khác để sao chép.", () -> service.copyFrom(10, 10));
         verify(charts, never()).replace(anyInt(), any());
     }
 
     @Test
+    @DisplayName("UTC-FIT-030: Source has no matching size (SIZE_CHART_INVALID)")
     void copyFrom_noMatchingSize_throwsSizeChartInvalid() {
         when(charts.productExists(anyInt())).thenReturn(true);
         when(charts.sizesOf(10)).thenReturn(List.of("S", "M"));
@@ -94,6 +100,7 @@ class SizeChartServiceUnitTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    @DisplayName("UTC-FIT-031: Apply to category updates only products with matching sizes")
     void applyToCategory_updatesOnlyProductsWithMatchingSizes() {
         when(charts.productExists(10)).thenReturn(true);
         when(charts.findByProduct(10)).thenReturn(List.of(shirt("S", 80, 86), shirt("M", 86, 92), shirt("L", 92, 98)));

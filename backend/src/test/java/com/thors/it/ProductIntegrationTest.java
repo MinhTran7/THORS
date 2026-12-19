@@ -209,12 +209,8 @@ class ProductIntegrationTest extends IntegrationTestBase {
         insert("INSERT INTO order_item (order_id, detail_id, quantity, unit_price, product_name_snapshot,"
                 + " size_snapshot, color_snapshot) VALUES (?, ?, 1, 199000, 'Áo sơ mi trắng', 'M', 'Đen')", order, soMiM);
         var r = send(MockMvcRequestBuilders.delete("/api/products/" + soMi), owner);
-        assertEquals(409, r.getStatus(), r.getContentAsString());
-        var b = body(r);
-        assertEquals("PRODUCT_IN_USE", b.path("code").asText());
-        assertTrue(b.path("message").asText().startsWith("Sản phẩm đã có đơn hàng"), b.toString());
-        assertTrue(b.path("message").asText().endsWith(
-                "nên không thể xóa vĩnh viễn. Hãy chuyển sang Ẩn để ngừng bán và giữ lịch sử."), b.toString());
+        error(r, 409, "PRODUCT_IN_USE",
+                "Sản phẩm đã có đơn hàng nên không thể xóa vĩnh viễn. Hãy chuyển sang Ẩn để ngừng bán và giữ lịch sử.");
         assertEquals(1, count("SELECT COUNT(*) FROM product WHERE product_id = ?", soMi));
         assertEquals(2, count("SELECT COUNT(*) FROM product_detail WHERE product_id = ?", soMi));
     }
@@ -234,5 +230,55 @@ class ProductIntegrationTest extends IntegrationTestBase {
         assertEquals(0, count("SELECT COUNT(*) FROM media WHERE owner_type = 'PRODUCT' AND owner_id = ?"
                 + " AND deleted_at IS NULL", p));
         assertEquals(0, count("SELECT COUNT(*) FROM cart_item WHERE detail_id = ?", d));
+    }
+
+    @Test
+    @DisplayName("IT-PROD-15 Owner nhập Excel 2 sản phẩm khác tên: 201, lưu cả 2 sản phẩm")
+    void it15() throws Exception {
+        int before = products();
+        var r = post("/api/products/batch", Map.of("products", List.of(
+                Map.of("categoryId", aoThunNam, "productName", "Quần jean slim",
+                        "variants", List.of(v("30", "Xanh", 450000))),
+                Map.of("categoryId", aoThunNam, "productName", "Áo khoác gió",
+                        "variants", List.of(v("L", "Đen", 350000))))), owner);
+        assertEquals(201, r.getStatus(), r.getContentAsString());
+        assertEquals(before + 2, products());
+        assertEquals(1, count("SELECT COUNT(*) FROM product WHERE product_name = 'Áo khoác gió' AND status = 'ACTIVE'"));
+    }
+
+    @Test
+    @DisplayName("IT-PROD-16 Nhập Excel sản phẩm đã có trong danh mục: 409, không lưu dòng nào")
+    void it16() throws Exception {
+        int before = products();
+        error(post("/api/products/batch", Map.of("products", List.of(
+                        Map.of("categoryId", aoThunNam, "productName", "Áo khoác gió",
+                                "variants", List.of(v("L", "Đen", 350000))),
+                        Map.of("categoryId", aoThunNam, "productName", "áo sơ mi trắng",
+                                "variants", List.of(v("S", "Đen", 199000))))), owner),
+                409, "PRODUCT_NAME_EXISTS",
+                "Sản phẩm [áo sơ mi trắng]: đã tồn tại trong danh mục này (\"Áo sơ mi trắng\").");
+        assertEquals(before, products());
+    }
+
+    @Test
+    @DisplayName("IT-PROD-17 Owner bật bán online cho sản phẩm đang bán: 200, các biến thể bật online")
+    void it17() throws Exception {
+        db.update("UPDATE product_detail SET online_sales_enabled = 0 WHERE product_id = ?", soMi);
+        var r = patch("/api/products/" + soMi + "/online", Map.of("enabled", true), owner);
+        assertEquals(200, r.getStatus(), r.getContentAsString());
+        assertEquals(2, body(r).path("onlineVariantCount").asInt());
+        assertEquals(2, count("SELECT COUNT(*) FROM product_detail WHERE product_id = ? AND online_sales_enabled = 1",
+                soMi));
+    }
+
+    @Test
+    @DisplayName("IT-PROD-18 Bật bán online khi mọi biến thể giá 0đ: 400, cờ online không đổi")
+    void it18() throws Exception {
+        db.update("UPDATE product_detail SET online_sales_enabled = 0, price = 0 WHERE product_id = ?", soMi);
+        error(patch("/api/products/" + soMi + "/online", Map.of("enabled", true), owner),
+                400, "NO_SELLABLE_VARIANT",
+                "Sản phẩm chưa có biến thể đang hoạt động và có giá bán (lớn hơn 0đ) để bật bán online.");
+        assertEquals(0, count("SELECT COUNT(*) FROM product_detail WHERE product_id = ? AND online_sales_enabled = 1",
+                soMi));
     }
 }

@@ -220,4 +220,44 @@ class FacebookPosIntegrationTest extends IntegrationTestBase {
                 403, "FORBIDDEN", "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
         assertEquals(0, orders());
     }
+
+    @Test
+    @DisplayName("IT-FB-14 Đơn không có sản phẩm nào: 400, không tạo đơn")
+    void it14() throws Exception {
+        error(post("/api/facebook/webhook/order", orderBody(Map.of("items", List.of())), owner),
+                400, "EMPTY_CART", "Đơn hàng phải có ít nhất 1 sản phẩm.");
+        assertEquals(0, orders());
+    }
+
+    @Test
+    @DisplayName("IT-FB-15 Owner tạo đơn chuyển khoản (ONLINE): 201 chờ xác nhận, giữ hàng nhưng chưa trừ kho")
+    void it15() throws Exception {
+        var r = post("/api/facebook/webhook/order", orderBody(Map.of("paymentMethod", "ONLINE")), owner);
+        assertEquals(201, r.getStatus(), r.getContentAsString());
+        var b = body(r);
+        assertEquals("PENDING_CONFIRMATION", b.path("status").asText());
+        assertEquals("ONLINE", b.path("paymentMethod").asText());
+        var o = db.queryForMap("SELECT * FROM orders WHERE order_number = ?", b.path("orderNumber").asText());
+        assertEquals("PENDING_CONFIRMATION", o.get("order_status"));
+        assertEquals("UNPAID", o.get("payment_status"));
+        assertEquals(2, count("SELECT reserved_quantity FROM order_item WHERE order_id = ?", o.get("order_id")));
+        assertEquals(10, stock(detail));
+    }
+
+    @Test
+    @DisplayName("IT-FB-16 Family Member giảm giá quá 10% tiền hàng: 400, không tạo đơn")
+    void it16() throws Exception {
+        account("FAMILY_MEMBER", "Thanh Vien", "family@thors.vn");
+        error(post("/api/facebook/webhook/order", orderBody(Map.of("manualDiscount", 50000)), login("family@thors.vn")),
+                400, "DISCOUNT", "Thành viên gia đình chỉ được giảm tối đa 10% tổng tiền hàng.");
+        assertEquals(0, orders());
+    }
+
+    @Test
+    @DisplayName("IT-FB-17 Shop chịu phí ship nhưng phí ship khác 0: 400, không tạo đơn")
+    void it17() throws Exception {
+        error(post("/api/facebook/webhook/order", orderBody(Map.of("shippingPayer", "SHOP", "shippingFee", 30000)), owner),
+                400, "SHIPPING_FEE", "Shop chịu ship thì phí ship trên hóa đơn phải là 0 ₫.");
+        assertEquals(0, orders());
+    }
 }

@@ -107,7 +107,8 @@ public class WarehouseDocuments {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT i.*,p.product_name,d.color,d.size,d.barcode,d.price,d.product_id,COALESCE(h.done,0) AS handled_quantity,
+                SELECT i.*,p.product_name,d.color,d.size,d.barcode,d.price,d.product_id,d.status AS variant_status,
+                  p.status AS product_status,COALESCE(h.done,0) AS handled_quantity,
                   COALESCE(a.held,0) AS reserved_quantity,COALESCE(ex.qty,0) AS exchanged_quantity
                 FROM stock_receipt_item i JOIN product_detail d ON d.detail_id=i.detail_id
                 LEFT JOIN (SELECT return_item_id,SUM(quantity) AS qty FROM supplier_settlement
@@ -437,6 +438,7 @@ public class WarehouseDocuments {
                                                 (Integer) l.get("source_receipt_item_id")))
                         .toList();
         if (items.isEmpty()) throw invalid("Phiếu chưa có sản phẩm.");
+        if (is(doc, "receipt_type", "PURCHASE_ORDER")) requireSellable(num(doc, "receipt_id"));
         validate(
                 new Document(
                         (String) doc.get("receipt_type"),
@@ -445,6 +447,28 @@ public class WarehouseDocuments {
                         (String) doc.get("note"),
                         items),
                 num(doc, "receipt_id"));
+    }
+
+    /** Trạng thái sản phẩm / biến thể đang bán. */
+    private static final String SELLING = "ACTIVE";
+
+    /**
+     * Phiếu đặt có hàng ngừng kinh doanh (sản phẩm ẩn hoặc biến thể tắt) thì chưa gửi duyệt / xác nhận đặt được:
+     * bật lại bên Sản phẩm hoặc xóa dòng đó khỏi phiếu. Lưu nháp và sao chép vẫn giữ các dòng này.
+     */
+    private void requireSellable(int id) {
+        var stopped = s.jdbc()
+                .queryForList(
+                        """
+                SELECT p.product_name,d.color,d.size FROM stock_receipt_item i
+                JOIN product_detail d ON d.detail_id=i.detail_id JOIN product p ON p.product_id=d.product_id
+                WHERE i.receipt_id=? AND (d.status<>? OR p.status<>?) ORDER BY i.receipt_item_id
+                """,
+                        id, SELLING, SELLING);
+        if (!stopped.isEmpty())
+            throw invalid("Phiếu có hàng đang ngừng kinh doanh: "
+                    + String.join("; ", stopped.stream().map(WarehouseDocuments::label).toList())
+                    + ". Bật lại bên Sản phẩm hoặc xóa khỏi phiếu rồi mới đặt được.");
     }
 
     private void requireReturnReason(Map<String, Object> doc) {

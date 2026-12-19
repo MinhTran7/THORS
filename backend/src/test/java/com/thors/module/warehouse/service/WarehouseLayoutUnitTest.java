@@ -110,10 +110,11 @@ class WarehouseLayoutUnitTest {
     }));
   }
 
-  private static void conflict(ApiException e, String part) {
+  /** 409 WAREHOUSE_CONFLICT với đúng nguyên văn câu báo. */
+  private static void conflict(ApiException e, String message) {
     assertEquals(409, e.status);
     assertEquals("WAREHOUSE_CONFLICT", e.code);
-    assertTrue(e.getMessage().contains(part), e.getMessage());
+    assertEquals(message, e.getMessage());
   }
 
   private static void forbidden(ApiException e) {
@@ -255,14 +256,14 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC007 - B - Kệ mới đặt dưới kệ A chỉ cách 23 px (y = 281) → 409 chồng kệ")
     void utc007() {
-      conflict(fails(() -> layout.saveRack(OWNER, null, rack("C", 40, 281, true))), "chồng lên kệ A");
+      conflict(fails(() -> layout.saveRack(OWNER, null, rack("C", 40, 281, true))), "Vị trí này chồng lên kệ A. Hãy để cách kệ khác ít nhất 24 px.");
       assertEquals(2, rackCount());
     }
 
     @Test
     @DisplayName("UTC008 - A - Mã kệ trùng (không phân biệt hoa thường, 'a' trùng 'A') → 409")
     void utc008() {
-      conflict(fails(() -> layout.saveRack(OWNER, null, rack("a", 700, 600, true))), "đã tồn tại");
+      conflict(fails(() -> layout.saveRack(OWNER, null, rack("a", 700, 600, true))), "Mã kệ a đã tồn tại. Hãy chọn mã khác hoặc sửa kệ hiện có.");
       assertEquals(2, rackCount());
     }
 
@@ -278,7 +279,7 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC010 - A - Ẩn kệ A khi còn hàng trên kệ → 409, kệ vẫn hoạt động")
     void utc010() {
-      conflict(fails(() -> layout.saveRack(OWNER, rackA, rack("A", 40, 40, false))), "Chỉ được ẩn kệ");
+      conflict(fails(() -> layout.saveRack(OWNER, rackA, rack("A", 40, 40, false))), "Chỉ được ẩn kệ khi đã chuyển hết hàng ra ngoài.");
       assertEquals(1, ((Number) rackRow(rackA).get("is_active")).intValue());
     }
 
@@ -317,8 +318,7 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC014 - A - Thêm kệ bên phải kệ A nhưng chỗ đó đã có kệ B → 409")
     void utc014() {
-      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("C", null, true, rackA, "RIGHT"))),
-          "đã có kệ B");
+      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("C", null, true, rackA, "RIGHT"))), "Vị trí này đã có kệ B. Hãy chọn hướng hoặc kệ làm mốc khác.");
       assertEquals(2, rackCount());
     }
 
@@ -335,16 +335,14 @@ class WarehouseLayoutUnitTest {
     @DisplayName("UTC016 - B - Kệ B ở x = 1587: kệ mới bên phải ra ngoài sơ đồ (x = 1801) → 409")
     void utc016() {
       db.update("UPDATE rack SET coordinate_x=1587 WHERE rack_id=?", rackB);
-      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("C", null, true, rackB, "RIGHT"))),
-          "Không đủ chỗ");
+      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("C", null, true, rackB, "RIGHT"))), "Không đủ chỗ theo hướng này. Hãy chọn hướng khác hoặc xếp gọn kho.");
       assertEquals(2, rackCount());
     }
 
     @Test
     @DisplayName("UTC017 - A - Mã trùng khi thêm kệ bên trái: báo 409 và các kệ cũ không bị dịch")
     void utc017() {
-      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("b", null, true, rackA, "LEFT"))),
-          "đã tồn tại");
+      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("b", null, true, rackA, "LEFT"))), "Mã kệ b đã tồn tại. Hãy chọn mã khác hoặc sửa kệ hiện có.");
       assertEquals(40.0, d(rackRow(rackA).get("coordinate_x")));
       assertEquals(254.0, d(rackRow(rackB).get("coordinate_x")));
     }
@@ -352,8 +350,7 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC018 - A - Chọn \"kệ đầu tiên\" (FIRST) khi kho đã có kệ → 409")
     void utc018() {
-      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("C", null, true, null, "FIRST"))),
-          "Kho đã có kệ");
+      conflict(fails(() -> layout.saveRelativeRack(OWNER, null, new RelativeRack("C", null, true, null, "FIRST"))), "Kho đã có kệ. Hãy chọn kệ làm mốc và hướng đặt.");
     }
 
     @Test
@@ -412,7 +409,7 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC024 - A - Ẩn tầng A1 khi còn hàng trên tầng → 409")
     void utc024() {
-      conflict(fails(() -> layout.saveTier(OWNER, rackA, tierA1, new Tier(1, "AVAILABLE", false, null))), "Chỉ được ẩn tầng");
+      conflict(fails(() -> layout.saveTier(OWNER, rackA, tierA1, new Tier(1, "AVAILABLE", false, null))), "Chỉ được ẩn tầng khi đã chuyển hết hàng.");
       assertEquals("AVAILABLE", db.queryForObject("SELECT status FROM shelf_level WHERE shelf_level_id=?", String.class, tierA1));
     }
 
@@ -427,7 +424,7 @@ class WarehouseLayoutUnitTest {
     @DisplayName("UTC026 - A - Thêm tầng làm kệ A cao lên, chồng lên kệ C ngay bên dưới → 409, không thêm tầng")
     void utc026() {
       newRack("C", 40, 282);
-      conflict(fails(() -> layout.saveTier(OWNER, rackA, null, new Tier(3, "AVAILABLE", true, null))), "chồng lên kệ C");
+      conflict(fails(() -> layout.saveTier(OWNER, rackA, null, new Tier(3, "AVAILABLE", true, null))), "Vị trí này chồng lên kệ C. Hãy để cách kệ khác ít nhất 24 px.");
       assertEquals(2, tierCount(rackA));
     }
 
@@ -491,7 +488,7 @@ class WarehouseLayoutUnitTest {
     @DisplayName("UTC032 - A - Chuyển từ A1 khi hàng đã không còn ở A1 → 409")
     void utc032() {
       db.update("UPDATE product_location SET quantity=0 WHERE product_location_id=?", placeA1);
-      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierA2))), "không ở vị trí nguồn");
+      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierA2))), "Sản phẩm này hiện không ở vị trí nguồn đã chọn.");
       assertEquals(0, at(tierA2));
       assertEquals(0, moves());
     }
@@ -499,14 +496,14 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC033 - A - Nơi lấy và nơi đặt cùng là tầng A1 → 409")
     void utc033() {
-      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierA1))), "khác nhau");
+      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierA1))), "Vị trí nguồn và đích phải khác nhau.");
     }
 
     @Test
     @DisplayName("UTC034 - A - Tầng đích đang FULL (không còn chỗ) → 409")
     void utc034() {
       db.update("UPDATE shelf_level SET status='FULL' WHERE shelf_level_id=?", tierA2);
-      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierA2))), "tầng đang hoạt động");
+      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierA2))), "Chỉ được đưa hàng vào tầng đang hoạt động và còn chỗ.");
       assertEquals(1, at(tierA1));
     }
 
@@ -540,7 +537,7 @@ class WarehouseLayoutUnitTest {
     void utc037() {
       String key = UUID.randomUUID().toString();
       run(() -> layout.move(OWNER, move(placeA1, tierA2, key)));
-      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierB1, key))), "nội dung khác");
+      conflict(fails(() -> layout.move(OWNER, move(placeA1, tierB1, key))), "Mã thao tác đã được dùng với nội dung khác.");
       assertEquals(0, at(tierB1));
       assertEquals(1, moves());
     }
@@ -556,7 +553,7 @@ class WarehouseLayoutUnitTest {
       assertEquals("MOVE", db.queryForObject("SELECT pending_action FROM product_location WHERE product_location_id=?", String.class, placeA1));
       assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM notification WHERE user_id=1 AND type='WAREHOUSE_LOCATION_REQUEST'", Integer.class));
       // Đang chờ thì không gửi thêm yêu cầu khác cho cùng chỗ
-      conflict(fails(() -> layout.move(FAMILY, move(placeA1, tierB1))), "đang có yêu cầu");
+      conflict(fails(() -> layout.move(FAMILY, move(placeA1, tierB1))), "Hàng ở vị trí này đang có yêu cầu chờ chủ cửa hàng xác nhận. Đợi xác nhận hoặc hủy yêu cầu cũ trước.");
     }
 
     @Test
@@ -593,7 +590,7 @@ class WarehouseLayoutUnitTest {
       assertEquals(0, at(tierB1));
       assertEquals(0, moves());
       assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM notification WHERE user_id=2 AND type='WAREHOUSE_LOCATION_DECLINED'", Integer.class));
-      conflict(fails(() -> layout.approveRequest(OWNER, row)), "không còn");
+      conflict(fails(() -> layout.approveRequest(OWNER, row)), "Yêu cầu này không còn, có thể đã được xử lý.");
     }
 
     @Test
@@ -622,7 +619,7 @@ class WarehouseLayoutUnitTest {
     @DisplayName("UTC044 - A - Xếp lên kệ màu/size đã hết hàng (tồn 0) → 409, không xếp")
     void utc044() {
       db.update("UPDATE product_detail SET stock_quantity=0 WHERE detail_id=1");
-      conflict(fails(() -> layout.move(OWNER, move(null, tierA2))), "đã hết hàng nên không xếp lên kệ được");
+      conflict(fails(() -> layout.move(OWNER, move(null, tierA2))), "Màu/size này đã hết hàng nên không xếp lên kệ được.");
       assertEquals(0, at(tierA2));
       assertEquals(0, moves());
     }
@@ -662,7 +659,7 @@ class WarehouseLayoutUnitTest {
       assertEquals(4, ((Number) run(() -> layout.saveTier(OWNER, id, null, new Tier(10, "AVAILABLE", true, null))).get("level_number")).intValue());
 
       for (int n = 5; n <= 10; n++) run(() -> layout.saveTier(OWNER, id, null, new Tier(1, "AVAILABLE", true, null)));
-      conflict(fails(() -> layout.saveTier(OWNER, id, null, new Tier(1, "AVAILABLE", true, null))), "đã đủ 10 tầng");
+      conflict(fails(() -> layout.saveTier(OWNER, id, null, new Tier(1, "AVAILABLE", true, null))), "Kệ Khu tạm đã đủ 10 tầng, không thêm được nữa.");
     }
 
     @Test
@@ -689,7 +686,7 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC050 - A - Xóa kệ A khi còn hàng trên kệ → 409, kệ và hàng giữ nguyên")
     void utc050() {
-      conflict(fails(() -> layout.deleteRack(OWNER, rackA)), "Kệ A còn 1 mặt hàng nên chưa xóa được.");
+      conflict(fails(() -> layout.deleteRack(OWNER, rackA)), "Kệ A còn 1 mặt hàng nên chưa xóa được. Hãy chuyển hết hàng sang kệ khác rồi xóa.");
       assertEquals(2, rackCount());
       assertEquals(1, at(tierA1));
     }
@@ -742,7 +739,7 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC054 - A - Xóa tầng A1 khi còn hàng → 409, tầng giữ nguyên")
     void utc054() {
-      conflict(fails(() -> layout.deleteTier(OWNER, rackA, tierA1)), "Tầng A1 còn 1 mặt hàng nên chưa xóa được.");
+      conflict(fails(() -> layout.deleteTier(OWNER, rackA, tierA1)), "Tầng A1 còn 1 mặt hàng nên chưa xóa được. Hãy chuyển hết hàng sang tầng khác rồi xóa.");
       assertEquals(2, tierCount(rackA));
       assertEquals(1, at(tierA1));
     }
@@ -826,12 +823,11 @@ class WarehouseLayoutUnitTest {
     @Test
     @DisplayName("UTC061 - A - Tên trùng kệ/khu có sẵn (\"a\") → 409; ô Khu tạm đặt là Đầy → 409; người nhà tạo → 403")
     void utc061() {
-      conflict(fails(() -> layout.createTemporaryArea(OWNER, "a")), "Đã có kệ hoặc khu tên \"a\".");
+      conflict(fails(() -> layout.createTemporaryArea(OWNER, "a")), "Đã có kệ hoặc khu tên \"a\". Hãy đặt tên khác.");
       assertEquals(2, rackCount());
       int id = (int) run(() -> layout.createTemporaryArea(OWNER, null)).get("rack_id");
       int spot = db.queryForObject("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND level_number=1", Integer.class, id);
-      conflict(fails(() -> layout.saveTier(OWNER, id, spot, new Tier(1, "FULL", true, null))),
-          "Khu tạm luôn nhận hàng nên không đặt là Đầy được.");
+      conflict(fails(() -> layout.saveTier(OWNER, id, spot, new Tier(1, "FULL", true, null))), "Khu tạm luôn nhận hàng nên không đặt là Đầy được. Muốn thêm chỗ thì bấm \"Thêm tầng\" hoặc tạo thêm Khu tạm.");
       assertEquals(403, fails(() -> layout.createTemporaryArea(FAMILY, null)).status);
     }
 
@@ -850,8 +846,9 @@ class WarehouseLayoutUnitTest {
       int spot = db.queryForObject("SELECT shelf_level_id FROM shelf_level WHERE rack_id=? AND level_number=1", Integer.class, id);
       run(() -> layout.move(OWNER, move(placeA1, spot)));
 
-      conflict(fails(() -> layout.deleteTier(OWNER, id, spot)), "còn 1 mặt hàng nên chưa xóa được.");
-      conflict(fails(() -> layout.deleteRack(OWNER, id)), "Kệ Sàn kho còn 1 mặt hàng nên chưa xóa được.");
+      conflict(fails(() -> layout.deleteTier(OWNER, id, spot)),
+          "Tầng Sàn kho · 1 còn 1 mặt hàng nên chưa xóa được. Hãy chuyển hết hàng sang tầng khác rồi xóa.");
+      conflict(fails(() -> layout.deleteRack(OWNER, id)), "Kệ Sàn kho còn 1 mặt hàng nên chưa xóa được. Hãy chuyển hết hàng sang kệ khác rồi xóa.");
       assertEquals(1, at(spot));
 
       int back = db.queryForObject("SELECT product_location_id FROM product_location WHERE shelf_level_id=?", Integer.class, spot);

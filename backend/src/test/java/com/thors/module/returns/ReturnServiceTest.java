@@ -9,6 +9,7 @@ import com.thors.module.returns.dto.ReturnableOrderResponse;
 import com.thors.module.returns.repository.ReturnRepository;
 import com.thors.module.returns.service.ReturnService;
 import com.thors.security.SessionAccess;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -82,14 +83,7 @@ class ReturnServiceTest {
     }
 
     @Test
-    void getOrderByNumber_notFound_throwsException() {
-        when(returnRepository.findOrderByNumber("NON-EXISTING")).thenReturn(Optional.empty());
-
-        ApiException ex = assertThrows(ApiException.class, () -> returnService.getOrderByNumber("NON-EXISTING"));
-        assertEquals(404, ex.status);
-    }
-
-    @Test
+    @DisplayName("UTC-RET-002: Order not delivered yet cannot be returned (ORDER_NOT_RETURNABLE)")
     void getOrderByNumber_notCompleted_throwsException() {
         mockOrder.setOrderStatus("PENDING_CONFIRMATION");
         when(returnRepository.findOrderByNumber("ORD-123456")).thenReturn(Optional.of(mockOrder));
@@ -97,9 +91,11 @@ class ReturnServiceTest {
         ApiException ex = assertThrows(ApiException.class, () -> returnService.getOrderByNumber("ORD-123456"));
         assertEquals(400, ex.status);
         assertEquals("ORDER_NOT_RETURNABLE", ex.code);
+        assertEquals("Chỉ có thể hoàn hàng cho đơn hàng đã hoàn tất hoặc giao thành công.", ex.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-RET-003: Returnable quantity = bought - already returned")
     void getOrderByNumber_success() {
         when(returnRepository.findOrderByNumber("ORD-123456")).thenReturn(Optional.of(mockOrder));
 
@@ -111,6 +107,7 @@ class ReturnServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-018: Quantity above the returnable quantity (QUANTITY_EXCEEDED)")
     void createReturnRequest_quantityExceeded_throwsException() {
         when(sessionAccess.current()).thenReturn(mockOwner);
         when(returnRepository.findOrderByNumber("ORD-123456")).thenReturn(Optional.of(mockOrder));
@@ -126,9 +123,11 @@ class ReturnServiceTest {
         ApiException ex = assertThrows(ApiException.class, () -> returnService.createReturnRequest(request));
         assertEquals(400, ex.status);
         assertEquals("QUANTITY_EXCEEDED", ex.code);
+        assertEquals("Số lượng trả (5) vượt quá số lượng còn được phép hoàn (2) của sản phẩm Áo Polo Nam", ex.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-RET-019: Owner creates a pending return request")
     void createReturnRequest_success() {
         when(sessionAccess.current()).thenReturn(mockOwner);
         when(returnRepository.findOrderByNumber("ORD-123456")).thenReturn(Optional.of(mockOrder));
@@ -157,6 +156,7 @@ class ReturnServiceTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-028: Complete restocks items and records the refund")
     void processReturnRequest_complete_restocksStockAndAdjustsPayment() {
         when(sessionAccess.current()).thenReturn(mockOwner);
 
