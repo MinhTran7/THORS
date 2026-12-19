@@ -274,4 +274,16 @@ class NotificationIntegrationTest extends IntegrationTestBase {
         checkout(s, "COD");
         assertEquals(List.of("Đặt hàng thành công"), notificationTitles(customerB.id()));
     }
+
+    // ------------------------------------------------------------------ Tab SecurityTest (TC-SEC)
+
+    @Test
+    @DisplayName("TC-SEC-011: Không đọc được thông báo của người khác")
+    void tcSec011() throws Exception {
+        int ofA = notification(customer.id(), "ORDER_STATUS", "Thông báo riêng của A", false);
+        var r = get("/api/notifications/" + ofA, login(customerB));
+        error(r, 404, "NOTIFICATION_NOT_FOUND", "Không tìm thấy thông báo.");
+        assertFalse(r.getContentAsString().contains("Thông báo riêng của A"));
+        assertNull(db.queryForObject("SELECT read_at FROM notification WHERE notification_id = ?", Object.class, ofA));
+    }
 }

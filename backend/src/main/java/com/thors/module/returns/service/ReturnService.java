@@ -611,10 +611,10 @@ public class ReturnService {
     public ReturnRequestResponse processReturnRequest(int returnRequestId, ProcessReturnRequest request) {
         Account currentUser = sessionAccess.current();
 
-        // Check role: OWNER, ADMIN, STAFF
+        // Check role: OWNER, ADMIN, FAMILY_MEMBER (hệ thống đã bỏ vai trò STAFF, thay bằng FAMILY_MEMBER)
         String userRole = currentUser.role();
-        if (!Set.of("OWNER", "ADMIN", "STAFF").contains(userRole)) {
-            throw new ApiException(403, "FORBIDDEN", "Chỉ Quản lý (Owner/Admin) hoặc Nhân viên (Staff) mới có quyền xử lý hoàn hàng.");
+        if (!Set.of("OWNER", "ADMIN", "FAMILY_MEMBER").contains(userRole)) {
+            throw new ApiException(403, "FORBIDDEN", "Chỉ Quản lý (Owner/Admin) hoặc Thành viên gia đình mới có quyền xử lý hoàn hàng.");
         }
 
         ReturnRequestResponse returnReq = getReturnRequestById(returnRequestId);
@@ -841,8 +841,8 @@ public class ReturnService {
     @Transactional
     public ReturnRequestResponse updateRefundInfo(int returnRequestId, com.thors.module.returns.dto.UpdateRefundInfoRequest request) {
         Account currentUser = sessionAccess.current();
-        if (currentUser == null || !Set.of("OWNER", "ADMIN", "STAFF").contains(currentUser.role())) {
-            throw new ApiException(403, "FORBIDDEN", "Chỉ Quản lý hoặc Nhân viên mới sửa được thông tin nhận tiền.");
+        if (currentUser == null || !Set.of("OWNER", "ADMIN", "FAMILY_MEMBER").contains(currentUser.role())) {
+            throw new ApiException(403, "FORBIDDEN", "Chỉ Quản lý hoặc Thành viên gia đình mới sửa được thông tin nhận tiền.");
         }
         ReturnRequestResponse returnReq = getReturnRequestById(returnRequestId);
         if (!Set.of("PENDING", "APPROVED", "RECEIVED").contains(returnReq.getStatus())) {

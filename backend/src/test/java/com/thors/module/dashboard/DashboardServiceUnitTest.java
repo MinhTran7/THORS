@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -37,7 +38,7 @@ class DashboardServiceUnitTest {
         var dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:dashu_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("dashboard-schema.sql")).execute(dataSource);
-        service = new DashboardService(new H2JdbcTemplate(dataSource), org.mockito.Mockito.mock(com.thors.module.warehouse.service.WarehouseInventory.class));
+        service = new DashboardService(new H2JdbcTemplate(dataSource), InventoryStub.noLedgerCosts());
     }
 
     @SuppressWarnings("unchecked")
@@ -55,6 +56,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-011: Customer cannot view the dashboard (FORBIDDEN)")
     void customerIsForbidden() {
         ApiException ex = assertThrows(ApiException.class, () -> service.summary(account(9, "CUSTOMER"), FROM, TO));
         assertEquals(403, ex.status);
@@ -63,6 +65,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-012: Admin and the removed STAFF role cannot view the dashboard (FORBIDDEN)")
     void staffAndAdminAreForbidden() {
         for (String role : List.of("STAFF", "ADMIN")) {
             ApiException ex = assertThrows(ApiException.class, () -> service.summary(account(4, role), FROM, TO));
@@ -73,6 +76,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-013: From date after to date is rejected (DATE_RANGE)")
     void fromAfterToRejected() {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.summary(account(1, "OWNER"), LocalDate.of(2026, 11, 5), TO));
@@ -82,6 +86,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-014: A 367-day range is rejected (DATE_RANGE)")
     void rangeOf367DaysRejected() {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.summary(account(1, "OWNER"), LocalDate.of(2025, 11, 3), TO));
@@ -91,6 +96,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-015: A range of exactly 366 days is allowed")
     void rangeOfExactly366DaysAllowed() {
         var result = service.summary(account(1, "OWNER"), LocalDate.of(2025, 11, 4), TO);
 
@@ -102,6 +108,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-016: From = to gives a single-day range")
     void singleDayRange() {
         var result = service.summary(account(1, "OWNER"), LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 3));
         var daily = list(result, "daily");
@@ -114,6 +121,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-017: Empty dates default to the last 7 days")
     void nullDatesDefaultToLast7Days() {
         LocalDate today = LocalDate.now();
         var result = service.summary(account(1, "OWNER"), null, null);
@@ -127,6 +135,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-018: Empty from date defaults to 6 days before to")
     void nullFromDefaultsToSixDaysBeforeTo() {
         var result = service.summary(account(1, "OWNER"), null, TO);
 
@@ -136,6 +145,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-019: A range without orders returns zeros")
     void rangeWithoutOrdersReturnsZeros() {
         var result = service.summary(account(1, "OWNER"), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
         var sales = map(result, "sales");
@@ -155,6 +165,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-007: Average order value is rounded HALF_UP")
     void averageOrderValueRoundsHalfUp() {
         var sales = map(service.summary(account(1, "OWNER"), FROM, TO), "sales");
 
@@ -163,6 +174,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-005: Stock alerts list out-of-stock before low-stock")
     void stockAlertsListOutOfStockBeforeLowStock() {
         var alerts = list(map(service.summary(account(1, "OWNER"), FROM, TO), "stock"), "alerts");
 
@@ -176,6 +188,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-010: Family member without orders sees zero sales but still sees stock")
     void familyMemberWithoutOwnOrdersSeesZeroSales() {
         var result = service.summary(account(3, "FAMILY_MEMBER"), FROM, TO);
         var sales = map(result, "sales");
@@ -189,6 +202,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-009: Family member top products only from own orders")
     void familyMemberTopProductsOnlyFromOwnOrders() {
         var top = list(service.summary(account(2, "FAMILY_MEMBER"), FROM, TO), "topProducts");
 
@@ -197,6 +211,7 @@ class DashboardServiceUnitTest {
         assertEquals(2L, ((Number) top.get(0).get("quantity")).longValue());
     }
     @Test
+    @DisplayName("UTC-DSH-031: Account without a role cannot view the dashboard (FORBIDDEN)")
     void accountWithoutRoleIsForbidden() {
         ApiException ex = assertThrows(ApiException.class, () -> service.summary(account(9, null), FROM, TO));
         assertEquals(403, ex.status);
@@ -205,6 +220,7 @@ class DashboardServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-032: Monthly view with from after to is rejected (DATE_RANGE)")
     void monthlyViewFromAfterToRejected() {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.summary(account(1, "OWNER"), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 10, 1), true));

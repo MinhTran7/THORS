@@ -1039,52 +1039,54 @@ class AccountUnitTest {
         final Account admin = acc(1, "ADMIN");
 
         @Test
-        @DisplayName("UTC-ACC-096: Đổi họ tên")
+        @DisplayName("UTC-ACC-096: Admin đổi họ tên")
         void acc096() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
-            assertEquals(10, service.edit(owner, 10, new Edit(" Lê Thị D ", null)).id());
+            assertEquals(10, service.edit(admin, 10, new Edit(" Lê Thị D ", null)).id());
             verify(users).name(10, "Lê Thị D");
             verify(users, never()).status(anyInt(), anyString());
-            verify(users).audit(2, "ACCOUNT_EDIT", 10, "Cập nhật thông tin / trạng thái tài khoản");
+            verify(users).audit(1, "ACCOUNT_EDIT", 10, "Cập nhật thông tin / trạng thái tài khoản");
         }
 
         @Test
-        @DisplayName("UTC-ACC-097: Đổi họ tên và vô hiệu hóa")
+        @DisplayName("UTC-ACC-097: Admin đổi họ tên và vô hiệu hóa")
         void acc097() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
-            service.edit(owner, 10, new Edit("Lê Thị D", "DISABLED"));
+            service.edit(admin, 10, new Edit("Lê Thị D", "DISABLED"));
             verify(users).name(10, "Lê Thị D");
             verify(users).status(10, "DISABLED");
             verify(codes).invalidateAll(10);
-            verify(users).audit(2, "ACCOUNT_DEACTIVATE", 10, "ACTIVE -> DISABLED");
-            verify(users).audit(eq(2), eq("ACCOUNT_EDIT"), eq(10), anyString());
+            verify(users).audit(1, "ACCOUNT_DEACTIVATE", 10, "ACTIVE -> DISABLED");
+            verify(users).audit(eq(1), eq("ACCOUNT_EDIT"), eq(10), anyString());
         }
 
         @Test
-        @DisplayName("UTC-ACC-098: Trạng thái không đổi")
+        @DisplayName("UTC-ACC-098: Admin sửa, trạng thái không đổi")
         void acc098() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
-            service.edit(owner, 10, new Edit("Lê Thị D", "ACTIVE"));
+            service.edit(admin, 10, new Edit("Lê Thị D", "ACTIVE"));
             verify(users, never()).status(anyInt(), anyString());
             verify(codes, never()).invalidateAll(anyInt());
             verify(users, times(1)).audit(any(), anyString(), anyInt(), anyString());
-            verify(users).audit(eq(2), eq("ACCOUNT_EDIT"), eq(10), anyString());
+            verify(users).audit(eq(1), eq("ACCOUNT_EDIT"), eq(10), anyString());
         }
 
         @Test
-        @DisplayName("UTC-ACC-099: Owner không khóa được tài khoản")
+        @DisplayName("UTC-ACC-099: Owner không được sửa thành viên của mình")
         void acc099() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
-            api(403, "LOCK_ADMIN_ONLY", "Chỉ quản trị viên được khóa tài khoản.",
-                    () -> service.edit(owner, 10, new Edit("Lê Thị D", "LOCKED")));
+            api(403, "ROLE", "Chủ cửa hàng chỉ được xem thông tin thành viên, không được sửa.",
+                    () -> service.edit(owner, 10, new Edit("Lê Thị D", null)));
+            verify(users, never()).lock(anyInt());
             verify(users, never()).name(anyInt(), anyString());
+            neverAudit();
         }
 
         @Test
         @DisplayName("UTC-ACC-100: Trạng thái không hợp lệ")
         void acc100() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
-            api(400, "STATUS", "Trạng thái không hợp lệ.", () -> service.edit(owner, 10, new Edit("Lê Thị D", "BANNED")));
+            api(400, "STATUS", "Trạng thái không hợp lệ.", () -> service.edit(admin, 10, new Edit("Lê Thị D", "BANNED")));
             verify(users, never()).name(anyInt(), anyString());
         }
 
@@ -1092,15 +1094,18 @@ class AccountUnitTest {
         @DisplayName("UTC-ACC-101: Họ tên trống")
         void acc101() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
-            api(400, "NAME", NAME_RULE, () -> service.edit(owner, 10, new Edit("   ", null)));
+            api(400, "NAME", NAME_RULE, () -> service.edit(admin, 10, new Edit("   ", null)));
             neverAudit();
         }
 
         @Test
-        @DisplayName("UTC-ACC-102: Nhân viên của Owner khác")
+        @DisplayName("UTC-ACC-102: Admin đổi trạng thái của chính mình")
         void acc102() {
-            given(acc(11, "STAFF", "ACTIVE", 3));
-            api(403, "OWNERSHIP", OWNERSHIP, () -> service.edit(owner, 11, new Edit("Nhân viên", null)));
+            given(acc(1, "ADMIN", "ACTIVE", null));
+            api(400, "SELF_LOCK", "Không thể thay trạng thái tài khoản của chính mình.",
+                    () -> service.edit(admin, 1, new Edit("Quản trị", "DISABLED")));
+            verify(users, never()).name(anyInt(), anyString());
+            verify(users, never()).status(anyInt(), anyString());
         }
 
         @Test

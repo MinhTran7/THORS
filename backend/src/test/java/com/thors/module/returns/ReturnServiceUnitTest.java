@@ -316,16 +316,19 @@ class ReturnServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-RET-029: Customer cannot process returns (FORBIDDEN)")
+    @DisplayName("UTC-RET-029: Customer and the removed STAFF role cannot process returns (FORBIDDEN)")
     void processReturnRequest_customer_forbidden() {
-        when(sessionAccess.current()).thenReturn(account(10, "CUSTOMER"));
+        // STAFF đã bị bỏ khỏi hệ thống (thay bằng FAMILY_MEMBER) nên cũng bị chặn như khách
+        for (String role : java.util.List.of("CUSTOMER", "STAFF")) {
+            when(sessionAccess.current()).thenReturn(account(10, role));
 
-        ApiException ex = assertThrows(ApiException.class,
-                () -> service.processReturnRequest(10, action("APPROVE")));
+            ApiException ex = assertThrows(ApiException.class,
+                    () -> service.processReturnRequest(10, action("APPROVE")));
 
-        assertEquals(403, ex.status);
-        assertEquals("FORBIDDEN", ex.code);
-        assertEquals("Chỉ Quản lý (Owner/Admin) hoặc Nhân viên (Staff) mới có quyền xử lý hoàn hàng.", ex.getMessage());
+            assertEquals(403, ex.status);
+            assertEquals("FORBIDDEN", ex.code);
+            assertEquals("Chỉ Quản lý (Owner/Admin) hoặc Thành viên gia đình mới có quyền xử lý hoàn hàng.", ex.getMessage());
+        }
         verify(repo, never()).findReturnRequestById(anyInt());
     }
 
@@ -519,9 +522,9 @@ class ReturnServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-RET-044: Staff fixes the refund account")
-    void updateRefundInfo_staffFixesWrongAccount_savedAndAudited() {
-        when(sessionAccess.current()).thenReturn(account(1, "STAFF"));
+    @DisplayName("UTC-RET-044: Family member fixes the refund account")
+    void updateRefundInfo_familyMemberFixesWrongAccount_savedAndAudited() {
+        when(sessionAccess.current()).thenReturn(account(1, "FAMILY_MEMBER"));
         existingReturn("RECEIVED");
 
         service.updateRefundInfo(10, refundInfo("VCB", "0123 456 789", "Nguyễn Văn Đông"));
@@ -541,7 +544,7 @@ class ReturnServiceUnitTest {
 
         assertEquals(403, ex.status);
         assertEquals("FORBIDDEN", ex.code);
-        assertEquals("Chỉ Quản lý hoặc Nhân viên mới sửa được thông tin nhận tiền.", ex.getMessage());
+        assertEquals("Chỉ Quản lý hoặc Thành viên gia đình mới sửa được thông tin nhận tiền.", ex.getMessage());
         verify(repo, never()).updateRefundInfo(anyInt(), any(), any(), any());
     }
 

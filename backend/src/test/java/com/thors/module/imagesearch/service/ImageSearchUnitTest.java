@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.thors.common.ApiException;
 import com.thors.module.imagesearch.color.ColorClassifier;
@@ -12,9 +14,13 @@ import com.thors.module.imagesearch.color.ProductGroup;
 import com.thors.module.imagesearch.color.TypeClassifier;
 import com.thors.module.imagesearch.config.ImageSearchProperties;
 import com.thors.module.imagesearch.controller.ImageSearchController;
+import com.thors.module.imagesearch.model.BackgroundRemoverAccess;
 import com.thors.module.imagesearch.model.ImageDecoder;
 import com.thors.module.imagesearch.model.ImageEncoder;
 import com.thors.module.imagesearch.model.ImageEncoder.Vectors;
+import com.thors.module.imagesearch.model.SiglipPreprocessor;
+import com.thors.module.imagesearch.model.SiglipPreprocessor.Filter;
+import com.thors.module.imagesearch.model.SiglipPreprocessor.Pixels;
 import com.thors.module.imagesearch.repository.ImageSearchRepository;
 import com.thors.module.imagesearch.repository.ImageSearchRepository.CatalogImage;
 import com.thors.module.imagesearch.repository.ImageSearchRepository.ProductRoot;
@@ -28,7 +34,9 @@ import com.thors.module.shop.repository.ShopRepository;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -1271,6 +1279,285 @@ class ImageSearchUnitTest {
             } finally {
                 server.stop(0);
             }
+        }
+    }
+
+    // ===================================================================================
+    // Tiền xử lý ảnh, xóa nền, màu và nhóm hàng (UTC-IMG-073..084).
+    // Các bước tính toán phải ra cùng số với PIL / rembg (Python) đã dùng khi đánh giá mô hình;
+    // giá trị chuẩn sinh bằng D:\image-search-eval\gen_backend_resources.py và gen_cutout_fixture.py.
+    // ===================================================================================
+
+    static byte[] resource(String path) throws IOException {
+        try (InputStream in = ImageSearchUnitTest.class.getResourceAsStream(path)) {
+            return in.readAllBytes();
+        }
+    }
+
+    static JsonNode json(String path) throws IOException {
+        return new ObjectMapper().readTree(resource(path));
+    }
+
+    static Pixels fixtureImage() throws IOException {
+        return Pixels.of(ImageDecoder.decode(resource("/imagesearch/preprocess-fixture.png")));
+    }
+
+    /** Mặt nạ 320x320 của mô hình xóa nền, phóng về cỡ ảnh fixture bằng Lanczos. */
+    static int[] fixtureMask(Pixels image) throws IOException {
+        // Đọc thẳng giá trị điểm ảnh xám (getRGB của Java sẽ chỉnh gamma ảnh xám, làm lệch số)
+        BufferedImage m = ImageIO.read(new java.io.ByteArrayInputStream(resource("/imagesearch/cutout-mask-320.png")));
+        int[] values = m.getRaster().getSamples(0, 0, m.getWidth(), m.getHeight(), 0, (int[]) null);
+        Pixels mask320 = new Pixels(m.getWidth(), m.getHeight(), new int[][] {values});
+        return mask320.resize(image.width(), image.height(), Filter.LANCZOS).channels()[0];
+    }
+
+    static double mean(int[] a) {
+        double s = 0;
+        for (int v : a) s += v;
+        return s / a.length;
+    }
+
+    // ===================================================================================
+    // SiglipPreprocessor.toTensor(BufferedImage image)
+    // ===================================================================================
+    @Nested
+    @DisplayName("SiglipPreprocessor.toTensor")
+    class ToTensorTests {
+
+        @Test
+        @DisplayName("UTC-IMG-073: Resize 224 bicubic + chuẩn hóa khớp PIL (sai số dưới 1 mức màu)")
+        void img073() throws Exception {
+            BufferedImage image = ImageDecoder.decode(resource("/imagesearch/preprocess-fixture.png"));
+            JsonNode expected = json("/imagesearch/preprocess-expected.json");
+            float[] t = SiglipPreprocessor.toTensor(image);
+            int n = SiglipPreprocessor.SIZE * SiglipPreprocessor.SIZE;
+            assertEquals(3 * n, t.length);
+
+            // 1 mức màu (1/255) sau chuẩn hóa = 2/255 ≈ 0,0078
+            double oneLevel = 2.0 / 255;
+            for (JsonNode s : expected.path("samples")) {
+                int idx = s.path("c").asInt() * n + s.path("y").asInt() * SiglipPreprocessor.SIZE + s.path("x").asInt();
+                assertEquals(s.path("value").asDouble(), t[idx], oneLevel + 1e-6, "điểm " + s);
+            }
+            for (int c = 0; c < 3; c++) {
+                double sum = 0;
+                for (int i = 0; i < n; i++) sum += t[c * n + i];
+                assertEquals(expected.path("channelMeans").get(c).asDouble(), sum / n, 0.002, "trung bình kênh " + c);
+            }
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-074: Ảnh một màu giữ nguyên giá trị sau resize (hệ số lọc cộng lại bằng 1)")
+        void img074() {
+            BufferedImage img = new BufferedImage(640, 480, BufferedImage.TYPE_INT_RGB);
+            for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) img.setRGB(x, y, 0xFF8040);
+            float[] t = SiglipPreprocessor.toTensor(img);
+            int n = SiglipPreprocessor.SIZE * SiglipPreprocessor.SIZE;
+            assertEquals((255 / 255.0 - 0.5) / 0.5, t[0], 1e-6);
+            assertEquals((128 / 255.0 - 0.5) / 0.5, t[n + 123], 1e-6);
+            assertEquals((64 / 255.0 - 0.5) / 0.5, t[2 * n + n - 1], 1e-6);
+        }
+    }
+
+    // ===================================================================================
+    // SiglipPreprocessor.thumbnailSize(int width, int height, int max)
+    // ===================================================================================
+    @Nested
+    @DisplayName("SiglipPreprocessor.thumbnailSize")
+    class ThumbnailSizeTests {
+
+        @Test
+        @DisplayName("UTC-IMG-075: Thu nhỏ về 768 giữ tỉ lệ, làm tròn giống PIL Image.thumbnail")
+        void img075() throws Exception {
+            Method m = SiglipPreprocessor.class.getDeclaredMethod("thumbnailSize", int.class, int.class, int.class);
+            m.setAccessible(true);
+            int[][] cases = { // {w, h, w PIL, h PIL}
+                {800, 1038, 592, 768}, {2048, 2048, 768, 768}, {1536, 2048, 576, 768}, {1280, 996, 768, 598},
+                {4000, 3000, 768, 576}, {300, 1000, 230, 768}, {769, 100, 768, 100}, {1000, 333, 768, 256}};
+            for (int[] c : cases) {
+                int[] got = (int[]) m.invoke(null, c[0], c[1], 768);
+                assertArrayEquals(new int[] {c[2], c[3]}, got, c[0] + "x" + c[1]);
+            }
+            assertNull(m.invoke(null, 768, 500, 768), "ảnh đã vừa thì không thu nhỏ");
+        }
+    }
+
+    // ===================================================================================
+    // Pixels.resize(int outW, int outH, Filter filter)
+    // ===================================================================================
+    @Nested
+    @DisplayName("Pixels.resize")
+    class ResizeTests {
+
+        @Test
+        @DisplayName("UTC-IMG-076: Resize Lanczos về 320x320 (đầu vào U²-Net) khớp PIL, sai số tối đa 1 mức màu")
+        void img076() throws Exception {
+            Pixels small = fixtureImage().resize(320, 320, Filter.LANCZOS);
+            JsonNode e = json("/imagesearch/cutout-expected.json").path("lanczos320");
+            for (JsonNode s : e.path("samples")) {
+                int v = small.channels()[s.path("c").asInt()][s.path("y").asInt() * 320 + s.path("x").asInt()];
+                assertEquals(s.path("v").asInt(), v, 1, "điểm " + s);
+            }
+            for (int c = 0; c < 3; c++) {
+                assertEquals(e.path("means").get(c).asDouble(), mean(small.channels()[c]), 0.05);
+            }
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-077: Phóng mặt nạ 320x320 về cỡ ảnh bằng Lanczos khớp PIL")
+        void img077() throws Exception {
+            Pixels image = fixtureImage();
+            int[] m = fixtureMask(image);
+            JsonNode e = json("/imagesearch/cutout-expected.json").path("mask");
+            assertEquals(e.path("width").asInt() * e.path("height").asInt(), m.length);
+            for (JsonNode s : e.path("samples")) {
+                assertEquals(s.path("v").asInt(), m[s.path("y").asInt() * image.width() + s.path("x").asInt()], 1, "điểm " + s);
+            }
+            assertEquals(e.path("mean").asDouble(), mean(m), 0.05);
+        }
+    }
+
+    // ===================================================================================
+    // BackgroundRemover.cutout(Pixels image, int[] mask)
+    // ===================================================================================
+    @Nested
+    @DisplayName("BackgroundRemover.cutout")
+    class CutoutTests {
+
+        @Test
+        @DisplayName("UTC-IMG-078: Cắt sát sản phẩm, dán nền trắng, chừa lề 8%, đệm vuông: khớp PIL")
+        void img078() throws Exception {
+            Pixels image = fixtureImage();
+            Pixels cut = BackgroundRemoverAccess.cutout(image, fixtureMask(image));
+            JsonNode e = json("/imagesearch/cutout-expected.json").path("cutout");
+            assertEquals(e.path("side").asInt(), cut.width());
+            assertEquals(cut.width(), cut.height());
+            for (JsonNode s : e.path("samples")) {
+                int v = cut.channels()[s.path("c").asInt()][s.path("y").asInt() * cut.width() + s.path("x").asInt()];
+                assertEquals(s.path("v").asInt(), v, 1, "điểm " + s);
+            }
+            for (int c = 0; c < 3; c++) {
+                assertEquals(e.path("means").get(c).asDouble(), mean(cut.channels()[c]), 0.05);
+            }
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-079: Không tìm thấy sản phẩm (vùng < 1% ảnh) thì không cắt, dùng ảnh gốc")
+        void img079() throws Exception {
+            Pixels image = fixtureImage();
+            int[] m = new int[image.width() * image.height()];
+            m[5] = 255;
+            assertNull(BackgroundRemoverAccess.cutout(image, m));
+        }
+    }
+
+    // ===================================================================================
+    // BackgroundRemover.toMask(float[] pred)
+    // ===================================================================================
+    @Nested
+    @DisplayName("BackgroundRemover.toMask")
+    class ToMaskTests {
+
+        @Test
+        @DisplayName("UTC-IMG-080: Đầu ra mô hình -> mặt nạ: chuẩn hóa min-max, nhân 255 bỏ phần lẻ như numpy astype(uint8)")
+        void img080() {
+            assertArrayEquals(new int[] {0, 127, 255, 63}, BackgroundRemoverAccess.toMask(new float[] {-2f, 0f, 2f, -1f}));
+            assertArrayEquals(new int[] {0, 0}, BackgroundRemoverAccess.toMask(new float[] {3f, 3f}));
+        }
+    }
+
+    // ===================================================================================
+    // BackgroundRemover.blend(int background, int value, int alpha)
+    // ===================================================================================
+    @Nested
+    @DisplayName("BackgroundRemover.blend")
+    class BlendTests {
+
+        @Test
+        @DisplayName("UTC-IMG-081: Trộn với nền trắng theo công thức của Pillow")
+        void img081() {
+            assertEquals(255, BackgroundRemoverAccess.blend(255, 0, 0));
+            assertEquals(0, BackgroundRemoverAccess.blend(255, 0, 255));
+            assertEquals(128, BackgroundRemoverAccess.blend(255, 0, 127)); // (255*128 + 128) / 255 làm tròn
+            assertEquals(100, BackgroundRemoverAccess.blend(255, 100, 255));
+        }
+    }
+
+    // ===================================================================================
+    // ColorNames.familyOf(String dbColor)
+    // ===================================================================================
+    @Nested
+    @DisplayName("ColorNames.familyOf")
+    class FamilyOfTests {
+
+        @Test
+        @DisplayName("UTC-IMG-082: Tên màu người bán nhập được quy về đúng nhóm màu")
+        void img082() {
+            assertEquals("den", ColorNames.familyOf("đen"));
+            assertEquals("den", ColorNames.familyOf("Đen"));
+            assertEquals("xanh", ColorNames.familyOf("Xanh Đậm"));
+            assertEquals("xanh", ColorNames.familyOf("Xanh Da Trời"));
+            assertEquals("xanh", ColorNames.familyOf("Xanh navy"));
+            assertEquals("xanh-la", ColorNames.familyOf("Xanh Lá Cây"));
+            assertEquals("do", ColorNames.familyOf("Đỏ Mận"));
+            assertEquals("trang", ColorNames.familyOf("Trắng"));
+            assertEquals("trang", ColorNames.familyOf("trắng kem"));
+            assertEquals("be", ColorNames.familyOf("Be"));
+            assertEquals("be", ColorNames.familyOf("Kem"));
+            assertEquals("nau", ColorNames.familyOf("Nâu"));
+            assertEquals("hong", ColorNames.familyOf("Hồng"));
+            assertEquals("tim", ColorNames.familyOf("Tím"));
+            assertEquals("vang", ColorNames.familyOf("Vàng"));
+            assertEquals("xam", ColorNames.familyOf("Xám"));
+            assertNull(ColorNames.familyOf("Họa tiết"));
+            assertNull(ColorNames.familyOf(""));
+            assertNull(ColorNames.familyOf(null));
+        }
+    }
+
+    // ===================================================================================
+    // ProductGroup.of(String categoryName, String productName)
+    // ===================================================================================
+    @Nested
+    @DisplayName("ProductGroup.of")
+    class ProductGroupTests {
+
+        @Test
+        @DisplayName("UTC-IMG-083: Nhóm hàng đoán theo danh mục / tên sản phẩm của shop")
+        void img083() {
+            assertEquals(ProductGroup.FOOTWEAR, ProductGroup.of("Giày Da Nam", "Giày Da Nam Dáng Mũi Nhọn"));
+            assertEquals(ProductGroup.FOOTWEAR, ProductGroup.of("Dép Quai Hậu Trẻ Em", "Dép Sục Trẻ Em"));
+            assertEquals(ProductGroup.HANDBAG, ProductGroup.of("Túi Xách Nữ", "Túi Xách Nữ (Charm Hoa)"));
+            assertEquals(ProductGroup.BACKPACK, ProductGroup.of("Balo Trẻ Em", "Balo Học Sinh Nữ (Charm Gấu Trắng)"));
+            assertEquals(ProductGroup.BELT, ProductGroup.of("Thắt Lưng Nam", "Mặt Thắt Lưng Nam (Hình A)"));
+            assertEquals(ProductGroup.CLOTHES, ProductGroup.of("Áo", "Áo Thun Cổ Tròn Basic"));
+        }
+    }
+
+    // ===================================================================================
+    // ColorClassifier.loadDefault() / guess(float[] imageVector, ProductGroup group)
+    // ===================================================================================
+    @Nested
+    @DisplayName("ColorClassifier.loadDefault / guess")
+    class ColorClassifierTests {
+
+        @Test
+        @DisplayName("UTC-IMG-084: Bảng vector màu đọc được; ảnh trùng vector câu 'màu đỏ' thì đoán ra đỏ")
+        void img084() throws Exception {
+            ColorClassifier c = ColorClassifier.loadDefault();
+            assertEquals(14, c.colors().size());
+            Method textVector = ColorClassifier.class.getDeclaredMethod("textVector", ProductGroup.class, String.class);
+            textVector.setAccessible(true);
+            for (ProductGroup g : new ProductGroup[] {ProductGroup.BACKPACK, ProductGroup.FOOTWEAR, ProductGroup.HANDBAG, ProductGroup.CLOTHES}) {
+                float[] red = (float[]) textVector.invoke(c, g, "do");
+                double norm = 0;
+                for (float f : red) norm += f * f;
+                assertEquals(1.0, norm, 1e-3, "vector đã chuẩn hóa");
+                ColorClassifier.Guess guess = c.guess(red, g);
+                assertEquals("do", guess.key(), g.name());
+                assertEquals("Đỏ", guess.name());
+            }
+            assertNull(c.guess(new float[768], ProductGroup.BELT), "mặt thắt lưng không kiểm màu");
         }
     }
 }
