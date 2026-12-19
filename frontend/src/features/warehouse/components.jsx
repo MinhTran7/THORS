@@ -21,10 +21,11 @@ import {
   Tab,
   Tabs,
   TextField,
+  Tooltip,
   Typography
 } from '@mui/material';
 import { Pager } from 'features/account/components/Blocks';
-import { statusText, number } from './model';
+import { statusText, number, enableLink, productHidden } from './model';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -138,6 +139,34 @@ export function StatusTabs({ tabs, value, onChange }) {
   );
 }
 // label: tên trạng thái đã tính sẵn (vd. docStatusLabel theo người xem); không có thì lấy theo trạng thái + loại phiếu
+/**
+ * Nhãn "Ngừng kinh doanh · bật lại" (bảng chọn hàng, phiếu đặt): bấm mở trang Sản phẩm ở tab mới để bật lại.
+ * then: việc cần làm sau khi bật lại, ghi ở cuối gợi ý.
+ */
+export function StoppedChip({ row, then }) {
+  return (
+    <Tooltip
+      title={`${
+        productHidden(row)
+          ? 'Sản phẩm đang ẩn. Bấm để mở Danh sách sản phẩm, bật Trạng thái sang Hoạt động'
+          : 'Biến thể này đang tắt. Bấm để mở trang sửa sản phẩm, bật lại biến thể'
+      } rồi ${then}.`}
+    >
+      <Chip
+        size="small"
+        color="warning"
+        variant="outlined"
+        label="Ngừng kinh doanh · bật lại"
+        component="a"
+        href={enableLink(row)}
+        target="_blank"
+        rel="noopener"
+        clickable
+      />
+    </Tooltip>
+  );
+}
+
 export function Status({ value, type, label }) {
   return (
     <Chip
@@ -283,8 +312,15 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
   const [localSize, setSize] = useState(20);
   const size = server ? server.size : localSize;
   const page = server ? server.page : localPage;
-  const current = server ? page : Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1));
-  const visible = server ? rows : rows.slice(current * size, (current + 1) * size);
+  // Chia trang theo dòng chính: dòng con (_noIndex, vd màu/size xổ ra dưới sản phẩm) đi kèm dòng cha, không tính vào số dòng mỗi trang.
+  // Nhờ vậy mở rộng một sản phẩm không làm nảy ra "trang 2" trống.
+  const blocks = rows.reduce((acc, row) => {
+    if (row._noIndex && acc.length) acc[acc.length - 1].push(row);
+    else acc.push([row]);
+    return acc;
+  }, []);
+  const current = server ? page : Math.min(page, Math.max(0, Math.ceil(blocks.length / size) - 1));
+  const visible = server ? rows : blocks.slice(current * size, (current + 1) * size).flat();
   // Cột STT (mọi bảng đều có): đếm tiếp theo trang; dòng con (_noIndex, vd biến thể xổ ra dưới sản phẩm) không đánh số
   let counter = current * size;
   const numbers = visible.map((row) => (row._noIndex ? '' : ++counter));
@@ -338,7 +374,7 @@ export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onR
       </TableContainer>
       <Pager
         page={current}
-        total={server ? server.total : rows.length}
+        total={server ? server.total : blocks.length}
         size={size}
         noun="dòng"
         onPage={(p) => (server ? server.onPage(p) : setPage(p))}

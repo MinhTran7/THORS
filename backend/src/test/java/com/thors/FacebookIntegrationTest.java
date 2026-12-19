@@ -49,47 +49,47 @@ class FacebookIntegrationTest {
     @Test void registrationRequiresOtpThenAllowsRepeatLoginWithoutOtp() {
         var p = pending("123");
         assertNull(facebook.login(p));
-        var c = facebook.send(p, "new@example.com");
+        var c = facebook.send(p, "new@gmail.com");
         assertTrue(users.byId(c.userId()).orElseThrow().pending());
         assertTrue(users.byFacebook("123").isEmpty());
-        var result = facebook.finish(p, c, sender.values.get("new@example.com"));
+        var result = facebook.finish(p, c, sender.values.get("new@gmail.com"));
         assertTrue(result.check().success()); assertTrue(result.account().active());
         assertTrue(result.account().verified("EMAIL"));
         assertEquals("CUSTOMER", result.account().role());
         assertEquals(result.account().id(), facebook.login(p).id());
-        assertThrows(ApiException.class, () -> facebook.finish(p, c, sender.values.get("new@example.com")));
+        assertThrows(ApiException.class, () -> facebook.finish(p, c, sender.values.get("new@gmail.com")));
     }
     @Test void wrongAttemptsCommitAndFiveAttemptsLock() {
-        var p = pending("124"); var c = facebook.send(p, "wrong@example.com");
-        String correct = sender.values.get("wrong@example.com");
+        var p = pending("124"); var c = facebook.send(p, "wrong@gmail.com");
+        String correct = sender.values.get("wrong@gmail.com");
         String wrong = "000000".equals(correct) ? "111111" : "000000";
         for (int i=1; i<=5; i++) {
             assertFalse(facebook.finish(p,c,wrong).check().success());
         }
         assertEquals("OTP_LOCKED", facebook.finish(p,c,correct).check().code());
         assertTrue(users.byFacebook("124").isEmpty());
-        assertThrows(ApiException.class, () -> facebook.send(p,"wrong@example.com"));
+        assertThrows(ApiException.class, () -> facebook.send(p,"wrong@gmail.com"));
     }
     @Test void expirationAndResendInvalidateOldCode() {
-        var p = pending("125"); var c = facebook.send(p,"expire@example.com");
+        var p = pending("125"); var c = facebook.send(p,"expire@gmail.com");
         db.update("UPDATE `user` SET verification_expires_at=DATEADD('MINUTE',-1,CURRENT_TIMESTAMP) WHERE user_id=?",c.userId());
-        assertEquals("OTP_EXPIRED",facebook.finish(p,c,sender.values.get("expire@example.com")).check().code());
-        assertThrows(ApiException.class, () -> facebook.send(p,"expire@example.com"));
+        assertEquals("OTP_EXPIRED",facebook.finish(p,c,sender.values.get("expire@gmail.com")).check().code());
+        assertThrows(ApiException.class, () -> facebook.send(p,"expire@gmail.com"));
         db.update("UPDATE audit_log SET performed_at=DATEADD('MINUTE',-2,CURRENT_TIMESTAMP)");
-        var next = facebook.send(p,"expire@example.com");
-        assertEquals("OTP_EXPIRED",facebook.finish(p,c,sender.values.get("expire@example.com")).check().code());
-        assertTrue(facebook.finish(p,next,sender.values.get("expire@example.com")).check().success());
+        var next = facebook.send(p,"expire@gmail.com");
+        assertEquals("OTP_EXPIRED",facebook.finish(p,c,sender.values.get("expire@gmail.com")).check().code());
+        assertTrue(facebook.finish(p,next,sender.values.get("expire@gmail.com")).check().success());
     }
     @Test void existingEmailDoesNotAutoLink() {
-        var a = users.create("CUSTOMER","Customer","!TEST","existing@example.com",null,"ACTIVE",null,null,true);
+        var a = users.create("CUSTOMER","Customer","!TEST","existing@gmail.com",null,"ACTIVE",null,null,true);
         var e = assertThrows(ApiException.class, () -> facebook.send(pending("126"),a.email()));
         assertEquals("FACEBOOK_LINK_REQUIRED",e.code);
         assertTrue(users.byFacebook("126").isEmpty());
     }
     @Test void explicitLinkUsesThorsEmailThenLoginAndBlock() {
-        var a = users.create("CUSTOMER","Customer","!TEST","owner@example.com",null,"ACTIVE",null,null,true);
-        var p = new Pending("127","Someone","different@example.com",SessionUser.from(a),System.currentTimeMillis()+600000);
-        var c = facebook.send(p,"attacker@example.com");
+        var a = users.create("CUSTOMER","Customer","!TEST","owner@gmail.com",null,"ACTIVE",null,null,true);
+        var p = new Pending("127","Someone","different@gmail.com",SessionUser.from(a),System.currentTimeMillis()+600000);
+        var c = facebook.send(p,"attacker@gmail.com");
         assertEquals(a.email(),c.destination());
         assertTrue(facebook.finish(p,c,sender.values.get(a.email())).check().success());
         assertEquals(a.id(),facebook.login(pending("127")).id());
@@ -97,12 +97,12 @@ class FacebookIntegrationTest {
         assertEquals("ACCOUNT_BLOCKED",assertThrows(ApiException.class,()->facebook.login(pending("127"))).code);
     }
     @Test void subjectCannotReuseAnotherSubjectsChallenge() {
-        var p = pending("128"); var c = facebook.send(p,"bound@example.com");
-        assertThrows(ApiException.class, () -> facebook.finish(pending("129"),c,sender.values.get("bound@example.com")));
+        var p = pending("128"); var c = facebook.send(p,"bound@gmail.com");
+        assertThrows(ApiException.class, () -> facebook.finish(pending("129"),c,sender.values.get("bound@gmail.com")));
         assertTrue(users.byFacebook("129").isEmpty());
     }
     @Test void linkIntentInvalidatedByAccountChanges() {
-        var a=users.create("CUSTOMER","Customer","!TEST","change@example.com",null,"ACTIVE",null,null,true);
+        var a=users.create("CUSTOMER","Customer","!TEST","change@gmail.com",null,"ACTIVE",null,null,true);
         var p=new Pending("130","Name",null,SessionUser.from(a),System.currentTimeMillis()+600000);
         var c=facebook.send(p,null);
         users.password(a.id(),"!NEW",false);
@@ -110,7 +110,7 @@ class FacebookIntegrationTest {
     }
     @Test void expiredOAuthContextCannotSendOtp() {
         var p=new Pending("131","Name",null,null,0);
-        assertThrows(ApiException.class,()->facebook.send(p,"expired@example.com"));
+        assertThrows(ApiException.class,()->facebook.send(p,"expired@gmail.com"));
     }
     @Test void oauthCallbackDoesNotAuthenticateBeforeOtp() throws Exception {
         var request=new MockHttpServletRequest(); var response=new MockHttpServletResponse();
@@ -125,11 +125,11 @@ class FacebookIntegrationTest {
         assertNull(session.getAttribute("SPRING_SECURITY_CONTEXT"));
         mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/facebook/email").session(session).contentType("application/json")
-                .content("{\"email\":\"http@example.com\"}")).andExpect(status().isForbidden());
+                .content("{\"email\":\"http@gmail.com\"}")).andExpect(status().isForbidden());
         mvc.perform(post("/api/auth/facebook/email").session(session).with(csrf()).contentType("application/json")
-                .content("{\"email\":\"http@example.com\"}")).andExpect(status().isOk());
+                .content("{\"email\":\"http@gmail.com\"}")).andExpect(status().isOk());
         mvc.perform(post("/api/auth/facebook/verify").session(session).with(csrf()).contentType("application/json")
-                .content("{\"code\":\""+sender.values.get("http@example.com")+"\"}")).andExpect(status().isOk());
+                .content("{\"code\":\""+sender.values.get("http@gmail.com")+"\"}")).andExpect(status().isOk());
         mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isOk());
     }
     @Test void oauthStateRequired() throws Exception {

@@ -205,19 +205,19 @@ class AuthServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-ACC-093: Mật khẩu mới 5 ký tự")
+    @DisplayName("UTC-ACC-093: Mật khẩu mới 7 ký tự (dưới mức tối thiểu 8)")
     void acc093() {
-      api(400, "PASSWORD", "Mật khẩu cần từ 6 đến 64 ký tự.",
-              () -> authService.change(actor, new ChangePassword(GOOD, "Pas@1", "Pas@1")));
+      api(400, "PASSWORD", "Mật khẩu cần ít nhất 8 ký tự.",
+              () -> authService.change(actor, new ChangePassword(GOOD, "Pass@12", "Pass@12")));
       verifyNoPasswordChange();
     }
 
     @Test
-    @DisplayName("UTC-ACC-094: Mật khẩu mới đúng 6 ký tự")
+    @DisplayName("UTC-ACC-094: Mật khẩu mới đúng 8 ký tự")
     void acc094() {
-      when(passwords.matches("Pass@1", OLD_HASH)).thenReturn(false);
-      assertDoesNotThrow(() -> authService.change(actor, new ChangePassword(GOOD, "Pass@1", "Pass@1")));
-      verify(users).password(30, "bcrypt:Pass@1", false);
+      when(passwords.matches("Pass@123", OLD_HASH)).thenReturn(false);
+      assertDoesNotThrow(() -> authService.change(actor, new ChangePassword(GOOD, "Pass@123", "Pass@123")));
+      verify(users).password(30, "bcrypt:Pass@123", false);
       verify(passwordChanges).clear(30);
     }
 

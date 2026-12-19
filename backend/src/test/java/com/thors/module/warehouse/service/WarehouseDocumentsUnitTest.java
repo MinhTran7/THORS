@@ -81,14 +81,10 @@ class WarehouseDocumentsUnitTest {
     }));
   }
 
-  private static void assertError(ApiException e, int status, String code) {
-    assertEquals(status, e.status);
-    assertEquals(code, e.code);
-  }
-
   /** Kiểm mã HTTP, mã lỗi và đúng nguyên văn thông báo lỗi. */
   private static void assertError(ApiException e, int status, String code, String message) {
-    assertError(e, status, code);
+    assertEquals(status, e.status);
+    assertEquals(code, e.code);
     assertEquals(message, e.getMessage());
   }
 
@@ -911,8 +907,7 @@ class WarehouseDocumentsUnitTest {
       int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
       db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
       var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1), new Place(2, 1))));
-      assertEquals(409, e.status);
-      assertTrue(e.getMessage().contains("không có trong lần nhập kho này"), e.getMessage());
+      assertError(e, 409, "WAREHOUSE_CONFLICT", "Có vị trí cho màu/size không có trong lần nhập kho này.");
       assertEquals("APPROVED", status(r));
       assertEquals(0, stock(1));
       assertEquals(0, onShelf(1));
@@ -940,8 +935,8 @@ class WarehouseDocumentsUnitTest {
       int r = approvedReceipt(confirmedOrder(1, 3), 1, 3);
       db.update("UPDATE stock_receipt_item SET scanned_quantity=3 WHERE receipt_id=?", r);
       var e = fails(() -> service.receive(OWNER, r, null, null, false, List.of()));
-      assertEquals(409, e.status);
-      assertTrue(e.getMessage().contains("chưa chọn chỗ để"), e.getMessage());
+      assertError(e, 409, "WAREHOUSE_CONFLICT",
+          V1 + ": chưa chọn chỗ để. Hãy chọn ít nhất một tầng ở kệ chính hoặc Khu tạm; kho hết chỗ thì tạo Khu tạm.");
       assertEquals("APPROVED", status(r));
       assertEquals(0, stock(1));
     }
@@ -955,6 +950,48 @@ class WarehouseDocumentsUnitTest {
       run(() -> service.receive(OWNER, r, null, null, false, List.of(new Place(1, 1), new Place(1, 1))));
       assertEquals(3, stock(1));
       assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM product_location WHERE detail_id=1", Integer.class));
+    }
+  }
+
+  // ---------- phiếu đặt có hàng ngừng kinh doanh ----------
+  @Nested
+  @DisplayName("submit / confirm - phiếu đặt có hàng ngừng kinh doanh")
+  class StoppedItems {
+    private static final String STOPPED = "Phiếu có hàng đang ngừng kinh doanh: ";
+    private static final String STOPPED_HINT = ". Bật lại bên Sản phẩm hoặc xóa khỏi phiếu rồi mới đặt được.";
+    /** Trạng thái tắt bán của sản phẩm / biến thể. */
+    private static final String OFF = "INACTIVE";
+
+    @Test
+    @DisplayName("UTC063 - A - OWNER xác nhận phiếu đặt có sản phẩm đang ẩn → 409, chỉ liệt kê dòng ngừng bán, phiếu giữ nháp")
+    void utc063() {
+      int po = draftOrder(OWNER, 1, 10, 4, 5);
+      db.update("UPDATE product SET status=? WHERE product_id=10", OFF);
+      var e = fails(() -> docs.confirm(OWNER, po));
+      assertError(e, 409, "WAREHOUSE_CONFLICT", STOPPED + V1 + STOPPED_HINT);
+      assertEquals("DRAFT", status(po));
+      assertEquals(0, audits("DOCUMENT_CONFIRM", po));
+    }
+
+    @Test
+    @DisplayName("UTC064 - A - FAMILY_MEMBER gửi xác nhận phiếu đặt có màu/size đã tắt → 409, phiếu giữ nháp")
+    void utc064() {
+      int po = draftOrder(FAMILY, 1, 3, 2, 3);
+      db.update("UPDATE product_detail SET status=? WHERE detail_id=2", OFF);
+      var e = fails(() -> docs.submit(FAMILY, po));
+      assertError(e, 409, "WAREHOUSE_CONFLICT", STOPPED + V2 + STOPPED_HINT);
+      assertEquals("DRAFT", status(po));
+    }
+
+    @Test
+    @DisplayName("UTC065 - N - Lưu nháp có hàng ngừng bán vẫn được; bật bán lại thì xác nhận được")
+    void utc065() {
+      db.update("UPDATE product_detail SET status=? WHERE detail_id=1", OFF);
+      int po = draftOrder(OWNER, 1, 10);
+      assertEquals("DRAFT", status(po));
+      db.update("UPDATE product_detail SET status='ACTIVE' WHERE detail_id=1");
+      run(() -> docs.confirm(OWNER, po));
+      assertEquals("CONFIRMED", status(po));
     }
   }
 }

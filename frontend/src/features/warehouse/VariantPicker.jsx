@@ -25,21 +25,9 @@ import { CloseOutlined, PictureOutlined } from '@ant-design/icons';
 import { Pager } from 'features/account/components/Blocks';
 import CategoryTreeSelect from 'components/CategoryTreeSelect';
 import { api } from 'services/http';
-import { money, number, variantLabel, when } from './model';
+import { money, number, stoppedVariant as stopped, variantLabel, when } from './model';
 
-import { useAutoHide, ERROR_MS } from './components';
-
-/** Hàng ngừng kinh doanh (sản phẩm hoặc biến thể đang tắt) không đặt được cho tới khi bật lại bên Sản phẩm. */
-const stopped = (r) => r.product_status !== 'ACTIVE' || r.variant_status !== 'ACTIVE';
-
-/**
- * Sản phẩm tắt → Danh sách sản phẩm, mở sẵn tab "Đã ẩn" và tìm đúng mã #ID (chỉ còn 1 dòng, có công tắc Trạng thái);
- * chỉ biến thể tắt → trang sửa đúng sản phẩm đó.
- */
-const enableLink = (r) =>
-  r.product_status !== 'ACTIVE'
-    ? `/products?${new URLSearchParams({ tab: 'INACTIVE', q: `#${r.product_id}` })}`
-    : `/products/${r.product_id}/edit`;
+import { useAutoHide, ERROR_MS, StoppedChip } from './components';
 
 /** Open orders of other suppliers that make up a variant's "Đang đặt NCC khác" number. */
 function OtherOrdersDialog({ row, onClose }) {
@@ -350,27 +338,7 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
                       <Thumb row={r} onOpen={setPhotoOf} />
                       <Box>
                         {variantLabel(r)} {onForm && <Chip size="small" label="Đã có trên phiếu" />}
-                        {off && (
-                          <Tooltip
-                            title={
-                              r.product_status !== 'ACTIVE'
-                                ? 'Sản phẩm đang ẩn. Bấm để mở Danh sách sản phẩm, bật Trạng thái sang Hoạt động rồi quay lại đây để chọn.'
-                                : 'Biến thể này đang tắt. Bấm để mở trang sửa sản phẩm, bật lại biến thể rồi quay lại đây để chọn.'
-                            }
-                          >
-                            <Chip
-                              size="small"
-                              color="warning"
-                              variant="outlined"
-                              label="Ngừng kinh doanh · bật lại"
-                              component="a"
-                              href={enableLink(r)}
-                              target="_blank"
-                              rel="noopener"
-                              clickable
-                            />
-                          </Tooltip>
-                        )}
+                        {off && <StoppedChip row={r} then="quay lại đây để chọn" />}
                       </Box>
                     </Stack>
                   </TableCell>

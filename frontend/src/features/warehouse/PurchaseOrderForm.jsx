@@ -23,8 +23,8 @@ import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { createCategory, getCategories } from 'services/categoryService';
 import { useWarehouse } from './WarehouseContext';
-import { Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
-import { docCode, money, number, supplierKey, variantLabel } from './model';
+import { Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS, StoppedChip } from './components';
+import { docCode, money, number, stoppedVariant, supplierKey, variantLabel } from './model';
 import VariantPicker from './VariantPicker';
 import QuickCreateDialog from './QuickCreateDialog';
 import ExcelImportDialog from './ExcelImportDialog';
@@ -210,6 +210,18 @@ export default function PurchaseOrderForm({ document, onClose }) {
   const qtyBad = (i) => !/^\d+$/.test(String(i.quantity)) || Number(i.quantity) < 1 || Number(i.quantity) > 1000000;
   const priceBad = (i) => !/^\d{1,12}$/.test(String(i.unitPrice));
   const amount = items.reduce((n, i) => n + Number(i.quantity || 0) * Number(i.unitPrice || 0), 0);
+  // Hàng ngừng kinh doanh trên phiếu (vd. phiếu sao chép từ đơn cũ): lưu nháp được, nhưng chưa gửi / xác nhận đặt được
+  // cho tới khi bật lại bên Sản phẩm hoặc xóa dòng đó.
+  const infoOf = (item) => variantById.get(item.detailId) || item.info;
+  const stoppedLines = items.filter((i) => stoppedVariant(infoOf(i)));
+  const hasStopped = stoppedLines.length > 0;
+  // Bật lại ở tab khác rồi quay về: tải lại danh sách hàng để nhãn và nút cập nhật theo
+  useEffect(() => {
+    if (!hasStopped) return undefined;
+    const refresh = () => reload().catch(() => {});
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [hasStopped, reload]);
 
   // confirmNow: chủ cửa hàng lưu rồi xác nhận đặt hàng luôn (không cần mở lại phiếu nháp).
   // sendNow: người nhà lưu rồi gửi chủ cửa hàng luôn (phiếu thành "Nháp - đã gửi", chủ cửa hàng nhận thông báo).
@@ -423,7 +435,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                 </TableHead>
                 <TableBody>
                   {items.map((item, idx) => {
-                    const v = variantById.get(item.detailId) || item.info;
+                    const v = infoOf(item);
                     const label = v ? variantLabel(v) : 'Sản phẩm không còn trong danh sách';
                     const isNew = created.some((c) => c.detail_id === item.detailId);
                     return (
@@ -432,7 +444,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                           {idx + 1}
                         </TableCell>
                         <TableCell>
-                          {label}
+                          {label} {stoppedVariant(v) && <StoppedChip row={v} then="quay lại đây, hoặc xóa dòng này khỏi phiếu" />}
                           {isNew && (
                             <Typography variant="caption" color="success.main" component="div">
                               Mới tạo trong catalog
@@ -504,6 +516,15 @@ export default function PurchaseOrderForm({ document, onClose }) {
               minRows={2}
               slotProps={{ htmlInput: { maxLength: 255 } }}
             />
+            {hasStopped && (
+              <Alert severity="warning">
+                {`Phiếu có ${number(stoppedLines.length)} màu/size đang ngừng kinh doanh: ${stoppedLines
+                  .map((i) => variantLabel(infoOf(i)))
+                  .join('; ')}. Bấm "Ngừng kinh doanh · bật lại" để bật lại, hoặc xóa dòng đó khỏi phiếu, rồi mới ${
+                  owner ? 'xác nhận đặt hàng' : 'gửi chủ cửa hàng'
+                } được. Vẫn lưu nháp được.`}
+              </Alert>
+            )}
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>
         </DialogContent>
@@ -516,12 +537,12 @@ export default function PurchaseOrderForm({ document, onClose }) {
             {saving ? 'Đang lưu…' : reviewing ? 'Lưu thay đổi' : 'Lưu phiếu nháp'}
           </Button>
           {owner && (
-            <Button variant="contained" onClick={() => save(true)} disabled={saving || !supplier || !items.length}>
+            <Button variant="contained" onClick={() => save(true)} disabled={saving || !supplier || !items.length || hasStopped}>
               {saving ? 'Đang lưu…' : 'Lưu và xác nhận đặt hàng'}
             </Button>
           )}
           {!owner && !reviewing && (
-            <Button variant="contained" onClick={() => save(false, true)} disabled={saving || !supplier || !items.length}>
+            <Button variant="contained" onClick={() => save(false, true)} disabled={saving || !supplier || !items.length || hasStopped}>
               {saving ? 'Đang gửi…' : 'Gửi chủ cửa hàng'}
             </Button>
           )}

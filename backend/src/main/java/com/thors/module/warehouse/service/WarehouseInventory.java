@@ -1,5 +1,6 @@
 package com.thors.module.warehouse.service;
 
+import com.thors.module.warehouse.dto.WarehouseRequests;
 import com.thors.module.warehouse.repository.WarehouseStore;
 import com.thors.module.warehouse.util.ParallelReads;
 import static com.thors.module.warehouse.repository.WarehouseStore.*;
@@ -709,8 +710,8 @@ public class WarehouseInventory {
     @Transactional
     public Map<String, Object> threshold(Account a, int detail, Integer min) {
         policy.owner(a);
-        if (min != null && (min < 0 || min > 1_000_000))
-            throw new ApiException(400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
+        if (min != null && (min < 0 || min > WarehouseRequests.MAX_THRESHOLD))
+            throw new ApiException(400, "THRESHOLD", WarehouseRequests.THRESHOLD_RANGE_MESSAGE);
         var old = s.jpa().variants().lockById(detail)
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
         if ("DELETED".equals(old.status)) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy biến thể.");
