@@ -3,9 +3,14 @@
 // Đơn test đều là của Customer A, 1 sản phẩm (ST_VARIANT_ID). Mỗi đơn kết thúc ở trạng thái đóng
 // (Hoàn thành / Bị từ chối / Đã hủy / Hết hạn). ST-ORD-12 chờ đơn online hết hạn (10 phút + tối đa 5 phút);
 // đặt ST_SKIP_EXPIRY=1 để bỏ qua.
-import { ACCOUNTS, BASE, PRODUCT_ID, api, check, createOrder, launch, newPage, notifications, pngFile, recorder, seeText, settle, sleep, uiLogin, variantStock, waitFor } from './st-lib.mjs';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { ACCOUNTS, BASE, OUT, PRODUCT_ID, api, check, createOrder, launch, newPage, notifications, pngFile, recorder, seeText, settle, sleep, uiLogin, variantStock, waitFor } from './st-lib.mjs';
 
 const rec = recorder('order');
+const EVID = path.join(OUT, process.env.ST_EVIDENCE_DIR || 'evidence');
+mkdirSync(EVID, { recursive: true });
+const shot12 = (i) => path.join(EVID, `ST-ORD-12-${i}.png`);
 const browser = await launch();
 const cust = rec.track(await newPage(browser));
 const owner = rec.track(await newPage(browser));
@@ -63,6 +68,9 @@ await rec.tc('ST-ORD-12', async () => {
   }, 20000);
   check(online, 'Không thấy đơn online ở Chờ thanh toán');
   console.log(`   đơn online ${online.orderNumber} (#${online.id}) - kiểm tra hết hạn ở cuối`);
+  // Bằng chứng bước 1 (case báo DEFER nên recorder không tự giữ ảnh): trang chi tiết đơn ở Chờ thanh toán
+  await openDetail(cust, online.id);
+  await cust.screenshot({ path: shot12(1) });
   throw new Error('DEFER');
 });
 
@@ -281,8 +289,9 @@ if (i12 >= 0 && online) {
       await openDetail(cust, online.id);
       await seeText(cust, 'Hết hạn');
       await seeText(cust, 'Hết hạn thanh toán');
+      await cust.screenshot({ path: shot12(2) });
       check(await notified(cust, 'Đơn hàng đã hết hạn', online.id), 'Không có thông báo "Đơn hàng đã hết hạn"');
-      results[i12] = { id: 'ST-ORD-12', result: 'Passed' };
+      results[i12] = { id: 'ST-ORD-12', result: 'Passed', evidence: [shot12(1), shot12(2)] };
     } catch (e) {
       results[i12] = { id: 'ST-ORD-12', result: 'Failed', error: e.message.split('\n')[0] };
     }

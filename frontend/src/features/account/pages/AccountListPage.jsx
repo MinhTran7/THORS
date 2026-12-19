@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import {
   Box,
@@ -103,6 +104,31 @@ export default function AccountListPage() {
   const [creating, setCreating] = useState(false);
   const isAdmin = me.role === 'ADMIN';
   const search = useDebounced(q.trim());
+
+  // Mở từ thông báo "Yêu cầu đặt lại mật khẩu" (/accounts?user=<id>): tìm sẵn theo email của tài khoản đó
+  // để Admin thấy ngay dòng có yêu cầu, kể cả khi nó không nằm ở trang đầu. Đọc xong thì xóa tham số khỏi URL.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusUser = searchParams.get('user');
+  useEffect(() => {
+    if (!focusUser) return;
+    let cancelled = false;
+    accountsApi
+      .detail(focusUser)
+      .then((a) => {
+        if (cancelled || !a?.email) return;
+        setQ(a.email);
+        setRole('');
+        setStatus('');
+        setPage(0);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setSearchParams({}, { replace: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [focusUser, setSearchParams]);
 
   const params = { q: search, role, status, page, size: PAGE_SIZE };
   const list = useSWR(['account-list', params], () => accountsApi.list(params), { keepPreviousData: true, revalidateOnFocus: false });

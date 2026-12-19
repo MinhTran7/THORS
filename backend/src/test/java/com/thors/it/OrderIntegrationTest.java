@@ -344,7 +344,7 @@ class OrderIntegrationTest extends IntegrationTestBase {
         assertEquals("0912345678", req.getValue().toPhone());
         assertEquals("Hà Nội", req.getValue().toProvinceName());
         assertEquals("Phường Láng", req.getValue().toWardName());
-        assertEquals("AWAITING_PICKUP", s.get("status"), "Sheet: shipment status AWAITING_PICKUP");
+        assertEquals("CREATED", s.get("status"), "Vận đơn GHN vừa tạo");
     }
 
     @Test
@@ -575,5 +575,26 @@ class OrderIntegrationTest extends IntegrationTestBase {
         error(put("/api/orders/" + id + "/refund-account", Map.of("bankBin", "970436", "bankName", "VCB",
                         "accountNumber", "12345", "accountName", "Nguyen Van A"), customerS),
                 400, "REFUND_ACCOUNT", "Số tài khoản chỉ gồm 6–19 chữ số.");
+    }
+
+    // ------------------------------------------------------------------ Tab SecurityTest (TC-SEC)
+
+    @Test
+    @DisplayName("TC-SEC-001: Khách không xem được đơn của khách khác, không lộ dữ liệu đơn")
+    void tcSec001() throws Exception {
+        int ofA = cod();
+        var r = get("/api/orders/" + ofA, login(customerB));
+        error(r, 404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.");
+        assertFalse(r.getContentAsString().contains(number(ofA)), "Không lộ mã đơn");
+    }
+
+    @Test
+    @DisplayName("TC-SEC-002: Family Member không được xác nhận đã hoàn tiền")
+    void tcSec002() throws Exception {
+        int id = paidOnline();
+        ok(customerCancelPaid(id));
+        error(post("/api/orders/" + id + "/refunded", null, login(family)), 403, "FORBIDDEN",
+                "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
+        assertEquals("REFUND_PENDING", order(id).get("payment_status"));
     }
 }

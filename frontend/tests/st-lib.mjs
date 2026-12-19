@@ -40,6 +40,8 @@ export const VARIANT_ID = Number(process.env.ST_VARIANT_ID || 44);
 export const PRODUCT_ID = Number(process.env.ST_PRODUCT_ID || 11);
 export const OUT = path.join(here, 'st-output');
 mkdirSync(OUT, { recursive: true });
+// ST_EVIDENCE_DIR: thư mục ảnh bằng chứng của lần chạy (mặc định st-output/evidence)
+const EVIDENCE = path.join(OUT, process.env.ST_EVIDENCE_DIR || 'evidence');
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const today = () => {
@@ -51,11 +53,45 @@ export async function launch() {
   return chromium.launch({ channel: 'chrome', headless: !process.env.ST_HEADED });
 }
 
+// ---------------------------------------------------------------- Ảnh bằng chứng
+// Mọi trang mở bằng newPage được ghi lại thời điểm dùng gần nhất. Khi một test case chạy, ảnh bằng chứng
+// được chụp: (1) ngay trước khi một phiên bị đóng giữa chừng, (2) các trang còn mở đã dùng trong case lúc case xong.
+const allPages = new Set();
+let running = null; // { id, started, shots: [] }
+
+async function evidenceShot(page) {
+  if (!running || page.isClosed() || (page.__lastUsed ?? 0) < running.started) return;
+  if (running.shots.some((s) => s.page === page && s.at >= (page.__lastUsed ?? 0))) return;
+  mkdirSync(EVIDENCE, { recursive: true });
+  const file = path.join(EVIDENCE, `${running.id}-${running.shots.length + 1}.png`);
+  await page.screenshot({ path: file }).catch(() => {});
+  running.shots.push({ page, file, at: Date.now() });
+}
+
 /** Một phiên trình duyệt riêng (cookie riêng) cho một người dùng. */
 export async function newPage(browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'vi-VN' });
   context.setDefaultTimeout(15000);
-  return context.newPage();
+  const page = await context.newPage();
+  // "Đã dùng" = có điều hướng, có click/gõ phím, hoặc gửi request ghi dữ liệu. Không tính các request GET
+  // định kỳ (chuông thông báo, chat...) để trang chỉ mở nền không bị chụp nhầm vào bằng chứng của case khác.
+  const touch = () => (page.__lastUsed = Date.now());
+  touch();
+  page.on('framenavigated', (f) => f === page.mainFrame() && touch());
+  page.on('request', (r) => r.method() !== 'GET' && touch());
+  await page.exposeFunction('__stTouch', touch);
+  await page.addInitScript(() => {
+    for (const ev of ['click', 'keydown', 'change']) document.addEventListener(ev, () => window.__stTouch?.(), true);
+  });
+  allPages.add(page);
+  const close = context.close.bind(context);
+  context.close = async (...args) => {
+    await settle(page, 300).catch(() => {});
+    await evidenceShot(page);
+    allPages.delete(page);
+    return close(...args);
+  };
+  return page;
 }
 
 export async function openLogin(page) {
@@ -206,17 +242,25 @@ export function recorder(suite) {
       const only = process.env.ST_ONLY?.split(',').map((s) => s.trim()).filter(Boolean);
       if (only?.length && !only.includes(id)) return;
       const started = Date.now();
+      running = { id, started, shots: [] };
+      const evidence = async () => {
+        for (const p of allPages) await evidenceShot(p);
+        const files = running.shots.map((s) => s.file);
+        running = null;
+        return files;
+      };
       try {
         await fn();
-        results.push({ id, result: 'Passed', ms: Date.now() - started });
+        results.push({ id, result: 'Passed', ms: Date.now() - started, evidence: await evidence() });
         console.log(`PASS ${id}`);
       } catch (e) {
         // Test chỉ chạy được một phần (bước sau cần cho phép riêng): ghi Pending kèm lý do
         if (String(e?.message).startsWith('PARTIAL:')) {
-          results.push({ id, result: 'Pending', reason: e.message.slice(8).trim() });
+          results.push({ id, result: 'Pending', reason: e.message.slice(8).trim(), evidence: await evidence() });
           console.log(`PENDING ${id}: ${e.message}`);
           return;
         }
+        await evidence();
         const shot = [];
         let i = 0;
         for (const p of pages) {
