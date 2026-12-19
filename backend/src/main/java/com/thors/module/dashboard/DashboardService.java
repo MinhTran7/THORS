@@ -43,7 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class DashboardService {
 
     static final int MAX_RANGE_DAYS = 366;
-    private static final int STOCK_ALERTS = 6;
 
     private static final String CHANNEL_SQL =
             "CASE WHEN o.order_type = 'In-Store' THEN 'IN_STORE'"
@@ -492,7 +491,12 @@ public class DashboardService {
     private static final List<String> TOP_PRODUCT_KEYS =
             List.of("productId", "productName", "quantity", "itemsAmount", "revenue", "imageUrl");
     private static final List<String> ALERT_KEYS =
-            List.of("detailId", "productName", "size", "color", "stockQuantity", "sellable", "minStock", "state");
+            List.of("detailId", "productName", "size", "color", "stockQuantity", "sellable", "minStock", "state", "imageUrl");
+
+    // Ảnh chính của sản phẩm (giống bảng "Sản phẩm đã bán") cho từng dòng cảnh báo tồn kho
+    private static final String ALERT_IMAGE =
+            ", (SELECT m.url FROM media m WHERE m.owner_type = 'PRODUCT' AND m.owner_id = p.product_id"
+                    + " AND m.deleted_at IS NULL ORDER BY m.is_primary DESC, m.media_id ASC LIMIT 1) AS imageUrl";
 
     private static List<Map<String, Object>> canonical(List<Map<String, Object>> rows, List<String> keys) {
         List<Map<String, Object>> result = new ArrayList<>();
@@ -543,11 +547,11 @@ public class DashboardService {
                             + " GREATEST(d.stock_quantity - COALESCE(h.held, 0), 0) AS sellable,"
                             + " d.min_stock_quantity AS minStock,"
                             + " CASE WHEN d.stock_quantity = 0 THEN 'OUT' ELSE 'LOW' END AS state"
+                            + ALERT_IMAGE
                             + ACTIVE_VARIANTS
                             + " AND (d.stock_quantity = 0 OR (d.min_stock_quantity IS NOT NULL"
                             + "   AND d.stock_quantity - COALESCE(h.held, 0) <= d.min_stock_quantity))"
-                            + " ORDER BY (d.stock_quantity = 0) DESC, sellable ASC, p.product_name"
-                            + " LIMIT " + STOCK_ALERTS), ALERT_KEYS));
+                            + " ORDER BY (d.stock_quantity = 0) DESC, sellable ASC, p.product_name, d.detail_id"), ALERT_KEYS));
         } catch (BadSqlGrammarException e) {
             // Database chưa chạy migration 2026-11-06_inventory.sql (chưa có cột min_stock_quantity):
             // vẫn báo hết hàng, không báo "sắp hết" vì chưa có ngưỡng.
@@ -565,8 +569,9 @@ public class DashboardService {
             stock.put("alerts", canonical(jdbc.queryForList(
                     "SELECT d.detail_id AS detailId, p.product_name AS productName, d.size, d.color,"
                             + " d.stock_quantity AS stockQuantity, 0 AS sellable, NULL AS minStock, 'OUT' AS state"
+                            + ALERT_IMAGE
                             + ACTIVE_VARIANTS
-                            + " AND d.stock_quantity = 0 ORDER BY p.product_name LIMIT " + STOCK_ALERTS), ALERT_KEYS));
+                            + " AND d.stock_quantity = 0 ORDER BY p.product_name, d.detail_id"), ALERT_KEYS));
         }
         return stock;
     }

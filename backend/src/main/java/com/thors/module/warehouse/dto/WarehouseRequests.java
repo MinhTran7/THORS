@@ -211,7 +211,14 @@ public final class WarehouseRequests {
             @NotNull @Size(min = 1, max = 500) List<@Valid @NotNull CountLine> lines,
             @Pattern(regexp = "[a-f0-9-]{36}") String requestKey) {}
 
-    public record Threshold(@Min(0) @Max(1000000) Integer min) {}
+    /** Ngưỡng tối thiểu của một biến thể: 0 .. MAX_THRESHOLD (null = bỏ ngưỡng). */
+    public static final int MAX_THRESHOLD = 1_000_000;
+    public static final String THRESHOLD_RANGE_MESSAGE = "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.";
+
+    public record Threshold(
+            @Min(value = 0, message = THRESHOLD_RANGE_MESSAGE)
+            @Max(value = MAX_THRESHOLD, message = THRESHOLD_RANGE_MESSAGE)
+            Integer min) {}
 
     public record BarcodeGenerate(@Size(max = 500) List<@Positive Integer> detailIds) {}
 }

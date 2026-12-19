@@ -9,7 +9,6 @@ import {
   Card,
   CardContent,
   CircularProgress,
-  Divider,
   Grid,
   LinearProgress,
   MenuItem,
@@ -29,7 +28,6 @@ import { BarChart } from '@mui/x-charts/BarChart';
 
 import {
   AppstoreOutlined,
-  ArrowRightOutlined,
   ClockCircleOutlined,
   DatabaseOutlined,
   DollarOutlined,
@@ -138,6 +136,17 @@ function EmptyState({ message }) {
 
 // Thẻ tổng quan cùng kiểu thẻ trang Sản phẩm / Danh mục / Kho (components/StatusCard): biểu tượng bên trái, số lớn, dòng chữ nhỏ.
 // highlight (doanh thu) = xanh ngọc; warn (có việc cần xử lý) = cam; còn lại = xám. Thẻ có "to" thì bấm để mở trang đó.
+// Dòng chữ nhỏ dưới số lớn: các ý nối bằng " · " được tách ra, mỗi ý một dòng (xếp dọc)
+const NOTE_SEPARATOR = ' · ';
+function noteLines(note) {
+  if (typeof note !== 'string' || !note) return note;
+  return note.split(NOTE_SEPARATOR).map((part) => (
+    <Box key={part} component="span" sx={{ display: 'block' }}>
+      {part}
+    </Box>
+  ));
+}
+
 function SummaryCard({ label, value, note, icon, highlight, warn, loading, to }) {
   const navigate = useNavigate();
   const tone = warn
@@ -149,7 +158,7 @@ function SummaryCard({ label, value, note, icon, highlight, warn, loading, to })
     <StatusCard
       tab={{ key: label, label, Icon: () => icon, bar: null, ...tone }}
       display={value ?? '—'}
-      hint={loading ? '' : note}
+      hint={loading ? '' : noteLines(note)}
       hintTitle={to ? `Bấm để mở: ${label}` : undefined}
       loading={loading}
       onClick={to ? () => navigate(to) : undefined}
@@ -171,16 +180,6 @@ function InfoRow({ label, value, loading }) {
     </Stack>
   );
 }
-
-const linkButtonSx = {
-  p: 0,
-  minWidth: 0,
-  textTransform: 'none',
-  color: T.cyanText,
-  fontWeight: 700,
-  fontSize: 13,
-  '&:hover': { bgcolor: 'transparent', textDecoration: 'underline' }
-};
 
 // ==========================================
 // THUẾ THEO NĂM (chỉ Owner)
@@ -327,6 +326,29 @@ function TaxCard({ tax }) {
 
 // Số sản phẩm mỗi trang trong bảng "Sản phẩm đã bán"
 const SOLD_PAGE_SIZE = 5;
+// Số biến thể mỗi trang trong bảng "Cảnh báo tồn kho"
+const ALERT_PAGE_SIZE = 5;
+const STOCK_OUT = 'OUT';
+// Màu nhãn trạng thái tồn kho: hết hàng = đỏ, sắp hết = vàng
+const OUT_TAG = { bg: '#FEE2E2', color: '#B91C1C' };
+// Nút "Thêm sản phẩm mới": xanh ngọc nhạt (cùng màu thanh "Tại quầy"); nền nhạt nên chữ tối cho dễ đọc
+const BRAND_BUTTON = { bg: '#8EECF5', hover: '#7DE3EE', text: '#0F172A' };
+const brandButtonSx = {
+  ...primaryButtonSx,
+  bgcolor: BRAND_BUTTON.bg,
+  color: BRAND_BUTTON.text,
+  '&:hover': { ...primaryButtonSx['&:hover'], bgcolor: BRAND_BUTTON.hover, color: BRAND_BUTTON.text }
+};
+// Tiêu đề cột bảng (giống bảng "Sản phẩm đã bán")
+const headCellSx = {
+  bgcolor: C.surface,
+  fontSize: PAGE_TYPE.th,
+  fontWeight: 700,
+  letterSpacing: 0.5,
+  color: C.muted,
+  textTransform: 'uppercase',
+  py: 1.5
+};
 
 function StoreDashboard({ account }) {
   const owner = account?.role === 'OWNER';
@@ -351,6 +373,8 @@ function StoreDashboard({ account }) {
   // Trang đang xem của bảng "Sản phẩm đã bán" (5 sản phẩm / trang); đổi khoảng lọc thì về trang 1
   const [soldPage, setSoldPage] = useState(1);
   useEffect(() => setSoldPage(1), [range.from, range.to, monthly]);
+  // Trang đang xem của bảng "Cảnh báo tồn kho"
+  const [alertPage, setAlertPage] = useState(1);
 
   // silent = tải lại nền (định kỳ / quay lại tab): không hiện thanh tải, lỗi mạng thoáng qua thì bỏ qua
   const load = useCallback(async (dates, isActive = () => true, silent = false) => {
@@ -410,6 +434,12 @@ function StoreDashboard({ account }) {
 
   const sales = data?.sales;
   const stock = data?.stock;
+  // Bảng "Cảnh báo tồn kho": phân trang giống "Sản phẩm đã bán"
+  const alertItems = stock?.alerts ?? [];
+  const alertPages = Math.max(1, Math.ceil(alertItems.length / ALERT_PAGE_SIZE));
+  const alertPageNow = Math.min(alertPage, alertPages);
+  const alertOffset = (alertPageNow - 1) * ALERT_PAGE_SIZE;
+  const alertRows = alertItems.slice(alertOffset, alertOffset + ALERT_PAGE_SIZE);
   const pending = data?.pending;
   const shop = data?.shop;
   // Lọc theo năm: mỗi mốc là một tháng. Nếu backend còn trả theo ngày (chưa khởi động lại) thì gộp tại đây
@@ -465,7 +495,6 @@ function StoreDashboard({ account }) {
               (toNumber(sales.shrinkage) > 0 ? ` · Hao hụt ${money(sales.shrinkage)}` : '') +
               (toNumber(sales.shrinkage) < 0 ? ` · Tìm lại hàng mất bù ${money(-toNumber(sales.shrinkage))}` : '') +
               (toNumber(sales.otherIncome) > 0 ? ` · Thu nhập khác (hàng thừa) ${money(sales.otherIncome)}` : '') +
-              (sales.profitMargin != null ? ` · Biên ${String(sales.profitMargin).replace('.', ',')}%` : '') +
               (toNumber(sales.costMissingItems) > 0 ? ` · ${count(sales.costMissingItems)} dòng chưa có giá vốn` : '')
             : '',
           icon: <RiseOutlined />,
@@ -859,45 +888,106 @@ function StoreDashboard({ account }) {
               ) : (
                 <EmptyState message={loading ? 'Đang tải...' : `Chưa có sản phẩm nào được bán trong ${rangeLabel}.`} />
               )}
-              <Typography sx={{ fontSize: 12, color: T.subtle, mt: 1.25 }}>
-                Doanh thu = tiền bán sản phẩm trong khoảng đã chọn, đã chia giảm giá cấp đơn theo tỷ lệ và trừ tiền hoàn khi khách trả hàng.
-              </Typography>
             </DashboardCard>
 
-            {owner && (
-              <DashboardCard title="Thông tin cửa hàng" subtitle="Đếm trực tiếp từ dữ liệu hiện tại">
-                <Grid container spacing={2.5}>
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <Stack spacing={1.75}>
-                      <InfoRow
-                        label="Sản phẩm đang bán"
-                        value={shop ? `${count(shop.activeProducts)} sản phẩm` : '—'}
-                        loading={loading && !data}
+            {/* STOCK ALERTS — cùng công thức với màn Tồn kho, cùng kiểu bảng với "Sản phẩm đã bán" */}
+            <DashboardCard
+              title="Cảnh báo tồn kho"
+              subtitle={`Theo từng biến thể: hết hàng, hoặc có thể bán ≤ ngưỡng tối thiểu${
+                alertItems.length ? ` (${count(alertItems.length)} biến thể)` : ''
+              }`}
+            >
+              {alertItems.length ? (
+                <>
+                  <Box sx={{ border: `1px solid ${C.border}`, borderRadius: 3, overflow: 'hidden' }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          {['STT', 'Sản phẩm', 'Có thể bán', 'Ngưỡng tối thiểu', 'Trạng thái'].map((h, i) => (
+                            <TableCell key={h} align={i === 0 || i === 4 ? 'center' : i >= 2 ? 'right' : 'left'} sx={headCellSx}>
+                              {h}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {alertRows.map((a, index) => {
+                          const out = a.state === STOCK_OUT;
+                          return (
+                            <TableRow key={a.detailId} hover sx={{ '&:hover': { bgcolor: '#FAFCFE' } }}>
+                              <TableCell align="center" sx={{ py: 1.75, width: 56, fontWeight: 800, color: C.muted }}>
+                                {alertOffset + index + 1}
+                              </TableCell>
+                              <TableCell sx={{ py: 1.25, fontSize: 13.5, fontWeight: 600, color: C.text }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                                  <Box
+                                    component={a.imageUrl ? 'img' : 'span'}
+                                    src={a.imageUrl || undefined}
+                                    alt={a.imageUrl ? a.productName : undefined}
+                                    sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: 2, objectFit: 'cover', bgcolor: C.borderLight, border: `1px solid ${C.border}` }}
+                                  />
+                                  <Box sx={{ minWidth: 0 }}>
+                                    {a.productName}
+                                    <Typography sx={{ fontSize: 12, color: C.muted }}>
+                                      {a.size} / {a.color}
+                                    </Typography>
+                                  </Box>
+                                </Box>
+                              </TableCell>
+                              <TableCell align="right" sx={{ py: 1.75, fontSize: 13.5, fontWeight: 700 }}>
+                                {count(a.sellable)}
+                              </TableCell>
+                              <TableCell align="right" sx={{ py: 1.75, fontSize: 13.5, color: C.muted }}>
+                                {a.minStock == null ? 'Chưa đặt' : count(a.minStock)}
+                              </TableCell>
+                              <TableCell align="center" sx={{ py: 1.75 }}>
+                                <Box
+                                  component="span"
+                                  sx={{
+                                    display: 'inline-block',
+                                    whiteSpace: 'nowrap',
+                                    borderRadius: 1.75,
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    px: 1.25,
+                                    py: 0.35,
+                                    bgcolor: out ? OUT_TAG.bg : T.cream,
+                                    color: out ? OUT_TAG.color : T.creamText
+                                  }}
+                                >
+                                  {out ? 'Hết hàng' : 'Sắp hết'}
+                                </Box>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </Box>
+                  {alertPages > 1 && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 1.5, gap: 1, flexWrap: 'wrap' }}>
+                      <Typography sx={{ fontSize: 12.5, color: C.muted }}>
+                        {`Hiển thị ${alertOffset + 1}–${alertOffset + alertRows.length} / ${count(alertItems.length)} biến thể`}
+                      </Typography>
+                      <Pagination
+                        size="small"
+                        shape="rounded"
+                        count={alertPages}
+                        page={alertPageNow}
+                        onChange={(_, value) => setAlertPage(value)}
                       />
-                      <InfoRow
-                        label="Danh mục đang hoạt động"
-                        value={shop ? `${count(shop.activeCategories)} danh mục` : '—'}
-                        loading={loading && !data}
-                      />
-                    </Stack>
-                  </Grid>
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <Stack spacing={1.75}>
-                      <InfoRow
-                        label="Biến thể bán online"
-                        value={shop ? `${count(shop.onlineVariants)} biến thể` : '—'}
-                        loading={loading && !data}
-                      />
-                      <InfoRow
-                        label="Thành viên đang hoạt động"
-                        value={shop ? `${count(shop.activeMembers)} người` : '—'}
-                        loading={loading && !data}
-                      />
-                    </Stack>
-                  </Grid>
-                </Grid>
-              </DashboardCard>
-            )}
+                    </Box>
+                  )}
+                </>
+              ) : (
+                <EmptyState message={loading && !data ? 'Đang kiểm tra tồn kho...' : 'Không có biến thể nào hết hoặc sắp hết hàng.'} />
+              )}
+              {stock && !stock.thresholdSupported && (
+                <Typography sx={{ fontSize: 12.5, color: T.creamText, mt: 1.25 }}>
+                  Database chưa có ngưỡng tồn tối thiểu (cần chạy migration 2026-11-06_inventory.sql) nên chưa báo được "sắp hết".
+                </Typography>
+              )}
+            </DashboardCard>
           </Stack>
         </Grid>
 
@@ -915,7 +1005,7 @@ function StoreDashboard({ account }) {
             <DashboardCard title="Thao tác nhanh">
               <Stack spacing={1.5}>
                 {owner ? (
-                  <Button component={Link} to="/products/add" fullWidth startIcon={<PlusOutlined />} sx={primaryButtonSx}>
+                  <Button component={Link} to="/products/add" fullWidth startIcon={<PlusOutlined />} sx={brandButtonSx}>
                     Thêm sản phẩm mới
                   </Button>
                 ) : (
@@ -941,76 +1031,32 @@ function StoreDashboard({ account }) {
               </Stack>
             </DashboardCard>
 
-            {/* STOCK ALERTS — cùng công thức với màn Tồn kho */}
-            <DashboardCard title="Cảnh báo tồn kho" subtitle="Theo từng biến thể: hết hàng, hoặc có thể bán ≤ ngưỡng tối thiểu">
-              {stock?.alerts?.length ? (
-                <Stack divider={<Divider sx={{ borderColor: C.borderLight }} />} spacing={1.25}>
-                  {stock.alerts.map((a) => {
-                    const out = a.state === 'OUT';
-                    return (
-                      <Stack key={a.detailId} direction="row" spacing={1.5} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: C.text }} noWrap>
-                            {a.productName}
-                          </Typography>
-                          <Typography sx={{ fontSize: 12, color: C.muted }}>
-                            {a.size} / {a.color}
-                            {!out && ` · Có thể bán ${count(a.sellable)} / ngưỡng ${count(a.minStock)}`}
-                          </Typography>
-                        </Box>
-                        <Box
-                          sx={{
-                            flexShrink: 0,
-                            borderRadius: 1.75,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            px: 1.25,
-                            py: 0.35,
-                            bgcolor: out ? '#FEE2E2' : T.cream,
-                            color: out ? '#B91C1C' : T.creamText
-                          }}
-                        >
-                          {out ? 'Hết hàng' : 'Sắp hết'}
-                        </Box>
-                      </Stack>
-                    );
-                  })}
+            {owner && (
+              <DashboardCard title="Thông tin cửa hàng" subtitle="Đếm trực tiếp từ dữ liệu hiện tại">
+                <Stack spacing={1.75}>
+                  <InfoRow
+                    label="Sản phẩm đang bán"
+                    value={shop ? `${count(shop.activeProducts)} sản phẩm` : '—'}
+                    loading={loading && !data}
+                  />
+                  <InfoRow
+                    label="Danh mục đang hoạt động"
+                    value={shop ? `${count(shop.activeCategories)} danh mục` : '—'}
+                    loading={loading && !data}
+                  />
+                  <InfoRow
+                    label="Biến thể bán online"
+                    value={shop ? `${count(shop.onlineVariants)} biến thể` : '—'}
+                    loading={loading && !data}
+                  />
+                  <InfoRow
+                    label="Thành viên đang hoạt động"
+                    value={shop ? `${count(shop.activeMembers)} người` : '—'}
+                    loading={loading && !data}
+                  />
                 </Stack>
-              ) : (
-                <EmptyState message={loading && !data ? 'Đang kiểm tra tồn kho...' : 'Không có biến thể nào hết hoặc sắp hết hàng.'} />
-              )}
-
-              {stock && (
-                <Stack spacing={0.75} sx={{ mt: 2 }}>
-                  <Typography sx={{ fontSize: 12.5, color: C.muted }}>
-                    Có thể bán: <strong>{count(stock.sellableUnits)}</strong> sản phẩm trên {count(stock.variants)} biến thể đang bán
-                  </Typography>
-                  {!stock.thresholdSupported && (
-                    <Typography sx={{ fontSize: 12.5, color: T.creamText }}>
-                      Database chưa có ngưỡng tồn tối thiểu (cần chạy migration 2026-11-06_inventory.sql) nên chưa báo được "sắp hết".
-                    </Typography>
-                  )}
-                  {stock.thresholdSupported && toNumber(stock.noThreshold) > 0 && (
-                    <Button
-                      component={Link}
-                      to="/warehouse/inventory?state=noThreshold"
-                      endIcon={<ArrowRightOutlined />}
-                      sx={{ ...linkButtonSx, alignSelf: 'flex-start' }}
-                    >
-                      {count(stock.noThreshold)} biến thể chưa đặt ngưỡng tối thiểu
-                    </Button>
-                  )}
-                  <Button
-                    component={Link}
-                    to="/warehouse/inventory"
-                    endIcon={<ArrowRightOutlined />}
-                    sx={{ ...linkButtonSx, alignSelf: 'flex-start' }}
-                  >
-                    Mở màn hình Tồn kho
-                  </Button>
-                </Stack>
-              )}
-            </DashboardCard>
+              </DashboardCard>
+            )}
           </Stack>
         </Grid>
       </Grid>

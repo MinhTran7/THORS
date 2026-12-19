@@ -323,7 +323,8 @@ public class WarehouseOrders {
                 s.jdbc()
                         .queryForList(
                                 """
-                SELECT i.receipt_item_id,i.detail_id,p.product_name,d.color,d.size
+                SELECT i.receipt_item_id,i.detail_id,p.product_id,p.product_name,d.color,d.size,
+                  d.status AS variant_status,p.status AS product_status
                 FROM stock_receipt_item i JOIN product_detail d ON d.detail_id=i.detail_id
                 JOIN product p ON p.product_id=d.product_id WHERE i.receipt_id=?
                 """,
@@ -339,6 +340,10 @@ public class WarehouseOrders {
             row.put("product_name", label.get("product_name"));
             row.put("color", label.get("color"));
             row.put("size", label.get("size"));
+            // Trạng thái bán: giao diện hiện "Ngừng kinh doanh · bật lại" và khóa nút đặt khi hàng đã ngừng
+            row.put("product_id", label.get("product_id"));
+            row.put("variant_status", label.get("variant_status"));
+            row.put("product_status", label.get("product_status"));
             row.put("ordered_quantity", l.ordered);
             row.put("unit_price", l.price);
             row.put("received_exact", l.exact);

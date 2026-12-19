@@ -44,7 +44,7 @@ public class WarehouseLayout {
         policy.view(a);
 
         var variants = s.jdbc().queryForList("""
-SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.stock_quantity,d.status,p.product_name,
+SELECT d.detail_id,d.product_id,d.barcode,d.color,d.size,d.stock_quantity,d.status,p.product_name,p.status AS product_status,
   CASE WHEN COALESCE(l.shelves,0)>0 THEN GREATEST(0,d.stock_quantity) ELSE 0 END AS assigned_quantity,
   CASE WHEN COALESCE(l.shelves,0)=0 THEN GREATEST(0,d.stock_quantity) ELSE 0 END AS unassigned_quantity
 FROM product_detail d JOIN product p ON p.product_id=d.product_id

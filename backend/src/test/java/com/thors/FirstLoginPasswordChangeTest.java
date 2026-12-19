@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.thors.integration.otp.OtpSender;
 import com.thors.module.account.repository.AccountRepository;
-import com.thors.module.account.repository.PasswordChangeRequirementRepository;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +27,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /**
  * Tài khoản do Admin / Owner tạo: xác minh OTP xong, đăng nhập lần đầu bị chặn mọi API cho tới khi đổi
- * mật khẩu (migration 2026-11-18_password_change_required.sql).
+ * mật khẩu (cột user.must_change_password, SQL_v4).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -41,18 +40,6 @@ class FirstLoginPasswordChangeTest {
     @Primary
     Sender testSender() {
       return new Sender();
-    }
-
-    /** H2 không khớp information_schema của MySQL, nên giả lập "đã chạy migration". */
-    @Bean
-    @Primary
-    PasswordChangeRequirementRepository migratedPasswordChanges(JdbcTemplate db) {
-      return new PasswordChangeRequirementRepository(db) {
-        @Override
-        public boolean ready() {
-          return true;
-        }
-      };
     }
   }
 
@@ -81,10 +68,7 @@ class FirstLoginPasswordChangeTest {
 
   @BeforeEach
   void clean() {
-    // Không đặt khóa ngoại để test-schema.sql của các test khác vẫn DROP được bảng user.
-    db.execute("CREATE TABLE IF NOT EXISTS user_password_change_required ("
-            + "user_id INT PRIMARY KEY, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
-    db.update("DELETE FROM user_password_change_required");
+    // Cờ "phải đổi mật khẩu" giờ là cột user.must_change_password (SQL_v4) nên xóa bảng user là đủ
     db.update("DELETE FROM audit_log");
     db.update("DELETE FROM `user`");
     sender.codes.clear();
@@ -116,29 +100,29 @@ class FirstLoginPasswordChangeTest {
 
   @Test
   void accountCreatedByAdminMustChangePasswordAfterFirstLogin() throws Exception {
-    users.create("ADMIN", "Admin", passwords.encode(adminPassword), "admin@example.com", null,
+    users.create("ADMIN", "Admin", passwords.encode(adminPassword), "admin@gmail.com", null,
             "ACTIVE", null, null, true);
     var admin = new MockHttpSession();
-    assertFalse(login("admin@example.com", adminPassword, admin).get("passwordChangeRequired").asBoolean());
+    assertFalse(login("admin@gmail.com", adminPassword, admin).get("passwordChangeRequired").asBoolean());
 
     // 1. Admin tạo tài khoản Owner
     var created = post("/api/accounts", Map.of(
-            "role", "OWNER", "fullName", "Chu Shop", "email", "owner@example.com",
+            "role", "OWNER", "fullName", "Chu Shop", "email", "owner@gmail.com",
             "password", issuedPassword, "confirmPassword", issuedPassword), admin);
     assertEquals(200, created.getStatus(), created.getContentAsString());
-    assertEquals("owner@example.com", body(created).get("email").asText());
+    assertEquals("owner@gmail.com", body(created).get("email").asText());
     assertTrue(body(created).has("mailSent"));
 
     // 2. Đăng nhập lần đầu → xác minh OTP qua email
     var owner = new MockHttpSession();
-    assertTrue(login("owner@example.com", issuedPassword, owner).get("verificationRequired").asBoolean());
+    assertTrue(login("owner@gmail.com", issuedPassword, owner).get("verificationRequired").asBoolean());
     assertEquals(200, post("/api/auth/activation",
-            Map.of("identifier", "owner@example.com", "password", issuedPassword), owner).getStatus());
+            Map.of("identifier", "owner@gmail.com", "password", issuedPassword), owner).getStatus());
     assertEquals(200, post("/api/auth/otp/verify",
-            Map.of("code", sender.codes.get("owner@example.com")), owner).getStatus());
+            Map.of("code", sender.codes.get("owner@gmail.com")), owner).getStatus());
 
     // 3. Đăng nhập lại → bắt đổi mật khẩu, mọi API khác bị chặn
-    var first = login("owner@example.com", issuedPassword, owner);
+    var first = login("owner@gmail.com", issuedPassword, owner);
     assertTrue(first.get("passwordChangeRequired").asBoolean());
     assertTrue(first.get("account").get("passwordChangeRequired").asBoolean());
 
@@ -165,7 +149,7 @@ class FirstLoginPasswordChangeTest {
 
     // 6. Đăng nhập bằng mật khẩu mới → dùng hệ thống bình thường
     var again = new MockHttpSession();
-    assertFalse(login("owner@example.com", ownPassword, again).get("passwordChangeRequired").asBoolean());
+    assertFalse(login("owner@gmail.com", ownPassword, again).get("passwordChangeRequired").asBoolean());
     assertEquals(200, get("/api/accounts/profile", again).getStatus());
   }
 
@@ -173,13 +157,13 @@ class FirstLoginPasswordChangeTest {
   void selfRegisteredCustomerIsNeverForcedToChangePassword() throws Exception {
     var s = new MockHttpSession();
     assertEquals(200, post("/api/auth/register", Map.of(
-            "fullName", "Khach", "identifier", "customer@example.com",
+            "fullName", "Khach", "identifier", "customer@gmail.com",
             "password", ownPassword, "confirmPassword", ownPassword), s).getStatus());
     assertEquals(200, post("/api/auth/otp/verify",
-            Map.of("code", sender.codes.get("customer@example.com")), s).getStatus());
+            Map.of("code", sender.codes.get("customer@gmail.com")), s).getStatus());
 
     var session = new MockHttpSession();
-    assertFalse(login("customer@example.com", ownPassword, session).get("passwordChangeRequired").asBoolean());
+    assertFalse(login("customer@gmail.com", ownPassword, session).get("passwordChangeRequired").asBoolean());
     assertEquals(200, get("/api/accounts/profile", session).getStatus());
   }
 }

@@ -17,6 +17,9 @@ import { NoticeBox, PageHeader } from '../components/Blocks';
 import { C } from 'features/shop/storeTheme';
 import { StoreAccountShell, storeNoticeSx, storePanelSx } from '../components/StoreAccount';
 
+// Câu báo hiện ở trang đăng nhập sau khi đổi mật khẩu thành công
+const PASSWORD_UPDATED_MESSAGE = 'Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.';
+
 const schema = Yup.object({
   currentPassword: Yup.string().required('Nhập mật khẩu hiện tại của bạn.'),
   password: newPassword,
@@ -36,7 +39,7 @@ function requirementsFor(value) {
 
 export default function ChangePasswordPage() {
   useCrumbs(['Hồ sơ', 'Đổi mật khẩu']);
-  const { account, setAccount, logout } = useAuth();
+  const { account, logout } = useAuth();
   // Tài khoản do Admin / Owner tạo: bắt buộc đổi mật khẩu trước khi dùng hệ thống
   const forced = Boolean(account.passwordChangeRequired);
   const navigate = useNavigate();
@@ -51,9 +54,12 @@ export default function ChangePasswordPage() {
       setError('');
       try {
         await accountsApi.changePassword(values);
-        setAccount(null);
+        // Đổi mật khẩu xong server đã hủy mọi phiên. Tải lại hẳn trang đăng nhập (kèm câu báo) thay vì
+        // xóa tài khoản rồi navigate(): React Router cập nhật trang sau, nên trang này (cần đăng nhập) kịp
+        // thấy tài khoản rỗng, tự chuyển sang /login?returnTo=... và câu báo bị mất.
+        // Tải lại thì app hỏi lại server, tự biết là chưa đăng nhập.
         clearCsrf();
-        navigate(`/login?message=${encodeURIComponent('Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.')}`);
+        window.location.replace(`/login?message=${encodeURIComponent(PASSWORD_UPDATED_MESSAGE)}`);
       } catch (e) {
         setError(e.message);
       }

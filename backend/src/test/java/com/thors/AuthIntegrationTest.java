@@ -12,6 +12,7 @@ import com.thors.module.account.entity.Account;
 import com.thors.module.account.repository.AccountRepository;
 import com.thors.module.account.service.AccountService;
 import com.thors.module.auth.entity.OtpChallenge;
+import com.thors.module.auth.entity.PendingRegistration;
 import com.thors.module.auth.service.GoogleAccountService;
 import com.thors.module.auth.service.OtpService;
 import com.thors.module.notification.service.NotificationPublisher;
@@ -78,7 +79,7 @@ class AuthIntegrationTest {
   Map<String, Object> registration(String channel) {
     return Map.of(
             "fullName", "Khách hàng",
-            "identifier", "customer@example.com",
+            "identifier", "customer@gmail.com",
             "password", password,
             "confirmPassword", password);
   }
@@ -95,9 +96,8 @@ class AuthIntegrationTest {
 
   MockHttpSession register(String channel) throws Exception {
     var session = new MockHttpSession();
-    assertEquals(
-            200,
-            request("/api/auth/register", registration(channel), session).getResponse().getStatus());
+    var response = request("/api/auth/register", registration(channel), session).getResponse();
+    assertEquals(200, response.getStatus(), response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
     return session;
   }
 
@@ -118,6 +118,24 @@ class AuthIntegrationTest {
     return s;
   }
 
+  // Đăng ký mới: chưa ghi DB, mã OTP / số lần sai / thời điểm gửi nằm trong session
+  PendingRegistration pending(MockHttpSession s) {
+    return (PendingRegistration) s.getAttribute("PENDING_REGISTRATION");
+  }
+
+  // Tài khoản đã có trong DB nhưng chờ kích hoạt (vd tạo từ trước): OTP kích hoạt lưu trong bảng user
+  MockHttpSession activation(String email) throws Exception {
+    users.create("CUSTOMER", "Khách hàng", passwords.encode(password), email, null, "PENDING_VERIFICATION", null, null, false);
+    var s = new MockHttpSession();
+    var r = request("/api/auth/activation", Map.of("identifier", email, "password", password), s).getResponse();
+    assertEquals(200, r.getStatus(), r.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+    return s;
+  }
+
+  int verifyStatus(MockHttpSession s, String code) throws Exception {
+    return request("/api/auth/otp/verify", Map.of("code", code), s).getResponse().getStatus();
+  }
+
   void verify(MockHttpSession s, String destination) throws Exception {
     assertEquals(
             200,
@@ -128,19 +146,17 @@ class AuthIntegrationTest {
 
   @Test
   void customerPendingCannotUseProtectedRoutes() throws Exception {
+    // Đăng ký xong chưa nhập OTP: chưa có tài khoản trong DB, chưa vào được API cần đăng nhập
     var s = register("EMAIL");
-    var a = users.byIdentifier("customer@example.com").orElseThrow();
-    assertTrue(a.pending());
-    assertFalse(a.passwordHash().contains(password));
-    var response =
-            request("/api/auth/login", Map.of("identifier", a.email(), "password", password), s);
-    assertTrue(
-            json.readTree(response.getResponse().getContentAsString())
-                    .get("verificationRequired")
-                    .asBoolean());
+    assertTrue(users.byIdentifier("customer@gmail.com").isEmpty());
+    assertFalse(pending(s).passwordHash.contains(password));
     mvc.perform(get("/api/accounts").session(s)).andExpect(status().isUnauthorized());
-    verify(s, a.email());
-    a = users.byId(a.id()).orElseThrow();
+    assertEquals(401, request("/api/auth/login",
+            Map.of("identifier", "customer@gmail.com", "password", password), new MockHttpSession())
+            .getResponse().getStatus());
+    // Nhập đúng OTP: lúc này mới tạo tài khoản, đã xác minh email và hoạt động ngay
+    verify(s, "customer@gmail.com");
+    var a = users.byIdentifier("customer@gmail.com").orElseThrow();
     assertTrue(a.active());
     assertNotNull(a.emailVerifiedAt());
   }
@@ -150,7 +166,7 @@ class AuthIntegrationTest {
     var body = new HashMap<>(registration("EMAIL"));
     body.put("identifier", "0912345678");
     assertEquals(400, request("/api/auth/register", body, new MockHttpSession()).getResponse().getStatus());
-    var a = fixture("CUSTOMER", "existing@example.com", "0912345678", null);
+    var a = fixture("CUSTOMER", "existing@gmail.com", "0912345678", null);
     assertEquals(400, request("/api/auth/login",
             Map.of("identifier", "0912345678", "password", password),
             new MockHttpSession()).getResponse().getStatus());
@@ -162,8 +178,8 @@ class AuthIntegrationTest {
   @Test
   void otpUsedOnlyOnce() throws Exception {
     var s = register("EMAIL");
-    String value = sender.values.get("customer@example.com");
-    verify(s, "customer@example.com");
+    String value = sender.values.get("customer@gmail.com");
+    verify(s, "customer@gmail.com");
     assertEquals(
             400, request("/api/auth/otp/verify", Map.of("code", value), s).getResponse().getStatus());
   }
@@ -171,52 +187,48 @@ class AuthIntegrationTest {
   @Test
   void wrongOtpCommitsAttemptCounterAndLocksAtFive() throws Exception {
     var s = register("EMAIL");
-    String correct = sender.values.get("customer@example.com");
+    String correct = sender.values.get("customer@gmail.com");
     String wrong = correct.equals("000000") ? "111111" : "000000";
-    for (int i = 0; i < 5; i++)
-      assertEquals(
-              400, request("/api/auth/otp/verify", Map.of("code", wrong), s).getResponse().getStatus());
-    assertEquals(
-            5, db.queryForObject("SELECT verification_attempt_count FROM `user`", Integer.class));
-    assertNull(db.queryForObject("SELECT verification_code_hash FROM `user`", String.class));
-    assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE action_type='OTP_LOCK'", Integer.class));
-    assertEquals(
-            400, request("/api/auth/otp/verify", Map.of("code", correct), s).getResponse().getStatus());
+    for (int i = 0; i < 5; i++) assertEquals(400, verifyStatus(s, wrong));
+    // Sai 5 lần: mã bị hủy, khóa 15 phút (đếm trong session vì chưa có tài khoản)
+    assertEquals(5, pending(s).attempts);
+    assertNull(pending(s).codeHash);
+    assertTrue(pending(s).lockedUntil > System.currentTimeMillis());
+    assertEquals(400, verifyStatus(s, correct));
+    assertEquals(429, request("/api/auth/otp/resend", Map.of(), s).getResponse().getStatus());
+    assertTrue(users.byIdentifier("customer@gmail.com").isEmpty());
   }
 
   @Test
   void expiredOtpCannotActivate() throws Exception {
     var s = register("EMAIL");
-    db.update(
-            "UPDATE `user` SET verification_expires_at=?",
-            java.time.LocalDateTime.now(java.time.Clock.systemUTC()).minusMinutes(1));
-    assertEquals(
-            400,
-            request(
-                    "/api/auth/otp/verify",
-                    Map.of("code", sender.values.get("customer@example.com")),
-                    s)
-                    .getResponse()
-                    .getStatus());
-    assertTrue(users.byIdentifier("customer@example.com").orElseThrow().pending());
+    pending(s).expiresAt = System.currentTimeMillis() - 60_000L;
+    assertEquals(400, verifyStatus(s, sender.values.get("customer@gmail.com")));
+    assertTrue(users.byIdentifier("customer@gmail.com").isEmpty());
   }
 
   @Test
   void resendCooldownAndOldCodeInvalidation() throws Exception {
     var s = register("EMAIL");
-    String old = sender.values.get("customer@example.com");
+    String old = sender.values.get("customer@gmail.com");
     assertEquals(429, request("/api/auth/otp/resend", Map.of(), s).getResponse().getStatus());
-    db.update("UPDATE audit_log SET performed_at=? WHERE action_type='OTP_SENT'",
-            java.time.LocalDateTime.now(java.time.Clock.systemUTC()).minusSeconds(61));
+    // Giả như đã qua 61 giây kể từ lần gửi trước
+    pending(s).sentAt.replaceAll(t -> t - 61_000L);
     assertEquals(200, request("/api/auth/otp/resend", Map.of(), s).getResponse().getStatus());
-    assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE action_type='OTP_SENT'", Integer.class));
-    assertNotNull(db.queryForObject("SELECT verification_code_hash FROM `user`",String.class));
-    verify(s, "customer@example.com");
+    assertEquals(2, pending(s).sentAt.size());
+    assertNotNull(pending(s).codeHash);
+    // Mã cũ hết hiệu lực (trừ khi trùng số với mã mới)
+    if (!old.equals(sender.values.get("customer@gmail.com"))) assertEquals(400, verifyStatus(s, old));
+    verify(s, "customer@gmail.com");
   }
 
   @Test
   void duplicateEmailRejected() throws Exception {
+    // Bỏ ngang lần đăng ký đầu thì không để lại tài khoản rác: cùng email vẫn đăng ký lại được
     register("EMAIL");
+    var s = register("EMAIL");
+    verify(s, "customer@gmail.com");
+    // Đã có tài khoản thật thì báo trùng
     assertEquals(409,
             request("/api/auth/register", registration("EMAIL"), new MockHttpSession())
                     .getResponse().getStatus());
@@ -226,9 +238,10 @@ class AuthIntegrationTest {
   void clientCannotChooseCustomerRegistrationRole() throws Exception {
     var b = new HashMap<>(registration("EMAIL"));
     b.put("role", "ADMIN");
-    assertEquals(
-            200, request("/api/auth/register", b, new MockHttpSession()).getResponse().getStatus());
-    assertEquals("CUSTOMER", users.byIdentifier("customer@example.com").orElseThrow().role());
+    var s = new MockHttpSession();
+    assertEquals(200, request("/api/auth/register", b, s).getResponse().getStatus());
+    verify(s, "customer@gmail.com");
+    assertEquals("CUSTOMER", users.byIdentifier("customer@gmail.com").orElseThrow().role());
   }
 
   @Test
@@ -242,7 +255,7 @@ class AuthIntegrationTest {
 
   @Test
   void loginRotatesSessionAndLogoutEndsIt() throws Exception {
-    var a = fixture("CUSTOMER", "a@example.com", null, null);
+    var a = fixture("CUSTOMER", "a@gmail.com", null, null);
     var s = new MockHttpSession();
     String old = s.getId();
     assertEquals(
@@ -259,7 +272,7 @@ class AuthIntegrationTest {
 
   @Test
   void lockingAccountInvalidatesExistingSession() throws Exception {
-    var a = fixture("CUSTOMER", "a@example.com", null, null);
+    var a = fixture("CUSTOMER", "a@gmail.com", null, null);
     var s = login(a);
     users.status(a.id(), "LOCKED");
     mvc.perform(get("/api/auth/me").session(s)).andExpect(status().isUnauthorized());
@@ -275,7 +288,7 @@ class AuthIntegrationTest {
 
   @Test
   void resetRequiresOtpAndRevokesOtherSession() throws Exception {
-    var a = fixture("OWNER", "owner@example.com", null, null);
+    var a = fixture("OWNER", "owner@gmail.com", null, null);
     var logged = login(a);
     var reset = new MockHttpSession();
     assertEquals(
@@ -317,7 +330,7 @@ class AuthIntegrationTest {
   @Test
   void unverifiedEmailNeverReceivesResetOtp() throws Exception {
     var a = users.create("CUSTOMER", "Customer", passwords.encode(password),
-            "a@example.com", null, "ACTIVE", null, null, false);
+            "a@gmail.com", null, "ACTIVE", null, null, false);
     assertNull(a.emailVerifiedAt());
     assertEquals(200, request("/api/auth/forgot-password",
             Map.of("identifier", a.email()), new MockHttpSession()).getResponse().getStatus());
@@ -326,7 +339,7 @@ class AuthIntegrationTest {
 
   @Test
   void adminCannotUsePublicPasswordReset() throws Exception {
-    var a = fixture("ADMIN", "admin@example.com", null, null);
+    var a = fixture("ADMIN", "admin@gmail.com", null, null);
     assertEquals(
             200,
             request(
@@ -356,36 +369,36 @@ class AuthIntegrationTest {
 
   @Test
   void adminCreatesOnlyOwner() throws Exception {
-    var a = fixture("ADMIN", "admin@example.com", null, null);
+    var a = fixture("ADMIN", "admin@gmail.com", null, null);
     var s = login(a);
     assertEquals(
             403,
-            request("/api/accounts", createBody("STAFF", "staff@example.com"), s)
+            request("/api/accounts", createBody("STAFF", "staff@gmail.com"), s)
                     .getResponse()
                     .getStatus());
     assertEquals(
             200,
-            request("/api/accounts", createBody("OWNER", "owner@example.com"), s)
+            request("/api/accounts", createBody("OWNER", "owner@gmail.com"), s)
                     .getResponse()
                     .getStatus());
-    assertTrue(users.byIdentifier("owner@example.com").orElseThrow().pending());
+    assertTrue(users.byIdentifier("owner@gmail.com").orElseThrow().pending());
   }
 
   @Test
   void ownerCreatesOnlyStaffAndFamilyAndTheyNeedOtp() throws Exception {
-    var owner = fixture("OWNER", "owner@example.com", null, null);
+    var owner = fixture("OWNER", "owner@gmail.com", null, null);
     var s = login(owner);
     assertEquals(
             403,
-            request("/api/accounts", createBody("OWNER", "other@example.com"), s)
+            request("/api/accounts", createBody("OWNER", "other@gmail.com"), s)
                     .getResponse()
                     .getStatus());
     assertEquals(
             200,
-            request("/api/accounts", createBody("STAFF", "staff@example.com"), s)
+            request("/api/accounts", createBody("STAFF", "staff@gmail.com"), s)
                     .getResponse()
                     .getStatus());
-    var staff = users.byIdentifier("staff@example.com").orElseThrow();
+    var staff = users.byIdentifier("staff@gmail.com").orElseThrow();
     var pending = new MockHttpSession();
     assertEquals(
             200,
@@ -401,9 +414,9 @@ class AuthIntegrationTest {
 
   @Test
   void ownerCannotManageOtherOwnersStaff() throws Exception {
-    var owner = fixture("OWNER", "one@example.com", null, null);
-    var other = fixture("OWNER", "two@example.com", null, null);
-    var staff = fixture("STAFF", "staff@example.com", null, other.id());
+    var owner = fixture("OWNER", "one@gmail.com", null, null);
+    var other = fixture("OWNER", "two@gmail.com", null, null);
+    var staff = fixture("STAFF", "staff@gmail.com", null, other.id());
     var s = login(owner);
     mvc.perform(
                     patch("/api/accounts/" + staff.id())
@@ -424,25 +437,25 @@ class AuthIntegrationTest {
 
   @Test
   void staffCannotManageAccounts() throws Exception {
-    var a = fixture("STAFF", "staff@example.com", null, null);
+    var a = fixture("STAFF", "staff@gmail.com", null, null);
     var s = login(a);
     mvc.perform(get("/api/accounts").session(s)).andExpect(status().isForbidden());
     assertEquals(
             403,
-            request("/api/accounts", createBody("CUSTOMER", "other@example.com"), s)
+            request("/api/accounts", createBody("CUSTOMER", "other@gmail.com"), s)
                     .getResponse()
                     .getStatus());
   }
 
   @Test
   void cannotActivateUnverifiedAccountThroughAdminEdit() throws Exception {
-    var admin = fixture("ADMIN", "admin@example.com", null, null);
+    var admin = fixture("ADMIN", "admin@gmail.com", null, null);
     var target =
             users.create(
                     "OWNER",
                     "Owner",
                     passwords.encode(password),
-                    "owner@example.com",
+                    "owner@gmail.com",
                     null,
                     "PENDING_VERIFICATION",
                     admin.id(),
@@ -459,7 +472,7 @@ class AuthIntegrationTest {
 
   @Test
   void googleNewAccountIsCustomerWithNoPhoneOrLocalPassword() {
-    var a = google.resolve("google-sub", "new@example.com", "Google User", true, null, null);
+    var a = google.resolve("google-sub", "new@gmail.com", "Google User", true, null, null);
     assertEquals("CUSTOMER", a.role());
     assertNull(a.phone());
     assertTrue(a.passwordHash().startsWith("!"));
@@ -467,19 +480,18 @@ class AuthIntegrationTest {
   }
 
   @Test
-  void googleExistingEmailDoesNotAutoLinkOrChangeRole() {
-    var a = fixture("OWNER", "owner@example.com", null, null);
-    var ex =
-            assertThrows(
-                    ApiException.class,
-                    () -> google.resolve("google-sub", a.email(), "Owner", true, null, null));
-    assertEquals("GOOGLE_LINK_REQUIRED", ex.code);
-    assertNull(users.byId(a.id()).orElseThrow().googleSubject());
+  void googleExistingEmailLinksAutomaticallyAndKeepsRole() {
+    // Google đã xác minh email → tự liên kết vào tài khoản THORS có sẵn, giữ nguyên vai trò
+    var a = fixture("OWNER", "owner@gmail.com", null, null);
+    var logged = google.resolve("google-sub", a.email(), "Owner", true, null, null);
+    assertEquals(a.id(), logged.id());
+    assertEquals("OWNER", logged.role());
+    assertNotNull(users.byId(a.id()).orElseThrow().googleSubject());
   }
 
   @Test
   void googleLinkedAccountKeepsRoleAndCannotBypassLock() {
-    var a = fixture("STAFF", "staff@example.com", null, null);
+    var a = fixture("STAFF", "staff@gmail.com", null, null);
     google.resolve("google-sub", a.email(), a.fullName(), true, a.id(), a.authVersion());
     var logged = google.resolve("google-sub", a.email(), a.fullName(), true, null, null);
     assertEquals(a.id(), logged.id());
@@ -492,12 +504,12 @@ class AuthIntegrationTest {
 
   @Test
   void googleLinkRequiresSameVerifiedEmailAndCurrentSessionVersion() {
-    var a = fixture("OWNER", "owner@example.com", null, null);
+    var a = fixture("OWNER", "owner@gmail.com", null, null);
     assertThrows(
             ApiException.class,
             () ->
                     google.resolve(
-                            "google-sub", "other@example.com", "Owner", true, a.id(), a.authVersion()));
+                            "google-sub", "other@gmail.com", "Owner", true, a.id(), a.authVersion()));
     assertThrows(
             ApiException.class,
             () -> google.resolve("google-sub", a.email(), "Owner", false, a.id(), a.authVersion()));
@@ -508,9 +520,9 @@ class AuthIntegrationTest {
 
   @Test
   void concurrentOtpVerificationHasExactlyOneWinner() throws Exception {
-    var s = register("EMAIL");
+    var s = activation("pending@gmail.com");
     var challenge = (OtpChallenge) s.getAttribute("OTP_CHALLENGE");
-    var code = sender.values.get("customer@example.com");
+    var code = sender.values.get("pending@gmail.com");
     var pool = Executors.newFixedThreadPool(2);
     try {
       var latch = new CountDownLatch(1);
@@ -531,7 +543,7 @@ class AuthIntegrationTest {
 
   @Test
   void oldPhoneFormatsRemainContactDataOnly() throws Exception {
-    var a = fixture("CUSTOMER", "legacy@example.com", "0912345678", null);
+    var a = fixture("CUSTOMER", "legacy@gmail.com", "0912345678", null);
     db.update("UPDATE `user` SET phone='0912 345 678' WHERE user_id=?", a.id());
     var session = login(a);
     assertEquals(400, request("/api/auth/verify-contact",
@@ -542,9 +554,9 @@ class AuthIntegrationTest {
   @Test
   void existingDuplicatePhonesRequireEmailLoginRatherThanChoosingAnAccount() throws Exception {
     // Dữ liệu cũ: một số lưu dạng +84, một số lưu dạng 0 (giờ không nhập được +84 nên ghi thẳng vào DB)
-    var a = fixture("CUSTOMER", "one@example.com", null, null);
+    var a = fixture("CUSTOMER", "one@gmail.com", null, null);
     db.update("UPDATE `user` SET phone='+84912345678' WHERE user_id=?", a.id());
-    var b = fixture("CUSTOMER", "two@example.com", null, null);
+    var b = fixture("CUSTOMER", "two@gmail.com", null, null);
     db.update("UPDATE `user` SET phone='0912345678' WHERE user_id=?", b.id());
     assertEquals(400, request("/api/auth/login", Map.of("identifier", "0912345678", "password", password), new MockHttpSession()).getResponse().getStatus());
     login(a);
@@ -556,8 +568,8 @@ class AuthIntegrationTest {
     var pool = Executors.newFixedThreadPool(2);
     var latch = new CountDownLatch(1);
     try {
-      var one = pool.submit(() -> { latch.await(); return createPhoneWinner("one@example.com"); });
-      var two = pool.submit(() -> { latch.await(); return createPhoneWinner("two@example.com"); });
+      var one = pool.submit(() -> { latch.await(); return createPhoneWinner("one@gmail.com"); });
+      var two = pool.submit(() -> { latch.await(); return createPhoneWinner("two@gmail.com"); });
       latch.countDown();
       assertNotEquals(one.get(15, TimeUnit.SECONDS), two.get(15, TimeUnit.SECONDS));
       assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM `user`", Integer.class));
@@ -576,7 +588,7 @@ class AuthIntegrationTest {
 
   @Test
   void oneOtpSlotInvalidatesPreviousPurposeAndDoesNotStorePlaintext() throws Exception {
-    var a = fixture("CUSTOMER", "a@example.com", null, null);
+    var a = fixture("CUSTOMER", "a@gmail.com", null, null);
     var old = otp.issue(a.id(), "CONTACT", "EMAIL", false);
     String oldValue = sender.values.get(a.email());
     db.update("UPDATE audit_log SET performed_at=? WHERE entity_id=? AND action_type='OTP_SENT'",
@@ -593,7 +605,7 @@ class AuthIntegrationTest {
 
   @Test
   void hourlyOtpLimitUsesExistingAuditHistory() {
-    var a = fixture("CUSTOMER", "a@example.com", null, null);
+    var a = fixture("CUSTOMER", "a@gmail.com", null, null);
     for (int i = 0; i < 10; i++) users.audit(null, "OTP_SENT", a.id(), "CONTACT_EMAIL");
     // Exercise hourly limit independently from the 60-second resend cooldown.
     db.update("UPDATE audit_log SET performed_at=? WHERE entity_id=? AND action_type='OTP_SENT'",
@@ -605,7 +617,7 @@ class AuthIntegrationTest {
 
   @Test
   void lockThenUnlockStillRevokesPreviousSession() throws Exception {
-    var a = fixture("CUSTOMER", "a@example.com", null, null);
+    var a = fixture("CUSTOMER", "a@gmail.com", null, null);
     var session = login(a);
     users.status(a.id(), "LOCKED");
     users.status(a.id(), "ACTIVE");
@@ -615,7 +627,7 @@ class AuthIntegrationTest {
 
   @Test
   void directDatabasePasswordChangeRevokesSessionWithoutExtraColumn() throws Exception {
-    var a = fixture("CUSTOMER", "a@example.com", null, null);
+    var a = fixture("CUSTOMER", "a@gmail.com", null, null);
     var session = login(a);
     db.update("UPDATE `user` SET password_hash=? WHERE user_id=?", passwords.encode("New-password-123"), a.id());
     mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isUnauthorized());
@@ -623,7 +635,7 @@ class AuthIntegrationTest {
 
   @Test
   void directDatabaseRoleChangeRevokesOldAuthority() throws Exception {
-    var a = fixture("OWNER", "owner@example.com", null, null);
+    var a = fixture("OWNER", "owner@gmail.com", null, null);
     var session = login(a);
     db.update("UPDATE `user` SET role='CUSTOMER' WHERE user_id=?", a.id());
     mvc.perform(get("/api/accounts").session(session)).andExpect(status().isUnauthorized());
@@ -633,8 +645,8 @@ class AuthIntegrationTest {
   AccountService accounts;
   @Test
   void managerResetRequiresActivationAndInvalidatesOldSession() throws Exception {
-    var admin = fixture("ADMIN", "admin@example.com", null, null);
-    var owner = fixture("OWNER", "owner@example.com", null, admin.id());
+    var admin = fixture("ADMIN", "admin@gmail.com", null, null);
+    var owner = fixture("OWNER", "owner@gmail.com", null, admin.id());
     var previous = login(owner);
     var manager = login(admin);
     accounts.requestOwnerReset(owner.email());
@@ -649,8 +661,8 @@ class AuthIntegrationTest {
 
   @Test
   void googleLinkAndCreatorPersistInAuditWithoutAddingUserColumns() {
-    var owner = fixture("OWNER", "owner@example.com", null, null);
-    var staff = fixture("STAFF", "staff@example.com", null, owner.id());
+    var owner = fixture("OWNER", "owner@gmail.com", null, null);
+    var staff = fixture("STAFF", "staff@gmail.com", null, owner.id());
     google.resolve("GoogleCaseSubject", staff.email(), staff.fullName(), true, staff.id(), staff.authVersion());
     var reloaded = new AccountRepository(db);
     assertEquals(owner.id(), reloaded.byId(staff.id()).orElseThrow().createdBy());
@@ -663,9 +675,9 @@ class AuthIntegrationTest {
   @Test
   void addingPhoneToGoogleAccountRespectsDuplicateAndHasNoSmsVerification() throws Exception {
     // Số cũ lưu dạng +84 vẫn phải bị coi là trùng với 0912345678
-    var original = fixture("CUSTOMER", "original@example.com", null, null);
+    var original = fixture("CUSTOMER", "original@gmail.com", null, null);
     db.update("UPDATE `user` SET phone='+84912345678' WHERE user_id=?", original.id());
-    var googleUser = google.resolve("new-google", "google@example.com", "Google", true, null, null);
+    var googleUser = google.resolve("new-google", "google@gmail.com", "Google", true, null, null);
     var session = new MockHttpSession();
     var response = new org.springframework.mock.web.MockHttpServletResponse();
     var request = new org.springframework.mock.web.MockHttpServletRequest();
@@ -679,7 +691,7 @@ class AuthIntegrationTest {
 
   @Test
   void passwordGuessingBlocksEmailForFifteenMinutes() throws Exception {
-    var a = fixture("CUSTOMER", "lock@example.com", null, null);
+    var a = fixture("CUSTOMER", "lock@gmail.com", null, null);
     for (int i = 0; i < 5; i++) {
       assertEquals(401, request("/api/auth/login",
               Map.of("identifier", a.email(), "password", "Wrong-password"),
@@ -692,7 +704,7 @@ class AuthIntegrationTest {
     assertEquals("LOGIN_COOLDOWN", assertThrows(ApiException.class,
             () -> restarted.authenticate(a.email(), password)).code);
     var known = request("/api/auth/login", Map.of("identifier", a.email(), "password", "Wrong-password"), new MockHttpSession()).getResponse();
-    var unknown = request("/api/auth/login", Map.of("identifier", "missing@example.com", "password", "Wrong-password"), new MockHttpSession()).getResponse();
+    var unknown = request("/api/auth/login", Map.of("identifier", "missing@gmail.com", "password", "Wrong-password"), new MockHttpSession()).getResponse();
     assertEquals(known.getStatus(), unknown.getStatus());
     assertEquals(known.getContentAsString(), unknown.getContentAsString());
     db.update("UPDATE audit_log SET performed_at=? WHERE action_type='LOGIN_LOCK'",
@@ -702,7 +714,7 @@ class AuthIntegrationTest {
 
   @Test
   void successfulPasswordLoginClearsConsecutiveFailures() throws Exception {
-    var a = fixture("CUSTOMER", "clear@example.com", null, null);
+    var a = fixture("CUSTOMER", "clear@gmail.com", null, null);
     for (int round = 0; round < 2; round++) {
       for (int i = 0; i < 4; i++)
         assertEquals(401, request("/api/auth/login", Map.of("identifier", a.email(), "password", "Wrong-password"), new MockHttpSession()).getResponse().getStatus());
@@ -713,7 +725,7 @@ class AuthIntegrationTest {
 
   @Test
   void expiredLoginLockStartsFreshWithoutExtendingOnRequests() throws Exception {
-    var a = fixture("CUSTOMER", "expired@example.com", null, null);
+    var a = fixture("CUSTOMER", "expired@gmail.com", null, null);
     for (int i=0;i<5;i++) request("/api/auth/login", Map.of("identifier", a.email(), "password", "Wrong-password"), new MockHttpSession());
     var time = db.queryForObject("SELECT performed_at FROM audit_log WHERE action_type='LOGIN_LOCK'", java.time.LocalDateTime.class);
     request("/api/auth/login", Map.of("identifier", a.email(), "password", "Wrong-password"), new MockHttpSession());
@@ -725,7 +737,7 @@ class AuthIntegrationTest {
 
   @Test
   void concurrentWrongPasswordsCannotLoseAttempts() throws Exception {
-    var a=fixture("CUSTOMER", "concurrent@example.com", null, null);
+    var a=fixture("CUSTOMER", "concurrent@gmail.com", null, null);
     var pool=Executors.newFixedThreadPool(5);
     var latch=new CountDownLatch(1);
     // Use Spring's transactional service rather than an unproxied object for concurrent work.
@@ -741,9 +753,9 @@ class AuthIntegrationTest {
 
   @Test
   void otpLockBlocksEveryPurposeAndNewSessionUntilExpiry() throws Exception {
-    var s=register("EMAIL");
+    var s=activation("pending@gmail.com");
     var challenge=(OtpChallenge)s.getAttribute("OTP_CHALLENGE");
-    String correct=sender.values.get("customer@example.com");
+    String correct=sender.values.get("pending@gmail.com");
     assertTrue(correct.matches("[0-9]{6}"));
     String wrong=correct.equals("000000")?"111111":"000000";
     for(int i=0;i<5;i++) assertFalse(otp.verify(challenge,wrong).success());
@@ -753,7 +765,7 @@ class AuthIntegrationTest {
     for(String purpose:List.of("REGISTER","ACTIVATE","CONTACT","RESET")) {
       assertEquals("OTP_LOCKED",assertThrows(ApiException.class,()->otp.issue(challenge.userId(),purpose,"EMAIL",false)).code);
     }
-    assertEquals(429, request("/api/auth/activation",Map.of("identifier","customer@example.com","password",password,"channel","EMAIL"),new MockHttpSession()).getResponse().getStatus());
+    assertEquals(429, request("/api/auth/activation",Map.of("identifier","pending@gmail.com","password",password,"channel","EMAIL"),new MockHttpSession()).getResponse().getStatus());
     assertEquals(lockedAt,db.queryForObject("SELECT performed_at FROM audit_log WHERE action_type='OTP_LOCK' AND entity_id=?",
             java.time.LocalDateTime.class,challenge.userId()));
     db.update("UPDATE audit_log SET performed_at=? WHERE entity_id=? AND action_type IN ('OTP_LOCK','OTP_SENT')",
@@ -761,7 +773,7 @@ class AuthIntegrationTest {
     assertFalse(otp.verify(challenge,correct).success());
     assertEquals(200,request("/api/auth/otp/resend",Map.of(),s).getResponse().getStatus());
     assertEquals(0,db.queryForObject("SELECT verification_attempt_count FROM `user` WHERE user_id=?",Integer.class,challenge.userId()));
-    verify(s,"customer@example.com");
+    verify(s,"pending@gmail.com");
   }
 
   @Test
@@ -773,12 +785,12 @@ class AuthIntegrationTest {
 
   @Test
   void resetResponsesDoNotRevealMissingOrRateLimitedEmail() throws Exception {
-    var a=fixture("CUSTOMER","recovery@example.com",null,null);
+    var a=fixture("CUSTOMER","recovery@gmail.com",null,null);
     var known=new MockHttpSession();
     var missing=new MockHttpSession();
     var body=Map.of("identifier",a.email(),"channel","EMAIL");
     var existing=request("/api/auth/forgot-password",body,known).getResponse();
-    var absent=request("/api/auth/forgot-password",Map.of("identifier","missing@example.com","channel","EMAIL"),missing).getResponse();
+    var absent=request("/api/auth/forgot-password",Map.of("identifier","missing@gmail.com","channel","EMAIL"),missing).getResponse();
     assertEquals(existing.getStatus(),absent.getStatus());
     assertEquals(existing.getContentAsString(),absent.getContentAsString());
     String knownContext=mvc.perform(get("/api/auth/otp/context").session(known)).andReturn().getResponse().getContentAsString();

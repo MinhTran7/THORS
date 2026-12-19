@@ -85,9 +85,11 @@ class WarehouseInventoryUnitTest {
     }));
   }
 
-  private static void error(ApiException e, int status, String code) {
+  /** Kiểm mã HTTP, mã lỗi và đúng nguyên văn câu báo lỗi. */
+  private static void error(ApiException e, int status, String code, String message) {
     assertEquals(status, e.status);
     assertEquals(code, e.code);
+    assertEquals(message, e.getMessage());
   }
 
   private static int id(Map<String, Object> row, String key) {
@@ -314,21 +316,21 @@ class WarehouseInventoryUnitTest {
       assertEquals(1, list(OWNER, null, null, null, null, null, "slow", 1, null, 0, 20, false).get("slow_days"));
       assertEquals(3650, list(OWNER, null, null, null, null, null, "slow", 3650, null, 0, 20, false).get("slow_days"));
       assertEquals(30, list(OWNER, null, null, null, null, null, null, null, null, 0, 20, false).get("slow_days"));
-      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "slow", 0, null, 0, 20, false)), 400, "INVENTORY_FILTER");
-      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "slow", 3651, null, 0, 20, false)), 400, "INVENTORY_FILTER");
+      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "slow", 0, null, 0, 20, false)), 400, "INVENTORY_FILTER", "Số ngày không bán phải từ 1 đến 3650.");
+      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "slow", 3651, null, 0, 20, false)), 400, "INVENTORY_FILTER", "Số ngày không bán phải từ 1 đến 3650.");
     }
 
     @Test
     @DisplayName("UTC009 - A - Bộ lọc trạng thái không hợp lệ báo 400 INVENTORY_FILTER")
     void utc009() {
-      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "bogus", null, null, 0, 20, false)), 400, "INVENTORY_FILTER");
-      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "OUT", null, null, 0, 20, false)), 400, "INVENTORY_FILTER");
+      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "bogus", null, null, 0, 20, false)), 400, "INVENTORY_FILTER", "Bộ lọc trạng thái tồn không hợp lệ.");
+      error(fails(() -> inventory.list(OWNER, null, null, null, null, null, "OUT", null, null, 0, 20, false)), 400, "INVENTORY_FILTER", "Bộ lọc trạng thái tồn không hợp lệ.");
     }
 
     @Test
     @DisplayName("UTC010 - A - Khách hàng (CUSTOMER) không được xem tồn kho")
     void utc010() {
-      error(fails(() -> inventory.list(CUSTOMER, null, null, null, null, null, null, null, null, 0, 20, false)), 403, "WAREHOUSE_FORBIDDEN");
+      error(fails(() -> inventory.list(CUSTOMER, null, null, null, null, null, null, null, null, 0, 20, false)), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
     }
   }
 
@@ -377,15 +379,15 @@ class WarehouseInventoryUnitTest {
     @Test
     @DisplayName("UTC013 - A - Biến thể không tồn tại hoặc đã xóa báo 404 NOT_FOUND")
     void utc013() {
-      error(fails(() -> inventory.detail(OWNER, 999)), 404, "NOT_FOUND");
+      error(fails(() -> inventory.detail(OWNER, 999)), 404, "NOT_FOUND", "Không tìm thấy biến thể.");
       db.update("UPDATE product_detail SET status='DELETED' WHERE detail_id=2");
-      error(fails(() -> inventory.detail(OWNER, 2)), 404, "NOT_FOUND");
+      error(fails(() -> inventory.detail(OWNER, 2)), 404, "NOT_FOUND", "Không tìm thấy biến thể.");
     }
 
     @Test
     @DisplayName("UTC014 - A - Khách hàng (CUSTOMER) không được xem chi tiết tồn")
     void utc014() {
-      error(fails(() -> inventory.detail(CUSTOMER, 1)), 403, "WAREHOUSE_FORBIDDEN");
+      error(fails(() -> inventory.detail(CUSTOMER, 1)), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
     }
   }
 
@@ -448,7 +450,7 @@ class WarehouseInventoryUnitTest {
     @Test
     @DisplayName("UTC019 - A - Thẻ kho của biến thể không tồn tại báo 404 NOT_FOUND")
     void utc019() {
-      error(fails(() -> inventory.history(OWNER, 999, "stock", null, null, null, 0, 20)), 404, "NOT_FOUND");
+      error(fails(() -> inventory.history(OWNER, 999, "stock", null, null, null, 0, 20)), 404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
     }
   }
 
@@ -487,8 +489,8 @@ class WarehouseInventoryUnitTest {
     void utc022() {
       run(() -> inventory.threshold(OWNER, 1, 1_000_000));
       assertEquals(1_000_000, minStock(1));
-      error(fails(() -> inventory.threshold(OWNER, 1, 1_000_001)), 400, "THRESHOLD");
-      error(fails(() -> inventory.threshold(OWNER, 1, -1)), 400, "THRESHOLD");
+      error(fails(() -> inventory.threshold(OWNER, 1, 1_000_001)), 400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
+      error(fails(() -> inventory.threshold(OWNER, 1, -1)), 400, "THRESHOLD", "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.");
       assertEquals(1_000_000, minStock(1), "ngưỡng cũ giữ nguyên");
       assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE action_type='INVENTORY_THRESHOLD'", Integer.class),
           "chỉ lần hợp lệ được ghi nhật ký");
@@ -497,7 +499,7 @@ class WarehouseInventoryUnitTest {
     @Test
     @DisplayName("UTC023 - A - Người nhà không được đặt ngưỡng (403 WAREHOUSE_FORBIDDEN)")
     void utc023() {
-      error(fails(() -> inventory.threshold(FAMILY, 1, 3)), 403, "WAREHOUSE_FORBIDDEN");
+      error(fails(() -> inventory.threshold(FAMILY, 1, 3)), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
       assertNull(minStock(1));
       assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
     }
@@ -505,7 +507,7 @@ class WarehouseInventoryUnitTest {
     @Test
     @DisplayName("UTC024 - A - Đặt ngưỡng cho biến thể không tồn tại báo 404 NOT_FOUND")
     void utc024() {
-      error(fails(() -> inventory.threshold(OWNER, 999, 3)), 404, "NOT_FOUND");
+      error(fails(() -> inventory.threshold(OWNER, 999, 3)), 404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
       assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
     }
 
@@ -514,7 +516,7 @@ class WarehouseInventoryUnitTest {
     void utc025() {
       db.update("UPDATE product_detail SET status='DELETED' WHERE detail_id=2");
       Integer before = minStock(2);
-      error(fails(() -> inventory.threshold(OWNER, 2, 3)), 404, "NOT_FOUND");
+      error(fails(() -> inventory.threshold(OWNER, 2, 3)), 404, "NOT_FOUND", "Không tìm thấy biến thể.");
       assertEquals(before, minStock(2));
       assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
     }
@@ -585,9 +587,9 @@ class WarehouseInventoryUnitTest {
     @Test
     @DisplayName("UTC029 - A - Kỳ sai (từ ngày > đến ngày, thiếu ngày) báo 400 REPORT_PERIOD")
     void utc029() {
-      error(fails(() -> inventory.report(OWNER, jan3, jan2, null, null, false)), 400, "REPORT_PERIOD");
-      error(fails(() -> inventory.report(OWNER, null, jan2, null, null, false)), 400, "REPORT_PERIOD");
-      error(fails(() -> inventory.report(OWNER, jan2, null, null, null, false)), 400, "REPORT_PERIOD");
+      error(fails(() -> inventory.report(OWNER, jan3, jan2, null, null, false)), 400, "REPORT_PERIOD", "Chọn kỳ báo cáo hợp lệ (từ ngày ≤ đến ngày).");
+      error(fails(() -> inventory.report(OWNER, null, jan2, null, null, false)), 400, "REPORT_PERIOD", "Chọn kỳ báo cáo hợp lệ (từ ngày ≤ đến ngày).");
+      error(fails(() -> inventory.report(OWNER, jan2, null, null, null, false)), 400, "REPORT_PERIOD", "Chọn kỳ báo cáo hợp lệ (từ ngày ≤ đến ngày).");
     }
 
     @Test
@@ -596,14 +598,14 @@ class WarehouseInventoryUnitTest {
       var today = LocalDate.now(WarehouseStore.STORE_ZONE);
       var rep = run(() -> inventory.report(OWNER, today, today, null, null, false));
       assertEquals(today.toString(), rep.get("to"));
-      error(fails(() -> inventory.report(OWNER, today, today.plusDays(1), null, null, false)), 400, "REPORT_PERIOD");
+      error(fails(() -> inventory.report(OWNER, today, today.plusDays(1), null, null, false)), 400, "REPORT_PERIOD", "Kỳ báo cáo không được sau hôm nay.");
     }
 
     @Test
     @DisplayName("UTC031 - A - Khách hàng (CUSTOMER) không được xem báo cáo")
     void utc031() {
       var today = LocalDate.now(WarehouseStore.STORE_ZONE);
-      error(fails(() -> inventory.report(CUSTOMER, today, today, null, null, false)), 403, "WAREHOUSE_FORBIDDEN");
+      error(fails(() -> inventory.report(CUSTOMER, today, today, null, null, false)), 403, "WAREHOUSE_FORBIDDEN", "Bạn không có quyền thực hiện thao tác kho này.");
     }
 
     @Test

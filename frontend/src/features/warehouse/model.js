@@ -164,6 +164,18 @@ export const reservedReturnQty = (documents, sourceItemId, exceptId) =>
 export const money = (v) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(Number(v || 0));
 export const number = (v) => new Intl.NumberFormat('vi-VN').format(Number(v || 0));
 export const variantLabel = (v) => `${v.product_name} · ${v.color} · ${v.size}`;
+// Trạng thái sản phẩm / biến thể đang bán
+const SELLING = 'ACTIVE';
+/**
+ * Hàng ngừng kinh doanh: sản phẩm ẩn hoặc biến thể tắt. Bảng chọn hàng có variant_status, snapshot kho dùng status.
+ * Không có thông tin trạng thái (hàng vừa tạo nhanh) thì coi là đang bán.
+ */
+export const stoppedVariant = (v) =>
+  Boolean(v) && ((v.product_status ?? SELLING) !== SELLING || (v.variant_status ?? v.status ?? SELLING) !== SELLING);
+/** Sản phẩm ẩn → Danh sách sản phẩm, tab "Đã ẩn", tìm đúng mã #ID; chỉ biến thể tắt → trang sửa sản phẩm đó. */
+export const productHidden = (v) => (v.product_status ?? SELLING) !== SELLING;
+export const enableLink = (v) =>
+  productHidden(v) ? `/products?${new URLSearchParams({ tab: 'INACTIVE', q: `#${v.product_id}` })}` : `/products/${v.product_id}/edit`;
 export const docCode = (d) =>
   `${d.receipt_type === 'PURCHASE_ORDER' ? 'PD' : d.receipt_type === 'RECEIPT' ? 'PN' : 'PT'}${String(d.receipt_id).padStart(5, '0')}`;
 export const totalQty = (d) => (d.items || []).reduce((n, i) => n + Number(i.quantity), 0);

@@ -103,6 +103,24 @@ class AuthFlowIntegrationTest {
   static final String EMAIL = "minh@gmail.com";
   static final String PASSWORD = "thors123";
   static final String FRONTEND = "http://localhost:3000";
+  static final String MSG_CREDENTIALS = "Email hoặc mật khẩu không đúng. Nếu đã sai 5 lần liên tiếp, vui lòng đợi 15 phút.";
+  static final String MSG_LOGIN_COOLDOWN = "Đã nhập sai mật khẩu 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5.";
+  static final String MSG_ACCOUNT_BLOCKED = "Tài khoản đã bị khóa hoặc vô hiệu hóa.";
+  static final String MSG_FACEBOOK_LINK_REQUIRED = "Email đã có tài khoản THORS. Hãy đăng nhập tài khoản đó rồi liên kết Facebook trong hồ sơ.";
+  static final String MSG_PASSWORD_CONFIRM = "Mật khẩu xác nhận không khớp.";
+  static final String MSG_PASSWORD = "Mật khẩu cần ít nhất 8 ký tự.";
+  static final String MSG_EMAIL = "Email chưa đúng định dạng, ví dụ: ten@gmail.com.";
+  static final String MSG_EMAIL_IN_USE = "Email đã được sử dụng.";
+  static final String MSG_DELIVERY_FAILED = "Chưa gửi được OTP. Vui lòng thử lại sau.";
+  static final String MSG_OTP_INVALID = "Mã OTP không đúng. Tối đa 5 lần thử.";
+  static final String MSG_OTP_EXPIRED = "Mã đã hết hạn hoặc không còn hiệu lực.";
+  static final String MSG_OTP_CONTEXT = "Yêu cầu OTP không còn hiệu lực. Vui lòng bắt đầu lại.";
+  static final String MSG_OTP_COOLDOWN = "Vui lòng đợi 60 giây trước khi gửi lại OTP.";
+  static final String MSG_PASSWORD_CURRENT = "Mật khẩu hiện tại không đúng.";
+  static final String MSG_OTP_LOCKED_NOW = "Đã nhập sai OTP 5 lần. Mã đã bị hủy; vui lòng đợi 15 phút rồi gửi mã mới.";
+  static final String MSG_OTP_LOCKED_LATER = "Đã nhập sai OTP 5 lần. Vui lòng đợi hết 15 phút kể từ lần sai thứ 5 rồi gửi mã mới.";
+  static final String MSG_UNAUTHENTICATED = "Vui lòng đăng nhập.";
+  static final String MSG_FORBIDDEN = "Yêu cầu không hợp lệ hoặc không có quyền truy cập.";
 
   @BeforeEach
   void clean() {
@@ -170,6 +188,18 @@ class AuthFlowIntegrationTest {
     var s = new MockHttpSession();
     assertEquals(200, post("/api/auth/login", Map.of("identifier", email, "password", password), s).getStatus());
     return s;
+  }
+
+  /** Phản hồi lỗi phải đúng mã HTTP, mã lỗi và câu thông báo. */
+  void error(MockHttpServletResponse r, int status, String code, String message) throws Exception {
+    assertEquals(status, r.getStatus(), r.getContentAsString());
+    assertEquals(code, body(r).get("code").asText());
+    assertEquals(message, body(r).get("message").asText());
+  }
+
+  /** Chưa đăng nhập / phiên đã hết: 401 UNAUTHENTICATED. */
+  void signedOut(MockHttpServletResponse r) throws Exception {
+    error(r, 401, "UNAUTHENTICATED", MSG_UNAUTHENTICATED);
   }
 
   int count(String sql, Object... args) {
@@ -271,13 +301,12 @@ class AuthFlowIntegrationTest {
       var wrongPassword = post("/api/auth/login", Map.of("identifier", EMAIL, "password", "sai-mat-khau"), s);
       var unknown = post("/api/auth/login", Map.of("identifier", "khong-co@gmail.com", "password", "sai-mat-khau"), new MockHttpSession());
 
-      assertEquals(401, wrongPassword.getStatus());
-      assertEquals("CREDENTIALS", body(wrongPassword).get("code").asText());
+      error(wrongPassword, 401, "CREDENTIALS", MSG_CREDENTIALS);
       assertEquals(wrongPassword.getStatus(), unknown.getStatus());
       assertEquals(wrongPassword.getContentAsString(), unknown.getContentAsString());
       assertEquals(1, audits("LOGIN_FAILURE"));
       assertEquals(0, audits("LOGIN"));
-      assertEquals(401, me(s).getStatus(), "không tạo phiên");
+      signedOut(me(s));
     }
 
     @Test
@@ -285,14 +314,13 @@ class AuthFlowIntegrationTest {
     void it03() throws Exception {
       active("CUSTOMER", EMAIL);
       for (int i = 0; i < 5; i++)
-        assertEquals(401, post("/api/auth/login", Map.of("identifier", EMAIL, "password", "sai-mat-khau"), new MockHttpSession()).getStatus());
+        error(post("/api/auth/login", Map.of("identifier", EMAIL, "password", "sai-mat-khau"), new MockHttpSession()), 401, "CREDENTIALS", MSG_CREDENTIALS);
       var s = new MockHttpSession();
       var r = post("/api/auth/login", Map.of("identifier", EMAIL, "password", PASSWORD), s);
-      assertEquals(429, r.getStatus());
-      assertEquals("LOGIN_COOLDOWN", body(r).get("code").asText());
+      error(r, 429, "LOGIN_COOLDOWN", MSG_LOGIN_COOLDOWN);
       assertEquals(5, audits("LOGIN_FAILURE"));
       assertEquals(1, audits("LOGIN_LOCK"));
-      assertEquals(401, me(s).getStatus(), "không tạo phiên");
+      signedOut(me(s));
     }
 
     @Test
@@ -303,10 +331,9 @@ class AuthFlowIntegrationTest {
       users.status(a.id(), "LOCKED");
       var s = new MockHttpSession();
       var r = post("/api/auth/login", Map.of("identifier", EMAIL, "password", PASSWORD), s);
-      assertEquals(403, r.getStatus());
-      assertEquals("ACCOUNT_BLOCKED", body(r).get("code").asText());
-      assertEquals(401, me(s).getStatus(), "không tạo phiên mới");
-      assertEquals(401, me(old).getStatus(), "phiên cũ bị hủy");
+      error(r, 403, "ACCOUNT_BLOCKED", MSG_ACCOUNT_BLOCKED);
+      signedOut(me(s));
+      signedOut(me(old));
     }
 
     @Test
@@ -318,7 +345,7 @@ class AuthFlowIntegrationTest {
       assertEquals(200, r.getStatus());
       assertTrue(body(r).get("verificationRequired").asBoolean());
       assertEquals("EMAIL", body(r).get("channel").asText());
-      assertEquals(401, me(s).getStatus());
+      signedOut(me(s));
       assertEquals(0, audits("LOGIN"));
     }
   }
@@ -474,7 +501,7 @@ class AuthFlowIntegrationTest {
       assertEquals(FRONTEND + "/auth/facebook/complete", back.redirect());
       var s = back.session();
       assertNotNull(s.getAttribute("FACEBOOK_PENDING"));
-      assertEquals(401, me(s).getStatus(), "chưa có phiên trước khi xác minh email");
+      signedOut(me(s));
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
 
       var ctx = get("/api/auth/facebook/context", s);
@@ -550,12 +577,11 @@ class AuthFlowIntegrationTest {
 
       var r = post("/api/auth/facebook/email", Map.of("email", EMAIL), back.session());
 
-      assertEquals(409, r.getStatus());
-      assertEquals("FACEBOOK_LINK_REQUIRED", body(r).get("code").asText());
+      error(r, 409, "FACEBOOK_LINK_REQUIRED", MSG_FACEBOOK_LINK_REQUIRED);
       assertEquals(1, count("SELECT COUNT(*) FROM `user`"));
       assertTrue(users.byFacebook("1004").isEmpty());
       assertTrue(mail.inbox.isEmpty());
-      assertEquals(401, me(back.session()).getStatus());
+      signedOut(me(back.session()));
     }
 
     @Test
@@ -625,18 +651,15 @@ class AuthFlowIntegrationTest {
     @DisplayName("IT-AUTH-20 - dữ liệu không hợp lệ: 400, không ghi DB, không gửi email")
     void it20() throws Exception {
       var mismatch = post("/api/auth/register", registration(PASSWORD, "thors124"), new MockHttpSession());
-      assertEquals(400, mismatch.getStatus());
-      assertEquals("PASSWORD_CONFIRM", body(mismatch).get("code").asText());
+      error(mismatch, 400, "PASSWORD_CONFIRM", MSG_PASSWORD_CONFIRM);
 
       var shortPassword = post("/api/auth/register", registration("12345", "12345"), new MockHttpSession());
-      assertEquals(400, shortPassword.getStatus());
-      assertEquals("PASSWORD", body(shortPassword).get("code").asText());
+      error(shortPassword, 400, "PASSWORD", MSG_PASSWORD);
 
       var body = new HashMap<>(registration(PASSWORD, PASSWORD));
       body.put("identifier", "minh@thors");
       var badEmail = post("/api/auth/register", body, new MockHttpSession());
-      assertEquals(400, badEmail.getStatus());
-      assertEquals("EMAIL", body(badEmail).get("code").asText());
+      error(badEmail, 400, "EMAIL", MSG_EMAIL);
 
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, count("SELECT COUNT(*) FROM audit_log"));
@@ -648,8 +671,7 @@ class AuthFlowIntegrationTest {
     void it21() throws Exception {
       active("CUSTOMER", EMAIL);
       var r = post("/api/auth/register", registration(PASSWORD, PASSWORD), new MockHttpSession());
-      assertEquals(409, r.getStatus());
-      assertEquals("EMAIL_IN_USE", body(r).get("code").asText());
+      error(r, 409, "EMAIL_IN_USE", MSG_EMAIL_IN_USE);
       assertEquals(1, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, audits("OTP_SENT"));
       assertTrue(mail.inbox.isEmpty());
@@ -661,8 +683,7 @@ class AuthFlowIntegrationTest {
       mail.fail = true;
       var s = new MockHttpSession();
       var r = post("/api/auth/register", registration(PASSWORD, PASSWORD), s);
-      assertEquals(503, r.getStatus());
-      assertEquals("DELIVERY_FAILED", body(r).get("code").asText());
+      error(r, 503, "DELIVERY_FAILED", MSG_DELIVERY_FAILED);
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, count("SELECT COUNT(*) FROM audit_log"));
       assertNull(s.getAttribute("OTP_CHALLENGE"));
@@ -682,11 +703,11 @@ class AuthFlowIntegrationTest {
     @Test
     @DisplayName("IT-AUTH-24 - thiếu CSRF token: Spring Security chặn 403, không tạo user")
     void it24() throws Exception {
-      var status = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/auth/register")
+      var r = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/auth/register")
                       .contentType(MediaType.APPLICATION_JSON)
                       .content(json.writeValueAsString(registration(PASSWORD, PASSWORD))))
-              .andReturn().getResponse().getStatus();
-      assertEquals(403, status);
+              .andReturn().getResponse();
+      error(r, 403, "FORBIDDEN", MSG_FORBIDDEN);
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
     }
   }
@@ -720,8 +741,7 @@ class AuthFlowIntegrationTest {
     void it26() throws Exception {
       var s = registered();
       var r = post("/api/auth/otp/verify", Map.of("code", wrong(mail.inbox.get(EMAIL))), s);
-      assertEquals(400, r.getStatus());
-      assertEquals("OTP_INVALID", body(r).get("code").asText());
+      error(r, 400, "OTP_INVALID", MSG_OTP_INVALID);
       assertEquals(1, pending(s).attempts);
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, audits("ACCOUNT_VERIFIED"));
@@ -733,14 +753,14 @@ class AuthFlowIntegrationTest {
       var s = registered();
       String correct = mail.inbox.get(EMAIL);
       MockHttpServletResponse last = null;
-      for (int i = 0; i < 5; i++) last = post("/api/auth/otp/verify", Map.of("code", wrong(correct)), s);
-      assertEquals(400, last.getStatus());
-      assertEquals("OTP_LOCKED", body(last).get("code").asText());
+      for (int i = 0; i < 4; i++)
+        error(post("/api/auth/otp/verify", Map.of("code", wrong(correct)), s), 400, "OTP_INVALID", MSG_OTP_INVALID);
+      last = post("/api/auth/otp/verify", Map.of("code", wrong(correct)), s);
+      error(last, 400, "OTP_LOCKED", MSG_OTP_LOCKED_NOW);
       assertEquals(5, pending(s).attempts);
       assertNull(pending(s).codeHash);
       var after = post("/api/auth/otp/verify", Map.of("code", correct), s);
-      assertEquals(400, after.getStatus());
-      assertEquals("OTP_LOCKED", body(after).get("code").asText());
+      error(after, 400, "OTP_LOCKED", MSG_OTP_LOCKED_LATER);
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
     }
 
@@ -750,8 +770,7 @@ class AuthFlowIntegrationTest {
       var s = registered();
       pending(s).expiresAt = System.currentTimeMillis() - 60_000;
       var r = post("/api/auth/otp/verify", Map.of("code", mail.inbox.get(EMAIL)), s);
-      assertEquals(400, r.getStatus());
-      assertEquals("OTP_EXPIRED", body(r).get("code").asText());
+      error(r, 400, "OTP_EXPIRED", MSG_OTP_EXPIRED);
       assertEquals(0, count("SELECT COUNT(*) FROM `user`"));
       assertEquals(0, audits("ACCOUNT_VERIFIED"));
     }
@@ -763,8 +782,7 @@ class AuthFlowIntegrationTest {
       String code = mail.inbox.get(EMAIL);
       assertEquals(200, post("/api/auth/otp/verify", Map.of("code", code), s).getStatus());
       var again = post("/api/auth/otp/verify", Map.of("code", code), s);
-      assertEquals(400, again.getStatus());
-      assertEquals("OTP_CONTEXT", body(again).get("code").asText());
+      error(again, 400, "OTP_CONTEXT", MSG_OTP_CONTEXT);
       assertEquals(1, audits("ACCOUNT_VERIFIED"));
     }
 
@@ -774,8 +792,7 @@ class AuthFlowIntegrationTest {
       var s = registered();
       String old = mail.inbox.get(EMAIL);
       var early = post("/api/auth/otp/resend", Map.of(), s);
-      assertEquals(429, early.getStatus());
-      assertEquals("OTP_COOLDOWN", body(early).get("code").asText());
+      error(early, 429, "OTP_COOLDOWN", MSG_OTP_COOLDOWN);
 
       // lần gửi trước lùi về 61 giây trước (thời điểm gửi giữ trong phiên)
       var sent = pending(s).sentAt;
@@ -783,7 +800,7 @@ class AuthFlowIntegrationTest {
       assertEquals(200, post("/api/auth/otp/resend", Map.of(), s).getStatus());
       String fresh = mail.inbox.get(EMAIL);
       assertEquals(2, pending(s).sentAt.size());
-      if (!fresh.equals(old)) assertEquals(400, post("/api/auth/otp/verify", Map.of("code", old), s).getStatus());
+      if (!fresh.equals(old)) error(post("/api/auth/otp/verify", Map.of("code", old), s), 400, "OTP_INVALID", MSG_OTP_INVALID);
       assertEquals(200, post("/api/auth/otp/verify", Map.of("code", fresh), s).getStatus());
     }
   }
@@ -807,7 +824,7 @@ class AuthFlowIntegrationTest {
       var cookie = out.getCookie("JSESSIONID");
       assertNotNull(cookie, "trả cookie xóa JSESSIONID");
       assertEquals(0, cookie.getMaxAge());
-      assertEquals(401, me(s).getStatus());
+      signedOut(me(s));
     }
 
     @Test
@@ -822,8 +839,8 @@ class AuthFlowIntegrationTest {
 
       assertEquals(200, r.getStatus());
       assertEquals(1, audits("PASSWORD_RESET"));
-      assertEquals(401, me(old).getStatus());
-      assertEquals(401, post("/api/auth/login", Map.of("identifier", EMAIL, "password", PASSWORD), new MockHttpSession()).getStatus());
+      signedOut(me(old));
+      error(post("/api/auth/login", Map.of("identifier", EMAIL, "password", PASSWORD), new MockHttpSession()), 401, "CREDENTIALS", MSG_CREDENTIALS);
       login(EMAIL, "moi-123456");
     }
 
@@ -846,14 +863,13 @@ class AuthFlowIntegrationTest {
       var s = login(EMAIL, PASSWORD);
       var bad = post("/api/auth/change-password",
               Map.of("currentPassword", "sai-mat-khau", "password", "moi-123456", "confirmPassword", "moi-123456"), s);
-      assertEquals(400, bad.getStatus());
-      assertEquals("PASSWORD_CURRENT", body(bad).get("code").asText());
+      error(bad, 400, "PASSWORD_CURRENT", MSG_PASSWORD_CURRENT);
 
       var ok = post("/api/auth/change-password",
               Map.of("currentPassword", PASSWORD, "password", "moi-123456", "confirmPassword", "moi-123456"), s);
       assertEquals(200, ok.getStatus());
       assertEquals(1, audits("PASSWORD_CHANGE"));
-      assertEquals(401, me(s).getStatus());
+      signedOut(me(s));
       login(EMAIL, "moi-123456");
     }
   }
