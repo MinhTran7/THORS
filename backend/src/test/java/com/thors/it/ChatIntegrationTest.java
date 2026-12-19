@@ -416,7 +416,7 @@ class ChatIntegrationTest extends IntegrationTestBase {
         JsonNode pair = body(r);
         assertEquals(2, pair.size());
         assertEquals("CUSTOMER", pair.get(0).path("side").asText());
-        assertEquals("AUTO", pair.get(1).path("side").asText());
+        assertEquals("FAQ", pair.get(1).path("side").asText());
         assertTrue(pair.get(1).path("body").asText().contains("ORD-IT-601: đang được giao đến bạn (Giao Hàng Nhanh, mã vận đơn GHN601)"),
                 pair.get(1).toString());
     }
@@ -651,6 +651,27 @@ class ChatIntegrationTest extends IntegrationTestBase {
         assertEquals(1, bodies(customer.id(), "BOT").size(), "Không trả lời lặp");
     }
 
+    @Test
+    @DisplayName("Câu hỏi thường gặp đã trả lời thì trợ lý không trả lời lại; tin hỏi trước đó vẫn được trả lời thay")
+    void faqIsNotAnsweredTwice() throws Exception {
+        knowledge.sync();
+        setting("chatBotMode", "AWAY");
+        setting("chatBotWaitMinutes", "2");
+        setting("chatOpenTime", "00:00");
+        setting("chatCloseTime", "00:00"); // mở cả ngày: trợ lý không trả lời ngay
+        var s = login(customer);
+        var start = ChatBotAccess.nowVn();
+        assertEquals(200, post("/api/chat/me/faq", Map.of("id", "faq-0"), s).getStatus());
+        ChatBotAccess.answerWaiting(bot, start.plusMinutes(3));
+        ChatBotAccess.drain(bot);
+        assertEquals(List.of("CUSTOMER", "FAQ"), sides(customer.id()));
+
+        say(s, "Cho mình hỏi đổi trả hàng thế nào?");
+        assertEquals(200, post("/api/chat/me/faq", Map.of("id", "faq-0"), s).getStatus());
+        ChatBotAccess.answerWaiting(bot, start.plusMinutes(4));
+        ChatBotAccess.drain(bot);
+        assertEquals(1, bodies(customer.id(), "BOT").size(), sides(customer.id()) + " / " + bot.lastEvent());
+    }
     @Test
     @DisplayName("IT-CHAT-21: Gemini lỗi thì quay về tin tự động")
     void itChat21() throws Exception {

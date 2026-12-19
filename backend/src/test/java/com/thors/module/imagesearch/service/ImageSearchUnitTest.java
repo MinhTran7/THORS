@@ -746,6 +746,22 @@ class ImageSearchUnitTest {
         }
 
         @Test
+        @DisplayName("Ảnh thắt lưng, shop bán Thắt Lưng Nam trong Phụ Kiện: gợi ý đúng thắt lưng, không báo NOT_SOLD")
+        void subCategoryIsSold() {
+            rank(55, 0.75, "Áo");
+            scores.add(new ProductScore(70, 0.72));
+            roots.add(new ProductRoot(70, 9, "Phụ Kiện", List.of("Ví Nam", "Phụ Kiện")));
+            scores.add(new ProductScore(36, 0.70));
+            roots.add(new ProductRoot(36, 9, "Phụ Kiện", List.of("Thắt Lưng Nam", "Phụ Kiện")));
+
+            ImageSearchResult r = service(type("Thắt Lưng", 0.01)).answer(v);
+            assertEquals("NOT_FOUND", r.status());
+            assertEquals(List.of(36), ids(r));
+            assertEquals("Thắt Lưng", r.suggestionCategory());
+            assertEquals("NOT_SOLD", service(type("Mũ", 0.01)).answer(v).status());
+        }
+
+        @Test
         @DisplayName("UTC-IMG-035: Tên danh mục gốc đều rỗng")
         void img035() {
             rank(55, 0.70, "");

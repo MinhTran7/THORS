@@ -269,9 +269,11 @@ public class ChatRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** Thời điểm (UTC) tin tự động gần nhất của cuộc trò chuyện; null nếu chưa có. */
+    /** Thời điểm (UTC) tin tự động gần nhất (chào, ngoài giờ, câu hỏi thường gặp) của cuộc trò chuyện; null nếu chưa có. */
     public LocalDateTime lastAutoAt(int conversationId) {
-        return lastSideAt(conversationId, ChatService.AUTO);
+        LocalDateTime auto = lastSideAt(conversationId, ChatService.AUTO);
+        LocalDateTime faq = lastSideAt(conversationId, ChatService.FAQ);
+        return auto == null || (faq != null && faq.isAfter(auto)) ? faq : auto;
     }
 
     /** Thời điểm (UTC) tin gần nhất do phía side gửi trong cuộc trò chuyện; null nếu chưa có. */
@@ -286,15 +288,15 @@ public class ChatRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** Số tin do phía side gửi từ thời điểm sinceUtc; conversationId = null thì đếm mọi cuộc trò chuyện. */
+    /** Số tin có chữ (không tính tin chỉ có thẻ sản phẩm) do phía side gửi từ thời điểm sinceUtc; conversationId = null thì đếm mọi cuộc trò chuyện. */
     public int countSideSince(String side, LocalDateTime sinceUtc, Integer conversationId) {
         Integer n =
                 conversationId == null
                         ? db.queryForObject(
-                                "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND created_at >= ?",
+                                "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND body IS NOT NULL AND created_at >= ?",
                                 Integer.class, side, sinceUtc)
                         : db.queryForObject(
-                                "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND created_at >= ? AND customer_id = ?",
+                                "SELECT COUNT(*) FROM chat_message WHERE sender_side = ? AND body IS NOT NULL AND created_at >= ? AND customer_id = ?",
                                 Integer.class, side, sinceUtc, conversationId);
         return n == null ? 0 : n;
     }
@@ -304,7 +306,9 @@ public class ChatRepository {
 
     /**
      * Các cuộc chat có tin khách chưa ai trả lời (nhân viên, trợ lý AI hay tin chuyển nhân viên; tin tự động AUTO
-     * không tính là trả lời). Chỉ xét tin khách gửi từ fromUtc, và tin chưa trả lời đầu tiên phải gửi trước toUtc.
+     * không tính là trả lời). Câu hỏi thường gặp khách bấm (tin ngay sau là FAQ) đã được trả lời nên bỏ qua, nhưng các
+     * tin khác của khách trước đó vẫn tính là đang chờ. Chỉ xét tin khách gửi từ fromUtc, và tin chưa trả lời đầu tiên
+     * phải gửi trước toUtc.
      */
     public List<Waiting> unanswered(LocalDateTime fromUtc, LocalDateTime toUtc) {
         return db.query(
@@ -314,6 +318,9 @@ public class ChatRepository {
                 WHERE m.sender_side = 'CUSTOMER' AND m.created_at >= ?
                   AND m.message_id > COALESCE((SELECT MAX(r.message_id) FROM chat_message r
                        WHERE r.customer_id = m.customer_id AND r.sender_side IN ('STORE', 'BOT', 'HANDOFF')), 0)
+                  AND COALESCE((SELECT n.sender_side FROM chat_message n
+                       WHERE n.customer_id = m.customer_id AND n.message_id > m.message_id
+                       ORDER BY n.message_id LIMIT 1), '') <> 'FAQ'
                 GROUP BY m.customer_id
                 HAVING MIN(m.created_at) <= ?
                 """,

@@ -1,6 +1,8 @@
 package com.thors.module.chat.service;
 
+import com.thors.common.ApiException;
 import com.thors.module.chat.repository.ChatRepository;
+import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -34,6 +36,8 @@ public class ChatTools {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     static final int MAX_PRODUCTS = 6;
+    /** Số thẻ sản phẩm tối đa gửi kèm (mẫu gần giống ảnh khách gửi, hoặc kết quả tìm sản phẩm). */
+    static final int MAX_CARDS = 3;
     static final String POLICY_FALLBACK_NOTE =
             "Không tìm được đoạn sát nghĩa, đây là toàn bộ chính sách và câu hỏi thường gặp của cửa hàng.";
     static final String NO_JOURNEY_NOTE = "Chưa lấy được hành trình từ GHN lúc này, đây là trạng thái mới nhất cửa hàng ghi nhận.";
@@ -44,22 +48,62 @@ public class ChatTools {
     private final ChatKnowledge knowledge;
     private final GhnClient ghn;
     private final int customerId;
+    private final ChatImageSearch images;
+    /** Ảnh khách gửi gần nhất trong cuộc chat (ChatBot.customerImages), cũ trước mới sau. */
+    private final List<String> imageUrls;
+
+    private final ChatWeather weather;
 
     private volatile Integer productCard;
     private volatile boolean handedOff;
+    private volatile List<Integer> similarCards = List.of();
+    /** Sản phẩm search_products đã tìm thấy trong lượt này, theo thứ tự phù hợp. */
+    private final Map<Integer, Found> found = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
-    public ChatTools(ChatRepository chats, ChatAutoReply settings, ShopRepository shop, ChatKnowledge knowledge, GhnClient ghn, int customerId) {
+    private record Found(String name, boolean inStock) {}
+
+    public ChatTools(ChatRepository chats, ChatAutoReply settings, ShopRepository shop, ChatKnowledge knowledge, GhnClient ghn, int customerId,
+            ChatImageSearch images, List<String> imageUrls, ChatWeather weather) {
         this.chats = chats;
         this.settings = settings;
         this.shop = shop;
         this.knowledge = knowledge;
         this.ghn = ghn;
         this.customerId = customerId;
+        this.images = images;
+        this.imageUrls = imageUrls;
+        this.weather = weather;
     }
 
-    /** Sản phẩm xem gần nhất bằng get_product (gắn thẻ vào câu trả lời); null = không có. */
+    /** Sản phẩm xem gần nhất bằng get_product, hoặc tìm được bằng ảnh khách gửi (gắn thẻ vào câu trả lời); null = không có. */
     public Integer productCard() {
         return productCard;
+    }
+
+    /** Sản phẩm gần giống ảnh khách gửi (khi không có đúng mẫu), để gửi thẻ kèm câu trả lời; không gồm productCard. */
+    public List<Integer> similarCards() {
+        return similarCards.stream().filter(id -> !id.equals(productCard)).limit(MAX_CARDS).toList();
+    }
+
+    /** Câu trả lời có mời khách xem sản phẩm mà không nêu tên ("tham khảo các mẫu bên dưới"). */
+    private static final java.util.regex.Pattern SHOWS_PRODUCTS =
+            java.util.regex.Pattern.compile("(?iu)bên dưới|dưới đây|sau đây|tham khảo|gợi ý|gửi (?:lại )?(?:cho )?bạn");
+
+    /**
+     * Sản phẩm tìm bằng search_products cần gửi thẻ kèm câu trả lời answer: các sản phẩm được nêu tên; không nêu tên nào
+     * mà có mời xem sản phẩm thì lấy các sản phẩm còn hàng đầu tiên. Không gồm productCard.
+     */
+    public List<Integer> foundCards(String answer) {
+        String text = answer.toLowerCase(Locale.ROOT);
+        synchronized (found) {
+            List<Integer> named = found.entrySet().stream()
+                    .filter(e -> text.contains(e.getValue().name().toLowerCase(Locale.ROOT)))
+                    .map(Map.Entry::getKey)
+                    .toList();
+            if (named.isEmpty() && productCard == null && SHOWS_PRODUCTS.matcher(answer).find())
+                named = found.entrySet().stream().filter(e -> e.getValue().inStock()).map(Map.Entry::getKey).toList();
+            return named.stream().filter(id -> !id.equals(productCard)).limit(MAX_CARDS).toList();
+        }
     }
 
     /** true nếu mô hình đã gọi handoff_to_staff trong lượt này. */
@@ -74,6 +118,11 @@ public class ChatTools {
             @P("Nội dung cần tìm, ví dụ: áo thun trắng, đồ mặc đi biển") String query,
             @P(value = "Giá tối đa (VND), nếu khách nêu ngân sách", required = false) Long maxPrice) {
         return run("search_products", () -> searchProductsJson(query == null ? "" : query, maxPrice));
+    }
+
+    @Tool(name = "search_by_image", value = "Tìm sản phẩm của shop giống với ảnh khách vừa gửi trong chat (hệ thống tự lấy ảnh, không cần truyền gì). Trả về với từng ảnh: shop có mẫu này không, còn hàng màu nào, và các sản phẩm gần giống.")
+    public String searchByImage() {
+        return run("search_by_image", this::searchByImageJson);
     }
 
     @Tool(name = "search_policies", value = "Tìm trong chính sách và câu hỏi thường gặp của cửa hàng (đổi trả, giao hàng, thanh toán, giờ làm việc, phí ship...). Trả về các đoạn liên quan nhất.")
@@ -96,6 +145,12 @@ public class ChatTools {
     @Tool(name = "track_order", value = "Tra hành trình giao hàng của một đơn của chính khách đang chat: trạng thái giao hàng và các mốc của đơn vị vận chuyển (đã lấy hàng, đang phân loại, đang giao...).")
     public String trackOrder(@P("Mã đơn hàng, ví dụ ORD-100 (lấy từ get_my_orders nếu khách không nói)") String orderNumber) {
         return run("track_order", () -> trackOrderJson(orderNumber));
+    }
+
+    @Tool(name = "get_weather", value = "Xem thời tiết hiện tại và dự báo 7 ngày tới ở một thành phố của Việt Nam.")
+    public String getWeather(
+            @P("Tên thành phố lớn, có dấu, ví dụ: Hà Nội, Hồ Chí Minh (không dùng Sài Gòn), Đà Nẵng. Khách nói huyện / xã / tỉnh thì dùng thành phố trung tâm, ví dụ Nghệ An -> Vinh, Thạch Thất -> Hà Nội") String city) {
+        return run("get_weather", () -> weather.weather(city));
     }
 
     /** IMMEDIATE: chuyển xong thì dừng luôn, không gọi lại mô hình; ChatBot gửi tin HANDOFF cho khách. */
@@ -188,7 +243,8 @@ public class ChatTools {
         return result;
     }
 
-    private static void addProduct(ArrayNode out, long id, String name, String category, long min, long max, long stock) {
+    private void addProduct(ArrayNode out, long id, String name, String category, long min, long max, long stock) {
+        found.putIfAbsent((int) id, new Found(name, stock > 0));
         out.addObject()
                 .put("product_id", id)
                 .put("name", name)
@@ -196,6 +252,51 @@ public class ChatTools {
                 .put("price_from", vnd(min))
                 .put("price_to", vnd(max))
                 .put("in_stock", stock > 0);
+    }
+
+    // ------------------------------------------------------------------ Tìm bằng ảnh khách gửi
+
+    /** Kết quả bộ tìm bằng ảnh cho từng ảnh trong {@link #imageUrls}; ảnh lỗi thì chỉ ảnh đó báo error. */
+    ObjectNode searchByImageJson() {
+        ObjectNode result = JSON.createObjectNode();
+        if (imageUrls.isEmpty()) return result.put("error", "Khách chưa gửi ảnh nào gần đây.");
+        ArrayNode out = result.putArray("images");
+        java.util.Set<Integer> cards = new java.util.LinkedHashSet<>();
+        for (String url : imageUrls) {
+            ObjectNode n = out.addObject();
+            ImageSearchResult r;
+            try {
+                r = images.search(url);
+            } catch (ApiException e) {
+                log.warn("Tìm bằng ảnh trong chat lỗi: {}", e.getMessage());
+                n.put("error", e.getMessage());
+                continue;
+            }
+            n.put("status", r.status());
+            // Câu gốc của NOT_FOUND nói "xem các sản phẩm khác bên dưới" (viết cho trang tìm bằng ảnh), không hợp với chat
+            n.put("message", "NOT_FOUND".equals(r.status()) ? "Shop chưa có mẫu này." : r.message());
+            if (r.product() != null) {
+                productCard = r.product().productId();
+                ArrayNode colors = imageProduct(n.putObject("product"), r.product()).putArray("colors");
+                if (r.product().colors() != null)
+                    for (var c : r.product().colors()) colors.addObject().put("color", c.color()).put("available", c.stock());
+            }
+            ArrayNode similar = n.putArray("similar_products");
+            // Mô hình chỉ thấy đúng các sản phẩm được gửi thẻ, để lời nói và thẻ khớp nhau
+            r.suggestions().stream().limit(MAX_CARDS).forEach(p -> {
+                imageProduct(similar.addObject(), p);
+                if ("NOT_FOUND".equals(r.status()) || "SIMILAR".equals(r.status())) cards.add(p.productId());
+            });
+        }
+        similarCards = List.copyOf(cards);
+        return result;
+    }
+
+    private static ObjectNode imageProduct(ObjectNode n, ImageSearchResult.Product p) {
+        n.put("product_id", p.productId()).put("name", p.productName()).put("category", p.categoryName());
+        if (p.minPrice() != null) n.put("price_from", vnd(p.minPrice().longValue()));
+        if (p.maxPrice() != null) n.put("price_to", vnd(p.maxPrice().longValue()));
+        return n;
     }
 
     // ------------------------------------------------------------------ Chính sách / FAQ (SD4)
