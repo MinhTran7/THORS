@@ -39,7 +39,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * Unit test cho chức năng "Khuyến mãi" (PromotionService, Promotion, PricingService, PromotionNotifier,
- * PromotionReportService), viết theo sheet "Promotion" của Report-5.1_Unit Test (UTC-PRM-001..085).
+ * PromotionReportService), viết theo sheet "Promotion" của Report-5.1_Unit Test (UTC-PRM-001..086).
  * Mỗi test mang đúng mã Test Case ID trong sheet. Thời gian tính tương đối theo ShopTime.now() (giờ Việt Nam).
  */
 @DisplayName("Khuyến mãi - Unit Test")
@@ -565,6 +565,7 @@ class PromotionUnitTest {
         @DisplayName("UTC-PRM-034: Khuyến mãi không tồn tại")
         void prm034() {
             api(404, "PROMOTION_NOT_FOUND", NOT_FOUND, () -> service.update(99, p2().build()));
+            verify(repository, never()).findOverlappingProductPromotion(anyInt(), any(), any(), any());
         }
 
         @Test
@@ -684,9 +685,12 @@ class PromotionUnitTest {
         @Test
         @DisplayName("UTC-PRM-043: Lượt dùng mới bằng số lượt đã dùng")
         void prm043() {
+            LocalDateTime end = code.endDate();
+
             service.adjust(8, new PromotionAdjustRequest(null, 5));
 
             assertEquals(5, code.usageLimit());
+            assertEquals(end, code.endDate());
         }
 
         @Test
@@ -742,10 +746,13 @@ class PromotionUnitTest {
         @Test
         @DisplayName("UTC-PRM-048: Mã giảm giá chưa diễn ra")
         void prm048() {
-            given(voucher(8, 10, 0, now().plusHours(1), now().plusDays(1), Promotion.ACTIVE));
+            Promotion upcoming = voucher(8, 10, 0, now().plusHours(1), now().plusDays(1), Promotion.ACTIVE);
+            LocalDateTime end = upcoming.endDate();
+            given(upcoming);
 
             api(400, "PROMOTION_NOT_RUNNING", "Chỉ sửa được thời gian và lượt dùng khi khuyến mãi đang diễn ra.",
                     () -> service.adjust(8, new PromotionAdjustRequest(now().plusDays(3), null)));
+            assertEquals(end, upcoming.endDate());
         }
     }
 
@@ -813,10 +820,12 @@ class PromotionUnitTest {
         @Test
         @DisplayName("UTC-PRM-054: Khuyến mãi đã kết thúc")
         void prm054() {
-            given(product(4, "PERCENT", 10, List.of(1), now().minusDays(3), now().minusDays(1), Promotion.INACTIVE));
+            Promotion ended = product(4, "PERCENT", 10, List.of(1), now().minusDays(3), now().minusDays(1), Promotion.INACTIVE);
+            given(ended);
 
             api(400, "PROMOTION_ENDED", "Khuyến mãi đã kết thúc nên không thể bật hoặc tắt.",
                     () -> service.changeStatus(4, "ACTIVE"));
+            assertEquals(Promotion.INACTIVE, ended.status());
         }
     }
 
@@ -1180,8 +1189,21 @@ class PromotionUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-PRM-079: Transaction rollback thì không gửi")
+        @DisplayName("UTC-PRM-079: Giảm giá sản phẩm sắp diễn ra")
         void prm079() {
+            Promotion p = new Promotion(7, Promotion.PRODUCT_DISCOUNT, "Sale quần", null, "PERCENT", new BigDecimal("15"),
+                    BigDecimal.ZERO, null, null, 0, List.of(4, 5), laterStart, laterEnd, Promotion.ACTIVE);
+
+            notifier.created(7, p);
+            commit();
+
+            verify(notifications).toRole("CUSTOMER", "PROMOTION", "Sắp có giảm giá sản phẩm",
+                    "\"Sale quần\": giảm 15% cho 2 sản phẩm, từ 08:00 01/01/2099 đến 08:00 02/01/2099.", null, null);
+        }
+
+        @Test
+        @DisplayName("UTC-PRM-080: Transaction rollback thì không gửi")
+        void prm080() {
             notifier.created(7, code("Sale cuối năm", "PERCENT", 10, 50000L, 200000, longAgo, farEnd));
 
             TransactionSynchronizationManager.getSynchronizations()
@@ -1234,8 +1256,8 @@ class PromotionUnitTest {
     class GetOrdersTests extends ReportTests {
 
         @Test
-        @DisplayName("UTC-PRM-080: Báo cáo mã giảm giá, đơn hủy không tính vào tổng")
-        void prm080() {
+        @DisplayName("UTC-PRM-081: Báo cáo mã giảm giá, đơn hủy không tính vào tổng")
+        void prm081() {
             given(runningVoucher(3, 10, 2));
             when(reports.findOrders(3)).thenReturn(List.of(
                     order(1, "COMPLETED", 50000, 450000),
@@ -1252,8 +1274,8 @@ class PromotionUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-PRM-081: Khuyến mãi sản phẩm không xem ở báo cáo mã giảm giá")
-        void prm081() {
+        @DisplayName("UTC-PRM-082: Khuyến mãi sản phẩm không xem ở báo cáo mã giảm giá")
+        void prm082() {
             productPromotion();
 
             api(400, "PROMOTION_KIND_INVALID", "Khuyến mãi sản phẩm xem ở báo cáo hiệu quả khuyến mãi.",
@@ -1267,8 +1289,8 @@ class PromotionUnitTest {
     class GetSalesTests extends ReportTests {
 
         @Test
-        @DisplayName("UTC-PRM-082: Báo cáo giảm giá sản phẩm mọi kênh")
-        void prm082() {
+        @DisplayName("UTC-PRM-083: Báo cáo giảm giá sản phẩm mọi kênh")
+        void prm083() {
             productPromotion();
             when(reports.findSaleOrders(2, null)).thenReturn(List.of(
                     sale(1, "Online", 2, 40000, 160000), sale(2, "In-Store", 1, 20000, 80000)));
@@ -1282,8 +1304,8 @@ class PromotionUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-PRM-083: Kênh bán viết thường 'online'")
-        void prm083() {
+        @DisplayName("UTC-PRM-084: Kênh bán viết thường 'online'")
+        void prm084() {
             productPromotion();
 
             api(400, "PROMOTION_CHANNEL_INVALID", "Kênh bán chỉ được là Online, In-Store hoặc Facebook.",
@@ -1292,8 +1314,8 @@ class PromotionUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-PRM-084: Mã giảm giá không xem ở báo cáo giảm giá sản phẩm")
-        void prm084() {
+        @DisplayName("UTC-PRM-085: Mã giảm giá không xem ở báo cáo giảm giá sản phẩm")
+        void prm085() {
             given(runningVoucher(3, 10, 0));
 
             api(400, "PROMOTION_KIND_INVALID", "Mã giảm giá online xem ở danh sách đơn đã dùng mã.",
@@ -1306,8 +1328,8 @@ class PromotionUnitTest {
     class GetOrderDetailTests extends ReportTests {
 
         @Test
-        @DisplayName("UTC-PRM-085: Đơn không dùng khuyến mãi này")
-        void prm085() {
+        @DisplayName("UTC-PRM-086: Đơn không dùng khuyến mãi này")
+        void prm086() {
             given(runningVoucher(3, 10, 0));
             when(reports.findOrderDetail(3, 99)).thenReturn(Optional.empty());
 
