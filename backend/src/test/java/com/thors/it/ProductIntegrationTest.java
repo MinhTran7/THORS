@@ -51,10 +51,10 @@ class ProductIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-PROD-01 Staff xem chi tiết sản phẩm: 200, có biến thể và version")
+    @DisplayName("IT-PROD-01 Family Member xem chi tiết sản phẩm: 200, có biến thể và version")
     void it01() throws Exception {
-        account("STAFF", "Nhan Vien", "staff@thors.vn");
-        var r = get("/api/products/" + soMi, login("staff@thors.vn"));
+        account("FAMILY_MEMBER", "Nguoi Nha", "family@thors.vn");
+        var r = get("/api/products/" + soMi, login("family@thors.vn"));
         assertEquals(200, r.getStatus(), r.getContentAsString());
         var b = body(r);
         assertEquals("Áo sơ mi trắng", b.path("product").path("productName").asText());
@@ -118,7 +118,7 @@ class ProductIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-PROD-07 Staff thêm sản phẩm: 403 FORBIDDEN")
+    @DisplayName("IT-PROD-07 Tài khoản STAFF (vai trò đã bỏ) thêm sản phẩm: 403 FORBIDDEN")
     void it07() throws Exception {
         account("STAFF", "Nhan Vien", "staff@thors.vn");
         int before = products();

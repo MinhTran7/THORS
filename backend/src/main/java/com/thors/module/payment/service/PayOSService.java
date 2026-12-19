@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class PayOSService {
 
     private static final Logger log = LoggerFactory.getLogger(PayOSService.class);
-    private static final Set<String> STORE_ROLES = Set.of("OWNER", "FAMILY_MEMBER", "STAFF");
+    // Vai trò cửa hàng được tạo link thanh toán hộ khách (đã bỏ STAFF, chỉ còn OWNER / FAMILY_MEMBER)
+    private static final Set<String> STORE_ROLES = Set.of("OWNER", "FAMILY_MEMBER");
 
     private final PayOSProperties properties;
     private final Settings settings;

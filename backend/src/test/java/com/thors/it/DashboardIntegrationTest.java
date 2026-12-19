@@ -210,7 +210,7 @@ class DashboardIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-DASH-11 Staff mở bảng điều khiển: 403 FORBIDDEN")
+    @DisplayName("IT-DASH-11 Tài khoản STAFF (vai trò đã bỏ) mở bảng điều khiển: 403 FORBIDDEN")
     void it11() throws Exception {
         account("STAFF", "Nhan Vien", "staff@thors.vn");
         error(get("/api/dashboard/summary", login("staff@thors.vn")), 403, "FORBIDDEN",

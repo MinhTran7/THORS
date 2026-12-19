@@ -183,12 +183,15 @@ class PayOSServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-PAY-005: Admin role cannot pay (FORBIDDEN)")
+    @DisplayName("UTC-PAY-005: Admin and the removed STAFF role cannot pay (FORBIDDEN)")
     void createLink_nonStoreRoleForbidden() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 100000, "UNPAID", "AWAITING_PAYMENT")));
-        ApiException ex = assertThrows(ApiException.class,
-                () -> service.createPaymentLink(account(5, "ADMIN"), new CreatePaymentLinkRequest(10, null, null)));
-        assertApi(ex, 403, "FORBIDDEN", "Vai trò này không được thực hiện thanh toán.");
+        // STAFF đã bị bỏ khỏi hệ thống (thay bằng FAMILY_MEMBER) nên cũng bị chặn như ADMIN
+        for (String role : List.of("ADMIN", "STAFF")) {
+            ApiException ex = assertThrows(ApiException.class,
+                    () -> service.createPaymentLink(account(5, role), new CreatePaymentLinkRequest(10, null, null)));
+            assertApi(ex, 403, "FORBIDDEN", "Vai trò này không được thực hiện thanh toán.");
+        }
     }
 
     @Test
@@ -279,8 +282,8 @@ class PayOSServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-PAY-011: Staff link uses default URLs and a 25-character description")
-    void createLink_staffNoDeadlineUsesDefaultUrlsAndTruncatesDescription() throws Exception {
+    @DisplayName("UTC-PAY-011: Family member link uses default URLs and a 25-character description")
+    void createLink_familyMemberNoDeadlineUsesDefaultUrlsAndTruncatesDescription() throws Exception {
         responses.put("/v2/payment-requests", "{\"code\":\"00\",\"desc\":\"success\",\"data\":{"
                 + "\"checkoutUrl\":\"https://pay.payos.vn/web/xyz\",\"qrCode\":\"qr\"}}");
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(new PaymentRepository.OrderPayable(
@@ -289,7 +292,7 @@ class PayOSServiceUnitTest {
         when(paymentRepository.secondsUntilPaymentDeadline(10)).thenReturn(Optional.empty());
         when(paymentRepository.findOrderItems(10)).thenReturn(List.of());
 
-        PaymentLinkResponse res = service.createPaymentLink(account(3, "STAFF"), new CreatePaymentLinkRequest(10, null, null));
+        PaymentLinkResponse res = service.createPaymentLink(account(3, "FAMILY_MEMBER"), new CreatePaymentLinkRequest(10, null, null));
 
         assertEquals("https://pay.payos.vn/web/xyz", res.getCheckoutUrl());
         assertEquals("PENDING", res.getStatus()); // PayOS không trả status -> mặc định PENDING

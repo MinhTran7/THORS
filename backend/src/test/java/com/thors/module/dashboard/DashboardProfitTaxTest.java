@@ -37,7 +37,7 @@ class DashboardProfitTaxTest {
                 "jdbc:h2:mem:dashp_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("dashboard-schema.sql")).execute(dataSource);
         db = new H2JdbcTemplate(dataSource);
-        service = new DashboardService(db, mock(WarehouseInventory.class));
+        service = new DashboardService(db, emptyWarehouse());
     }
 
     @SuppressWarnings("unchecked")
@@ -162,5 +162,15 @@ class DashboardProfitTaxTest {
         assertEquals("15", tax.get("pitProfitRate"));
         assertEquals(600_281_550, amount(tax.get("pit")));
         assertEquals(640_300_320, amount(tax.get("total")));
+    }
+
+    /** Kho giả: không có giá vốn xuất kho riêng và không có hao hụt -> giá vốn lấy theo giá nhập trung bình. */
+    private static com.thors.module.warehouse.service.WarehouseInventory emptyWarehouse() {
+        com.thors.module.warehouse.service.WarehouseInventory inventory =
+                org.mockito.Mockito.mock(com.thors.module.warehouse.service.WarehouseInventory.class);
+        org.mockito.Mockito.when(inventory.profitCosts()).thenReturn(
+                new com.thors.module.warehouse.service.WarehouseInventory.ProfitCosts(
+                        java.util.Map.of(), java.util.List.of()));
+        return inventory;
     }
 }
