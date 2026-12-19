@@ -9,6 +9,9 @@ import com.thors.module.cart.repository.CartRepository;
 import com.thors.module.notification.repository.NotificationRepository;
 import com.thors.module.notification.service.NotificationPublisher;
 import com.thors.module.notification.service.NotificationTypes;
+import com.thors.module.order.client.GhnClient;
+import com.thors.module.order.client.OsmGeocoder;
+import com.thors.module.order.client.OsrmRouter;
 import com.thors.module.order.controller.CheckoutController;
 import com.thors.module.order.service.GhnShippingService;
 import com.thors.module.order.dto.CreateOrderRequest;
@@ -32,6 +35,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,6 +67,7 @@ class PlaceOrderFlowUnitTest {
     private PromotionRepository promotions;
     private PricingService pricing;
     private OrderService orderService;
+    private ShippingFeeService shippingFees;
     private CheckoutService service;
 
     @BeforeEach
@@ -73,8 +78,9 @@ class PlaceOrderFlowUnitTest {
         promotions = mock(PromotionRepository.class);
         pricing = mock(PricingService.class);
         orderService = mock(OrderService.class);
-        // Phí ship: test không gọi GHN/OSM, coi như giao trong bán kính miễn phí (0đ)
-        ShippingFeeService shippingFees = mock(ShippingFeeService.class);
+        // Phí ship: test không gọi GHN/OSM, mặc định coi như giao trong bán kính miễn phí (0đ).
+        // Nhóm "Phí vận chuyển" (UTC-PO-052..) đổi lại phí trả về bằng shipFee(...)
+        shippingFees = mock(ShippingFeeService.class);
         when(shippingFees.quote(any(), any(), any()))
                 .thenReturn(new ShippingFeeService.Quote(BigDecimal.ZERO, ShippingFeeService.SOURCE_SELF, 0.0, 5.0));
         service = new CheckoutService(checkout, carts, addresses, promotions, pricing, orderService, shippingFees);
@@ -777,6 +783,397 @@ class PlaceOrderFlowUnitTest {
             assertEquals(inserted().orderNumber(), result.get("orderNumber"));
             money("150000", (BigDecimal) result.get("totalAmount"));
             assertEquals("COD", result.get("paymentMethod"));
+        }
+    }
+
+    // ================================================================== phí vận chuyển (tính trước bước 39)
+
+    /** ShippingFeeService (mock) trả phí fee, nguồn source cho mọi địa chỉ. */
+    private void shipFee(String fee, String source, Double distanceKm) {
+        when(shippingFees.quote(any(), any(), any()))
+                .thenReturn(new ShippingFeeService.Quote(new BigDecimal(fee), source, distanceKm, 5.0));
+    }
+
+    /** Buy Now kèm phí ship khách đang thấy trên trang Đặt hàng (trường shippingFee của request). */
+    private static CreateOrderRequest buyNowSeeingFee(String seenFee, CreateOrderRequest.Item... items) {
+        return new CreateOrderRequest(null, newAddress(), "COD", null, null, List.of(items), null, null,
+                seenFee == null ? null : new BigDecimal(seenFee));
+    }
+
+    @Nested
+    @DisplayName("placeOrder - tính phí vận chuyển và cộng vào tổng tiền (trước bước 39)")
+    class ShippingFeeStep {
+        @Test
+        @DisplayName("UTC-PO-052: địa chỉ trong bán kính 5 km (SELF) -> phí ship 0, tổng = tiền hàng; tính phí theo đúng địa chỉ nhận")
+        void po052() {
+            shipFee("0", ShippingFeeService.SOURCE_SELF, 3.2);
+
+            Map<String, Object> result = place(buyNow("COD", null, item(7, 2)));
+
+            verify(shippingFees).quote("Hà Nội", "Phường Láng", "12 Chùa Láng");
+            Inserted o = inserted();
+            money("0", o.shipping());
+            money("300000", o.total());
+            money("0", (BigDecimal) result.get("shippingFee"));
+        }
+
+        @Test
+        @DisplayName("UTC-PO-053: địa chỉ xa, GHN báo phí 32.000 -> lưu phí ship 32.000, tổng = 150.000 + 32.000")
+        void po053() {
+            shipFee("32000", ShippingFeeService.SOURCE_GHN, 12.4);
+
+            Map<String, Object> result = place(buyNow("COD", null, item(7, 1)));
+
+            Inserted o = inserted();
+            money("150000", o.items());
+            money("32000", o.shipping());
+            money("182000", o.total());
+            money("32000", (BigDecimal) result.get("shippingFee"));
+            money("182000", (BigDecimal) result.get("totalAmount"));
+        }
+
+        @Test
+        @DisplayName("UTC-PO-054: GHN không trả lời được (DEFAULT) -> phí mặc định 30.000 cộng vào tổng")
+        void po054() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+
+            place(buyNow("COD", null, item(7, 2)));
+
+            Inserted o = inserted();
+            money("30000", o.shipping());
+            money("330000", o.total());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-055: voucher giảm 50.000 và phí ship 30.000 -> tổng = 300.000 - 50.000 + 30.000 = 280.000")
+        void po055() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+            when(promotions.lockById(5)).thenReturn(Optional.of(voucher("FIXED", "50000", "200000")));
+
+            place(buyNow("COD", 5, item(7, 2)));
+
+            Inserted o = inserted();
+            money("50000", o.discount());
+            money("30000", o.shipping());
+            money("280000", o.total());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-056: tiền hàng 300.000 + ship 30.000 vẫn chưa đạt tối thiểu 300.001 -> lỗi (tối thiểu chỉ tính tiền hàng)")
+        void po056() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+            when(promotions.lockById(5)).thenReturn(Optional.of(voucher("FIXED", "50000", "300001")));
+
+            rejected("Đơn hàng chưa đạt giá trị tối thiểu để áp dụng khuyến mãi.", buyNow("COD", 5, item(7, 2)));
+        }
+
+        @Test
+        @DisplayName("UTC-PO-057: voucher giảm 500.000 > tiền hàng 300.000, ship 30.000 -> chỉ giảm tiền hàng, tổng = 30.000")
+        void po057() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+            when(promotions.lockById(5)).thenReturn(Optional.of(voucher("FIXED", "500000", "1")));
+
+            place(buyNow("COD", 5, item(7, 2)));
+
+            Inserted o = inserted();
+            money("300000", o.discount());
+            money("30000", o.total());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-058: phí khách đang thấy 30.000 = phí tính lại 30.000 -> đặt được")
+        void po058() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+
+            place(buyNowSeeingFee("30000", item(7, 1)));
+
+            money("180000", inserted().total());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-059: phí khách đang thấy 0 nhưng phí tính lại 30.000 -> lỗi 'Phí vận chuyển vừa thay đổi', không ghi đơn")
+        void po059() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+
+            rejected("Phí vận chuyển vừa thay đổi thành 30.000đ, vui lòng kiểm tra lại tổng tiền rồi đặt hàng.",
+                    buyNowSeeingFee("0", item(7, 1)));
+            verify(orderService, never()).notifyOrderPlaced(anyInt(), anyInt(), any(), any());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-060: phí khách thấy 30000.00 (khác số lẻ) = 30.000 -> vẫn coi là bằng nhau, đặt được")
+        void po060() {
+            shipFee("30000", ShippingFeeService.SOURCE_DEFAULT, null);
+
+            place(buyNowSeeingFee("30000.00", item(7, 1)));
+
+            money("30000", inserted().shipping());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-061: không gửi phí khách đang thấy (null) -> không so sánh, dùng phí tính lại 32.000")
+        void po061() {
+            shipFee("32000", ShippingFeeService.SOURCE_GHN, 9.0);
+
+            place(buyNowSeeingFee(null, item(7, 1)));
+
+            money("32000", inserted().shipping());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-062: chọn địa chỉ đã lưu id=3 -> tính phí theo Tỉnh / Phường / chi tiết của địa chỉ đó")
+        void po062() {
+            when(addresses.findOne(USER_ID, 3)).thenReturn(Map.of("recipientName", "Tran Thi B", "phone", "0987654321",
+                    "addressDetail", "5 Kim Mã", "wardName", "Phường Kim Mã", "provinceName", "Hà Nội"));
+
+            place(new CreateOrderRequest(3, null, "COD", null, null, List.of(item(7, 1)), null));
+
+            verify(shippingFees).quote("Hà Nội", "Phường Kim Mã", "5 Kim Mã");
+        }
+
+        @Test
+        @DisplayName("UTC-PO-063: địa chỉ không hợp lệ -> báo lỗi địa chỉ trước, không gọi tính phí ship")
+        void po063() {
+            rejected("Vui lòng chọn địa chỉ nhận hàng.",
+                    new CreateOrderRequest(null, null, "COD", null, null, List.of(item(7, 1)), null));
+            verifyNoInteractions(shippingFees);
+        }
+    }
+
+    @Nested
+    @DisplayName("CheckoutController - POST /api/checkout/shipping-fee (trang Đặt hàng lấy phí ship)")
+    class ShippingFeeEndpoint {
+        private CheckoutService checkoutService;
+        private CheckoutController controller;
+        private final CheckoutController.ShippingFeeRequest request =
+                new CheckoutController.ShippingFeeRequest("Hà Nội", "Phường Láng", "12 Chùa Láng");
+
+        @BeforeEach
+        void setUpController() {
+            checkoutService = mock(CheckoutService.class);
+            controller = new CheckoutController(checkoutService);
+        }
+
+        @AfterEach
+        void clearSession() {
+            SecurityContextHolder.clearContext();
+        }
+
+        @Test
+        @DisplayName("UTC-PO-064: đã đăng nhập -> trả {shippingFee, source, distanceKm, freeRadiusKm}")
+        void po064() {
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                    new SessionUser(USER_ID, 0, "hash", "CUSTOMER"), null, List.of()));
+            when(checkoutService.shippingFee("Hà Nội", "Phường Láng", "12 Chùa Láng")).thenReturn(
+                    new ShippingFeeService.Quote(new BigDecimal("32000"), ShippingFeeService.SOURCE_GHN, 12.4, 5.0));
+
+            Map<String, Object> body = controller.shippingFee(request);
+
+            assertEquals(List.of("shippingFee", "source", "distanceKm", "freeRadiusKm"), List.copyOf(body.keySet()));
+            money("32000", (BigDecimal) body.get("shippingFee"));
+            assertEquals("GHN", body.get("source"));
+            assertEquals(12.4, body.get("distanceKm"));
+            assertEquals(5.0, body.get("freeRadiusKm"));
+        }
+
+        @Test
+        @DisplayName("UTC-PO-065: chưa đăng nhập -> 401, không gọi tính phí (tránh bị gọi tràn lan tới GHN)")
+        void po065() {
+            ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> controller.shippingFee(request));
+            assertEquals(401, e.getStatusCode().value());
+            verifyNoInteractions(checkoutService);
+        }
+    }
+
+    @Nested
+    @DisplayName("ShippingFeeService.quote - quy tắc tính phí vận chuyển")
+    class ShippingFeeRules {
+        private static final double STORE_LAT = 20.900063;
+        private static final double STORE_LNG = 105.749828;
+        /** Điểm giữa phường cách cửa hàng khoảng 1 km (đường thẳng). */
+        private final OsmGeocoder.Point nearWard = new OsmGeocoder.Point(20.909, 105.750);
+        /** Điểm giữa phường cách cửa hàng khoảng 17 km (đường thẳng). */
+        private final OsmGeocoder.Point farWard = new OsmGeocoder.Point(21.030, 105.850);
+        private final OsmGeocoder.Point house = new OsmGeocoder.Point(20.905, 105.752);
+
+        private GhnClient ghn;
+        private OsmGeocoder geocoder;
+        private OsrmRouter router;
+        private ShippingFeeService fees;
+
+        @BeforeEach
+        void setUpFees() {
+            ghn = mock(GhnClient.class);
+            geocoder = mock(OsmGeocoder.class);
+            router = mock(OsrmRouter.class);
+            fees = new ShippingFeeService(ghn, geocoder, router, 30000, 500, STORE_LAT, STORE_LNG, 5);
+            // Mặc định: không định vị được địa chỉ, GHN chưa cấu hình
+            when(geocoder.locateNear(any(), any(), any(), anyDouble())).thenReturn(Optional.empty());
+            when(geocoder.locateWard(any(), any())).thenReturn(Optional.empty());
+            when(router.drivingKm(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenReturn(OptionalDouble.empty());
+            when(ghn.isConfigured()).thenReturn(false);
+        }
+
+        /** Tìm được vị trí chính xác của địa chỉ, quãng đường đi thật = km. */
+        private void houseAt(double km) {
+            when(geocoder.locateNear(eq("12 Chùa Láng"), eq("Phường Láng"), any(), eq(5.0))).thenReturn(Optional.of(house));
+            when(router.drivingKm(STORE_LAT, STORE_LNG, house.lat(), house.lng())).thenReturn(OptionalDouble.of(km));
+        }
+
+        /** GHN đã cấu hình, nhận ra địa chỉ và báo phí fee. */
+        private void ghnQuotes(long fee) {
+            when(ghn.isConfigured()).thenReturn(true);
+            when(ghn.suggest("Phường Láng, Hà Nội")).thenReturn(new GhnClient.Suggestion("201", "1001"));
+            when(ghn.provinces()).thenReturn(List.of(new GhnClient.Area("201", "Hà Nội", List.of())));
+            when(ghn.wards(201)).thenReturn(List.of(new GhnClient.Area("1001", "Phường Láng", List.of())));
+            when(ghn.previewFee(any())).thenReturn(fee);
+        }
+
+        private ShippingFeeService.Quote quote() {
+            return fees.quote("Hà Nội", "Phường Láng", "12 Chùa Láng");
+        }
+
+        @Test
+        @DisplayName("UTC-PO-066: chưa chọn Phường / Xã -> lỗi 'Vui lòng chọn địa chỉ nhận hàng để tính phí vận chuyển.'")
+        void po066() {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> fees.quote("Hà Nội", "  ", "12 Chùa Láng"));
+            assertEquals("Vui lòng chọn địa chỉ nhận hàng để tính phí vận chuyển.", e.getMessage());
+            verifyNoInteractions(geocoder, router, ghn);
+        }
+
+        @Test
+        @DisplayName("UTC-PO-067: quãng đường 3,2 km -> cửa hàng tự giao, miễn phí (SELF), không hỏi GHN")
+        void po067() {
+            houseAt(3.2);
+
+            ShippingFeeService.Quote q = quote();
+
+            money("0", q.fee());
+            assertEquals("SELF", q.source());
+            assertEquals(3.2, q.distanceKm());
+            assertEquals(5.0, q.freeRadiusKm());
+            verify(ghn, never()).previewFee(any());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-068: quãng đường đúng 5,0 km -> vẫn miễn phí (SELF)")
+        void po068() {
+            houseAt(5.0);
+            ShippingFeeService.Quote q = quote();
+            money("0", q.fee());
+            assertEquals("SELF", q.source());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-069: quãng đường 5,1 km -> tính phí GHN 32.000 (nguồn GHN), giữ số km")
+        void po069() {
+            houseAt(5.1);
+            ghnQuotes(32000);
+
+            ShippingFeeService.Quote q = quote();
+
+            money("32000", q.fee());
+            assertEquals("GHN", q.source());
+            assertEquals(5.1, q.distanceKm());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-070: hỏi phí GHN -> gửi đúng tên Tỉnh / Phường theo danh mục GHN, cân nặng 500 g, không thu hộ")
+        void po070() {
+            ghnQuotes(32000);
+
+            quote();
+
+            var request = ArgumentCaptor.forClass(GhnClient.CreateRequest.class);
+            verify(ghn).previewFee(request.capture());
+            assertEquals("Hà Nội", request.getValue().toProvinceName());
+            assertEquals("Phường Láng", request.getValue().toWardName());
+            assertEquals(500, request.getValue().weightG());
+            assertEquals(0, request.getValue().codAmount());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-071: không tìm được số nhà, điểm giữa phường cách ~1 km -> dùng quãng đường tới điểm giữa phường (2,4 km), miễn phí")
+        void po071() {
+            when(geocoder.locateWard("Phường Láng", "Hà Nội")).thenReturn(Optional.of(nearWard));
+            when(router.drivingKm(STORE_LAT, STORE_LNG, nearWard.lat(), nearWard.lng())).thenReturn(OptionalDouble.of(2.4));
+
+            ShippingFeeService.Quote q = quote();
+
+            assertEquals("SELF", q.source());
+            assertEquals(2.4, q.distanceKm());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-072: điểm giữa phường xa ~17 km (đường thẳng) -> không hỏi đường đi, không miễn phí")
+        void po072() {
+            when(geocoder.locateWard("Phường Láng", "Hà Nội")).thenReturn(Optional.of(farWard));
+
+            ShippingFeeService.Quote q = quote();
+
+            assertNull(q.distanceKm());
+            assertEquals("DEFAULT", q.source());
+            verify(router, never()).drivingKm(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-073: không định vị được địa chỉ, GHN chưa cấu hình -> phí mặc định 30.000 (DEFAULT), distanceKm = null")
+        void po073() {
+            ShippingFeeService.Quote q = quote();
+
+            money("30000", q.fee());
+            assertEquals("DEFAULT", q.source());
+            assertNull(q.distanceKm());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-074: tìm được vị trí nhưng không tính được đường đi (OSRM lỗi) -> không miễn phí, phí mặc định")
+        void po074() {
+            when(geocoder.locateNear(any(), any(), any(), anyDouble())).thenReturn(Optional.of(house));
+
+            ShippingFeeService.Quote q = quote();
+
+            assertNull(q.distanceKm());
+            money("30000", q.fee());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-075: GHN ném lỗi khi hỏi phí -> chỉ ghi log, dùng phí mặc định 30.000")
+        void po075() {
+            ghnQuotes(32000);
+            when(ghn.previewFee(any())).thenThrow(new RuntimeException("GHN timeout"));
+
+            ShippingFeeService.Quote q = quote();
+
+            money("30000", q.fee());
+            assertEquals("DEFAULT", q.source());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-076: GHN không nhận ra Phường / Xã (wardId = null) -> phí mặc định, không hỏi phí")
+        void po076() {
+            ghnQuotes(32000);
+            when(ghn.suggest("Phường Láng, Hà Nội")).thenReturn(new GhnClient.Suggestion("201", null));
+
+            ShippingFeeService.Quote q = quote();
+
+            assertEquals("DEFAULT", q.source());
+            verify(ghn, never()).previewFee(any());
+        }
+
+        @Test
+        @DisplayName("UTC-PO-077: hỏi phí 2 lần cùng Phường (khác cách viết hoa / khoảng trắng) -> chỉ gọi GHN 1 lần, cùng phí")
+        void po077() {
+            ghnQuotes(32000);
+
+            ShippingFeeService.Quote first = quote();
+            ShippingFeeService.Quote second = fees.quote("  hà nội ", "PHƯỜNG  LÁNG", "12 Chùa Láng");
+
+            verify(ghn, times(1)).previewFee(any());
+            money("32000", first.fee());
+            money("32000", second.fee());
+            assertEquals("GHN", second.source());
         }
     }
 }

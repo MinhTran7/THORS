@@ -1,9 +1,17 @@
 package com.thors.module.order;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.thors.common.ApiErrors;
 import com.thors.common.ApiException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.thors.module.account.entity.Account;
 import com.thors.module.address.repository.AddressRepository;
 import com.thors.module.cart.repository.CartRepository;
@@ -11,11 +19,15 @@ import com.thors.module.notification.entity.NotificationEntity;
 import com.thors.module.notification.repository.NotificationJpaRepository;
 import com.thors.module.notification.repository.NotificationRepository;
 import com.thors.module.notification.service.NotificationPublisher;
+import com.thors.module.order.client.GhnClient;
+import com.thors.module.order.client.OsmGeocoder;
+import com.thors.module.order.client.OsrmRouter;
 import com.thors.module.order.controller.CheckoutController;
+import com.thors.module.order.controller.OrderController;
+import com.thors.module.order.service.DeliveryProofService;
+import com.thors.security.SessionAccess;
 import com.thors.module.order.service.GhnShippingService;
 import com.thors.module.order.dto.CreateOrderRequest;
-import com.thors.module.order.dto.OrderViews.Detail;
-import com.thors.module.order.dto.OrderViews.Page;
 import com.thors.module.order.repository.CheckoutRepository;
 import com.thors.module.order.repository.OrderRepository;
 import com.thors.module.order.service.CheckoutService;
@@ -28,10 +40,13 @@ import com.thors.module.promotion.service.PricingService;
 import com.thors.module.warehouse.repository.WarehouseStore;
 import com.thors.security.SessionUser;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
@@ -41,7 +56,23 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import jakarta.persistence.EntityManagerFactory;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.TransactionManager;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.JpaTransactionManager;
@@ -65,6 +96,12 @@ import org.springframework.web.server.ResponseStatusException;
  * cùng database đó; JdbcTemplate và JPA dùng chung một transaction (JpaTransactionManager) như khi chạy Spring.
  * Chỉ GhnShippingService, WarehouseStore, OrderMailService là mock vì luồng đặt hàng không dùng tới.
  *
+ * <p>Mọi bước đặt hàng / xem đơn đều gửi request HTTP thật qua MockMvc: POST /api/checkout,
+ * POST /api/checkout/shipping-fee, GET /api/orders, GET /api/orders/{id}. Request đi qua CheckoutController /
+ * OrderController thật, chuyển JSON bằng Jackson, lỗi đổi thành mã HTTP bởi ApiErrors thật. CheckoutService được
+ * bọc @Transactional như khi chạy Spring. Phiên đăng nhập là SecurityContext chứa SessionUser (như sau khi
+ * đăng nhập); bộ lọc Spring Security (CSRF, phân quyền theo vai trò) không nằm trong test này.
+ *
  * <p>Lưu ý H2: hai câu SQL dùng cú pháp riêng của MySQL {@code DATE_ADD(..., INTERVAL ... MINUTE)} là
  * CheckoutRepository.setPaymentDeadline và OrderRepository.expiredUnpaid. Test thay đúng hai câu này bằng câu
  * tương đương của H2 ({@code DATEADD}); mọi câu SQL khác chạy nguyên bản.
@@ -85,6 +122,16 @@ class PlaceOrderIntegrationTest {
     private TransactionTemplate tx;
     private CheckoutService checkout;
     private OrderService orderService;
+    private MockMvc mvc;
+    private final ObjectMapper json = Jackson2ObjectMapperBuilder.json().build();
+
+    // Phí ship: dịch vụ bên ngoài (mock) mà ShippingFeeService thật gọi tới
+    private static final double STORE_LAT = 20.900063;
+    private static final double STORE_LNG = 105.749828;
+    private static final OsmGeocoder.Point NEAR_STORE = new OsmGeocoder.Point(20.905, 105.752);
+    private GhnClient ghn;
+    private OsmGeocoder geocoder;
+    private OsrmRouter router;
 
     @BeforeEach
     void setUp() {
@@ -138,17 +185,71 @@ class PlaceOrderIntegrationTest {
         var notifications = new NotificationPublisher(new NotificationRepository(db, notices));
         orderService = new OrderService(orderRepository, notifications, mock(GhnShippingService.class),
                 mock(WarehouseStore.class), mock(OrderMailService.class));
-        checkout = new CheckoutService(checkoutRepository, new CartRepository(db), new AddressRepository(db),
-                promotions, new PricingService(promotions), orderService, freeShipping());
+        checkout = transactional(new CheckoutService(checkoutRepository, new CartRepository(db),
+                new AddressRepository(db), promotions, new PricingService(promotions), orderService, shippingFees()));
+
+        // Controller thật nhận request HTTP qua MockMvc; ApiErrors thật đổi lỗi nghiệp vụ thành JSON + mã HTTP
+        SessionAccess sessions = mock(SessionAccess.class);
+        when(sessions.current()).thenAnswer(call -> currentAccount());
+        mvc = MockMvcBuilders
+                .standaloneSetup(new CheckoutController(checkout),
+                        new OrderController(orderService, mock(DeliveryProofService.class), sessions))
+                .setControllerAdvice(new NoSessionAnswer(), new ApiErrors())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(json))
+                .build();
     }
 
-    /** Phí ship cố định 0đ: test không gọi GHN/OpenStreetMap thật. */
-    private static ShippingFeeService freeShipping() {
-        ShippingFeeService fees = mock(ShippingFeeService.class);
-        org.mockito.Mockito.when(fees.quote(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any()))
-                .thenReturn(new ShippingFeeService.Quote(BigDecimal.ZERO, ShippingFeeService.SOURCE_SELF, 0.0, 5.0));
-        return fees;
+    /** Giống @Transactional khi chạy trong Spring: bọc service bằng TransactionInterceptor trên cùng transaction manager. */
+    @SuppressWarnings("unchecked")
+    private <T> T transactional(T target) {
+        var proxy = new ProxyFactory(target);
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new TransactionInterceptor((TransactionManager) new JpaTransactionManager(emf),
+                new AnnotationTransactionAttributeSource()));
+        return (T) proxy.getProxy();
+    }
+
+    /**
+     * Khi chạy thật, request không có phiên bị bộ lọc Spring Security trả 401 {"message":"Vui lòng đăng nhập."}
+     * trước khi tới controller. Test không có bộ lọc đó nên trả đúng câu trả lời này từ lỗi 401 của controller
+     * (ApiErrors sẽ đổi mọi lỗi lạ thành 500).
+     */
+    @RestControllerAdvice
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    static class NoSessionAnswer {
+        @ExceptionHandler(ResponseStatusException.class)
+        ResponseEntity<Map<String, String>> answer(ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", String.valueOf(e.getReason())));
+        }
+    }
+
+    /** Tài khoản của phiên hiện tại (SessionAccess.current() khi chạy thật đọc lại từ bảng user). */
+    private Account currentAccount() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(auth.getPrincipal() instanceof SessionUser user))
+            throw new ApiException(401, "UNAUTHENTICATED", "Vui lòng đăng nhập.");
+        return switch (user.userId()) {
+            case OWNER_ID -> owner;
+            case CUSTOMER_ID -> customer;
+            case OTHER_CUSTOMER_ID -> otherCustomer;
+            default -> throw new ApiException(401, "UNAUTHENTICATED", "Phiên đăng nhập không hợp lệ.");
+        };
+    }
+
+    /**
+     * ShippingFeeService THẬT (quy tắc 5 km miễn phí, GHN, phí mặc định 30.000đ, bộ nhớ tạm). Chỉ 3 dịch vụ bên
+     * ngoài là mock: GHN, OpenStreetMap (OsmGeocoder) và OSRM (OsrmRouter), để test không gọi Internet.
+     * Mặc định: mọi địa chỉ cách cửa hàng 2 km theo đường đi -> cửa hàng tự giao, miễn phí (các test cũ giữ tổng tiền).
+     */
+    private ShippingFeeService shippingFees() {
+        ghn = mock(GhnClient.class);
+        geocoder = mock(OsmGeocoder.class);
+        router = mock(OsrmRouter.class);
+        when(geocoder.locateNear(any(), any(), any(), anyDouble())).thenReturn(Optional.of(NEAR_STORE));
+        when(geocoder.locateWard(any(), any())).thenReturn(Optional.empty());
+        when(router.drivingKm(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenReturn(OptionalDouble.of(2.0));
+        when(ghn.isConfigured()).thenReturn(false);
+        return new ShippingFeeService(ghn, geocoder, router, 30_000, 500, STORE_LAT, STORE_LNG, 5);
     }
 
     /**
@@ -305,8 +406,67 @@ class PlaceOrderIntegrationTest {
         return tx.execute(status -> action.get());
     }
 
+    /** Đăng nhập: đặt SessionUser vào SecurityContext, giống sau khi đăng nhập thành công. */
+    private void loginAs(int userId) {
+        String role = userId == OWNER_ID ? "OWNER" : userId == FAMILY_ID ? "FAMILY_MEMBER" : "CUSTOMER";
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new SessionUser(userId, 0, "hash", role), null, List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    private void noSession() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private MvcResult post(String url, Object body) {
+        try {
+            return mvc.perform(MockMvcRequestBuilders.post(url)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsBytes(body))).andReturn();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private MvcResult get(String url) {
+        try {
+            return mvc.perform(MockMvcRequestBuilders.get(url)).andReturn();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static int status(MvcResult result) {
+        return result.getResponse().getStatus();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> body(MvcResult result) {
+        try {
+            return json.readValue(result.getResponse().getContentAsString(StandardCharsets.UTF_8), Map.class);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Khách userId gọi POST /api/checkout; mong đợi HTTP 201, trả body (id, orderNumber, shippingFee...). */
     private Map<String, Object> place(int userId, CreateOrderRequest request) {
-        return inTx(() -> checkout.placeOrder(userId, request));
+        loginAs(userId);
+        MvcResult result = post("/api/checkout", request);
+        assertEquals(201, status(result), () -> "POST /api/checkout: " + body(result));
+        return body(result);
+    }
+
+    /** Owner / khách userId gọi GET url; mong đợi HTTP 200. */
+    private Map<String, Object> getOk(int userId, String url) {
+        loginAs(userId);
+        MvcResult result = get(url);
+        assertEquals(200, status(result), () -> "GET " + url + ": " + body(result));
+        return body(result);
+    }
+
+    /** Số tiền trong JSON trả về (Jackson đọc thành Integer / Long / Double). */
+    private static void num(long expected, Object actual) {
+        assertEquals(expected, ((Number) actual).longValue(), "mong đợi " + expected + " nhưng là " + actual);
     }
 
     private int orderId(Map<String, Object> result) {
@@ -344,8 +504,12 @@ class PlaceOrderIntegrationTest {
                 type, minOrder, scope);
     }
 
-    private IllegalArgumentException rejected(int userId, CreateOrderRequest request) {
-        return assertThrows(IllegalArgumentException.class, () -> place(userId, request));
+    /** Khách userId gọi POST /api/checkout bị từ chối: mong đợi HTTP 400, trả câu lỗi trong body. */
+    private String rejected(int userId, CreateOrderRequest request) {
+        loginAs(userId);
+        MvcResult result = post("/api/checkout", request);
+        assertEquals(400, status(result), () -> "POST /api/checkout: " + body(result));
+        return (String) body(result).get("message");
     }
 
     // ================================================================== Buy Now / Checkout from Cart
@@ -390,9 +554,9 @@ class PlaceOrderIntegrationTest {
         void itc002() {
             place(CUSTOMER_ID, buyNow("COD", null, item(7, 2)));
 
-            IllegalArgumentException e = rejected(OTHER_CUSTOMER_ID, buyNow("COD", null, item(7, 1)));
+            String error = rejected(OTHER_CUSTOMER_ID, buyNow("COD", null, item(7, 1)));
 
-            assertEquals("\"Áo thun\" chỉ còn 0 sản phẩm trong kho.", e.getMessage());
+            assertEquals("\"Áo thun\" chỉ còn 0 sản phẩm trong kho.", error);
             assertEquals(1, count("SELECT COUNT(*) FROM orders"));
         }
 
@@ -414,9 +578,9 @@ class PlaceOrderIntegrationTest {
         void itc004() {
             db.update("INSERT INTO cart_item VALUES (7, 11, 8, 1)");
 
-            IllegalArgumentException e = rejected(CUSTOMER_ID, fromCart(7));
+            String error = rejected(CUSTOMER_ID, fromCart(7));
 
-            assertEquals("Có sản phẩm không còn trong giỏ hàng.", e.getMessage());
+            assertEquals("Có sản phẩm không còn trong giỏ hàng.", error);
             assertEquals(0, count("SELECT COUNT(*) FROM orders"));
             assertEquals(1, count("SELECT COUNT(*) FROM cart_item WHERE cart_item_id = 7"));
         }
@@ -424,9 +588,9 @@ class PlaceOrderIntegrationTest {
         @Test
         @DisplayName("IT-PO-05: sản phẩm tắt bán online -> lỗi, không ghi đơn")
         void itc005() {
-            IllegalArgumentException e = rejected(CUSTOMER_ID, buyNow("COD", null, item(9, 1)));
+            String error = rejected(CUSTOMER_ID, buyNow("COD", null, item(9, 1)));
 
-            assertEquals("\"Áo thun\" hiện không được bán online.", e.getMessage());
+            assertEquals("\"Áo thun\" hiện không được bán online.", error);
             assertEquals(0, count("SELECT COUNT(*) FROM orders"));
             assertEquals(0, count("SELECT COUNT(*) FROM notification"));
         }
@@ -457,10 +621,10 @@ class PlaceOrderIntegrationTest {
             db.update("INSERT INTO shipping_address VALUES"
                     + " (3, 10, 'Tran Thi B', '0987654321', '01', 'Hà Nội', '00001', 'Phường Kim Mã', '5 Kim Mã', 0, 1)");
 
-            IllegalArgumentException e = rejected(CUSTOMER_ID,
+            String error = rejected(CUSTOMER_ID,
                     new CreateOrderRequest(3, null, "COD", null, null, List.of(item(8, 1)), null));
 
-            assertEquals("Địa chỉ nhận hàng không hợp lệ.", e.getMessage());
+            assertEquals("Địa chỉ nhận hàng không hợp lệ.", error);
             assertEquals(0, count("SELECT COUNT(*) FROM orders"));
         }
     }
@@ -504,9 +668,9 @@ class PlaceOrderIntegrationTest {
         void itc010() {
             insertPromotion(5, "Giảm 50K", "FIXED", "50000", 200_000, "ORDER");
 
-            IllegalArgumentException e = rejected(CUSTOMER_ID, buyNow("COD", 5, item(7, 1)));
+            String error = rejected(CUSTOMER_ID, buyNow("COD", 5, item(7, 1)));
 
-            assertEquals("Đơn hàng chưa đạt giá trị tối thiểu để áp dụng khuyến mãi.", e.getMessage());
+            assertEquals("Đơn hàng chưa đạt giá trị tối thiểu để áp dụng khuyến mãi.", error);
             assertEquals(0, count("SELECT COUNT(*) FROM orders"));
         }
     }
@@ -533,15 +697,17 @@ class PlaceOrderIntegrationTest {
             Map<String, Object> result = place(CUSTOMER_ID, buyNow("COD", null, item(7, 2)));
             int id = orderId(result);
 
-            Page page = orderService.list(owner, "PENDING_CONFIRMATION", null, null, null, null, null, 0, 20);
-            assertEquals(1, page.total());
-            assertEquals(result.get("orderNumber"), page.items().get(0).orderNumber());
-            assertEquals(2, page.items().get(0).itemCount());
+            Map<String, Object> page = getOk(OWNER_ID, "/api/orders?status=PENDING_CONFIRMATION&page=0&size=20");
+            num(1, page.get("total"));
+            Map<?, ?> first = (Map<?, ?>) ((List<?>) page.get("items")).get(0);
+            assertEquals(result.get("orderNumber"), first.get("orderNumber"));
+            num(2, first.get("itemCount"));
 
-            Detail d = orderService.detail(owner, id);
-            assertEquals("Nguyen Van A", d.customer().fullName());
-            assertEquals(1, d.lines().size());
-            assertEquals(300_000, d.lines().get(0).lineTotal());
+            Map<String, Object> d = getOk(OWNER_ID, "/api/orders/" + id);
+            assertEquals("Nguyen Van A", ((Map<?, ?>) d.get("customer")).get("fullName"));
+            List<?> lines = (List<?>) d.get("lines");
+            assertEquals(1, lines.size());
+            num(300_000, ((Map<?, ?>) lines.get(0)).get("lineTotal"));
         }
 
         @Test
@@ -549,11 +715,11 @@ class PlaceOrderIntegrationTest {
         void itc013() {
             int id = orderId(place(CUSTOMER_ID, buyNow("COD", null, item(7, 1))));
 
-            assertEquals(0, orderService.list(otherCustomer, null, null, null, null, null, null, 0, 20).total());
-            ApiException e = assertThrows(ApiException.class, () -> orderService.detail(otherCustomer, id));
-            assertEquals(404, e.status);
+            num(0, getOk(OTHER_CUSTOMER_ID, "/api/orders?page=0&size=20").get("total"));
+            loginAs(OTHER_CUSTOMER_ID);
+            assertEquals(404, status(get("/api/orders/" + id)));
             // Chính khách đặt thì thấy
-            assertEquals(1, orderService.list(customer, null, null, null, null, null, null, 0, 20).total());
+            num(1, getOk(CUSTOMER_ID, "/api/orders?page=0&size=20").get("total"));
         }
     }
 
@@ -612,34 +778,214 @@ class PlaceOrderIntegrationTest {
     @Nested
     @DisplayName("CheckoutController - alt [no session] / [logged in] (bước 11-15, 70)")
     class Controller {
-        private CheckoutController controller;
-
-        @BeforeEach
-        void setUpController() {
-            controller = new CheckoutController(checkout);
-        }
-
         @Test
         @DisplayName("IT-PO-17: khách đã đăng nhập gọi POST /api/checkout -> 201 và đơn có trong DB")
         void itc017() {
-            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                    new SessionUser(CUSTOMER_ID, 0, "hash", "CUSTOMER"), null, List.of()));
+            loginAs(CUSTOMER_ID);
 
-            ResponseEntity<Map<String, Object>> response = controller.placeOrder(buyNow("COD", null, item(8, 1)));
+            MvcResult response = post("/api/checkout", buyNow("COD", null, item(8, 1)));
 
-            assertEquals(201, response.getStatusCode().value());
-            int id = orderId(response.getBody());
+            assertEquals(201, status(response));
+            int id = orderId(body(response));
             assertEquals(CUSTOMER_ID, ((Number) orderRow(id).get("user_id")).intValue());
         }
 
         @Test
         @DisplayName("IT-PO-18: chưa đăng nhập -> 401, không ghi đơn")
         void itc018() {
-            ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                    () -> controller.placeOrder(buyNow("COD", null, item(8, 1))));
+            noSession();
 
-            assertEquals(401, e.getStatusCode().value());
+            MvcResult response = post("/api/checkout", buyNow("COD", null, item(8, 1)));
+
+            assertEquals(401, status(response));
+            assertEquals("Vui lòng đăng nhập.", body(response).get("message"));
             assertEquals(0, count("SELECT COUNT(*) FROM orders"));
+        }
+    }
+
+    // ================================================================== phí vận chuyển
+
+    /** Địa chỉ cách cửa hàng 12 km (quá 5 km), GHN nhận ra "ward, Hà Nội" và báo phí fee. */
+    private void farWithGhn(String ward, long fee) {
+        when(router.drivingKm(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenReturn(OptionalDouble.of(12.0));
+        when(ghn.isConfigured()).thenReturn(true);
+        when(ghn.suggest(ward + ", Hà Nội")).thenReturn(new GhnClient.Suggestion("201", "1001"));
+        when(ghn.provinces()).thenReturn(List.of(new GhnClient.Area("201", "Hà Nội", List.of())));
+        when(ghn.wards(201)).thenReturn(List.of(new GhnClient.Area("1001", ward, List.of())));
+        when(ghn.previewFee(any())).thenReturn(fee);
+    }
+
+    /** Địa chỉ cách cửa hàng 12 km, GHN chưa cấu hình / không trả lời được. */
+    private void farGhnDown() {
+        when(router.drivingKm(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenReturn(OptionalDouble.of(12.0));
+        when(ghn.isConfigured()).thenReturn(false);
+    }
+
+    private static CreateOrderRequest buyNowSeeingFee(long seenFee, CreateOrderRequest.Item... items) {
+        return new CreateOrderRequest(null, newAddress(), "COD", null, null, List.of(items), null, null,
+                BigDecimal.valueOf(seenFee));
+    }
+
+    @Nested
+    @DisplayName("Phí vận chuyển: ShippingFeeService thật -> CheckoutService -> bảng orders")
+    class ShippingFee {
+        @Test
+        @DisplayName("IT-PO-19: địa chỉ cách cửa hàng 2 km -> shipping_fee = 0, total_amount = tiền hàng, không hỏi GHN")
+        void itc019() {
+            Map<String, Object> result = place(CUSTOMER_ID, buyNow("COD", null, item(7, 2)));
+
+            Map<String, Object> o = orderRow(orderId(result));
+            money(0, o.get("shipping_fee"));
+            money(300_000, o.get("total_amount"));
+            num(0, result.get("shippingFee"));
+            verify(ghn, org.mockito.Mockito.never()).previewFee(any());
+        }
+
+        @Test
+        @DisplayName("IT-PO-20: địa chỉ cách 12 km, GHN báo 35.000 -> shipping_fee = 35.000, total_amount = 335.000")
+        void itc020() {
+            farWithGhn("Phường Láng", 35_000);
+
+            Map<String, Object> result = place(CUSTOMER_ID, buyNow("COD", null, item(7, 2)));
+
+            Map<String, Object> o = orderRow(orderId(result));
+            money(300_000, o.get("items_amount"));
+            money(35_000, o.get("shipping_fee"));
+            money(335_000, o.get("total_amount"));
+            num(35_000, result.get("shippingFee"));
+            num(335_000, result.get("totalAmount"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-21: địa chỉ xa, GHN không trả lời được -> lưu phí mặc định 30.000, total_amount = 180.000")
+        void itc021() {
+            farGhnDown();
+
+            Map<String, Object> o = orderRow(orderId(place(CUSTOMER_ID, buyNow("COD", null, item(7, 1)))));
+
+            money(30_000, o.get("shipping_fee"));
+            money(180_000, o.get("total_amount"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-22: voucher giảm 50.000 + phí GHN 35.000 -> discount 50.000, ship 35.000, tổng 285.000")
+        void itc022() {
+            insertPromotion(5, "Giảm 50K", "FIXED", "50000", 200_000, "ORDER");
+            farWithGhn("Phường Láng", 35_000);
+
+            Map<String, Object> o = orderRow(orderId(place(CUSTOMER_ID, buyNow("COD", 5, item(7, 2)))));
+
+            money(300_000, o.get("items_amount"));
+            money(50_000, o.get("discount_amount"));
+            money(35_000, o.get("shipping_fee"));
+            money(285_000, o.get("total_amount"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-23: trang gửi phí cũ 0đ nhưng phí thật 35.000 -> lỗi, không ghi đơn, không báo, giỏ giữ nguyên")
+        void itc023() {
+            farWithGhn("Phường Láng", 35_000);
+            db.update("INSERT INTO cart_item VALUES (5, 10, 7, 1)");
+            var request = new CreateOrderRequest(null, newAddress(), "COD", null, List.of(5), null, null, null,
+                    BigDecimal.ZERO);
+
+            String error = rejected(CUSTOMER_ID, request);
+
+            assertEquals("Phí vận chuyển vừa thay đổi thành 35.000đ, vui lòng kiểm tra lại tổng tiền rồi đặt hàng.",
+                    error);
+            assertEquals(0, count("SELECT COUNT(*) FROM orders"));
+            assertEquals(0, count("SELECT COUNT(*) FROM order_item"));
+            assertEquals(0, count("SELECT COUNT(*) FROM notification"));
+            assertEquals(1, count("SELECT COUNT(*) FROM cart_item WHERE cart_item_id = 5"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-24: chọn địa chỉ đã lưu (5 Kim Mã, Phường Kim Mã) -> tính phí theo địa chỉ đó, lưu phí GHN 28.000")
+        void itc024() {
+            db.update("INSERT INTO shipping_address VALUES"
+                    + " (3, 10, 'Tran Thi B', '0987654321', '01', 'Hà Nội', '00001', 'Phường Kim Mã', '5 Kim Mã', 1, 0)");
+            farWithGhn("Phường Kim Mã", 28_000);
+            var request = new CreateOrderRequest(3, null, "COD", null, null, List.of(item(8, 1)), null);
+
+            Map<String, Object> o = orderRow(orderId(place(CUSTOMER_ID, request)));
+
+            verify(geocoder).locateNear(eq("5 Kim Mã"), eq("Phường Kim Mã"), any(), eq(5.0));
+            verify(ghn).suggest("Phường Kim Mã, Hà Nội");
+            money(28_000, o.get("shipping_fee"));
+            money(328_000, o.get("total_amount"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-25: trang Đặt hàng lấy phí 35.000 qua /shipping-fee rồi gửi lại khi đặt -> đặt được, đơn lưu đúng 35.000")
+        void itc025() {
+            farWithGhn("Phường Láng", 35_000);
+            loginAs(CUSTOMER_ID);
+
+            MvcResult quoted = post("/api/checkout/shipping-fee",
+                    new CheckoutController.ShippingFeeRequest("Hà Nội", "Phường Láng", "12 Chùa Láng"));
+            assertEquals(200, status(quoted));
+            Map<String, Object> quote = body(quoted);
+            long seen = ((Number) quote.get("shippingFee")).longValue();
+            Map<String, Object> result = place(CUSTOMER_ID, buyNowSeeingFee(seen, item(7, 1)));
+
+            assertEquals(35_000, seen);
+            assertEquals("GHN", quote.get("source"));
+            assertEquals(12.0, ((Number) quote.get("distanceKm")).doubleValue());
+            money(35_000, orderRow(orderId(result)).get("shipping_fee"));
+            // Trang Đặt hàng và lúc tạo đơn dùng chung bộ nhớ tạm: chỉ hỏi GHN 1 lần
+            verify(ghn, times(1)).previewFee(any());
+        }
+
+        @Test
+        @DisplayName("IT-PO-26: 2 đơn liên tiếp cùng Phường -> chỉ hỏi GHN 1 lần, cả 2 đơn cùng phí 35.000")
+        void itc026() {
+            farWithGhn("Phường Láng", 35_000);
+
+            int first = orderId(place(CUSTOMER_ID, buyNow("COD", null, item(8, 1))));
+            int second = orderId(place(CUSTOMER_ID, buyNow("COD", null, item(8, 1))));
+
+            verify(ghn, times(1)).previewFee(any());
+            money(35_000, orderRow(first).get("shipping_fee"));
+            money(35_000, orderRow(second).get("shipping_fee"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-27: OWNER mở chi tiết đơn -> thấy phí vận chuyển 35.000 và tổng 335.000 đúng như trong DB")
+        void itc027() {
+            farWithGhn("Phường Láng", 35_000);
+            int id = orderId(place(CUSTOMER_ID, buyNow("COD", null, item(7, 2))));
+
+            Map<String, Object> d = getOk(OWNER_ID, "/api/orders/" + id);
+
+            num(300_000, d.get("itemsAmount"));
+            num(35_000, d.get("shippingFee"));
+            num(335_000, d.get("totalAmount"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-28: đơn ONLINE có phí ship -> AWAITING_PAYMENT, total_amount (số tiền phải trả) đã gồm phí ship")
+        void itc028() {
+            farGhnDown();
+
+            Map<String, Object> result = place(CUSTOMER_ID, buyNow("ONLINE", null, item(7, 1)));
+
+            Map<String, Object> o = orderRow(orderId(result));
+            assertEquals("AWAITING_PAYMENT", o.get("order_status"));
+            money(30_000, o.get("shipping_fee"));
+            money(180_000, o.get("total_amount"));
+            num(10, result.get("paymentHoldMinutes"));
+        }
+
+        @Test
+        @DisplayName("IT-PO-29: chưa đăng nhập gọi /shipping-fee -> 401, không gọi GHN / bản đồ")
+        void itc029() {
+            noSession();
+
+            MvcResult response = post("/api/checkout/shipping-fee",
+                    new CheckoutController.ShippingFeeRequest("Hà Nội", "Phường Láng", "12 Chùa Láng"));
+
+            assertEquals(401, status(response));
+            org.mockito.Mockito.verifyNoInteractions(ghn, geocoder, router);
         }
     }
 }
