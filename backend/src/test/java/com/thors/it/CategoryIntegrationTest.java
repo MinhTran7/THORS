@@ -41,10 +41,10 @@ class CategoryIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-CAT-01 Staff xem danh sách danh mục quản trị: có cả danh mục ngưng, mới nhất trước")
+    @DisplayName("IT-CAT-01 Family Member xem danh sách danh mục quản trị: có cả danh mục ngưng, mới nhất trước")
     void it01() throws Exception {
-        account("STAFF", "Nhan Vien", "staff@thors.vn");
-        var r = get("/api/categories", login("staff@thors.vn"));
+        account("FAMILY_MEMBER", "Nguoi Nha", "family@thors.vn");
+        var r = get("/api/categories", login("family@thors.vn"));
         assertEquals(200, r.getStatus(), r.getContentAsString());
         var list = body(r);
         assertEquals(3, list.size());
@@ -114,7 +114,7 @@ class CategoryIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-CAT-07 Staff thêm danh mục: 403 FORBIDDEN, không vào tới controller")
+    @DisplayName("IT-CAT-07 Tài khoản STAFF (vai trò đã bỏ) thêm danh mục: 403 FORBIDDEN, không vào tới controller")
     void it07() throws Exception {
         account("STAFF", "Nhan Vien", "staff@thors.vn");
         int before = categories();
