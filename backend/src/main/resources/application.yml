@@ -83,9 +83,6 @@ thors:
     # Khách ghim vị trí có quãng đường đi thật (km, theo đường xá từ cửa hàng) không quá số này thì cửa hàng
     # tự giao, miễn phí ship
     self-radius-km: ${SHIPPING_SELF_RADIUS_KM:5}
-    # Đơn web đặt từ mốc này (giờ UTC như orders.order_date) bị khóa hình thức giao theo trang Đặt hàng:
-    # phí ship 0đ = chỉ tự giao, có phí = chỉ GHN. Đơn cũ hơn và đơn Facebook chủ shop tự chọn.
-    carrier-locked-since: ${SHIPPING_CARRIER_LOCKED_SINCE:2026-12-13T10:00:00}
   ghn:
     # Mặc định là môi trường thử nghiệm; chạy thật đổi GHN_BASE_URL sang
     # https://online-gateway.ghn.vn/shiip/public-api và dùng Token/ShopId của khachhang.ghn.vn

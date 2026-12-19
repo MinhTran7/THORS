@@ -5,7 +5,7 @@ import { ordersApi } from 'features/order/api';
 import { getImageColors, imagesForColor } from 'features/product/productDescription';
 import { addScannedLine, scanToCartLine } from 'features/warehouse/scanToCart';
 import { salesApi } from './api';
-import { CONNECTION_ERROR, HOLD_IDLE_MS, KEEP_MS, MAX_ORDERS, PREFETCH_MS, TRANSFER_POLL_MS } from './constants';
+import { CONNECTION_ERROR, HOLD_MS, HOLD_WARN_MS, KEEP_MS, MAX_ORDERS, PREFETCH_MS, TRANSFER_POLL_MS } from './constants';
 import { isActive, isPaid, lineLabel, newRequestId, normalizeCode, saleTotals } from './utils';
 
 // Giá bán và số còn bán được của các biến thể một sản phẩm (lỗi thì trả rỗng)
@@ -27,12 +27,16 @@ const blankOrder = (id, label) => ({
   paid: null
 });
 
-// Đọc các tab đã lưu trong trình duyệt; tab quá 24 giờ thì bỏ và trả lại hàng
+// Đọc các tab đã lưu trong trình duyệt (giữ nguyên hạn giữ hàng cũ, không gia hạn); tab quá 24 giờ thì bỏ và trả lại hàng
 function loadSaved(key) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     const fresh = (o) => Date.now() - o.createdAt < KEEP_MS;
-    const orders = saved.orders.filter(fresh).map((o) => ({ ...o, draftKey: o.draftKey || newRequestId(), heldAt: Date.now() }));
+    // Bản lưu cũ chỉ có heldAt (lúc giữ hàng) thì đổi sang hạn giữ
+    const holdUntilOf = (o) => o.holdUntil ?? (o.heldAt ? o.heldAt + HOLD_MS : 0);
+    const orders = saved.orders
+      .filter(fresh)
+      .map(({ heldAt, ...o }) => ({ ...o, draftKey: o.draftKey || newRequestId(), holdUntil: holdUntilOf({ ...o, heldAt }) }));
     const dropped = saved.orders.filter((o) => !fresh(o) && o.draftKey && !o.transfer && !o.paid).map((o) => o.draftKey);
     return { orders, activeOrderId: saved.activeOrderId, dropped };
   } catch {
@@ -52,6 +56,14 @@ const saveOrders = (key, value) => {
 
 // Đổi giỏ hàng thành danh sách gửi lên server
 const toItems = (cart) => cart.map((line) => ({ detailId: line.variantId, quantity: line.quantity }));
+
+// Câu báo các dòng bị giảm / bị bỏ khi giữ lại hàng theo số còn bán được (không có dòng nào thì rỗng)
+export const trimNote = (trimmed) =>
+  trimmed
+    .map(({ line, kept }) =>
+      kept > 0 ? `${lineLabel(line)} chỉ còn ${kept}, đã giảm về ${kept}` : `${lineLabel(line)} đã hết hàng, đã xóa khỏi hóa đơn`
+    )
+    .join('; ');
 
 // Ảnh của sản phẩm đúng với màu biến thể
 const colorImageOf = (product, color) => {
@@ -95,7 +107,7 @@ export function useSaleCodes() {
 }
 
 // Quản lý các tab hóa đơn ở trang bán hàng: giỏ hàng, giữ hàng, thanh toán
-export function usePosOrders(accountId, codes, onError) {
+export function usePosOrders(accountId, codes) {
   const storageKey = `pos-orders-${accountId}`;
   const [saved] = useState(() => loadSaved(storageKey));
   const [orders, setOrders] = useState(() => (saved?.orders.length ? saved.orders : [blankOrder(1, 'Hóa đơn 1')]));
@@ -104,8 +116,6 @@ export function usePosOrders(accountId, codes, onError) {
   ordersRef.current = orders;
   const codesRef = useRef(codes);
   codesRef.current = codes;
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
 
   // Cập nhật lại giá và số còn lại của các dòng trong một tab
   const refreshPrices = useCallback(async (orderId, held = true) => {
@@ -130,22 +140,34 @@ export function usePosOrders(accountId, codes, onError) {
   // Chờ thao tác giữ hàng trước đó của tab chạy xong
   const settled = useCallback((tabId) => (queues.current.get(tabId) ?? Promise.resolve()).catch(() => {}), []);
 
-  // Đổi giỏ hàng của tab rồi báo server giữ hàng (các lần gọi chạy lần lượt)
+  // Đổi giỏ hàng của tab rồi báo server giữ hàng, lưu hạn giữ server trả về (các lần gọi chạy lần lượt).
+  // fit = true: giữ theo số còn bán được; trả về các dòng bị giảm / bị bỏ [{ line, kept }]
   const holdCart = useCallback(
-    (tabId, change, { force = false } = {}) => {
+    (tabId, change, { force = false, fit = false } = {}) => {
       const run = settled(tabId).then(async () => {
         const order = ordersRef.current.find((o) => o.id === tabId);
-        if (!order) return null;
+        if (!order) return [];
         const next = change(order.cart);
-        if (next === order.cart && !force) return next;
-        const { orderNumber, lines } = await salesApi.holdDraft(order.draftKey, toItems(next));
-        const max = new Map(lines.map((l) => [l.detailId, l.max]));
-        const cart = next.map((line) => (max.has(line.variantId) ? { ...line, stock: max.get(line.variantId) } : line));
+        if (next === order.cart && !force) return [];
+        const { orderNumber, lines, holdSeconds } = await salesApi.holdDraft(order.draftKey, toItems(next), fit);
+        const held = new Map(lines.map((l) => [l.detailId, l]));
+        const trimmed = fit
+          ? next
+              .filter((line) => (held.get(line.variantId)?.quantity ?? 0) < line.quantity)
+              .map((line) => ({ line, kept: held.get(line.variantId)?.quantity ?? 0 }))
+          : [];
+        const cart = next
+          .filter((line) => !fit || held.has(line.variantId))
+          .map((line) => {
+            const h = held.get(line.variantId);
+            return h ? { ...line, quantity: fit ? h.quantity : line.quantity, stock: h.max } : line;
+          });
         // Giỏ trống thì bỏ luôn giảm giá và tiền khách đưa
-        const patch = { cart, draftNumber: orderNumber, heldAt: Date.now(), ...(cart.length ? {} : EMPTY_PAYMENT) };
+        const holdUntil = cart.length ? Date.now() + Number(holdSeconds || 0) * 1000 : 0;
+        const patch = { cart, draftNumber: orderNumber, holdUntil, ...(cart.length ? {} : EMPTY_PAYMENT) };
         ordersRef.current = ordersRef.current.map((o) => (o.id === tabId ? { ...o, ...patch } : o));
         setOrders((prev) => prev.map((o) => (o.id === tabId ? { ...o, ...patch } : o)));
-        return cart;
+        return trimmed;
       });
       queues.current.set(tabId, run);
       return run;
@@ -153,20 +175,12 @@ export function usePosOrders(accountId, codes, onError) {
     [settled]
   );
 
-  // Mở lại trang: trả hàng của tab quá hạn, giữ lại hàng cho các tab còn giỏ
+  // Mở lại trang: trả hàng của tab quá 24 giờ; các tab còn giỏ chỉ cập nhật giá và số còn bán được,
+  // không gia hạn giữ hàng (đã hết hạn thì popup giữ hàng tự hiện)
   useEffect(() => {
     saved?.dropped.forEach((key) => salesApi.releaseDraft(key).catch(() => {}));
-    saved?.orders
-      .filter((o) => o.cart.length && !o.transfer && !o.paid)
-      .forEach((o) =>
-        holdCart(o.id, (cart) => cart, { force: true })
-          .then(() => refreshPrices(o.id))
-          .catch((err) => {
-            refreshPrices(o.id, false);
-            onErrorRef.current?.(`${o.label}: ${err.message || 'không giữ được hàng.'} Vui lòng bớt số lượng.`);
-          })
-      );
-  }, [saved, holdCart, refreshPrices]);
+    saved?.orders.filter((o) => o.cart.length && !o.transfer && !o.paid).forEach((o) => refreshPrices(o.id, Date.now() < o.holdUntil));
+  }, [saved, refreshPrices]);
 
   // Tự lưu các tab mỗi khi thay đổi
   useEffect(() => {
@@ -222,47 +236,63 @@ export function usePosOrders(accountId, codes, onError) {
   // Xóa hết giỏ của tab đang mở (giảm giá và tiền khách đưa cũng được bỏ theo)
   const clearActiveOrder = () => holdCart(activeOrder.id, () => []);
 
-  // Gia hạn giữ hàng cho giỏ đang soạn
-  const keepHolding = (id) =>
-    holdCart(id, (current) => current, { force: true }).catch((err) => {
-      updateOrder(id, { heldAt: Date.now() });
-      refreshPrices(id, false);
-      throw err;
-    });
+  // Gia hạn giữ hàng cho giỏ đang soạn theo số còn bán được; trả về câu báo các dòng bị giảm / bị bỏ (rỗng nếu đủ hàng)
+  const keepHolding = (id) => holdCart(id, (current) => current, { force: true, fit: true }).then(trimNote);
 
-  // Lưu thông tin chuyển khoản (mã QR) của tab
-  const setTransfer = (id, transfer) => updateOrder(id, (o) => ({ ...o, transfer, heldAt: o.transfer ? o.heldAt : Date.now() }));
+  // Lưu thông tin chuyển khoản (mã QR) của tab; lần đầu tạo QR thì hạn giữ là 20 phút như server
+  const setTransfer = (id, transfer) =>
+    updateOrder(id, (o) => ({ ...o, transfer, holdUntil: o.transfer ? o.holdUntil : Date.now() + HOLD_MS }));
 
-  // Gia hạn giữ hàng cho đơn đang chờ chuyển khoản
+  // Gia hạn giữ hàng cho đơn đang chờ chuyển khoản (server gia hạn thêm 20 phút)
   const keepTransfer = async (id) => {
     const order = ordersRef.current.find((o) => o.id === id);
     const sale = await salesApi.keepTransfer(order.transfer.orderId);
-    if (sale.orderStatus === 'AWAITING_PAYMENT') updateOrder(id, { heldAt: Date.now() });
+    if (sale.orderStatus === 'AWAITING_PAYMENT') updateOrder(id, { holdUntil: Date.now() + HOLD_MS });
     return sale;
   };
 
   // Mở lại tab để sửa sau khi hủy chuyển khoản
   const reopenOrder = (id) => updateOrder(id, { transfer: null, requestId: newRequestId() });
 
-  // Gửi yêu cầu thanh toán
-  const checkout = (order, paymentMethod) => {
-    const totals = saleTotals(order);
-    return salesApi.create({
-      requestId: order.requestId,
-      draftKey: order.draftKey,
-      items: toItems(order.cart),
-      discountAmount: totals.discount,
-      paymentMethod,
-      expectedSubtotal: totals.subtotal
-    });
+  // Đơn chuyển khoản bị hủy do quá hạn: mở lại tab rồi giữ lại hàng theo số còn bán được.
+  // Trong lúc đang giữ thì không hiện popup; giữ không được thì để hết hạn để popup hiện cho người bán thử lại
+  const reopenAndHold = async (id) => {
+    updateOrder(id, { transfer: null, requestId: newRequestId(), holdUntil: Date.now() + HOLD_MS });
+    try {
+      return await keepHolding(id);
+    } catch (err) {
+      updateOrder(id, { holdUntil: Date.now() });
+      throw err;
+    }
   };
 
-  // Hủy chuyển khoản; keepItems = true thì giữ lại hàng trong giỏ
+  // Gửi yêu cầu thanh toán. Trong lúc chờ không hiện popup giữ hàng (server sẽ bỏ hóa đơn chờ và
+  // giữ hàng bằng đơn mới 20 phút); lỗi thì trả lại hạn giữ cũ vì hóa đơn chờ vẫn còn nguyên
+  const checkout = async (order, paymentMethod) => {
+    const totals = saleTotals(order);
+    updateOrder(order.id, { holdUntil: Date.now() + HOLD_MS });
+    try {
+      return await salesApi.create({
+        requestId: order.requestId,
+        draftKey: order.draftKey,
+        items: toItems(order.cart),
+        discountAmount: totals.discount,
+        paymentMethod,
+        expectedSubtotal: totals.subtotal
+      });
+    } catch (err) {
+      updateOrder(order.id, { holdUntil: order.holdUntil });
+      throw err;
+    }
+  };
+
+  // Hủy chuyển khoản; keepItems = true thì giữ lại hàng trong giỏ theo số còn bán được.
+  // Trả về { sale, note }: note là câu báo các dòng bị giảm / bị bỏ
   const cancelTransfer = async (tabId, orderId, keepItems = true) => {
     const draftKey = keepItems ? ordersRef.current.find((o) => o.id === tabId)?.draftKey : null;
     const sale = await salesApi.cancel(orderId, draftKey);
-    if (keepItems && !isPaid(sale)) await holdCart(tabId, (cart) => cart, { force: true }).catch(() => {});
-    return sale;
+    const note = keepItems && !isPaid(sale) ? await keepHolding(tabId).catch(() => '') : '';
+    return { sale, note };
   };
 
   // Tạo link payOS, lấy tài khoản nhận tiền để vẽ QR
@@ -337,6 +367,7 @@ export function usePosOrders(accountId, codes, onError) {
     keepTransfer,
     setTransfer,
     reopenOrder,
+    reopenAndHold,
     checkout,
     cancelTransfer,
     transferAccount,
@@ -350,7 +381,7 @@ export function usePosOrders(accountId, codes, onError) {
   };
 }
 
-// Tab đầu tiên quá 15 phút không thao tác (để hiện popup giữ hàng)
+// Tab đầu tiên còn dưới 5 phút giữ hàng hoặc đã hết hạn (để hiện popup giữ hàng)
 export function useIdleOrder(orders) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -359,7 +390,7 @@ export function useIdleOrder(orders) {
     return () => clearInterval(timer);
   }, []);
 
-  return orders.find((o) => o.cart.length && !o.paid && o.heldAt && now - o.heldAt >= HOLD_IDLE_MS) ?? null;
+  return orders.find((o) => o.cart.length && !o.paid && o.holdUntil && now >= o.holdUntil - HOLD_WARN_MS) ?? null;
 }
 
 // Theo dõi các đơn chờ chuyển khoản: báo khi khách đã trả hoặc đơn đã bị hủy do quá hạn
@@ -382,8 +413,9 @@ export function useTransferWatcher(orders, onPaid, onExpired) {
         latest.current.onPaid(tabId, await salesApi.detail(orderId));
         return;
       }
+      // Chưa tới hạn giữ hàng thì server chưa hủy đơn, chưa cần hỏi
       const order = latest.current.orders.find((o) => o.id === tabId);
-      if (!order?.heldAt || Date.now() - order.heldAt < HOLD_IDLE_MS) return;
+      if (!order?.holdUntil || Date.now() < order.holdUntil) return;
       const sale = await salesApi.detail(orderId);
       if (sale.orderStatus !== 'CANCELLED' || handled.current.has(orderId)) return;
       handled.current.add(orderId);

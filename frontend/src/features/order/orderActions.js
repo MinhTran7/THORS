@@ -19,8 +19,13 @@ export const CARRIER_MANAGED = ['GHN'];
 
 /** Nút của Owner cho một đơn; carrier lấy từ order.shippingCarrier (danh sách) hoặc order.shipment.carrier (chi tiết). */
 export const ownerActionsFor = (order) => {
-  const actions = OWNER_ACTIONS[order?.orderStatus] ?? [];
+  let actions = OWNER_ACTIONS[order?.orderStatus] ?? [];
+  // Đơn chuyển khoản chưa trả tiền: chưa cho xác nhận / giao (backend cũng chặn)
+  if (order?.paymentMethod === 'ONLINE' && order?.paymentStatus !== 'PAID') {
+    actions = actions.filter((a) => a.to !== 'AWAITING_PICKUP' && a.to !== 'SHIPPING');
+  }
   const carrier = order?.shippingCarrier ?? order?.shipment?.carrier;
+  // Đã tạo vận đơn GHN thì không giao tay được
   return CARRIER_MANAGED.includes(carrier) ? actions.filter((a) => a.to !== 'SHIPPING' && a.to !== 'DELIVERED') : actions;
 };
 

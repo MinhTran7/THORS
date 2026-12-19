@@ -16,7 +16,9 @@
     "lint:fix": "eslint --fix \"src/**/*.{js,jsx,ts,tsx}\"",
     "prettier": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\"",
     "test:warehouse": "node tests/run-warehouse.mjs",
-    "test:barcode": "node tests/run-barcode.mjs"
+    "test:barcode": "node tests/run-barcode.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:place-order": "playwright test tests/place-order.spec.mjs"
   },
   "dependencies": {
     "@ant-design/colors": "8.0.1",
@@ -69,6 +71,7 @@
     "@eslint/compat": "2.1.0",
     "@eslint/eslintrc": "3.3.5",
     "@eslint/js": "9.39.2",
+    "@playwright/test": "^1.62.1",
     "eslint": "9.39.2",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-jsx-a11y": "6.10.2",

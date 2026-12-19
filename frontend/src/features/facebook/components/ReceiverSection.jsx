@@ -10,7 +10,10 @@ export default function ReceiverSection({
   customerName,
   customerPhone,
   addressParts,
-  setEditCustomer,
+  onSaveReceiver,
+  onStartEdit,
+  onCancelEdit,
+  editCustomer,
   customerComplete,
   setCustomerName,
   submitAttempted,
@@ -25,8 +28,6 @@ export default function ReceiverSection({
   addressSourceRef,
   newAddressInChat,
   applyAddressText,
-  lastDelivery,
-  applyLastDelivery,
   editAddressManually,
   addressCheck
 }) {
@@ -43,7 +44,7 @@ export default function ReceiverSection({
               {[addressParts.street, addressParts.ward?.name, addressParts.province?.name].filter(Boolean).join(', ')}
             </Typography>
           </Box>
-          <Button size="small" onClick={() => setEditCustomer(true)} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
+          <Button size="small" onClick={onStartEdit} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
             Sửa
           </Button>
         </Box>
@@ -51,11 +52,6 @@ export default function ReceiverSection({
         <>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
         <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }}>1. Thông tin người nhận</Typography>
-        {customerComplete && (
-          <Button size="small" onClick={() => setEditCustomer(false)} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
-            Xong
-          </Button>
-        )}
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mb: 2 }}>
         {/* Họ tên */}
@@ -123,20 +119,6 @@ export default function ReceiverSection({
         <Box>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.75 }}>
             <Typography sx={{ ...formLabelSx, mb: 0 }}>Địa chỉ giao hàng</Typography>
-            {/* Khách từng mua: điền lại tên / SĐT / địa chỉ của đơn gần nhất */}
-            {lastDelivery?.address &&
-              (addressSourceRef.current !== lastDelivery.address ||
-                normalizePhone(customerPhone) !== normalizePhone(lastDelivery.phone || '') ||
-                customerName.trim() !== (lastDelivery.name || '').trim()) && (
-                <Tooltip title={`${lastDelivery.name} · ${lastDelivery.phone} · ${lastDelivery.address}`}>
-                  <Chip
-                    size="small"
-                    label={`Dùng thông tin đơn trước (${lastDelivery.orderNumber})`}
-                    onClick={applyLastDelivery}
-                    sx={{ fontSize: 12, cursor: 'pointer', bgcolor: '#E0F2FE', color: '#0E7490', fontWeight: 600 }}
-                  />
-                </Tooltip>
-              )}
             {detectedAddress && (addressManual || addressSourceRef.current !== detectedAddress) && (
               <Tooltip title={`Tách địa chỉ khách nhắn: "${detectedAddress}"`}>
                 <Chip
@@ -161,6 +143,38 @@ export default function ReceiverSection({
             showErrors={submitAttempted}
             check={addressCheck}
           />
+        </Box>
+
+        {/* Hủy / Lưu đặt cuối phần người nhận: điền xong ở dưới là bấm luôn, không phải lướt ngược lên đầu */}
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
+          {/* "Hủy" (chỉ khi đang sửa từ dòng thu gọn): bỏ phần vừa sửa, trả về như trước khi bấm Sửa rồi thu gọn */}
+          {editCustomer && (
+            <Button size="small" variant="outlined" onClick={onCancelEdit} sx={{ fontSize: 12.5, fontWeight: 600, textTransform: 'none', borderRadius: '8px', color: C.muted, borderColor: C.border }}>
+              Hủy
+            </Button>
+          )}
+          {/* "Lưu": nhớ thông tin của khách này (đổi khách / tải lại trang vẫn giữ) rồi thu gọn thành 1 dòng.
+              Chưa đủ / sai thông tin thì mờ nút (ô nào sai đã báo đỏ ở trên) */}
+          <Button
+            size="small"
+            variant="contained"
+            disableElevation
+            disabled={!customerComplete}
+            onClick={onSaveReceiver}
+            sx={{
+              fontSize: 12.5,
+              fontWeight: 700,
+              textTransform: 'none',
+              borderRadius: '8px',
+              // Cùng màu nút "Chốt đơn" của trang
+              bgcolor: '#8EECF5',
+              color: C.text,
+              '&:hover': { bgcolor: '#76E5EF' },
+              '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
+            }}
+          >
+            Lưu thông tin
+          </Button>
         </Box>
       </Box>
 

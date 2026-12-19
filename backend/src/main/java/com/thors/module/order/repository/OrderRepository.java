@@ -1010,6 +1010,18 @@ public class OrderRepository {
                 (rs, i) -> new Due(rs.getInt("order_id"), rs.getInt("user_id"), rs.getString("order_number")));
     }
 
+    /**
+     * Đơn Facebook chuyển khoản đã quá hạn mà chưa trả tiền. Chỉ đơn có hạn (payment_expires_at): đơn chốt trước khi
+     * có quy tắc này không bị tự hủy.
+     */
+    public List<Integer> overdueFacebookTransferOrders() {
+        return db.query(
+                "SELECT order_id FROM orders WHERE order_type = 'Online' AND facebook_psid IS NOT NULL"
+                        + " AND order_status = 'PENDING_CONFIRMATION' AND payment_method = 'ONLINE'"
+                        + " AND payment_status = 'UNPAID' AND payment_expires_at < NOW()",
+                (rs, i) -> rs.getInt("order_id"));
+    }
+
     /** Đơn online đã giao quá {@code days} ngày mà khách chưa xác nhận đã nhận hàng. */
     public List<Due> deliveredLongAgo(int days) {
         return db.query(

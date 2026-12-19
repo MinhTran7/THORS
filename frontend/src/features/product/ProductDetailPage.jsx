@@ -391,9 +391,8 @@ export default function ProductDetailPage() {
               />
             ) : (
               <Stack
-                alignItems="center"
                 spacing={1}
-                sx={{ color: C.muted }}
+                sx={{ alignItems: 'center', color: C.muted }}
               >
                 <PictureOutlined style={{ fontSize: 36 }} />
                 <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>
@@ -655,7 +654,7 @@ export default function ProductDetailPage() {
                 color: '#0F172A'
               }}
             >
-              Ma trận biến thể &amp; tồn kho
+              Biến thể và tồn kho
             </Typography>
           </Box>
 

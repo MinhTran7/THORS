@@ -15,6 +15,7 @@ import com.thors.module.fitting.service.SizeRecommender;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Thuật toán gợi ý size + kiểm tra bảng size Owner nhập. */
@@ -43,6 +44,7 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-014: Exact fit gives HIGH confidence")
     void exactFitIsHighConfidence() {
         SizeRecommendation r = SizeRecommender.recommend(CHART, body(160, 88.0, 72.0, "REGULAR"), ALL, true);
         assertEquals("M", r.recommendedSize());
@@ -52,6 +54,7 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-015: Best size when between sizes gives MEDIUM")
     void bestSizeWhenBetweenSizes() {
         // Ngực 88 (vừa M), eo 69 (hơi nhỏ so với M) -> vẫn M, độ tin cậy trung bình, eo "rộng"
         SizeRecommendation r = SizeRecommender.recommend(CHART, body(160, 88.0, 69.0, "REGULAR"), ALL, true);
@@ -62,6 +65,7 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-016: LOOSE preference leans to the bigger size")
     void preferLooseLeansToBiggerSize() {
         // Ngực 91: vừa M; thích rộng (+4 cm) -> 95 -> L
         assertEquals("M", SizeRecommender.recommend(CHART, body(162, 91.0, null, "REGULAR"), ALL, true).recommendedSize());
@@ -69,6 +73,7 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-017: Out-of-stock size suggests the nearest in stock")
     void outOfStockSuggestsNearestInStock() {
         SizeRecommendation r = SizeRecommender.recommend(CHART, body(160, 88.0, 72.0, null), Set.of("S", "L"), true);
         assertEquals("M", r.recommendedSize());
@@ -77,6 +82,7 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-018: Height above the chart means SHORT")
     void heightOverRangeMeansShort() {
         // Cao 175 với size S (150-158) -> áo bị "ngắn"
         SizeRecommendation r = SizeRecommender.recommend(List.of(CHART.get(0)), body(175, null, null, null), ALL, false);
@@ -84,6 +90,7 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-019: Nothing to compare gives no recommendation")
     void nothingToCompareGivesNoRecommendation() {
         // Bảng size chỉ có vòng hông, khách không nhập hông -> không gợi ý
         var hipOnly = List.of(new SizeChartRow("M", null, null, null, null, null, null, null, null, d(90), d(96), null, null, 0));
@@ -93,18 +100,34 @@ class SizeRecommenderTest {
     }
 
     @Test
+    @DisplayName("UTC-FIT-025: Valid chart keeps the entered order")
     void validateChart() {
         Set<String> sizes = Set.of("S", "M");
         var ok = SizeChartService.validate(List.of(shirt("M", 86, 92, 70, 76, 155, 163), shirt("S", 80, 86, 64, 70, 150, 158)), sizes);
-        assertEquals(1, ok.get(1).sortOrder()); // giữ thứ tự Owner nhập
-        int status = assertThrows(ApiException.class,
-                () -> SizeChartService.validate(List.of(shirt("XL", 98, 104, 82, 88, 165, 175)), sizes)).status;
-        assertEquals(400, status); // size không có trong sản phẩm
-        assertThrows(ApiException.class,
+        assertEquals("M", ok.get(0).sizeLabel()); // giữ thứ tự Owner nhập
+        assertEquals(0, ok.get(0).sortOrder());
+        assertEquals(1, ok.get(1).sortOrder());
+    }
+
+    @Test
+    @DisplayName("UTC-FIT-041: Invalid chart rows (SIZE_CHART_INVALID)")
+    void validateChartRejectsInvalidRows() {
+        Set<String> sizes = Set.of("S", "M");
+        assertChartInvalid("Size \"XL\" không có trong sản phẩm này.",
+                () -> SizeChartService.validate(List.of(shirt("XL", 98, 104, 82, 88, 165, 175)), sizes));
+        assertChartInvalid("Size M: vòng ngực \"từ\" phải nhỏ hơn hoặc bằng \"đến\".",
                 () -> SizeChartService.validate(List.of(shirt("M", 92, 86, 70, 76, 155, 163)), sizes)); // min > max
-        assertThrows(ApiException.class,
+        assertChartInvalid("Size \"M\" bị nhập 2 lần.",
                 () -> SizeChartService.validate(List.of(shirt("M", 86, 92, 70, 76, 155, 163), shirt("M", 86, 92, 70, 76, 155, 163)), sizes));
         var half = new SizeChartRow("M", null, null, null, null, d(86), null, null, null, null, null, null, null, 0);
-        assertThrows(ApiException.class, () -> SizeChartService.validate(List.of(half), sizes)); // thiếu "đến"
+        assertChartInvalid("Size M: nhập đủ cả \"từ\" và \"đến\" cho vòng ngực.",
+                () -> SizeChartService.validate(List.of(half), sizes)); // thiếu "đến"
+    }
+
+    private static void assertChartInvalid(String message, org.junit.jupiter.api.function.Executable call) {
+        ApiException e = assertThrows(ApiException.class, call);
+        assertEquals(400, e.status);
+        assertEquals("SIZE_CHART_INVALID", e.code);
+        assertEquals(message, e.getMessage());
     }
 }

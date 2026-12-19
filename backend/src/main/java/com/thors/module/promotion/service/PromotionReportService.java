@@ -17,7 +17,7 @@ import java.util.Set;
 @Service
 public class PromotionReportService {
 
-    private static final Set<String> CHANNELS = Set.of("Online", "In-Store");
+    private static final Set<String> CHANNELS = Set.of("Online", "In-Store", "Facebook");
     private static final Set<String> NOT_COUNTED = Set.of("CANCELLED", "REJECTED", "EXPIRED");
 
     private final PromotionService promotions;
@@ -48,7 +48,7 @@ public class PromotionReportService {
             throw PromotionService.badRequest("PROMOTION_KIND_INVALID", "Mã giảm giá online xem ở danh sách đơn đã dùng mã.");
         }
         if (channel != null && !CHANNELS.contains(channel)) {
-            throw PromotionService.badRequest("PROMOTION_CHANNEL_INVALID", "Kênh bán chỉ được là Online hoặc In-Store.");
+            throw PromotionService.badRequest("PROMOTION_CHANNEL_INVALID", "Kênh bán chỉ được là Online, In-Store hoặc Facebook.");
         }
         List<ProductDiscountReport.Order> orders = repository.findSaleOrders(id, channel);
         return new ProductDiscountReport(orders.size(), orders.stream().mapToInt(ProductDiscountReport.Order::quantity).sum(),

@@ -82,6 +82,25 @@ public class OsmGeocoder {
                 .map(OsmGeocoder::point));
     }
 
+    /**
+     * Điểm giữa của Phường/Xã (ranh giới hành chính trên bản đồ), dùng khi không tìm được vị trí chính xác của
+     * địa chỉ: vùng quanh cửa hàng bản đồ ghi rất ít địa điểm (cả "Bách Hóa Xanh" nơi đặt cửa hàng cũng không có),
+     * nên trước đây địa chỉ sát cửa hàng vẫn bị tính phí. Chỉ nhận kết quả là ranh giới hành chính có đúng tên
+     * Phường/Xã và Tỉnh/Thành; không chắc thì rỗng.
+     */
+    public Optional<Point> locateWard(String wardName, String provinceName) {
+        if (blank(wardName) || blank(provinceName)) return Optional.empty();
+        String wardKey = norm(wardName);
+        String provinceKey = norm(provinceName).replaceFirst("^(thanh pho|tinh) ", "");
+        return cached("ward|" + wardName + "|" + provinceName, () -> first(wardName.trim() + ", " + provinceName.trim(), null)
+                .filter(n -> "boundary".equals(n.path("category").asText()) && "administrative".equals(n.path("type").asText()))
+                .filter(n -> {
+                    String shown = norm(n.path("display_name").asText(""));
+                    return shown.startsWith(wardKey) && shown.contains(provinceKey);
+                })
+                .map(OsmGeocoder::point));
+    }
+
     private Optional<Point> cached(String key, java.util.function.Supplier<Optional<Point>> lookup) {
         String k = key.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
         Optional<Point> hit = cache.get(k);
@@ -99,7 +118,7 @@ public class OsmGeocoder {
         return found;
     }
 
-    /** Kết quả đầu tiên của Nominatim, chỉ tìm trong khung viewbox. */
+    /** Kết quả đầu tiên của Nominatim, chỉ tìm trong khung viewbox (null = tìm toàn quốc). */
     private synchronized Optional<JsonNode> first(String query, String viewbox) {
         long wait = lastCallAt + MIN_INTERVAL_MILLIS - System.currentTimeMillis();
         if (wait > 0) {
@@ -114,7 +133,7 @@ public class OsmGeocoder {
 
         String url = baseUrl + "/search?format=jsonv2&limit=1&countrycodes=vn&q="
                 + URLEncoder.encode(query, StandardCharsets.UTF_8)
-                + "&bounded=1&viewbox=" + viewbox;
+                + (viewbox == null ? "" : "&bounded=1&viewbox=" + viewbox);
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.USER_AGENT, userAgent);
         headers.set(HttpHeaders.ACCEPT_LANGUAGE, "vi");

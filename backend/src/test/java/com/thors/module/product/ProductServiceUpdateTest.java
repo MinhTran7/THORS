@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -105,6 +106,7 @@ class ProductServiceUpdateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-023: Keeping the current inactive category still saves")
     void keepingInactiveCurrentCategoryStillSaves() {
         givenVariants(variantRow(1, "M", "Đen", 100000, false));
         when(productRepository.updateVariant(anyInt(), anyInt(), anyString(), anyString(), any())).thenReturn(1);
@@ -117,6 +119,7 @@ class ProductServiceUpdateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-024: Switching to an inactive category (CATEGORY_INACTIVE)")
     void switchingToInactiveCategoryIsRejectedInVietnamese() {
         when(productRepository.findVariantsByProductId(PRODUCT_ID))
                 .thenReturn(List.of(variantRow(1, "M", "Đen", 100000, false)));
@@ -127,9 +130,11 @@ class ProductServiceUpdateTest {
 
         assertEquals("CATEGORY_INACTIVE", e.code);
         assertEquals(400, e.status);
+        assertEquals("Danh mục được chọn không tồn tại hoặc đã ngưng hoạt động.", e.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-PRD-025: Locked variant cannot change size (VARIANT_LOCKED)")
     void lockedVariantCannotChangeSizeOrColor() {
         when(productRepository.findVariantsByProductId(PRODUCT_ID))
                 .thenReturn(List.of(variantRow(1, "M", "Đen", 100000, true)));
@@ -138,11 +143,15 @@ class ProductServiceUpdateTest {
                 () -> productService.updateProduct(PRODUCT_ID,
                         request(CURRENT_CATEGORY, variant(1, "L", "Đen", 100000))));
 
+        assertEquals(400, e.status);
         assertEquals("VARIANT_LOCKED", e.code);
+        assertEquals("Biến thể #1 (M / Đen) đã có tồn kho hoặc lịch sử bán/nhập kho nên không thể đổi kích thước "
+                + "hoặc màu sắc. Chỉ được sửa giá; hãy thêm biến thể mới nếu cần.", e.getMessage());
         verify(productRepository, never()).updateProduct(anyInt(), anyInt(), anyString(), any());
     }
 
     @Test
+    @DisplayName("UTC-PRD-026: Locked variant can still change price")
     void lockedVariantCanStillChangePrice() {
         givenVariants(variantRow(1, "M", "Đen", 100000, true));
         when(productRepository.updateVariant(anyInt(), anyInt(), anyString(), anyString(), any())).thenReturn(1);
@@ -153,6 +162,7 @@ class ProductServiceUpdateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-027: Swapping sizes goes through temporary names")
     void swappingSizesGoesThroughTemporaryNames() {
         givenVariants(
                 variantRow(1, "M", "Đen", 100000, false),
@@ -171,6 +181,7 @@ class ProductServiceUpdateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-031: Stale version (PRODUCT_VERSION_CONFLICT)")
     void staleVersionIsRejectedWithConflict() {
         when(productRepository.findVariantsByProductId(PRODUCT_ID))
                 .thenReturn(List.of(variantRow(1, "M", "Đen", 100000, false)));
@@ -182,9 +193,12 @@ class ProductServiceUpdateTest {
 
         assertEquals(409, e.status);
         assertEquals("PRODUCT_VERSION_CONFLICT", e.code);
+        assertEquals("Sản phẩm vừa được người khác cập nhật. "
+                + "Vui lòng tải lại trang để xem dữ liệu mới nhất trước khi lưu.", e.getMessage());
     }
 
     @Test
+    @DisplayName("UTC-PRD-057: Current version from the detail screen is accepted")
     void currentVersionFromDetailIsAccepted() {
         givenVariants(variantRow(1, "M", "Đen", 100000, false));
         when(productRepository.findImagesByProductId(PRODUCT_ID)).thenReturn(List.of());
@@ -201,17 +215,21 @@ class ProductServiceUpdateTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-046: Cannot delete the last image (IMAGE_LAST)")
     void cannotDeleteTheLastImage() {
         when(productImageRepository.existsActiveImage(PRODUCT_ID, 4)).thenReturn(true);
         when(productImageRepository.countActiveImages(PRODUCT_ID)).thenReturn(1);
 
         ApiException e = assertThrows(ApiException.class, () -> productService.deleteProductImage(PRODUCT_ID, 4));
 
+        assertEquals(400, e.status);
         assertEquals("IMAGE_LAST", e.code);
+        assertEquals("Sản phẩm phải còn ít nhất một ảnh.", e.getMessage());
         verify(productImageRepository, never()).softDeleteImage(anyInt(), anyInt());
     }
 
     @Test
+    @DisplayName("UTC-PRD-047: Deleting an image keeps a primary image")
     void deletingAnImageKeepsAPrimaryImage() {
         when(productImageRepository.existsActiveImage(PRODUCT_ID, 4)).thenReturn(true);
         when(productImageRepository.countActiveImages(PRODUCT_ID)).thenReturn(3);
@@ -222,5 +240,29 @@ class ProductServiceUpdateTest {
         InOrder order = inOrder(productImageRepository);
         order.verify(productImageRepository).softDeleteImage(PRODUCT_ID, 4);
         order.verify(productImageRepository).ensurePrimaryImage(PRODUCT_ID);
+    }
+    @Test
+    @DisplayName("UTC-PRD-049: Delete an image of another product (IMAGE_NOT_FOUND)")
+    void deleteImageOfAnotherProduct_imageNotFound() {
+        when(productImageRepository.existsActiveImage(PRODUCT_ID, 99)).thenReturn(false);
+
+        ApiException e = assertThrows(ApiException.class, () -> productService.deleteProductImage(PRODUCT_ID, 99));
+
+        assertEquals(404, e.status);
+        assertEquals("IMAGE_NOT_FOUND", e.code);
+        assertEquals("Không tìm thấy ảnh của sản phẩm.", e.getMessage());
+        verify(productImageRepository, never()).softDeleteImage(anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("UTC-PRD-050: Set a deleted image as primary (IMAGE_NOT_FOUND)")
+    void setPrimaryImageAlreadyDeleted_imageNotFound() {
+        when(productImageRepository.existsActiveImage(PRODUCT_ID, 5)).thenReturn(false);
+
+        ApiException e = assertThrows(ApiException.class, () -> productService.setPrimaryProductImage(PRODUCT_ID, 5));
+
+        assertEquals(404, e.status);
+        assertEquals("IMAGE_NOT_FOUND", e.code);
+        assertEquals("Không tìm thấy ảnh của sản phẩm.", e.getMessage());
     }
 }

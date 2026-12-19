@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.thors.module.order.service.OrderService.FacebookOrderStatusEvent;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Nội dung tin Messenger báo khách đơn Facebook khi đơn bị hủy / hết hạn / giao không thành công / giao lại. */
@@ -18,6 +19,7 @@ class FacebookOrderStatusMessageTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-044: Cancelled unpaid order message")
     void cancelledUnpaidShowsReasonAndApology() {
         String msg = service.buildOrderStatusMessage(event("CANCELLED", "Giao không thành công: Khách không nghe máy", false, false));
         assertTrue(msg.contains("FB-20261212-1BA0CC đã bị hủy"), msg);
@@ -28,6 +30,7 @@ class FacebookOrderStatusMessageTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-045: Cancelled paid order message")
     void cancelledPaidPromisesRefundOrAsksForAccount() {
         String known = service.buildOrderStatusMessage(event("CANCELLED", null, true, true));
         assertTrue(known.contains("hoàn lại 199.000 ₫"), known);
@@ -37,6 +40,7 @@ class FacebookOrderStatusMessageTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-046: Expired order message")
     void expiredTellsCustomerToReorder() {
         String msg = service.buildOrderStatusMessage(event("EXPIRED", null, false, false));
         assertTrue(msg.contains("đã hết hạn"), msg);
@@ -44,6 +48,7 @@ class FacebookOrderStatusMessageTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-047: Delivery failed and redelivering messages")
     void deliveryFailedAndRedelivering() {
         String failed = service.buildOrderStatusMessage(event("DELIVERY_FAILED", "Không liên lạc được", false, false));
         assertTrue(failed.contains("chưa giao được đơn hàng FB-20261212-1BA0CC"), failed);
@@ -54,6 +59,7 @@ class FacebookOrderStatusMessageTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-048: Rejected paid order without account asks for one")
     void rejectedStillWorksAfterRefactor() {
         String msg = service.buildOrderStatusMessage(event("REJECTED", "Hết hàng", true, false));
         assertTrue(msg.contains("đã bị từ chối"), msg);
@@ -62,6 +68,7 @@ class FacebookOrderStatusMessageTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-049: Unknown order status sends nothing")
     void unknownStatusSendsNothing() {
         assertNull(service.buildOrderStatusMessage(event("COMPLETED", null, false, false)));
     }

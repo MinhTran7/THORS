@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,6 +29,7 @@ class FacebookEndpointRoleTest {
     MockMvc mvc;
 
     @Test
+    @DisplayName("UTC-FB-056: Customer cannot use Facebook POS APIs (403)")
     void customerCannotUseSocialPosApis() throws Exception {
         var customer = user("khach").roles("CUSTOMER");
 
@@ -41,6 +43,7 @@ class FacebookEndpointRoleTest {
     }
 
     @Test
+    @DisplayName("UTC-FB-057: Owner and family member pass authorization")
     void ownerAndFamilyMemberPassAuthorization() throws Exception {
         // Địa chỉ trống: service trả 400 ADDRESS_REQUIRED trước khi gọi bản đồ -> chỉ kiểm tra lớp phân quyền
         for (String role : new String[] {"OWNER", "FAMILY_MEMBER"}) {

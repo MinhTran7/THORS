@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -113,6 +114,7 @@ class ProductServiceUnitTest {
     // ------------------------------------------------------------------ ProductCodes.normalizeSku
 
     @Test
+    @DisplayName("UTC-PRD-003: SKU of 2 characters (INVALID_SKU)")
     void normalizeSku_twoCharacters_throwsInvalidSku() {
         ApiException e = assertThrows(ApiException.class, () -> ProductCodes.normalizeSku("AB"));
 
@@ -124,6 +126,7 @@ class ProductServiceUnitTest {
     // ------------------------------------------------------------------ createCatalogProduct
 
     @Test
+    @DisplayName("UTC-PRD-009: Valid product is saved with its variants")
     void createCatalogProduct_validRequest_savesProductAndVariants() {
         when(productRepository.findAllNames()).thenReturn(List.of());
         when(productRepository.insertProduct(any())).thenReturn(30);
@@ -138,6 +141,7 @@ class ProductServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-010: Parent category is rejected (CATEGORY_HAS_CHILDREN)")
     void createCatalogProduct_parentCategory_throwsCategoryHasChildren() {
         // Danh mục 1 "Giày" đang hoạt động nhưng có 2 danh mục con
         when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(1))).thenReturn(1);
@@ -154,6 +158,7 @@ class ProductServiceUnitTest {
     // ------------------------------------------------------------------ createProductWithImages
 
     @Test
+    @DisplayName("UTC-PRD-012: No image is rejected")
     void createProductWithImages_noImages_throwsIllegalArgument() throws Exception {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> productService.createProductWithImages(
@@ -165,6 +170,7 @@ class ProductServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-013: 11 images are rejected")
     void createProductWithImages_elevenImages_throwsIllegalArgument() throws Exception {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> productService.createProductWithImages(
@@ -176,6 +182,7 @@ class ProductServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-014: Uploaded images are deleted when the transaction rolls back")
     void createProductWithImages_dbInsertFails_deletesUploadedImagesOnRollback() throws Exception {
         List<MultipartFile> images = files(2);
         when(productImageService.uploadImage(images.get(0)))
@@ -207,6 +214,7 @@ class ProductServiceUnitTest {
     // ------------------------------------------------------------------ createProductsBatch
 
     @Test
+    @DisplayName("UTC-PRD-016: 501 products in one import are rejected")
     void createProductsBatch_501Products_throwsIllegalArgument() {
         BatchCreateProductRequest batch = new BatchCreateProductRequest();
         batch.setProducts(new ArrayList<>(Collections.nCopies(501,
@@ -220,6 +228,7 @@ class ProductServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-019: Row 2 without a name is rejected with its row label")
     void createProductsBatch_secondProductWithoutName_throwsWithProductLabel() {
         BatchCreateProductRequest batch = new BatchCreateProductRequest();
         batch.setProducts(new ArrayList<>(List.of(
@@ -249,6 +258,7 @@ class ProductServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-032: Product id 0 (PRODUCT_ID)")
     void updateProduct_productIdZero_throwsInvalidProductId() {
         ApiException e = assertThrows(ApiException.class, () -> productService.updateProduct(0, validUpdate()));
 
@@ -257,6 +267,7 @@ class ProductServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PRD-033: Unknown product (PRODUCT_NOT_FOUND)")
     void updateProduct_productNotFound_throwsNotFound() {
         when(productRepository.findById(999)).thenReturn(null);
 
@@ -269,6 +280,7 @@ class ProductServiceUnitTest {
     // ------------------------------------------------------------------ setVariantOnline
 
     @Test
+    @DisplayName("UTC-PRD-041: Variant priced 0 cannot go online (VARIANT_NO_PRICE)")
     void setVariantOnline_zeroPrice_throwsVariantNoPrice() {
         givenProduct(5, "ACTIVE");
         Map<String, Object> row = new LinkedHashMap<>();
@@ -287,6 +299,7 @@ class ProductServiceUnitTest {
     // ------------------------------------------------------------------ addProductImages
 
     @Test
+    @DisplayName("UTC-PRD-045: 8 + 3 images exceed the limit (IMAGE_LIMIT)")
     void addProductImages_eightPlusThree_throwsImageLimit() throws Exception {
         givenProduct(5, "ACTIVE");
         when(productImageRepository.countActiveImages(5)).thenReturn(8);

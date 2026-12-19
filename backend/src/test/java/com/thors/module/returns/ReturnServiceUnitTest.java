@@ -31,6 +31,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -106,6 +107,7 @@ class ReturnServiceUnitTest {
     // ===== getOrderByNumber =====
 
     @Test
+    @DisplayName("UTC-RET-001: Unknown order number (ORDER_NOT_FOUND)")
     void getOrderByNumber_notFound_throwsOrderNotFound() {
         when(repo.findOrderByNumber("NON-EXISTING")).thenReturn(Optional.empty());
 
@@ -117,6 +119,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-004: Blank order number (INVALID_ORDER_NUMBER)")
     void getOrderByNumber_blank_throwsInvalidOrderNumber() {
         ApiException ex = assertThrows(ApiException.class, () -> service.getOrderByNumber("   "));
 
@@ -129,6 +132,7 @@ class ReturnServiceUnitTest {
     // ===== trackOrder =====
 
     @Test
+    @DisplayName("UTC-RET-008: Wrong phone masks phone and address")
     void trackOrder_wrongPhone_masksPhoneAndAddress() {
         order.setCustomerPhone("0566238971");
 
@@ -143,6 +147,7 @@ class ReturnServiceUnitTest {
     // ===== createReturnRequest =====
 
     @Test
+    @DisplayName("UTC-RET-020: Customer returns another customer's order (FORBIDDEN)")
     void createReturnRequest_customerNotOrderOwner_forbidden() {
         when(sessionAccess.current()).thenReturn(account(10, "CUSTOMER"));
         order.setUserId(11);
@@ -158,6 +163,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-021: Owner instant return restocks and refunds")
     void createReturnRequest_ownerInstantComplete_restocksAndRefunds() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         stubInsertReturnRequest(5);
@@ -178,6 +184,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-022: Blank reason (REASON_REQUIRED)")
     void createReturnRequest_blankReason_throwsReasonRequired() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
 
@@ -190,6 +197,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-023: Quantity 0 (INVALID_QUANTITY)")
     void createReturnRequest_zeroQuantity_throwsInvalidQuantity() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
 
@@ -202,18 +210,20 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-024: Customer after the 3-day window (RETURN_NOT_ALLOWED)")
     void createReturnRequest_customerAfterReturnWindow_returnNotAllowed() {
         // Hạn trả hàng là ReturnService.RETURN_DAYS (đã đổi 7 -> 3 ngày); giao từ RETURN_DAYS + 1 ngày trước là quá hạn
         when(sessionAccess.current()).thenReturn(account(10, "CUSTOMER"));
         order.setUserId(10);
-        order.setDeliveredAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(ReturnService.RETURN_DAYS + 1));
+        order.setDeliveredAt(LocalDateTime.of(2026, 11, 13, 9, 47, 42)); // UTC, hạn trả 16:47 16/11/2026 giờ Việt Nam
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.createReturnRequest(request("Hàng lỗi", 201, 1)));
 
         assertEquals(400, ex.status);
         assertEquals("RETURN_NOT_ALLOWED", ex.code);
-        assertTrue(ex.getMessage().startsWith("Đã quá hạn " + ReturnService.RETURN_DAYS + " ngày kể từ lúc giao hàng (hạn trả đến "), ex.getMessage());
+        assertEquals("Đã quá hạn 3 ngày kể từ lúc giao hàng (hạn trả đến 16:47 16/11/2026). "
+                + "Vui lòng liên hệ cửa hàng nếu cần hỗ trợ.", ex.getMessage());
         verify(repo, never()).insertReturnRequest(anyInt(), any(), any(), any(), any(), anyInt(), any(), any(),
                 any(), any(), any(), any(), any(), any(), any(), any());
     }
@@ -221,6 +231,7 @@ class ReturnServiceUnitTest {
     // ===== createPublicReturnRequest =====
 
     @Test
+    @DisplayName("UTC-RET-025: Guest phone does not match (PHONE_MISMATCH)")
     void createPublicReturnRequest_phoneMismatch_rejected() {
         CreateReturnRequest req = request("Hàng lỗi", 201, 1);
         req.setCustomerPhone("9999");
@@ -233,6 +244,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-026: A return is already in progress (RETURN_ALREADY_EXISTS)")
     void createPublicReturnRequest_pendingReturnExists_rejected() {
         order.setActiveReturnStatus("PENDING");
         CreateReturnRequest req = request("Hàng lỗi", 201, 1);
@@ -246,6 +258,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-027: Guest request is saved as PENDING without restocking")
     void createPublicReturnRequest_guestValid_createdPendingWithoutRestock() {
         order.setOrderStatus("DELIVERED");
         order.setDeliveredAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1));
@@ -303,6 +316,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-029: Customer cannot process returns (FORBIDDEN)")
     void processReturnRequest_customer_forbidden() {
         when(sessionAccess.current()).thenReturn(account(10, "CUSTOMER"));
 
@@ -316,6 +330,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-030: Approve a pending request (lower-case action)")
     void processReturnRequest_approvePending_statusApproved() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("PENDING");
@@ -327,6 +342,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-031: Approve a completed request (INVALID_STATE)")
     void processReturnRequest_approveCompleted_invalidState() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("COMPLETED");
@@ -341,6 +357,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-036: Receive before approval (INVALID_STATE)")
     void processReturnRequest_receiveBeforeApprove_rejected() {
         // Không nhảy cóc: còn Chờ duyệt thì chưa được ghi nhận đã nhận hàng
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
@@ -349,11 +366,14 @@ class ReturnServiceUnitTest {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.processReturnRequest(10, action("RECEIVE")));
 
+        assertEquals(400, ex.status);
         assertEquals("INVALID_STATE", ex.code);
+        assertEquals("Chỉ ghi nhận đã nhận hàng sau khi cửa hàng đã duyệt yêu cầu.", ex.getMessage());
         verify(repo, never()).updateReturnRequestStatus(anyInt(), eq("RECEIVED"), anyInt(), any());
     }
 
     @Test
+    @DisplayName("UTC-RET-037: Complete before the goods arrive (INVALID_STATE)")
     void processReturnRequest_completeBeforeReceive_rejected() {
         // Không nhảy cóc: đã duyệt nhưng hàng chưa về shop thì chưa được nhập kho / hoàn tiền
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
@@ -362,12 +382,15 @@ class ReturnServiceUnitTest {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.processReturnRequest(10, complete(2, 2, new BigDecimal("500000"))));
 
+        assertEquals(400, ex.status);
         assertEquals("INVALID_STATE", ex.code);
+        assertEquals("Chỉ kiểm hàng, nhập kho và hoàn tiền sau khi đã xác nhận nhận hàng về shop.", ex.getMessage());
         verify(repo, never()).updatePaymentRefund(anyInt(), any());
         verify(repo, never()).restockProductDetail(anyInt(), anyInt());
     }
 
     @Test
+    @DisplayName("UTC-RET-032: Complete twice (ALREADY_COMPLETED)")
     void processReturnRequest_completeAlreadyCompleted_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("COMPLETED");
@@ -382,6 +405,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-033: Received more than requested (INVALID_RECEIVED_QTY)")
     void processReturnRequest_receivedMoreThanReturned_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("RECEIVED");
@@ -396,6 +420,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-034: Restocked more than received (INVALID_RESTOCKED_QTY)")
     void processReturnRequest_restockedMoreThanReceived_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("RECEIVED");
@@ -410,6 +435,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-035: Negative refund (INVALID_REFUND_AMOUNT)")
     void processReturnRequest_negativeRefund_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("RECEIVED");
@@ -426,6 +452,7 @@ class ReturnServiceUnitTest {
     // ===== uploadEvidence =====
 
     @Test
+    @DisplayName("UTC-RET-062: Empty evidence file (FILE_EMPTY)")
     void uploadEvidence_emptyFile_rejected() {
         MultipartFile file = new MockMultipartFile("file", "a.png", "image/png", new byte[0]);
 
@@ -437,6 +464,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-063: Evidence over 25 MB (FILE_TOO_LARGE)")
     void uploadEvidence_over25MB_rejected() {
         MultipartFile file = mock(MultipartFile.class);
         when(file.isEmpty()).thenReturn(false);
@@ -452,6 +480,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-064: PDF evidence (FILE_TYPE_INVALID)")
     void uploadEvidence_pdf_rejected() {
         MultipartFile file = new MockMultipartFile("file", "hoadon.pdf", "application/pdf", new byte[] {1, 2, 3});
 
@@ -464,6 +493,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-065: PNG evidence is uploaded to Cloudinary")
     void uploadEvidence_png_uploadedToCloudinary() throws Exception {
         Uploader uploader = mock(Uploader.class);
         when(cloudinary.uploader()).thenReturn(uploader);
@@ -489,6 +519,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-044: Staff fixes the refund account")
     void updateRefundInfo_staffFixesWrongAccount_savedAndAudited() {
         when(sessionAccess.current()).thenReturn(account(1, "STAFF"));
         existingReturn("RECEIVED");
@@ -501,6 +532,7 @@ class ReturnServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-045: Customer cannot edit refund info (FORBIDDEN)")
     void updateRefundInfo_customerForbidden() {
         when(sessionAccess.current()).thenReturn(account(5, "CUSTOMER"));
 
@@ -508,10 +540,13 @@ class ReturnServiceUnitTest {
                 () -> service.updateRefundInfo(10, refundInfo("VCB", "0123456789", "A")));
 
         assertEquals(403, ex.status);
+        assertEquals("FORBIDDEN", ex.code);
+        assertEquals("Chỉ Quản lý hoặc Nhân viên mới sửa được thông tin nhận tiền.", ex.getMessage());
         verify(repo, never()).updateRefundInfo(anyInt(), any(), any(), any());
     }
 
     @Test
+    @DisplayName("UTC-RET-046: Refund info of a completed request (INVALID_STATE)")
     void updateRefundInfo_completedRequest_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("COMPLETED");
@@ -519,11 +554,14 @@ class ReturnServiceUnitTest {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.updateRefundInfo(10, refundInfo("VCB", "0123456789", "A")));
 
+        assertEquals(400, ex.status);
         assertEquals("INVALID_STATE", ex.code);
+        assertEquals("Yêu cầu đã hoàn tất hoặc đã bị từ chối nên không sửa thông tin nhận tiền được nữa.", ex.getMessage());
         verify(repo, never()).updateRefundInfo(anyInt(), any(), any(), any());
     }
 
     @Test
+    @DisplayName("UTC-RET-047: Invalid account number (INVALID_ACCOUNT_NUMBER)")
     void updateRefundInfo_invalidAccountNumber_rejected() {
         when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
         existingReturn("APPROVED");
@@ -531,6 +569,35 @@ class ReturnServiceUnitTest {
         ApiException ex = assertThrows(ApiException.class,
                 () -> service.updateRefundInfo(10, refundInfo("VCB", "12ab", "A")));
 
+        assertEquals(400, ex.status);
         assertEquals("INVALID_ACCOUNT_NUMBER", ex.code);
+        assertEquals("Số tài khoản chỉ gồm chữ số, từ 6 đến 20 số.", ex.getMessage());
+    }
+    @Test
+    @DisplayName("UTC-RET-075: Item not in the order (ITEM_NOT_IN_ORDER)")
+    void createReturnRequest_itemNotInOrder_rejected() {
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.createReturnRequest(request("Hàng lỗi", 999, 1)));
+
+        assertEquals(400, ex.status);
+        assertEquals("ITEM_NOT_IN_ORDER", ex.code);
+        assertEquals("Sản phẩm không thuộc đơn hàng " + NUMBER, ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("UTC-RET-076: Unknown action (UNKNOWN_ACTION)")
+    void processReturnRequest_unknownAction_rejected() {
+        when(sessionAccess.current()).thenReturn(account(1, "OWNER"));
+        existingReturn("PENDING");
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.processReturnRequest(10, action("cancel")));
+
+        assertEquals(400, ex.status);
+        assertEquals("UNKNOWN_ACTION", ex.code);
+        assertEquals("Hành động không hợp lệ: CANCEL. Hỗ trợ: APPROVE, REJECT, RECEIVE, COMPLETE.", ex.getMessage());
+        verify(repo, never()).updateReturnRequestStatus(anyInt(), any(), any(), any());
     }
 }

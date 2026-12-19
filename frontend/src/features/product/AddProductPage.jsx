@@ -828,9 +828,7 @@ export default function AddProductPage() {
 
                           <Stack
                             direction="row"
-                            justifyContent="space-between"
-                            alignItems="center"
-                            sx={{ mt: 0.5 }}
+                            sx={{ justifyContent: 'space-between', alignItems: 'center', mt: 0.5 }}
                           >
                             {index === 0 ? (
                               <Box sx={badgeSx('#FEF9C3', '#854D0E', '#FDE047')}>
@@ -881,13 +879,8 @@ export default function AddProductPage() {
       <Box sx={{ mt: 3.5 }}>
         <Stack
           direction={{ xs: 'column', sm: 'row' }}
-          justifyContent="space-between"
-          alignItems={{
-            xs: 'flex-start',
-            sm: 'center'
-          }}
           spacing={1.5}
-          sx={{ mb: 2 }}
+          sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'center' }, mb: 2 }}
         >
           <SectionTitle
             title="Biến thể"

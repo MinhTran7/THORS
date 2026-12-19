@@ -226,7 +226,7 @@ public class WarehouseInventory {
                         .queryForList(
                                 """
                 SELECT m.detail_id,m.quantity_change,m.movement_type,m.adjusted_at,m.order_item_id,m.request_key,
-                  i.unit_price AS line_price,rri.order_item_id AS returned_item
+                  i.unit_price AS line_price,COALESCE(rri.order_item_id,m.order_item_id) AS returned_item
                 FROM stock_adjustment m LEFT JOIN stock_receipt_item i ON i.receipt_item_id=m.receipt_item_id
                 LEFT JOIN return_request_item rri ON rri.return_request_item_id=m.return_request_item_id
                 WHERE m.movement_type<>'MOVE' ORDER BY m.adjusted_at,m.adjustment_id

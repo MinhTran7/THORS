@@ -377,10 +377,7 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
           <Box>
             <Typography fontSize={18} fontWeight={700}>
-              Xác nhận & Xử lý hoàn hàng #{data.returnRequestId}
-            </Typography>
-            <Typography fontSize={12} color={COLORS.muted}>
-              Khu vực thao tác nghiệp vụ dành cho Chủ cửa hàng / Nhân viên
+              Xử lý yêu cầu trả hàng
             </Typography>
           </Box>
           {getStatusChip(status)}
@@ -417,7 +414,7 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
 
         {/* ORDER & CUSTOMER INFORMATION */}
         <Paper sx={{ p: 2, mb: 2.5, bgcolor: '#F7F9FC', border: `1px solid ${COLORS.border}`, borderRadius: 2 }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between' }}>
             <Box>
               <Typography fontSize={13} color={COLORS.muted}>
                 Mã đơn hàng: <strong style={{ color: '#0E7A88' }}>{data.orderNumber}</strong>
@@ -630,7 +627,7 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
                   <Typography fontSize={11} color={COLORS.muted} sx={{ mb: 1 }}>
                     Bằng chứng ảnh / video khách hàng đã tải lên:
                   </Typography>
-                  <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
+                  <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
                     {data.evidenceUrls.split(',').map((url, idx) => {
                       const trimmed = url.trim();
                       if (!trimmed) return null;
@@ -885,7 +882,7 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
 
           return (
             <Box sx={{ my: 2, p: { xs: 1.5, sm: 2 }, bgcolor: '#F0FCFE', border: `1px solid ${COLORS.cyan}`, borderRadius: 2.5 }}>
-              <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5 }}>
                 <BankOutlined style={{ color: '#0E7A88', fontSize: 18 }} />
                 <Typography fontSize={16} fontWeight={700} color={COLORS.text}>
                   Hoàn tiền cho khách
@@ -898,16 +895,16 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
                   {stepHead(1, 'Chốt số tiền hoàn')}
                   <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) minmax(0, 1.3fr)' }, gap: 2, alignItems: 'start' }}>
                     <Box sx={{ display: 'grid', gap: 0.75 }}>
-                      <Stack direction="row" justifyContent="space-between">
+                      <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
                         <Typography fontSize={13} color={COLORS.muted}>Tiền hàng hoàn</Typography>
                         <Typography fontSize={13} fontWeight={700} color={COLORS.text}>{formatPrice(itemsTotalRefund)}</Typography>
                       </Stack>
-                      <Stack direction="row" justifyContent="space-between">
+                      <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
                         <Typography fontSize={13} color={COLORS.muted}>Bồi hoàn cước gửi hàng</Typography>
                         <Typography fontSize={13} fontWeight={700} color={COLORS.text}>{formatPrice(shippingReimbursement)}</Typography>
                       </Stack>
                       <Divider sx={{ my: 0.5 }} />
-                      <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
                         <Typography fontSize={13} fontWeight={700} color={COLORS.text}>Tổng chuyển khoản</Typography>
                         <Typography fontSize={20} fontWeight={800} color={COLORS.green}>{formatPrice(finalTotalRefund)}</Typography>
                       </Stack>
@@ -975,7 +972,7 @@ export default function ReturnDetailDialog({ open, onClose, returnData, onProces
                       </Box>
                       <Box>
                         <Typography fontSize={11} color={COLORS.muted}>Số tài khoản</Typography>
-                        <Stack direction="row" spacing={1} alignItems="center">
+                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                           <Typography fontSize={16} fontWeight={800} color="#0E7A88" sx={{ letterSpacing: 0.5 }}>
                             {data.bankAccountNumber}
                           </Typography>

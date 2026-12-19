@@ -136,14 +136,6 @@ public class OrderService {
         this.events = events;
     }
 
-    /** Kiểm tra hình thức giao đã khóa lúc khách đặt hàng; null trong test dựng OrderService bằng tay. */
-    private DeliveryService deliveries;
-
-    @Autowired(required = false)
-    void setDeliveryService(DeliveryService deliveries) {
-        this.deliveries = deliveries;
-    }
-
     private static boolean isStore(Account actor) {
         return STORE_ROLES.contains(actor.role());
     }
@@ -488,9 +480,6 @@ public class OrderService {
         String current = found.detail().orderStatus();
         String number = found.detail().orderNumber();
 
-        // Trang Đặt hàng đã quyết định tự giao / GHN theo quãng đường: chủ shop không chọn khác được
-        if (safeCarrier != null && deliveries != null) deliveries.requireAllowedCarrier(orderId, safeCarrier);
-
         boolean allowed =
                 (isCustomer(actor) ? CUSTOMER_FLOW : OWNER_FLOW)
                         .getOrDefault(current, List.of())
@@ -498,6 +487,15 @@ public class OrderService {
         if (!allowed)
             throw new ApiException(
                     409, "ORDER_TRANSITION", "Không thể chuyển đơn từ " + current + " sang " + target + ".");
+
+        // Đơn chuyển khoản phải thu được tiền rồi mới xác nhận (trừ kho) / giao: loại đơn này không thu hộ khi giao
+        if ((OrderStatus.AWAITING_PICKUP.equals(target) || OrderStatus.SHIPPING.equals(target))
+                && "ONLINE".equalsIgnoreCase(found.detail().paymentMethod())
+                && !"PAID".equalsIgnoreCase(found.detail().paymentStatus()))
+            throw new ApiException(
+                    409,
+                    "PAYMENT_REQUIRED",
+                    "Khách chưa thanh toán đơn chuyển khoản này nên chưa xác nhận / giao hàng được.");
 
         // Đơn đã tạo vận đơn GHN: "Đang giao" / "Đã giao" do GHN báo về (webhook / hỏi định kỳ), chủ shop
         // không tự bấm
@@ -921,6 +919,21 @@ public class OrderService {
             count++;
         }
         return count;
+    }
+
+    /** Đơn Facebook chuyển khoản quá hạn chưa trả tiền: hết hạn, trả hàng đang giữ, báo cửa hàng và nhắn khách. */
+    @Transactional
+    public boolean expireUnpaidFacebookOrder(int orderId) {
+        var p = orders.findPayableForUpdate(orderId).orElse(null);
+        if (p == null
+                || !OrderStatus.PENDING_CONFIRMATION.equals(p.orderStatus())
+                || !"UNPAID".equalsIgnoreCase(p.paymentStatus())) return false;
+        if (!orders.transition(orderId, OrderStatus.PENDING_CONFIRMATION, OrderStatus.EXPIRED, null,
+                "Hết hạn thanh toán", null)) return false;
+        notifyStore(orderId, "Đơn Facebook đã hết hạn",
+                "Đơn " + p.orderNumber() + " quá hạn chưa thanh toán nên đã bị hủy, hàng được trả lại kho.");
+        publishFacebookStatus(orderId, p.orderNumber(), OrderStatus.EXPIRED, null, null, 0, false, false);
+        return true;
     }
 
     /** Việc nền: tự hoàn tất đơn đã giao quá AUTO_COMPLETE_DAYS ngày mà khách chưa xác nhận. */

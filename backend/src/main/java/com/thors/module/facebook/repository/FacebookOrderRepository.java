@@ -73,6 +73,37 @@ public class FacebookOrderRepository {
     }
 
     /** Thêm đơn vào bảng orders, trả order_id vừa tạo. */
+    /** Hạn thanh toán của đơn chuyển khoản: quá hạn chưa trả thì tự hủy, mã PayOS cũng hết hiệu lực cùng lúc. */
+    public void setPaymentDeadline(int orderId, int hours) {
+        jdbc.update("UPDATE orders SET payment_expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE order_id = ?",
+                hours, orderId);
+    }
+
+    /** Đơn Facebook chuyển khoản đang chờ xác nhận và người đứng tên xác nhận khi khách đã trả tiền. */
+    public record PendingTransfer(int orderId, int actorId) {}
+
+    /**
+     * Đơn Facebook chuyển khoản còn "Chờ xác nhận": đã trả tiền (PAID) hoặc còn hạn thanh toán (chỉ đơn có hạn
+     * payment_expires_at, đơn cũ trước quy tắc này không hỏi PayOS mãi). Người xác nhận là người đã chốt đơn nếu
+     * còn hoạt động và là chủ shop / người nhà; không thì lấy chủ shop đang hoạt động. Không có ai thì bỏ qua đơn.
+     */
+    public List<PendingTransfer> pendingFacebookTransfers() {
+        return jdbc.query(
+                """
+                SELECT o.order_id,
+                       COALESCE(
+                         CASE WHEN u.account_status = 'ACTIVE' AND u.role IN ('OWNER','FAMILY_MEMBER') THEN u.user_id END,
+                         (SELECT w.user_id FROM `user` w WHERE w.role = 'OWNER' AND w.account_status = 'ACTIVE'
+                           ORDER BY w.user_id LIMIT 1)) AS actor_id
+                FROM orders o LEFT JOIN `user` u ON u.user_id = o.user_id
+                WHERE o.order_type = 'Online' AND o.facebook_psid IS NOT NULL
+                  AND o.order_status = 'PENDING_CONFIRMATION' AND o.payment_method = 'ONLINE'
+                  AND (o.payment_status = 'PAID' OR o.payment_expires_at >= NOW())
+                """,
+                (rs, i) -> new PendingTransfer(rs.getInt("order_id"), rs.getInt("actor_id")))
+                .stream().filter(p -> p.actorId() > 0).toList();
+    }
+
     public int insertOrder(NewOrder o) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update(con -> {

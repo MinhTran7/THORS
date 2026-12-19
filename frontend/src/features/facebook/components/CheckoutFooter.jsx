@@ -30,8 +30,10 @@ export default function CheckoutFooter({
   handleCreateOrderAndSendPayOS
 }) {
   const [discountOpen, setDiscountOpen] = useState(false);
-  const distance = shipQuote?.distanceKm != null ? ` (${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
-  let shipNote = 'shop chịu ship';
+  const distance = shipQuote?.distanceKm != null ? ` (~${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
+  // Phí ước tính shop sẽ chịu (tính theo địa chỉ, giống lúc khách trả)
+  const estimate = shipQuote?.status === 'ready' && shipQuote.fee > 0 ? ` (~${money(shipQuote.fee)})` : '';
+  let shipNote = `shop chịu ship${estimate}${distance}`;
   if (shippingPayer === 'CUSTOMER') {
     if (!shipQuote) shipNote = 'nhập địa chỉ để tính ship';
     else if (shipQuote.status === 'loading') shipNote = 'đang tính ship…';
@@ -47,7 +49,7 @@ export default function CheckoutFooter({
           Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
           {shipNote}
         </Typography>
-        <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C' }}>{money(finalTotal)}</Typography>
+        <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C', whiteSpace: 'nowrap', ml: 1 }}>{money(finalTotal)}</Typography>
       </Stack>
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 0.75 }}>
         <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>

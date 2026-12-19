@@ -75,9 +75,9 @@ public class AddressService {
                 detail, makeDefault);
     }
 
-    /** Họ tên người nhận: 4–50 ký tự. */
+    /** Họ tên người nhận: 2–30 ký tự. */
     public static void requireNameLength(String name) {
-        if (name.length() < 4) throw new IllegalArgumentException("Họ tên người nhận cần ít nhất 4 ký tự.");
+        if (name.length() < 2) throw new IllegalArgumentException("Họ tên người nhận cần ít nhất 2 ký tự.");
         if (name.length() > NAME_MAX)
             throw new IllegalArgumentException("Họ tên người nhận tối đa " + NAME_MAX + " ký tự.");
     }

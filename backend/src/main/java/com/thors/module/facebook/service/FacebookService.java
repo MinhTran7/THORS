@@ -174,6 +174,10 @@ public class FacebookService {
     // Map các cuộc trò chuyện theo PSID của khách hàng
     private final Map<String, Map<String, Object>> conversations = new ConcurrentHashMap<>();
 
+    // updated_time (bản gốc Facebook) của mỗi hội thoại ở lượt đồng bộ trước: không đổi = không có tin mới
+    // -> bỏ qua gọi API tải tin của hội thoại đó. Nhờ vậy lượt đồng bộ thường chỉ tốn 1 lệnh gọi, chạy dày được.
+    private final Map<String, String> convUpdatedSeen = new ConcurrentHashMap<>();
+
     // Cache profile khách hàng để không phải gọi Graph API nhiều lần
     private final Map<String, Map<String, String>> profileCache = new ConcurrentHashMap<>();
 
@@ -517,7 +521,7 @@ public class FacebookService {
         }
 
         try {
-            log.info("==> Đang đồng bộ toàn bộ hội thoại và tin nhắn từ Facebook Graph API...");
+            log.debug("==> Đang đồng bộ hội thoại và tin nhắn từ Facebook Graph API...");
             String convUrl = "https://graph.facebook.com/v21.0/me/conversations?fields=id,updated_time,snippet,unread_count,participants&access_token="
                     + pageToken;
             Map<String, Object> resp = restTemplate.getForObject(convUrl, Map.class);
@@ -582,6 +586,12 @@ public class FacebookService {
                     conv.put("unreadCount", unreadCount);
                     return conv;
                 });
+
+                // Hội thoại không có gì mới kể từ lượt trước -> khỏi tải lại tin nhắn
+                String rawUpdated = convData.get("updated_time") != null ? String.valueOf(convData.get("updated_time")) : "";
+                if (!rawUpdated.isEmpty() && rawUpdated.equals(convUpdatedSeen.get(convId))) {
+                    continue;
+                }
 
                 // Tải tin nhắn của cuộc trò chuyện này
                 try {
@@ -648,13 +658,15 @@ public class FacebookService {
                                 existingMids.add(mid);
                             }
                         }
+                        // Chỉ ghi nhận khi tải thành công: lỗi mạng thì lượt sau tải lại
+                        if (!rawUpdated.isEmpty()) convUpdatedSeen.put(convId, rawUpdated);
                     }
                 } catch (Exception ex) {
                     log.warn("Không lấy được tin nhắn cho hội thoại {}: {}", convId, ex.getMessage());
                 }
             }
 
-            log.info("==> Đã đồng bộ thành công {} hội thoại và {} tin nhắn từ Facebook",
+            log.debug("==> Đã đồng bộ thành công {} hội thoại và {} tin nhắn từ Facebook",
                     conversations.size(), recentMessages.size());
         } catch (Exception e) {
             log.error("Lỗi khi đồng bộ hội thoại từ Facebook Graph API: {}", e.getMessage(), e);
@@ -727,7 +739,9 @@ public class FacebookService {
     // Đồng bộ ngầm cách nhau 30 giây, tính từ lúc lượt trước XONG (tin mới đã về tức thì qua webhook, đồng bộ chỉ để bù tin sót).
     // Trước đây 10 giây tính từ lúc bắt đầu, mà mỗi lượt mất ~12 giây -> các lượt nối đuôi nhau không nghỉ,
     // xếp hàng chiếm hết luồng chung (ForkJoinPool) mà gửi tin "đang giao", mail đơn hàng... cũng dùng -> các việc đó bị chậm.
-    private static final long AUTO_SYNC_INTERVAL_MS = 30_000;
+    // Nay lượt đồng bộ chỉ tải tin của hội thoại có thay đổi (convUpdatedSeen), thường chỉ 1 lệnh gọi nhẹ -> hạ xuống 4 giây
+    // để khi chạy máy cá nhân (không có webhook) tin khách vẫn hiện gần như ngay.
+    private static final long AUTO_SYNC_INTERVAL_MS = 4_000;
     // Đang có một lượt đồng bộ ngầm chạy -> các lần gọi khác bỏ qua, không xếp hàng chờ
     private final AtomicBoolean backgroundSyncRunning = new AtomicBoolean(false);
     // Một luồng riêng cho đồng bộ ngầm (luồng daemon, không chặn tắt ứng dụng), không dùng chung ForkJoinPool
@@ -971,6 +985,7 @@ public class FacebookService {
         // Ai chịu phí ship (nhân viên chọn khi chốt): SHOP / CUSTOMER, mặc định khách trả. Không cộng vào tổng đơn.
         String shippingPayer = "SHOP".equalsIgnoreCase(req.shippingPayer()) ? "SHOP" : "CUSTOMER";
         orders.setShippingPayer(orderId, shippingPayer);
+        if ("ONLINE".equals(paymentMethod)) orders.setPaymentDeadline(orderId, TRANSFER_HOLD_HOURS);
 
         for (Map<String, Object> line : validItems) {
             int detailId = ((Number) line.get("detail_id")).intValue();
@@ -1007,6 +1022,9 @@ public class FacebookService {
     // ==========================================
     // HÓA ĐƠN ĐANG SOẠN: GIỮ HÀNG NGAY KHI THÊM MÓN
     // ==========================================
+
+    /** Đơn chuyển khoản giữ hàng tối đa chừng này giờ chờ khách trả tiền. */
+    public static final int TRANSFER_HOLD_HOURS = 12;
 
     /** Hóa đơn đang soạn không ai sửa quá 30 phút thì tự nhả hàng (FacebookDraftCleaner). */
     public static final int DRAFT_HOLD_MINUTES = 30;

@@ -12,6 +12,7 @@ import com.thors.module.returns.service.ReturnService;
 import com.thors.security.SessionAccess;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +58,7 @@ class ReturnRefundCapTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-041: Default refund shares the order voucher")
     void defaultRefundSharesOrderVoucher() throws Exception {
         // 4 chiếc x 180.000 = 720.000 -> hoàn đúng 620.000 (khách đã trả)
         assertEquals(new BigDecimal("620000"), defaultRefund(new BigDecimal("180000"), 4, ratio()));
@@ -65,6 +67,7 @@ class ReturnRefundCapTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-042: No discount keeps the full price")
     void noDiscountKeepsFullPrice() throws Exception {
         when(repo.orderAmounts(ORDER_ID)).thenReturn(
                 new ReturnRepository.OrderAmounts(new BigDecimal("155000"), new BigDecimal("155000"), BigDecimal.ZERO));
@@ -72,11 +75,14 @@ class ReturnRefundCapTest {
     }
 
     @Test
+    @DisplayName("UTC-RET-043: Refund above the amount paid (REFUND_EXCEEDS_PAID)")
     void refundOverPaidIsRejected() {
         when(repo.completedRefundTotal(ORDER_ID)).thenReturn(new BigDecimal("540000"));
         // Đã hoàn 540.000, còn tối đa 80.000: hoàn 180.000 nữa là vượt
         ApiException ex = assertThrows(ApiException.class, () -> ensure(new BigDecimal("180000")));
+        assertEquals(400, ex.status);
         assertEquals("REFUND_EXCEEDS_PAID", ex.code);
+        assertEquals("Tổng tiền hoàn vượt số khách đã trả cho tiền hàng của đơn (còn hoàn tối đa 80.000 ₫).", ex.getMessage());
         assertDoesNotThrow(() -> ensure(new BigDecimal("80000")));
     }
 }
