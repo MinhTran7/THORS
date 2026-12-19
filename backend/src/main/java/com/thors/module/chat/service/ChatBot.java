@@ -72,7 +72,10 @@ public class ChatBot {
     static final long STAFF_ACTIVE_MINUTES = 30;
     /** Mỗi cuộc chat tối đa bấy nhiêu tin trợ lý mỗi ngày (chống spam đốt hạn mức). */
     static final int PER_CONVERSATION_DAILY = 30;
+    /** Số tin gần nhất đưa cho mô hình (không tính tin trợ lý chỉ có thẻ sản phẩm). */
     static final int HISTORY = 12;
+    /** Số tin đọc từ DB để còn đủ {@link #HISTORY} tin sau khi bỏ các tin chỉ có thẻ (mỗi câu trả lời kèm tối đa 3 thẻ). */
+    static final int LOADED = HISTORY * (1 + ChatTools.MAX_CARDS);
     /** Số lần gọi công cụ liên tiếp tối đa trong một lượt trả lời; vượt quá thì báo lỗi và dùng tin tự động thường. */
     static final int MAX_TOOL_ROUNDS = 6;
     /** Số đoạn chính sách / FAQ tự ghép vào tin của khách. */
@@ -244,7 +247,7 @@ public class ChatBot {
 
     void reply(Conversation c) {
         Integer sender = chats.storeSenderId().orElseThrow(() -> new IllegalStateException("Chưa có tài khoản chủ cửa hàng"));
-        List<Message> messages = chats.messages(c.id(), 0, 0, HISTORY);
+        List<Message> messages = recent(c);
         List<Turn> turns = turns(messages);
         if (turns.isEmpty()) {
             note("Cuộc chat " + c.id() + ": không có tin khách nào cần trả lời.");
@@ -312,7 +315,15 @@ public class ChatBot {
 
     /** Lịch sử gần nhất thành các lượt khách / cửa hàng (gộp tin liền nhau cùng phía, bắt đầu và kết thúc bằng lượt của khách). */
     List<Turn> history(Conversation c) {
-        return turns(chats.messages(c.id(), 0, 0, HISTORY));
+        return turns(recent(c));
+    }
+
+    /** {@link #HISTORY} tin gần nhất, bỏ các tin trợ lý chỉ có thẻ sản phẩm để chúng không đẩy mất đoạn chat trước đó. */
+    private List<Message> recent(Conversation c) {
+        List<Message> messages = chats.messages(c.id(), 0, 0, LOADED).stream()
+                .filter(m -> !BOT.equals(m.side()) || (m.body() != null && !m.body().isBlank()))
+                .toList();
+        return messages.subList(Math.max(0, messages.size() - HISTORY), messages.size());
     }
 
     private static List<Turn> turns(List<Message> messages) {

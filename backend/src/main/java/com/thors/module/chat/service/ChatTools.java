@@ -94,16 +94,33 @@ public class ChatTools {
      * mà có mời xem sản phẩm thì lấy các sản phẩm còn hàng đầu tiên. Không gồm productCard.
      */
     public List<Integer> foundCards(String answer) {
-        String text = answer.toLowerCase(Locale.ROOT);
         synchronized (found) {
+            java.util.Set<String> names = namesIn(answer, found.values().stream().map(Found::name).toList());
             List<Integer> named = found.entrySet().stream()
-                    .filter(e -> text.contains(e.getValue().name().toLowerCase(Locale.ROOT)))
+                    .filter(e -> names.contains(e.getValue().name().toLowerCase(Locale.ROOT)))
                     .map(Map.Entry::getKey)
                     .toList();
             if (named.isEmpty() && productCard == null && SHOWS_PRODUCTS.matcher(answer).find())
                 named = found.entrySet().stream().filter(e -> e.getValue().inStock()).map(Map.Entry::getKey).toList();
             return named.stream().filter(id -> !id.equals(productCard)).limit(MAX_CARDS).toList();
         }
+    }
+
+    /**
+     * Các tên (chữ thường) được nhắc trong answer. Xét tên dài trước và bỏ phần đã khớp, để nhắc "Áo Thun Basic" không bị
+     * tính là nhắc cả "Áo Thun".
+     */
+    private static java.util.Set<String> namesIn(String answer, List<String> names) {
+        List<String> longestFirst = names.stream().map(n -> n.toLowerCase(Locale.ROOT)).filter(n -> !n.isBlank()).distinct()
+                .sorted(java.util.Comparator.comparingInt(String::length).reversed()).toList();
+        String text = answer.toLowerCase(Locale.ROOT);
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (String name : longestFirst) {
+            if (!text.contains(name)) continue;
+            out.add(name);
+            text = text.replace(name, "\n");
+        }
+        return out;
     }
 
     /** true nếu mô hình đã gọi handoff_to_staff trong lượt này. */
