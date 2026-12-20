@@ -28,6 +28,7 @@ import { api } from 'services/http';
 import { useAuth } from 'features/auth/AuthProvider';
 import { toLocalPhone } from 'features/account/validation';
 import { fetchProvinces, fetchWards } from './vnAddress';
+import { takePendingBuyNow } from './checkout';
 import { ordersApi } from 'features/order/api';
 import PayOSPaymentModal from 'features/order/components/PayOSPaymentModal';
 import { getPromotions } from 'services/promotionService';
@@ -44,11 +45,24 @@ const NEW = 'new';
 const ONE_OFF = 'one-off'; // địa chỉ chỉ dùng cho đơn này (không lưu vào sổ địa chỉ)
 const STORAGE_KEY = 'thors:checkout';
 const readStored = () => {
+  // Bản dự phòng "Mua ngay" (localStorage) luôn bị lấy ra và xóa, để lần sau mở /checkout không hiện lại
+  const pending = takePendingBuyNow();
+  let stored = null;
   try {
-    return JSON.parse(sessionStorage.getItem(STORAGE_KEY));
+    stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY));
   } catch {
-    return null;
+    stored = null;
   }
+  if (stored) return stored;
+  // sessionStorage bị mất (vd. sau khi đăng nhập Google): dùng bản dự phòng và ghi lại vào sessionStorage
+  if (pending) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(pending));
+    } catch {
+      /* bỏ qua */
+    }
+  }
+  return pending;
 };
 
 const money = (n) => `${new Intl.NumberFormat('vi-VN').format(n || 0)} ₫`;
