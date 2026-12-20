@@ -2,6 +2,11 @@ package com.thors.module.auth.dto;
 
 import jakarta.validation.constraints.*;
 
+/**
+ * KHUÔN DỮ LIỆU frontend gửi lên các API /api/auth/**. Mỗi record là body của một API.
+ * Các chú thích @NotBlank / @NotEmpty / @Pattern được kiểm tra khi controller có @Valid;
+ * sai → 400 kèm câu báo ghi trong message (ApiErrors trả về).
+ */
 public final class AuthRequests {
   private AuthRequests() {}
 

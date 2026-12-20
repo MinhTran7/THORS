@@ -31,12 +31,22 @@ public class AccountMailService {
   private final Settings settings;
   private final ObjectProvider<JavaMailSender> mail;
 
+  /**
+   * @param settings cấu hình gửi email và địa chỉ frontend
+   * @param mail     bộ gửi mail của Spring; không có nếu chưa cấu hình máy chủ mail
+   */
   public AccountMailService(Settings settings, ObjectProvider<JavaMailSender> mail) {
     this.settings = settings;
     this.mail = mail;
   }
 
-  /** @return true nếu đã gửi được email. */
+  /**
+   * Gửi email báo tài khoản mới cho người được tạo.
+   *
+   * @param account           tài khoản vừa tạo
+   * @param temporaryPassword mật khẩu tạm người tạo đã đặt
+   * @return true nếu đã gửi được email; false nếu chưa cấu hình mail hoặc gửi lỗi
+   */
   public boolean sendAccountCreated(Account account, String temporaryPassword) {
     var delivery = settings.delivery();
     JavaMailSender sender = mail.getIfAvailable();
@@ -59,6 +69,13 @@ public class AccountMailService {
     }
   }
 
+  /**
+   * Nội dung email: vai trò, email đăng nhập, mật khẩu tạm, đường dẫn đăng nhập và 3 bước kích hoạt.
+   *
+   * @param a                 tài khoản vừa tạo
+   * @param temporaryPassword mật khẩu tạm
+   * @return nội dung thư
+   */
   String body(Account a, String temporaryPassword) {
     String loginUrl = (settings.frontendUrl() == null ? "" : settings.frontendUrl().replaceAll("/+$", ""))
             + "/login";

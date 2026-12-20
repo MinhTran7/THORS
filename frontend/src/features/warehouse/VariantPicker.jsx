@@ -161,6 +161,14 @@ export function PhotoDialog({ row, onClose }) {
 // Các cột số / ô nhập số: cùng độ rộng, canh phải, để các cột cách đều nhau
 const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
+/**
+ * @param supplier       nhà cung cấp của đơn (để lấy hàng "Từng đặt")
+ * @param excludeOrderId đơn đang sửa (không tính vào "Từng đặt")
+ * @param categories     danh mục để lọc
+ * @param onToggle       thêm / bỏ dòng khỏi đơn ngay khi tích
+ * @param existingIds    màu/size đã có trên đơn
+ * @param onQuickCreate  mở tạo nhanh hàng mới
+ */
 export default function VariantPicker({ supplier, excludeOrderId, categories, onToggle, existingIds, onQuickCreate }) {
   const [scope, setScope] = useState('history');
   const [query, setQuery] = useState('');
@@ -180,6 +188,7 @@ export default function VariantPicker({ supplier, excludeOrderId, categories, on
 
   // Quay lại tab này sau khi bật sản phẩm bên trang Sản phẩm thì tải lại để chọn được ngay.
   useEffect(() => {
+    /** Quay lại tab này thì tải lại danh sách hàng. */
     const refresh = () => document.visibilityState === 'visible' && setReload((n) => n + 1);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);

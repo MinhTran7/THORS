@@ -27,6 +27,7 @@ public interface ProductLocationRepository extends JpaRepository<ProductLocation
     @Query("select l from ProductLocationEntity l where l.detailId = :detail and l.shelfLevelId = :shelf")
     Optional<ProductLocationEntity> lockByDetailAndShelf(@Param("detail") int detail, @Param("shelf") int shelf);
 
+    /** Mọi vị trí hàng, theo id. */
     List<ProductLocationEntity> findAllByOrderByProductLocationId();
 
     /** Số màu/size đang nằm ở tầng này (quantity > 0 = có ở đây). */
@@ -39,6 +40,7 @@ public interface ProductLocationRepository extends JpaRepository<ProductLocation
             + " WHERE product_location_id=:id", nativeQuery = true)
     int mark(@Param("id") int id, @Param("present") int present);
 
+    /** Sửa mô tả của vị trí (không đổi giờ cập nhật). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update ProductLocationEntity l set l.description = :description where l.productLocationId = :id")
     int setDescription(@Param("id") int id, @Param("description") String description);

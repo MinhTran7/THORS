@@ -26,6 +26,7 @@ export async function scanToCartLine(rawCode) {
   const v = found?.variant;
   if (!v) throw new Error(`Không tìm thấy hàng có mã vạch ${code}.`);
   const label = `${v.product_name} · ${v.color} · ${v.size}`;
+  /** Trạng thái có phải đang bán (ACTIVE) không; trống coi như đang bán. */
   const active = (status) => String(status ?? 'ACTIVE').toUpperCase() === 'ACTIVE';
   if (!active(v.status) || !active(v.product_status)) throw new Error(`${label} đang ngừng bán.`);
   if (v.price == null) throw new Error(`${label} chưa có giá bán. Hãy nhập giá trong trang Sản phẩm trước khi bán.`);

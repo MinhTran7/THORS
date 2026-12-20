@@ -15,8 +15,10 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Transactional
 public interface RackRepository extends JpaRepository<RackEntity, Integer> {
+    /** Mọi kệ, theo mã kệ. */
     List<RackEntity> findAllByOrderByRackCode();
 
+    /** Mọi kệ, theo id (thứ tự tạo). */
     List<RackEntity> findAllByOrderByRackId();
 
     /** Kệ đang dùng trước, rồi theo mã kệ (xếp gọn kho). */
@@ -26,6 +28,7 @@ public interface RackRepository extends JpaRepository<RackEntity, Integer> {
     @Query("select count(r) from RackEntity r where lower(r.rackCode) = lower(:code) and r.rackId <> :except")
     long countSameCode(@Param("code") String code, @Param("except") int except);
 
+    /** Sửa kệ: mã, khu, tọa độ, đang dùng (1) hay ẩn (0). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update RackEntity r set r.rackCode = :code, r.zone = :zone, r.coordinateX = :x, r.coordinateY = :y,"
             + " r.isActive = :active where r.rackId = :id")
@@ -37,6 +40,7 @@ public interface RackRepository extends JpaRepository<RackEntity, Integer> {
             @Param("y") BigDecimal y,
             @Param("active") int active);
 
+    /** Dời kệ tới tọa độ mới trên sơ đồ. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update RackEntity r set r.coordinateX = :x, r.coordinateY = :y where r.rackId = :id")
     int moveTo(@Param("id") int id, @Param("x") BigDecimal x, @Param("y") BigDecimal y);

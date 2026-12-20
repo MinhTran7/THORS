@@ -41,10 +41,14 @@ public record Account(
             googleSubject, authVersion, createdBy);
   }
 
+  /** Tài khoản đang hoạt động (ACTIVE): đăng nhập và dùng được. */
   public boolean active() {
     return "ACTIVE".equals(status);
   }
 
+  /**
+   * Tài khoản chờ xác minh email (PENDING_VERIFICATION): đăng nhập đúng mật khẩu vẫn phải nhập OTP trước.
+   */
   public boolean pending() {
     return "PENDING_VERIFICATION".equals(status);
   }

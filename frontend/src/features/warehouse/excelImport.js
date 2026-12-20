@@ -58,6 +58,7 @@ export function leafCategoryList(categories = []) {
   const active = categories.filter((c) => !c.status || c.status === 'ACTIVE');
   const byId = new Map(active.map((c) => [c.categoryId, c]));
   const hasChild = new Set(active.map((c) => c.parentId).filter((id) => id != null));
+  /** Đường dẫn đầy đủ của danh mục, vd "Nữ > Áo > Áo thun". */
   const path = (c) => {
     const names = [];
     for (let x = c, guard = 0; x && guard < 10; x = byId.get(x.parentId), guard++) names.unshift(String(x.categoryName || '').trim());
@@ -114,6 +115,7 @@ export function planNewCategory(text, allCategories = []) {
   for (const name of names.slice(i)) {
     if (name.length > 100) return { error: `Tên danh mục “${name.slice(0, 30)}…” quá dài.` };
     let finalName = name;
+    /** Tên danh mục này đã có ở đâu trong hệ thống chưa (tên danh mục không được trùng). */
     const taken = (n) => allCategories.some((c) => matchText(c.categoryName) === matchText(n));
     if (taken(finalName)) {
       const own = words(finalName);
@@ -135,6 +137,7 @@ export function planNewCategory(text, allCategories = []) {
 
 // Từ đồng nghĩa hay gặp trong tên hàng (so không dấu)
 const SYNONYMS = { jean: ['jin'], jin: ['jean'], thun: ['phong'], phong: ['thun'] };
+/** Tách chữ thành các từ không dấu, chữ thường. */
 const words = (v) => headerText(v).split(' ').filter(Boolean);
 
 /**
@@ -147,6 +150,7 @@ export function guessCategory(productName, leafCategories = [], variants = [], a
   let leaves = leafCategories;
   if (withinId != null) {
     const parentOf = new Map(allCategories.map((c) => [c.categoryId, c.parentId ?? null]));
+    /** Danh mục {@code id} có nằm trong nhánh danh mục withinId không. */
     const under = (id) => {
       for (let x = parentOf.get(id), guard = 0; x != null && guard < 20; x = parentOf.get(x), guard++) if (x === withinId) return true;
       return false;
@@ -167,6 +171,7 @@ export function guessCategory(productName, leafCategories = [], variants = [], a
     own: new Set(words(c.categoryName)),
     products: new Set([...(names.get(c.categoryId) || [])].flatMap(exactWords))
   }));
+  /** Trọng số của một từ: từ càng hiếm trong các danh mục thì càng cao (từ có ở mọi nơi gần như 0). */
   const weight = (forms, field) => {
     const n = Math.max(...forms.map((f) => docs.filter((d) => d[field].has(f)).length));
     return n ? Math.log(1 + docs.length / n) : 0;
@@ -191,6 +196,7 @@ export function guessCategory(productName, leafCategories = [], variants = [], a
   return { categoryId: best.c.categoryId, categoryName: best.c.categoryName };
 }
 
+/** Chuẩn hóa chữ để so khớp: bỏ khoảng trắng thừa, chữ thường (giữ dấu). */
 export const matchText = (v) =>
   String(v ?? '')
     .normalize('NFKC')
@@ -198,6 +204,7 @@ export const matchText = (v) =>
     .replace(/\s+/g, ' ')
     .toLocaleLowerCase('vi');
 
+/** Chuẩn hóa tên cột để nhận dạng: bỏ dấu, đ → d, chỉ giữ chữ và số. */
 const headerText = (v) =>
   matchText(v)
     .normalize('NFD')
@@ -206,6 +213,12 @@ const headerText = (v) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
+/**
+ * Đoán cột nào trong file là trường nào (tên hàng, màu, size, số lượng...) theo tên cột ở dòng tiêu đề.
+ *
+ * @param header các ô của dòng tiêu đề
+ * @returns tên trường → số thứ tự cột (chuỗi rỗng = không có)
+ */
 export function inferMapping(header) {
   return Object.fromEntries(
     IMPORT_FIELDS.map(([key]) => {
@@ -218,6 +231,11 @@ export function inferMapping(header) {
   );
 }
 
+/**
+ * Đoán dòng tiêu đề trong 30 dòng đầu: dòng nhận ra được nhiều cột nhất.
+ *
+ * @returns số thứ tự dòng tiêu đề
+ */
 export function guessHeader(rows) {
   let best = 0;
   let score = -1;
@@ -237,6 +255,14 @@ export function guessHeader(rows) {
   return best;
 }
 
+/**
+ * Đọc số nguyên trong khoảng minimum..maximum; sai thì báo lỗi kèm tên ô.
+ *
+ * @param value   giá trị ô
+ * @param label   tên ô trong câu báo
+ * @param minimum nhỏ nhất
+ * @param maximum lớn nhất
+ */
 function integer(value, label, minimum, maximum) {
   const text = String(value ?? '').trim();
 
@@ -261,11 +287,22 @@ function integer(value, label, minimum, maximum) {
   return number;
 }
 
+/** Giá trị ô của trường {@code key} trong một dòng (trường chưa gán cột thì chuỗi rỗng). */
 const read = (row, mapping, key) =>
   mapping[key] === '' || mapping[key] == null
     ? ''
     : row.cells[Number(mapping[key])] ?? '';
 
+/**
+ * KIỂM TRA DỮ LIỆU EXCEL trước khi điền vào phiếu: mỗi dòng phải khớp một màu/size (hoặc là hàng mới
+ * kèm danh mục), số lượng / đơn giá hợp lệ; với phiếu nhập / trả còn phải khớp dòng của phiếu nguồn.
+ * Dòng trùng có thể gộp; hàng đã có trên phiếu thì thay hoặc cộng thêm (existingMode).
+ *
+ * @param rows    các dòng đã đọc từ file
+ * @param mapping trường → cột
+ * @param options loại phiếu, danh sách màu/size, dòng nguồn, dòng đang có, cách xử lý trùng, danh mục
+ * @returns các dòng đã kiểm (kèm lỗi từng dòng), lỗi chung, nhóm dòng trùng, các dòng điền được vào phiếu
+ */
 export function checkImport(
   rows,
   mapping,

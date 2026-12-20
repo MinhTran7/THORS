@@ -12,10 +12,19 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * nên giới hạn này CHƯA có tác dụng. Chống dò mật khẩu hiện chỉ dựa vào khóa 15 phút sau 5 lần sai.
  */
 public class RequestLimitFilter extends OncePerRequestFilter {
+  /** Một khung đếm: bắt đầu lúc nào (mili giây) và đã gọi bao nhiêu lần trong khung. */
   private record Window(long start, int count) {}
 
   private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
+  /**
+   * Đếm một request POST /api/auth/**: quá giới hạn trong 15 phút thì trả 429 RATE_LIMIT,
+   * không thì cho đi tiếp. Request khác cho đi tiếp, không đếm.
+   *
+   * @param req   request đang tới
+   * @param res   response (ghi 429 nếu quá giới hạn)
+   * @param chain các bộ lọc tiếp theo
+   */
   @Override
   protected void doFilterInternal(
       HttpServletRequest req, HttpServletResponse res, FilterChain chain)

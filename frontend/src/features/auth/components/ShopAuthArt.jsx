@@ -23,6 +23,11 @@ const ART = {
   shadow: '#4A1717'
 };
 
+/**
+ * Logo THORS dạng hình vẽ SVG.
+ *
+ * @param size chiều rộng (px), mặc định 40
+ */
 export function ThorsLogo({ size = 40 }) {
   return (
     <svg width={size} height={size * 0.94} viewBox="0 0 140 134" aria-hidden="true">
@@ -61,6 +66,7 @@ export const GoogleIcon = () => (
   </svg>
 );
 
+/** Biểu tượng Facebook (SVG) cho nút đăng nhập Facebook. */
 export const FacebookIcon = () => (
   <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="12" fill="#0866FF" />

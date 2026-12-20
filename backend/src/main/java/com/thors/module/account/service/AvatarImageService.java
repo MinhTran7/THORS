@@ -38,6 +38,10 @@ public class AvatarImageService {
     private final Cloudinary cloudinary;
     private final AccountService accounts;
 
+    /**
+     * @param cloudinary kết nối Cloudinary (CloudinaryConfig)
+     * @param accounts   để ghi đường dẫn ảnh vào hồ sơ
+     */
     public AvatarImageService(Cloudinary cloudinary, AccountService accounts) {
         this.cloudinary = cloudinary;
         this.accounts = accounts;
@@ -89,6 +93,14 @@ public class AvatarImageService {
         }
     }
 
+    /**
+     * Đẩy ảnh lên Cloudinary vào thư mục thors/avatars, tên u<id>_<ngẫu nhiên> (không ghi đè ảnh cũ).
+     *
+     * @param userId id chủ ảnh
+     * @param bytes  nội dung ảnh
+     * @return đường dẫn https của ảnh
+     * @throws ApiException 502 AVATAR_UPLOAD nếu tải lên lỗi
+     */
     private String upload(int userId, byte[] bytes) {
         Map<?, ?> result;
         try {
@@ -106,6 +118,13 @@ public class AvatarImageService {
         return url.toString();
     }
 
+    /**
+     * Đọc file người dùng gửi lên: phải có và không quá 5 MB.
+     *
+     * @param file file ảnh
+     * @return nội dung ảnh
+     * @throws ApiException 400 AVATAR_EMPTY / AVATAR_SIZE / AVATAR_INVALID
+     */
     private static byte[] read(MultipartFile file) {
         if (file == null || file.isEmpty())
             throw new ApiException(400, "AVATAR_EMPTY", "Vui lòng chọn ảnh.");

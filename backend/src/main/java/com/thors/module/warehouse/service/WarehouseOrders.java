@@ -35,17 +35,33 @@ public class WarehouseOrders {
     private final WarehouseStore s;
     private final WarehousePolicy policy;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param policy kiểm tra quyền
+     */
     public WarehouseOrders(WarehouseStore s, WarehousePolicy policy) {
         this.s = s;
         this.policy = policy;
     }
 
+    /**
+     * Khóa so sánh tên nhà cung cấp: bỏ khoảng trắng thừa, chữ thường, GIỮ dấu ("An" khác "Ân").
+     *
+     * @param name tên nhà cung cấp
+     * @return khóa; null thành chuỗi rỗng
+     */
     static String supplierKey(Object name) {
         return name == null
                 ? ""
                 : name.toString().trim().replaceAll("\\s+", " ").toLowerCase(Locale.forLanguageTag("vi"));
     }
 
+    /**
+     * Khóa tìm kiếm: bỏ dấu tiếng Việt (đ → d), chữ thường, bỏ khoảng trắng thừa.
+     *
+     * @param text chữ cần chuẩn hóa
+     * @return khóa; null thành chuỗi rỗng
+     */
     static String searchKey(Object text) {
         if (text == null) return "";
         return Normalizer.normalize(text.toString(), Normalizer.Form.NFD)
@@ -57,6 +73,7 @@ public class WarehouseOrders {
                 .trim();
     }
 
+    /** Mã hiển thị của đơn đặt hàng, vd PD00012. */
     static String code(int id) {
         return String.format(Locale.ROOT, "PD%05d", id);
     }
@@ -96,6 +113,7 @@ public class WarehouseOrders {
         }
     }
 
+    /** Tình trạng nhận hàng của mọi dòng đơn đặt (xem bản có tham số bên dưới). */
     Map<Integer, LineState> lineStates() {
         return lineStates(null);
     }
@@ -168,6 +186,15 @@ public class WarehouseOrders {
         return states;
     }
 
+    /**
+     * Tiến độ nhận hàng của một đơn đã xác nhận / đã đóng:
+     * RECEIVED (đủ), PARTIAL (một phần), NOT_RECEIVED (chưa nhận), CLOSED_SHORT (đóng khi còn thiếu);
+     * đơn ở trạng thái khác thì NOT_APPLICABLE.
+     *
+     * @param status trạng thái đơn
+     * @param lines  các dòng của đơn
+     * @return mã tiến độ
+     */
     private static String progress(String status, List<LineState> lines) {
         if (!HISTORY.contains(status)) return "NOT_APPLICABLE";
         long ordered = lines.stream().mapToLong(l -> l.ordered).sum();
@@ -190,6 +217,13 @@ public class WarehouseOrders {
         return status;
     }
 
+    /**
+     * Một dòng của danh sách đơn đặt: thông tin phiếu + tổng số đặt / đã nhận / còn thiếu, tiến độ, trạng thái gộp.
+     *
+     * @param doc   phần đầu đơn
+     * @param lines các dòng của đơn
+     * @return dòng hiển thị
+     */
     private static Map<String, Object> summary(Map<String, Object> doc, List<LineState> lines) {
         var row = new LinkedHashMap<String, Object>();
         row.put("receipt_id", doc.get("receipt_id"));
@@ -231,6 +265,10 @@ public class WarehouseOrders {
         return row;
     }
 
+    /**
+     * Phần đầu mọi đơn đặt hàng (mới nhất trước) kèm tên người lập / người xác nhận, lý do từ chối / đóng;
+     * thời gian đã đổi sang giờ cửa hàng.
+     */
     private List<Map<String, Object>> orderHeaders() {
         var rows = s.jdbc()
                 .queryForList(
@@ -264,6 +302,20 @@ public class WarehouseOrders {
         return list(a, q, status, progress, null, supplier, page, size);
     }
 
+    /**
+     * Như bản trên, có thêm lọc theo tab trạng thái {@code state}. Nháp của bên kia (chủ cửa hàng / người nhà) bị ẩn;
+     * kèm số đơn theo từng tab (tính trước khi lọc theo tab).
+     *
+     * @param a        người đang đăng nhập
+     * @param q        từ khóa (mã, nhà cung cấp, người lập)
+     * @param status   lọc theo trạng thái phiếu
+     * @param progress lọc theo tiến độ (có thể nhiều, cách nhau dấu phẩy)
+     * @param state    lọc theo tab
+     * @param supplier lọc theo nhà cung cấp
+     * @param page     số trang (từ 0)
+     * @param size     số dòng mỗi trang (1–100)
+     * @return các dòng của trang, tổng số, số đơn theo tab
+     */
     public Map<String, Object> list(
             Account a, String q, String status, String progress, String state, String supplier, int page, int size) {
         policy.view(a);

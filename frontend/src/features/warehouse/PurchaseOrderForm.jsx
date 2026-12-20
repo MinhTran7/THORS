@@ -47,6 +47,14 @@ const lineFrom = (v) => ({
 // Các cột số / ô nhập số: cùng độ rộng, canh phải, để các cột cách đều nhau
 const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
+/**
+ * Form LẬP / SỬA ĐƠN ĐẶT HÀNG: chọn nhà cung cấp, thêm màu/size (chọn, quét, nhập Excel, tạo nhanh hàng mới),
+ * nhập số lượng và đơn giá; lưu nháp / gửi chủ cửa hàng (người nhà) / xác nhận đặt (chủ cửa hàng).
+ * Hàng ngừng kinh doanh lưu nháp được nhưng chưa gửi / xác nhận được.
+ *
+ * @param document đơn đang sửa (trống = lập mới)
+ * @param onClose  đóng form
+ */
 export default function PurchaseOrderForm({ document, onClose }) {
   const { data, run, reload, owner } = useWarehouse();
   // Owner reviewing an order a family member sent: edits keep it waiting for confirmation.
@@ -187,6 +195,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
     return '';
   };
 
+  /** Chọn nhà cung cấp; đã có dòng hàng thì hỏi lại trước khi đổi. */
   const chooseSupplier = (value) => {
     const name = String(value || '').trim();
     if (!name || supplierKey(name) === supplierKey(supplier)) return;
@@ -205,9 +214,11 @@ export default function PurchaseOrderForm({ document, onClose }) {
     setItems((old) => old.filter((i) => !ids.has(i.detailId)));
   };
 
+  /** Sửa một phần của dòng hàng thứ idx. */
   const update = (idx, patch) => setItems(items.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
   // Ô số lượng / đơn giá sai thì tô đỏ ngay tại ô (không báo chung ở cuối form)
   const qtyBad = (i) => !/^\d+$/.test(String(i.quantity)) || Number(i.quantity) < 1 || Number(i.quantity) > 1000000;
+  /** Đơn giá sai (không phải số nguyên tối đa 12 chữ số). */
   const priceBad = (i) => !/^\d{1,12}$/.test(String(i.unitPrice));
   const amount = items.reduce((n, i) => n + Number(i.quantity || 0) * Number(i.unitPrice || 0), 0);
   // Hàng ngừng kinh doanh trên phiếu (vd. phiếu sao chép từ đơn cũ): lưu nháp được, nhưng chưa gửi / xác nhận đặt được
@@ -218,6 +229,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
   // Bật lại ở tab khác rồi quay về: tải lại danh sách hàng để nhãn và nút cập nhật theo
   useEffect(() => {
     if (!hasStopped) return undefined;
+    /** Quay lại tab này thì tải lại dữ liệu kho (có thể đã bật bán lại hàng ở tab khác). */
     const refresh = () => reload().catch(() => {});
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
@@ -288,6 +300,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
     }
   };
 
+  /** Đóng form; đã tạo hàng mới trong catalog thì hỏi lại trước khi bỏ phiếu. */
   const tryClose = () => {
     if (saving) return;
     if (created.length) setLeaving(true);
@@ -309,6 +322,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
       if (problem) return problem;
     }
     setQuick(null);
+    /** Danh sách tên màu/size, cách nhau dấu chấm phẩy. */
     const label = (list) => list.map((r) => `${r.product_name} · ${r.color} · ${r.size}`).join('; ');
     const existed = rows.filter((r) => r.already_existed);
     setMessage(

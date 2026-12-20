@@ -39,6 +39,7 @@ public interface WarehouseVariantRepository extends JpaRepository<WarehouseVaria
             nativeQuery = true)
     List<Integer> lockMissingBarcodes();
 
+    /** Số màu/size đang dùng mã vạch này (để tránh cấp trùng). */
     long countByBarcode(String barcode);
 
     /** Biến thể đang dùng có mã (không phân biệt hoa thường) — quét mã ở bảng chọn hàng. */
@@ -78,6 +79,7 @@ public interface WarehouseVariantRepository extends JpaRepository<WarehouseVaria
     @Query("update WarehouseVariant v set v.status = 'DELETED', v.onlineSalesEnabled = 0 where v.detailId = :detail")
     int softDelete(@Param("detail") int detail);
 
+    /** Bỏ giá bán của màu/size này (giá trống) của sản phẩm. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update WarehouseVariant v set v.price = null where v.productId = :product"
             + " and lower(v.color) = lower(:color) and lower(v.size) = lower(:size)")
@@ -89,6 +91,7 @@ public interface WarehouseVariantRepository extends JpaRepository<WarehouseVaria
             + " and lower(v.color) = lower(:color) and lower(v.size) = lower(:size) and v.status = 'DELETED'")
     int restore(@Param("product") int product, @Param("color") String color, @Param("size") String size);
 
+    /** Đặt giá bán của một màu/size chưa bị xóa. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update WarehouseVariant v set v.price = :price where v.detailId = :detail and v.status <> 'DELETED'")
     int setPrice(@Param("detail") int detail, @Param("price") BigDecimal price);

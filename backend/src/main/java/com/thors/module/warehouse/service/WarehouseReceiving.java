@@ -37,12 +37,31 @@ public class WarehouseReceiving {
     private final WarehouseDocuments docs;
     private final WarehouseLayout layout;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param docs   phiếu kho (chốt nhập kho)
+     * @param layout sơ đồ kho (xếp hàng lên kệ)
+     */
     public WarehouseReceiving(WarehouseStore s, WarehouseDocuments docs, WarehouseLayout layout) {
         this.s = s;
         this.docs = docs;
         this.layout = layout;
     }
 
+    /**
+     * XÁC NHẬN NHẬP KHO KÈM XẾP KỆ.
+     *   - Phiếu đã nhập kho rồi (bấm lại): trả kết quả hiện tại, không xếp kệ lần nữa.
+     *   - Chủ cửa hàng: chốt nhập kho (cộng tồn) rồi xếp từng màu/size lên các tầng đã chọn, cùng một transaction.
+     *   - Thành viên gia đình: chỉ gửi yêu cầu cho chủ cửa hàng, tồn kho và kệ chưa đổi.
+     *
+     * @param a       người đang đăng nhập
+     * @param id      id phiếu nhập
+     * @param reason  lý do (khi có chênh lệch)
+     * @param surplus cách xử lý phần quét thừa theo dòng: BUY / GIFT / RETURN
+     * @param lost    true = nhập kho số đã đếm, phần thiếu là hàng mất
+     * @param places  kệ/tầng (và ảnh) cho từng màu/size
+     * @return phiếu sau khi nhập kho, hoặc yêu cầu vừa gửi
+     */
     public Map<String, Object> receive(
             Account a, int id, String reason, Map<Integer, String> surplus, boolean lost, List<Place> places) {
         var doc = s.jpa().receipts().findById(id)
@@ -132,6 +151,7 @@ public class WarehouseReceiving {
         return result;
     }
 
+    /** Ghi dữ liệu yêu cầu thành chuỗi JSON (lưu vào audit_log). */
     private static String text(Map<String, Object> value) {
         try {
             return JSON.writeValueAsString(value);
@@ -140,6 +160,7 @@ public class WarehouseReceiving {
         }
     }
 
+    /** Tên hiển thị của một màu/size: "Tên sản phẩm · Màu · Size". */
     private String label(int detail) {
         var v = s.one(
                 "SELECT p.product_name,d.color,d.size FROM product_detail d JOIN product p ON p.product_id=d.product_id"

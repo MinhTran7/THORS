@@ -8,6 +8,7 @@ import org.springframework.util.LinkedCaseInsensitiveMap;
  * service và giao diện vẫn nhận đúng các trường như trước. Tên cột không phân biệt hoa thường.
  */
 public final class Rows {
+    /** Lớp chỉ có hàm tĩnh, không tạo đối tượng. */
     private Rows() {}
 
     /** Các cặp tên cột, giá trị theo thứ tự. */

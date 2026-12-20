@@ -45,6 +45,12 @@ public class AuditLogRepository {
      */
     private static final Set<String> LOGIN_ATTEMPTS = Set.of("LOGIN_FAILED", "LOGIN_FAILURE", "LOGIN_LOCK");
 
+    /**
+     * Kết quả của một loại hành động: FAILED nếu thuộc danh sách FAILED, còn lại SUCCESS.
+     *
+     * @param action loại hành động
+     * @return SUCCESS hoặc FAILED
+     */
     public static String statusOf(String action) {
         return FAILED.contains(action) ? "FAILED" : "SUCCESS";
     }
@@ -96,10 +102,19 @@ public class AuditLogRepository {
 
     private final JdbcTemplate db;
 
+    /** @param db chạy SQL đọc audit_log */
     public AuditLogRepository(JdbcTemplate db) {
         this.db = db;
     }
 
+    /**
+     * Tìm nhật ký tài khoản (chỉ entity_affected = 'user', bỏ các loại trong HIDDEN) theo bộ lọc, có phân trang.
+     *
+     * @param f    điều kiện lọc; trường null thì không lọc
+     * @param page trang (từ 0)
+     * @param size số dòng mỗi trang
+     * @return một trang nhật ký
+     */
     public Page search(Filter f, int page, int size) {
         var where = new StringBuilder(" WHERE " + ACCOUNT_ONLY + " AND l.action_type NOT IN (" + marks(HIDDEN.size()) + ")");
         List<Object> args = new ArrayList<>(HIDDEN);
@@ -221,6 +236,13 @@ public class AuditLogRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /**
+     * Đổi một dòng audit_log thành hoạt động hiển thị ở trang hồ sơ: tách IP từ new_value ("IP x.x.x.x"),
+     * đánh dấu byManager khi người làm là tài khoản khác.
+     *
+     * @param me id chủ hồ sơ
+     * @return bộ đổi dòng
+     */
     private static RowMapper<Activity> activityMapper(int me) {
         return (rs, i) -> {
             String action = rs.getString("action_type");
@@ -250,12 +272,14 @@ public class AuditLogRepository {
         }
     }
 
+    /** Tạo mẫu LIKE "%từ khóa%" (chữ thường), thoát các ký tự đặc biệt \ % _ để tìm đúng nguyên văn. */
     private static String like(String q) {
         return "%"
                 + q.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 + "%";
     }
 
+    /** Chuỗi n dấu "?" cách nhau bằng dấu phẩy, dùng cho câu SQL IN (?, ?, ...). */
     private static String marks(int n) {
         return String.join(",", Collections.nCopies(n, "?"));
     }

@@ -1,3 +1,7 @@
+/**
+ * Hộp thoại CHI TIẾT MỘT MÀU/SIZE ở trang tồn kho: các số liệu tồn, ngưỡng tối thiểu, vị trí trên kệ,
+ * thẻ kho (lịch sử thay đổi tồn và lịch sử chuyển vị trí).
+ */
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
@@ -26,6 +30,7 @@ import { DataTable } from './components';
 import BarcodePrintDialog from './BarcodePrintDialog';
 import { docLink, movementLabel, number, orderCode, skuLabel, stockStateColor, stockStateLabel, when } from './model';
 
+/** Một ô số liệu: nhãn, giá trị, dòng giải thích nhỏ. */
 function Figure({ label, value, hint }) {
   return (
     <Box sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -42,6 +47,7 @@ function Figure({ label, value, hint }) {
   );
 }
 
+/** Mã phiếu gốc của một dòng thẻ kho; mở được thì là link tới phiếu đó. */
 function DocLink({ row }) {
   const to = docLink(row);
   if (!row.doc_code) return <Typography color="text.secondary">—</Typography>;
@@ -54,6 +60,7 @@ function DocLink({ row }) {
   );
 }
 
+/** Ô NGƯỠNG TỒN TỐI THIỂU: chủ cửa hàng lưu / bỏ ngưỡng; người khác chỉ xem. */
 function Threshold({ variant, onSaved }) {
   const { owner, run, busy } = useWarehouse();
   const [value, setValue] = useState(variant.min_stock_quantity ?? '');
@@ -63,6 +70,7 @@ function Threshold({ variant, onSaved }) {
         Ngưỡng tối thiểu: {variant.min_stock_quantity == null ? 'Chưa thiết lập' : number(variant.min_stock_quantity)}
       </Typography>
     );
+  /** Lưu ngưỡng (null = bỏ ngưỡng) bằng PUT /api/warehouse/inventory/{id}/threshold. */
   const save = (min) =>
     run(() => api(`/warehouse/inventory/${variant.detail_id}/threshold`, { method: 'PUT', body: { min } }), 'Đã lưu ngưỡng tồn tối thiểu.')
       .then(onSaved)
@@ -98,6 +106,13 @@ function Threshold({ variant, onSaved }) {
   );
 }
 
+/**
+ * THẺ KHO của màu/size: bảng có phân trang, lọc theo loại thay đổi và khoảng ngày.
+ *
+ * @param id      id màu/size
+ * @param kind    stock (thay đổi tổng tồn) hoặc move (chuyển vị trí)
+ * @param variant thông tin màu/size
+ */
 function StockCard({ id, kind, variant }) {
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(20);

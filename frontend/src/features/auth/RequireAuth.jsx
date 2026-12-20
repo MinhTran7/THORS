@@ -3,6 +3,8 @@ import { Alert, CircularProgress, Stack } from '@mui/material';
 import { useAuth } from './AuthProvider';
 import { homeFor } from './validation';
 
+//bắt đăng nhập và kiểm tra roles.
+
 // Route bọc (chỉ kiểm tra quyền) phải chuyển tiếp context của layout cha xuống trang con:
 // useOutletContext() chỉ đọc được Outlet gần nhất, bọc thêm 1 tầng <Outlet /> trần là mất
 // (vd danh sách danh mục của StorefrontLayout -> bộ lọc Danh mục chỉ còn "Tất cả").

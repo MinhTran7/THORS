@@ -6,6 +6,10 @@ import com.thors.module.account.repository.AccountRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * NGHIỆP VỤ ĐĂNG NHẬP / LIÊN KẾT GOOGLE (gọi từ GoogleLoginHandler sau khi Google xác thực xong).
+ * Google luôn trả email đã xác minh, nên được tin dùng để tìm / tạo tài khoản mà không cần OTP.
+ */
 @Service
 public class GoogleAccountService {
   private final AccountRepository users;
@@ -14,6 +18,24 @@ public class GoogleAccountService {
     this.users = users;
   }
 
+  /**
+   * TÌM / LIÊN KẾT / TẠO tài khoản từ thông tin Google. Thứ tự:
+   *   1. Đang liên kết từ hồ sơ (linkUser): email Google phải trùng email tài khoản → gắn Google vào.
+   *   2. Google này đã liên kết tài khoản → trả tài khoản đó (nếu đang hoạt động).
+   *   3. Email đã có tài khoản THORS → tự gắn Google vào và kích hoạt nếu đang chờ xác minh.
+   *   4. Chưa có gì → tạo tài khoản CUSTOMER mới, password_hash "!GOOGLE_ONLY" (chỉ đăng nhập bằng Google).
+   * Khóa bảng định danh để hai lần đăng nhập cùng lúc không tạo trùng tài khoản.
+   *
+   * @param subject     id Google của người dùng
+   * @param email       email Google
+   * @param name        họ tên trên Google
+   * @param verified    Google đã xác minh email chưa (phải true)
+   * @param linkUser    id tài khoản đang liên kết từ hồ sơ; null nếu là đăng nhập
+   * @param linkVersion authVersion của tài khoản lúc bấm liên kết
+   * @return tài khoản để tạo phiên đăng nhập
+   * @throws ApiException 400 GOOGLE_EMAIL; 401 LINK_EXPIRED; 403 ACCOUNT_BLOCKED;
+   *                      409 GOOGLE_EMAIL_MISMATCH / GOOGLE_IN_USE / GOOGLE_ALREADY_LINKED
+   */
   @Transactional
   public Account resolve(
           String subject,

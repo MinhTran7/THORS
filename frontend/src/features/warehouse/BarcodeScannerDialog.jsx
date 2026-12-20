@@ -19,6 +19,9 @@ import { api } from 'services/http';
 import { number, variantLabel } from './model';
 import { useAutoHide, ERROR_MS } from './components';
 
+/**
+ * Đổi lỗi mở camera của trình duyệt thành câu báo dễ hiểu (chưa cấp quyền, không có camera, camera đang bận...).
+ */
 function cameraError(error) {
   if (error.name === 'NotAllowedError' || error.name === 'SecurityError')
     return 'Chưa được cấp quyền camera. Hãy cho phép truy cập camera trong trình duyệt.';
@@ -51,6 +54,7 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [result, setResult] = useState(null);
 
+  /** Tắt camera: dừng đọc mã, tắt luồng video, gỡ khỏi khung hình. */
   const releaseCamera = useCallback(() => {
     session.current += 1;
     controls.current?.stop();
@@ -68,12 +72,17 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
     [releaseCamera]
   );
 
+  /** Người dùng bấm dừng quét: tắt camera và đặt lại trạng thái. */
   const stopCamera = () => {
     releaseCamera();
     setScanning(false);
     setStarting(false);
   };
 
+  /**
+   * Tra một mã (quét được hoặc gõ tay): tắt camera, gọi API tra mã vạch kho rồi hiện kết quả.
+   * Chỉ lấy kết quả của lần tra mới nhất.
+   */
   const lookupCode = useCallback(
     async (value) => {
       releaseCamera();
@@ -110,6 +119,7 @@ export default function BarcodeScannerDialog({ onClose, scanRequest }) {
     if (scanRequest?.code) void lookupCode(scanRequest.code);
   }, [scanRequest, lookupCode]);
 
+  /** Mở camera đã chọn và bắt đầu đọc mã; đọc được mã thì tra mã ngay. */
   const startCamera = async () => {
     releaseCamera();
     const current = session.current;

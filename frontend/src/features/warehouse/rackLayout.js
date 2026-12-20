@@ -1,3 +1,7 @@
+/**
+ * Tính hình học kệ trên SƠ ĐỒ KHO ở trình duyệt (cùng cách tính với RackGeometry ở backend):
+ * kích thước kệ theo số tầng, kiểm tra kệ chồng nhau, tìm chỗ trống, đặt kệ cạnh kệ mốc, hút kệ khi kéo thả.
+ */
 export const RACK_WIDTH = 190;
 export const RACK_GAP = 24;
 export const RACK_HEADER = 72;
@@ -8,8 +12,10 @@ export const RACK_PADDING = 12;
 export const MAX_COORDINATE = 1800;
 
 const EPSILON = 0.005;
+/** Làm tròn 2 chữ số thập phân. */
 const round = (v) => Math.round(v * 100) / 100;
 
+/** Chiều cao kệ trên sơ đồ theo số tầng (phần đầu + các tầng + phần chân). */
 export function rackHeight(count) {
   return (
     2 +
@@ -20,7 +26,9 @@ export function rackHeight(count) {
   );
 }
 
+/** Khung của một kệ (x, y, rộng, cao) từ tọa độ đã lưu và số tầng của kệ. */
 export function rackBounds(rack, tiers) {
+  /** Đọc tọa độ: không phải số thì 40; kẹp trong 0..MAX_COORDINATE. */
   const coordinate = (v) =>
     Math.max(
       0,
@@ -41,6 +49,7 @@ export function rackBounds(rack, tiers) {
   };
 }
 
+/** Hai kệ có chồng nhau không (tính cả khoảng cách RACK_GAP). */
 export function racksOverlap(a, b) {
   return (
     a.x < b.x + b.width + RACK_GAP - EPSILON &&
@@ -50,6 +59,7 @@ export function racksOverlap(a, b) {
   );
 }
 
+/** Kệ đầu tiên (khác chính nó) bị kệ đang xét chồng lên; không có thì undefined. */
 export function findCollision(candidate, racks) {
   return racks.find(
     (r) =>
@@ -58,6 +68,7 @@ export function findCollision(candidate, racks) {
   );
 }
 
+/** Chỗ trống gần chỗ mong muốn nhất (thử các tọa độ sát cạnh các kệ khác). */
 export function findFreePosition(preferred, occupied) {
   if (!findCollision(preferred, occupied)) {
     return { x: preferred.x, y: preferred.y };
@@ -120,6 +131,7 @@ export function findFreePosition(preferred, occupied) {
   return best ? { x: best.x, y: best.y } : null;
 }
 
+/** Bố cục để vẽ: giữ các kệ không chồng nhau, dời kệ bị chồng tới chỗ trống gần nhất. */
 export function buildRackLayout(racks, tiers) {
   const sorted = racks
     .map((r) => rackBounds(r, tiers))
@@ -149,6 +161,12 @@ export function buildRackLayout(racks, tiers) {
   );
 }
 
+/**
+ * Đặt kệ cạnh KỆ MỐC theo hướng (RIGHT / LEFT / BELOW / ABOVE; KEEP = giữ chỗ; kho trống = đặt ở 40,40).
+ * Ra ngoài mép trên / trái thì dời cả kho cho vừa. Báo lỗi nếu không đủ chỗ hoặc chồng lên kệ khác.
+ *
+ * @returns kệ ở chỗ mới, các kệ khác (có thể đã dời), shifted = có dời kho không
+ */
 export function relativePlacement(candidate, racks, referenceId, direction) {
   const others = racks.filter(
     (r) => r.rack_id !== candidate.rack_id
@@ -229,6 +247,9 @@ export function relativePlacement(candidate, racks, referenceId, direction) {
   };
 }
 
+/**
+ * Hút kệ đang kéo vào mép các kệ khác khi cách dưới 20px (cho thẳng hàng), miễn không chồng lên kệ nào.
+ */
 export function snapRack(candidate, racks) {
   const others = racks.filter(
     (r) => r.rack_id !== candidate.rack_id
@@ -251,6 +272,7 @@ export function snapRack(candidate, racks) {
     );
   }
 
+  /** Mốc gần {@code value} nhất trong phạm vi 20px; không có thì giữ nguyên value. */
   const nearest = (value, targets) =>
     targets
       .filter(

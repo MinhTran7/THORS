@@ -1,3 +1,7 @@
+/**
+ * Hộp thoại CHI TIẾT ĐƠN ĐẶT HÀNG: số đặt / đã nhận / còn thiếu từng dòng, các phiếu nhập của đơn,
+ * các nút thao tác (sửa nháp, gửi, xác nhận, đóng đơn, sao chép...) theo vai trò và trạng thái.
+ */
 import { useState } from 'react';
 import useSWR from 'swr';
 import {
@@ -41,10 +45,12 @@ import {
   when
 } from './model';
 
+/** Nhãn tiến độ nhận hàng của đơn (chưa nhận, một phần, đủ, đóng khi còn thiếu). */
 export function Progress({ value }) {
   return <Chip size="small" label={progressLabel[value] || value} color={progressColor[value] || 'default'} />;
 }
 
+/** Hiện số; bằng 0 hoặc trống thì hiện dấu gạch. */
 const dash = (v) => (Number(v) ? number(v) : '—');
 // Độ rộng chung của các cột số trong bảng hàng đặt
 const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
@@ -80,6 +86,7 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
   const mine = raw?.created_by === account?.id;
   // "Nháp - chưa gửi" / "Nháp - đã gửi"; phiếu "từ chối" cũ hiện là Đã hủy
   const shownStatus = { REJECTED: 'CANCELLED' }[d.status] || d.status;
+  /** Mở hộp thoại thao tác {@code kind} cho đơn này. */
   const act = (kind) => onAction({ ...(raw || {}), ...d, receipt_type: 'PURCHASE_ORDER' }, kind);
   // Phiếu chưa đặt có hàng ngừng kinh doanh: chưa gửi / xác nhận đặt được (bật lại hoặc xóa dòng qua "Sửa nháp").
   // Bật lại ở tab khác rồi quay về: phiếu tự tải lại (revalidateOnFocus) nên nút mở khóa ngay.

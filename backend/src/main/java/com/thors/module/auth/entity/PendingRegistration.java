@@ -23,6 +23,13 @@ public class PendingRegistration implements Serializable {
   // Thời điểm các lần gửi mã (giới hạn 60 giây / lần và số lần gửi mỗi giờ)
   public final List<Long> sentAt = new ArrayList<>();
 
+  /**
+   * Tạo thông tin đăng ký (gọi từ AuthService.startRegistration). Chưa có mã OTP; OtpService.issueRegistration điền sau.
+   *
+   * @param name         họ tên đã chuẩn hóa
+   * @param email        email đã chuẩn hóa
+   * @param passwordHash mật khẩu đã mã hóa
+   */
   public PendingRegistration(String name, String email, String passwordHash) {
     this.name = name;
     this.email = email;

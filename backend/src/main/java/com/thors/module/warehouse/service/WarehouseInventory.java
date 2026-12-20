@@ -46,24 +46,33 @@ public class WarehouseInventory {
     private final WarehousePolicy policy;
     private final WarehouseOrders orders;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param policy kiểm tra quyền
+     * @param orders tiện ích tìm kiếm / ẩn nháp dùng chung với phần đơn hàng kho
+     */
     public WarehouseInventory(WarehouseStore s, WarehousePolicy policy, WarehouseOrders orders) {
         this.s = s;
         this.policy = policy;
         this.orders = orders;
     }
 
+    /** Độ lệch giữa giờ cửa hàng (Việt Nam) và giờ lưu trong DB. */
     private Duration dbOffset() {
         return s.clockOffset();
     }
 
+    /** Đầu ngày {@code day} theo giờ cửa hàng, đổi sang giờ DB (để lọc theo ngày). */
     private static LocalDateTime startOf(LocalDate day, Duration offset) {
         return day.atStartOfDay().plus(offset);
     }
 
+    /** Người này có phải chủ cửa hàng không. */
     private static boolean owner(Account a) {
         return "OWNER".equals(a.role());
     }
 
+    /** Mã kho hiển thị của sản phẩm, vd SP00012 (từ product_id). */
     static String productCode(Object productId) {
         return String.format(Locale.ROOT, "SP%05d", ((Number) productId).intValue());
     }
@@ -179,6 +188,12 @@ public class WarehouseInventory {
                 WHERE i2.receipt_id=r.receipt_id AND m.movement_type='RECEIPT')
             """;
 
+    /**
+     * Giá vốn từng dòng đơn bán và mọi khoản hao hụt (kiểm kê + mất hàng lúc nhập kho), cho lợi nhuận
+     * trên bảng điều khiển. Xem giải thích chi tiết ở comment phía trên RECEIPT_LOSS_SQL.
+     *
+     * @return giá vốn theo dòng đơn và danh sách hao hụt
+     */
     public ProfitCosts profitCosts() {
         var sold = new HashMap<Integer, BigDecimal>();
         var shrink = new ArrayList<Shrink>();
@@ -198,6 +213,16 @@ public class WarehouseInventory {
         return p.length < 3 ? null : p[1] + ":" + detail;
     }
 
+    /**
+     * CHẠY LẠI THẺ KHO từ đầu để tính giá vốn bình quân của từng màu/size (cách tính ở comment của replay ngắn phía trên).
+     * Đồng thời ghi giá vốn lúc xuất của từng dòng đơn vào {@code sold}, và các khoản hao hụt
+     * (kiểm kê thiếu / dư) vào {@code shrink} nếu khác null.
+     *
+     * @param sold   nơi ghi order_item_id → giá vốn đơn vị lúc xuất
+     * @param shrink nơi ghi hao hụt; null = không cần
+     * @param cuts   các mốc thời gian cần lấy trạng thái giá vốn
+     * @return detail_id → trạng thái giá vốn tại từng mốc
+     */
     private Map<Integer, Cost[]> replay(Map<Integer, BigDecimal> sold, List<Shrink> shrink, LocalDateTime... cuts) {
         var states = new HashMap<Integer, Cost>();
         for (var v :
@@ -421,6 +446,13 @@ public class WarehouseInventory {
         return result;
     }
 
+    /**
+     * Dòng tồn kho có chứa từ khóa tìm kiếm không (tên, màu, size, mã SP, #id, mã vạch; không phân biệt dấu).
+     *
+     * @param r   dòng tồn kho
+     * @param key từ khóa đã chuẩn hóa; rỗng = khớp hết
+     * @return true nếu khớp
+     */
     private static boolean matches(Map<String, Object> r, String key) {
         if (key.isEmpty()) return true;
         String text = WarehouseOrders.searchKey(
@@ -429,6 +461,15 @@ public class WarehouseInventory {
         return text.contains(key);
     }
 
+    /**
+     * Dòng tồn kho có thuộc bộ lọc trạng thái không: in (còn hàng), out (hết), low (sắp hết),
+     * unassigned (chưa xếp kệ), noThreshold (chưa đặt ngưỡng), slow (lâu không bán).
+     *
+     * @param r        dòng tồn kho
+     * @param state    bộ lọc
+     * @param slowDays số ngày không bán để tính là bán chậm
+     * @return true nếu thuộc bộ lọc
+     */
     private static boolean inState(Map<String, Object> r, String state, int slowDays) {
         int stock = (int) r.get("stock_quantity");
         return switch (state) {
@@ -696,6 +737,14 @@ public class WarehouseInventory {
         return result;
     }
 
+    /**
+     * Sao chép các dòng và đổi các cột thời gian từ giờ DB sang giờ cửa hàng.
+     *
+     * @param offset độ lệch giờ
+     * @param rows   các dòng
+     * @param fields tên các cột thời gian
+     * @return bản sao đã đổi giờ
+     */
     static List<Map<String, Object>> stored(Duration offset, List<Map<String, Object>> rows, String... fields) {
         var out = new ArrayList<Map<String, Object>>();
         for (var r : rows) {

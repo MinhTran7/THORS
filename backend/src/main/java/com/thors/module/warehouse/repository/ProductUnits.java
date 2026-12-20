@@ -43,6 +43,13 @@ public final class ProductUnits {
     /** Giờ hiện tại theo đồng hồ DB. */
     private final Supplier<LocalDateTime> clock;
 
+    /**
+     * Bản đầy đủ (đọc + ghi hàng lỗi) dùng trong ứng dụng.
+     *
+     * @param units    repository bảng product_unit
+     * @param variants repository màu/size
+     * @param clock    giờ hiện tại theo đồng hồ DB
+     */
     public ProductUnits(
             ProductUnitRepository units, WarehouseVariantRepository variants, Supplier<LocalDateTime> clock) {
         this.db = null;
@@ -59,6 +66,7 @@ public final class ProductUnits {
         this.clock = null;
     }
 
+    /** Repository để ghi hàng lỗi; bản chỉ đọc (tạo bằng JdbcTemplate) thì báo lỗi. */
     private ProductUnitRepository writer() {
         if (units == null) throw new IllegalStateException("ProductUnits tạo kiểu chỉ đọc nên không ghi được hàng lỗi.");
         return units;
@@ -184,6 +192,14 @@ public final class ProductUnits {
         return used;
     }
 
+    /**
+     * Thêm thông tin xử lý xong (người xử lý, lúc xử lý, ghi chú) vào defect_info của một dòng hàng lỗi.
+     *
+     * @param id   id dòng hàng lỗi
+     * @param by   id người xử lý
+     * @param note ghi chú
+     * @return defect_info mới dạng JSON
+     */
     private String resolved(int id, int by, String note) {
         var rows = writer().info(List.of(id));
         var info = rows.isEmpty() ? JSON.createObjectNode() : parse(rows.get(0).getDefectInfo());
@@ -193,10 +209,16 @@ public final class ProductUnits {
         return text(info);
     }
 
+    /** Giờ hiện tại theo đồng hồ DB, dạng chuỗi. */
     private String now() {
         return clock.get().format(AT);
     }
 
+    /**
+     * Đọc cột defect_info (JSON); rỗng thì trả đối tượng JSON rỗng.
+     *
+     * @throws IllegalStateException nếu không phải JSON hợp lệ
+     */
     static ObjectNode parse(String json) {
         if (json == null || json.isBlank()) return JSON.createObjectNode();
         try {
@@ -206,6 +228,7 @@ public final class ProductUnits {
         }
     }
 
+    /** Ghi đối tượng JSON thành chuỗi. */
     private static String text(ObjectNode info) {
         try {
             return JSON.writeValueAsString(info);
@@ -214,10 +237,12 @@ public final class ProductUnits {
         }
     }
 
+    /** Chuỗi n dấu hỏi cách nhau dấu phẩy, cho mệnh đề SQL IN (?,?,...). */
     public static String marks(int n) {
         return String.join(",", Collections.nCopies(n, "?"));
     }
 
+    /** Nối hai danh sách tham số SQL thành một mảng. */
     public static Object[] concat(Object[] head, List<?> tail) {
         var all = new ArrayList<Object>(Arrays.asList(head));
         all.addAll(tail);

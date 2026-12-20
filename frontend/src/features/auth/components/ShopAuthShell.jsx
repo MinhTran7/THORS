@@ -58,6 +58,7 @@ const ShirtArt = () => (
   </svg>
 );
 
+/** Hình túi mua sắm có chữ THORS (trang trí). */
 const BagArt = () => (
   <svg viewBox="0 0 120 120" aria-hidden="true">
     <rect width="120" height="120" fill="#EFEBE5" />
@@ -99,6 +100,13 @@ function AuthHeader() {
   );
 }
 
+/**
+ * Thẻ chứa nội dung màn hình xác thực: tiêu đề, dòng phụ, rồi form bên trong.
+ *
+ * @param title    tiêu đề
+ * @param subtitle dòng phụ (không bắt buộc)
+ * @param children nội dung (form)
+ */
 function AuthCard({ title, subtitle, children }) {
   return (
     <section className="shop-auth__panel" aria-labelledby="shop-auth-title">

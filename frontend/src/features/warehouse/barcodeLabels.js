@@ -38,6 +38,7 @@ export const DEFAULT_LABEL_OPTIONS = {
 
 // Older saved values ('a4' / 'roll') map to the templates they used to mean.
 const LEGACY_TEMPLATE = { a4: 'a4_50x30', roll: 'roll1' };
+/** Lấy mẫu tem theo khóa (khóa cũ được đổi sang khóa mới); không có thì dùng mẫu cuộn 1 tem. */
 export const templateOf = (key) => LABEL_TEMPLATES[LEGACY_TEMPLATE[key] || key] || LABEL_TEMPLATES.roll1;
 
 /** Bars only, stretched to the box; the code text is printed as HTML so it stays sharp and readable. */
@@ -63,6 +64,14 @@ export function barcodeSvg(code) {
 /** Khóa của một mẫu tem: biến thể (mỗi biến thể một mã chung). */
 export const labelKey = (v) => v.detail_id;
 
+/**
+ * Kiểm tra trước khi in: có chọn màu/size, mọi màu/size đã có mã vạch, số tem là số nguyên > 0.
+ *
+ * @param variants   các màu/size
+ * @param quantities khóa màu/size → số tem
+ * @returns tổng số tem
+ * @throws Error kèm câu báo cho người dùng
+ */
 export function validateLabelQuantities(variants, quantities) {
   if (!variants.length) throw new Error('Hãy chọn ít nhất một biến thể cần in tem.');
   let total = 0;
@@ -76,9 +85,11 @@ export function validateLabelQuantities(variants, quantities) {
   return total;
 }
 
+/** Thoát các ký tự đặc biệt HTML để chữ trên tem không bị hiểu thành thẻ HTML. */
 const escapeHtml = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
+/** Giá in trên tem, vd "120.000 đ"; không có giá thì chuỗi rỗng. */
 const priceText = (price) => (price == null || price === '' ? '' : `${new Intl.NumberFormat('vi-VN').format(Number(price))} đ`);
 
 /** One label's inner HTML. Lines switched off in the options are left out and the bars take the room. */
@@ -97,6 +108,7 @@ export function labelHtml(variant, options = DEFAULT_LABEL_OPTIONS) {
   return `<section class="label">${parts.join('')}</section>`;
 }
 
+/** CSS của một tem theo kích thước mẫu tem (tem nhỏ dùng chữ nhỏ hơn). */
 function labelCss(t) {
   const small = t.h < 25;
   const fs = small ? 6 : 8;
@@ -117,6 +129,7 @@ function labelCss(t) {
     .price { font-size:${fs + 1.5}pt; font-weight:700; white-space:nowrap; }`;
 }
 
+/** CSS trang in: giấy cuộn (mỗi hàng một trang) hoặc giấy A4 (lưới nhiều tem). */
 function sheetCss(t) {
   if (t.kind === 'roll') {
     return `
@@ -134,6 +147,14 @@ function expand(variants, quantities) {
   return variants.flatMap((v) => Array.from({ length: Number(quantities[labelKey(v)]) }, () => v));
 }
 
+/**
+ * Tạo toàn bộ trang HTML để in tem: lặp mỗi màu/size đúng số tem, xếp theo mẫu tem.
+ *
+ * @param variants   các màu/size
+ * @param quantities khóa màu/size → số tem
+ * @param options    tùy chọn tem (hoặc chỉ tên mẫu tem)
+ * @returns chuỗi HTML
+ */
 export function labelDocument(variants, quantities, options = DEFAULT_LABEL_OPTIONS) {
   validateLabelQuantities(variants, quantities);
   const o = typeof options === 'string' ? { ...DEFAULT_LABEL_OPTIONS, template: options } : { ...DEFAULT_LABEL_OPTIONS, ...options };
@@ -168,6 +189,12 @@ export function previewDocument(variants, options = DEFAULT_LABEL_OPTIONS) {
   </style></head><body>${labels}</body></html>`;
 }
 
+/**
+ * In tem: nạp trang HTML vào một khung ẩn rồi mở hộp thoại in của trình duyệt.
+ * Quá 15 giây chưa mở được thì báo lỗi.
+ *
+ * @returns Promise xong khi đã mở hộp thoại in
+ */
 export function printLabels(variants, quantities, options) {
   const html = labelDocument(variants, quantities, options);
   return new Promise((resolve, reject) => {
@@ -176,6 +203,7 @@ export function printLabels(variants, quantities, options) {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm;height:297mm;border:0;';
+    /** Gỡ khung ẩn sau khi in xong / lỗi. */
     const cleanup = () => frame.remove();
     const timeout = window.setTimeout(() => {
       cleanup();
@@ -261,8 +289,10 @@ function renderLabelText(variant, o, t) {
   const padY = (small ? 0.8 : 1.5) * S;
   const padX = (small ? 1.2 : 2) * S;
   const innerW = canvas.width - 2 * padX;
+  /** Đổi cỡ chữ (pt) sang điểm ảnh trên canvas. */
   const px = (pt) => pt * PT_TO_MM * S;
   let y = padY;
+  /** Vẽ một khối chữ lên tem (tự xuống dòng, tối đa maxLines dòng), rồi dời xuống dưới. */
   const block = (text, size, bold, maxLines, center = false) => {
     g.font = `${bold ? 'bold ' : ''}${px(size)}px ${FONT}`;
     g.textAlign = center ? 'center' : 'left';
@@ -366,6 +396,7 @@ export async function labelPdf(variants, quantities, options = DEFAULT_LABEL_OPT
   return doc;
 }
 
+/** Tạo file PDF tem và tải về máy, tên file gồm loại giấy, kích thước tem và ngày. */
 export async function downloadLabelsPdf(variants, quantities, options) {
   const doc = await labelPdf(variants, quantities, options);
   const t = templateOf({ ...DEFAULT_LABEL_OPTIONS, ...options }.template);
