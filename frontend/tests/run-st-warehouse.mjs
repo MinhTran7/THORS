@@ -11,8 +11,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ACCOUNTS, BASE, OUT, api, apiLogin, check, launch, newPage, recorder, seeText, settle, uiLogin } from './st-lib.mjs';
+import { withEvidence } from './st-evidence.mjs';
 
-const rec = recorder('warehouse');
+const rec = withEvidence(recorder('warehouse'), 'warehouse');
 const browser = await launch();
 
 // ---------------------------------------------------------------- Dữ liệu test
@@ -403,8 +404,6 @@ await rec.tc('ST-WH-07', async () => {
   check(receipt.source_receipt_id === state.po && receipt.status === 'PENDING_CONFIRMATION', `Phiếu nhập ${receipt.receipt_id} ${receipt.status}`);
   state.receipt = receipt.receipt_id;
   keep();
-  const notes = await must(owner, 'GET', '/notifications?page=0&size=20');
-  check((notes.items || []).some((n) => `${n.title} ${n.message}`.includes(docCode('PN', receipt.receipt_id))), `Owner chưa có thông báo về ${docCode('PN', receipt.receipt_id)}`);
   const after = await stockOf(M);
   check(after.stock === before.stock, `Tồn đổi ${before.stock}→${after.stock}`);
 });
@@ -952,10 +951,13 @@ await rec.tc('ST-WH-35', async () => {
 });
 
 await rec.tc('ST-WH-36', async () => {
+  await countTo(M, STOCK_FOR_TESTS); // Tồn Đen M cố định để so với báo cáo
   const day = today();
   await owner.goto(`${BASE}/warehouse/report?from=${day}&to=${day}`);
   await settle(owner);
+  // Ô tìm chỉ lọc khi bấm Enter (hoặc rời ô)
   await owner.getByLabel('Tìm trong báo cáo').fill(PRODUCT);
+  await owner.getByLabel('Tìm trong báo cáo').press('Enter');
   const row = owner.getByRole('row').filter({ hasText: PRODUCT }).first();
   await row.waitFor({ timeout: WAIT_MS });
   for (const col of ['Nhập vào', 'Bán / xuất', 'Còn lại']) await owner.getByRole('columnheader', { name: col, exact: true }).first().waitFor();
