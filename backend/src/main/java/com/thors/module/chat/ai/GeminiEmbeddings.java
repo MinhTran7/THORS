@@ -59,6 +59,7 @@ public class GeminiEmbeddings {
         this.queries = build(key, url, this.modelName, dimensionality, TaskType.RETRIEVAL_QUERY);
     }
 
+    /** Tạo model embedding cho một mục đích (lưu tài liệu hoặc tìm kiếm). */
     private static EmbeddingModel build(String key, String url, String model, Integer dims, TaskType task) {
         return GoogleAiEmbeddingModel.builder()
                 .apiKey(key)
@@ -72,6 +73,7 @@ public class GeminiEmbeddings {
                 .build();
     }
 
+    /** Đã có Gemini API key chưa. */
     public boolean configured() {
         return documents != null;
     }
@@ -120,6 +122,7 @@ public class GeminiEmbeddings {
         }
     }
 
+    /** Mã HTTP nằm trong chuỗi nguyên nhân của lỗi; 0 nếu không phải lỗi HTTP. */
     private static int statusOf(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause())
             if (t instanceof HttpException h) return h.statusCode();

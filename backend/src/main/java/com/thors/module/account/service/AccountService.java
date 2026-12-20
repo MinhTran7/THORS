@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AccountService {
+  /** Các vai trò Owner được tạo và quản lý. */
   private static final List<String> MANAGED_ROLES = List.of("STAFF", "FAMILY_MEMBER");
   private static final List<String> ROLES =
           List.of("ADMIN", "OWNER", "FAMILY_MEMBER", "STAFF", "CUSTOMER");
@@ -264,6 +265,7 @@ public class AccountService {
     if (status.equals(target.status())) return;
     checkStatus(actor, target, status);
     users.status(target.id(), status);
+    // Mã OTP đã gửi trước đó không còn dùng được sau khi đổi trạng thái
     codes.invalidateAll(target.id());
     users.audit(
             actor.id(),
@@ -306,6 +308,7 @@ public class AccountService {
       throw new ApiException(
               400, "NO_RESET_REQUEST", "Chủ cửa hàng chưa gửi yêu cầu đặt lại mật khẩu.");
     AuthService.confirm(r.password(), r.confirmPassword());
+    // Chỉ lưu bản băm của mật khẩu, không lưu mật khẩu gốc
     users.password(id, passwords.encode(r.password()), false);
     if ("ACTIVE".equals(target.status())) users.status(id, "PENDING_VERIFICATION");
     codes.invalidateAll(id);
@@ -329,6 +332,7 @@ public class AccountService {
     try {
       found = users.byIdentifier(ContactNormalizer.identifier(identifier));
     } catch (ApiException e) {
+      // Email / SĐT sai định dạng cũng im lặng, giống khi không có tài khoản
       return;
     }
     if (found.isEmpty()) return;

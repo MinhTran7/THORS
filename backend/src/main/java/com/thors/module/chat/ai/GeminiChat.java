@@ -37,6 +37,7 @@ public class GeminiChat {
             log.info("Chưa cấu hình thors.ai.gemini-api-key: trợ lý AI trong chat tắt");
             return;
         }
+        // temperature thấp (0.3): trả lời ổn định, bám dữ liệu, ít sáng tạo; giới hạn 800 token để câu trả lời ngắn
         this.model = GoogleAiGeminiChatModel.builder()
                 .apiKey(key)
                 .baseUrl(baseUrl.replaceAll("/+$", ""))
@@ -50,6 +51,7 @@ public class GeminiChat {
                 .build();
     }
 
+    /** Đã có Gemini API key chưa. */
     public boolean configured() {
         return model != null;
     }

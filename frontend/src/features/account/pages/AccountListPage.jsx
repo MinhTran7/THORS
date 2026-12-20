@@ -55,6 +55,7 @@ const COLUMNS = [
   ['Thao tác', undefined]
 ];
 
+// Hộp thoại xem chi tiết một tài khoản; id rỗng = đang đóng, không gọi API
 function DetailDialog({ id, onClose }) {
   const { data, error } = useSWR(id ? ['account', String(id)] : null, () => accountsApi.detail(id), { revalidateOnFocus: false });
   const rows = data
@@ -89,6 +90,7 @@ function DetailDialog({ id, onClose }) {
   );
 }
 
+// Trang Tài khoản: tìm kiếm, lọc theo vai trò / trạng thái, phân trang (backend lọc), xem chi tiết và đặt lại mật khẩu
 export default function AccountListPage() {
   useCrumbs(['Tài khoản']);
   const { account: me } = useAuth();

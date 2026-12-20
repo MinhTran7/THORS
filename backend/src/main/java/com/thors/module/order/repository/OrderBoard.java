@@ -21,12 +21,17 @@ public final class OrderBoard {
     /** Một tab: điều kiện chung và các tab con (key -> điều kiện thêm), theo đúng thứ tự hiển thị. */
     record Tab(String where, Map<String, String> subs) {}
 
+    /** Gom các cặp (key, điều kiện) thành map giữ đúng thứ tự hiển thị. */
     private static Map<String, String> subs(String... pairs) {
         Map<String, String> out = new LinkedHashMap<>();
         for (int i = 0; i < pairs.length; i += 2) out.put(pairs[i], pairs[i + 1]);
         return out;
     }
 
+    /**
+     * Danh sách tab. Điều kiện SQL được viết sẵn ở đây, client chỉ gửi tên tab và tên được kiểm tra bằng isTab / isSub nên
+     * không chèn được SQL từ bên ngoài (SQL injection).
+     */
     static final Map<String, Tab> TABS = new LinkedHashMap<>();
 
     static {
@@ -101,6 +106,7 @@ public final class OrderBoard {
 
     /** Bộ lọc của màn hình cửa hàng; null ở từng trường = không lọc (sort null = ngày đặt mới nhất). */
     public record Filter(String tab, String sub, String carrier, String sort) {
+        /** Phần WHERE ghép vào câu truy vấn danh sách đơn. */
         String where() {
             Tab t = TABS.get(tab);
             StringBuilder sb = new StringBuilder(" AND (").append(t.where()).append(")");
@@ -109,6 +115,7 @@ public final class OrderBoard {
             return sb.toString();
         }
 
+        /** Phần ORDER BY; không chọn thì đơn mới nhất trước. */
         String orderBy() {
             return SORTS.getOrDefault(sort == null ? "ORDER_DESC" : sort, SORTS.get("ORDER_DESC"));
         }

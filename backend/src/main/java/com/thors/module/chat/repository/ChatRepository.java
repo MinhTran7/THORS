@@ -89,6 +89,10 @@ public class ChatRepository {
 
     // ------------------------------------------------------------------ Tin nhắn
 
+    /**
+     * Lưu một tin nhắn và trả về mã tin. side: CUSTOMER (khách), STORE (nhân viên), AUTO (tin tự động), FAQ (câu trả lời
+     * sẵn), BOT (trợ lý AI), HANDOFF (báo đã chuyển nhân viên).
+     */
     public long insertMessage(
             int conversationId, int senderId, String side, String body, String imageUrl, Integer orderId, Integer productId) {
         var key = new GeneratedKeyHolder();
@@ -115,6 +119,7 @@ public class ChatRepository {
         return id;
     }
 
+    /** Một dòng chat_message đọc từ DB, trước khi ghép thẻ đơn hàng / sản phẩm. */
     private record Row(
             long id, String side, int senderId, String senderName, String body, String imageUrl, Integer orderId,
             Integer productId, LocalDateTime createdAt) {}
@@ -397,6 +402,7 @@ public class ChatRepository {
                     + "   FROM order_item oi WHERE oi.order_id = o.order_id) AS items"
                     + " FROM orders o" + SHIP_JOIN + " WHERE o.user_id = ? AND o.order_type = 'Online'";
 
+    /** Một dòng kết quả của RECENT_ORDER_SELECT -> RecentOrder. */
     private static RecentOrder recentOrder(ResultSet rs) throws SQLException {
         return new RecentOrder(
                 rs.getInt("order_id"),
@@ -413,6 +419,7 @@ public class ChatRepository {
                 time(rs, "updated_at"));
     }
 
+    /** Các đơn online mới nhất của khách, mọi trạng thái. */
     public List<RecentOrder> recentOrders(int customerId, int limit) {
         return db.query(
                 RECENT_ORDER_SELECT + " ORDER BY o.order_date DESC LIMIT ?", (rs, i) -> recentOrder(rs), customerId, limit);
@@ -446,6 +453,7 @@ public class ChatRepository {
                 Integer.class, customerId, limit);
     }
 
+    /** Các đơn còn đang xử lý của khách, cho câu trả lời sẵn "Đơn của tôi tới đâu rồi?". */
     public List<ActiveOrder> activeOrders(int customerId, int limit) {
         return db.query(
                 "SELECT o.order_number, o.order_status, o.order_date, s.carrier, s.tracking_number FROM orders o" + SHIP_JOIN
@@ -473,6 +481,7 @@ public class ChatRepository {
                 .findFirst();
     }
 
+    /** Có sản phẩm mang mã này không. */
     public boolean productExists(int productId) {
         Integer n = db.queryForObject("SELECT COUNT(*) FROM product WHERE product_id = ?", Integer.class, productId);
         return n != null && n > 0;
@@ -484,6 +493,7 @@ public class ChatRepository {
                 + " AND m.deleted_at IS NULL ORDER BY m.is_primary DESC, m.media_id LIMIT 1)";
     }
 
+    /** Thẻ đơn hàng cho nhiều mã cùng lúc (một câu SQL cho cả trang tin nhắn, không hỏi DB theo từng tin). */
     private Map<Integer, OrderCard> orderCards(Collection<Integer> ids) {
         Map<Integer, OrderCard> out = new HashMap<>();
         if (ids.isEmpty()) return out;

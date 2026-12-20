@@ -108,6 +108,7 @@ public class ChatShopping {
                 + "Giảm giá sản phẩm được trừ tự động.");
     }
 
+    /** Thêm một sản phẩm của đợt giảm giá: giá thấp nhất trước / sau giảm và còn hàng không. */
     private void saleProduct(ArrayNode products, Promotion p, int id) {
         Map<String, Object> product = shop.findProduct(id);
         if (product == null) return; // đã ngừng bán

@@ -13,6 +13,7 @@ public class ChatKnowledgeRepository {
 
     /** Một dòng đã lưu: loại, khóa, nội dung, hash và vector. */
     public record Stored(String type, String key, String content, String hash, float[] vector) {
+        /** Mã của đoạn trong kho vector: "TYPE:key". */
         public String id() {
             return type + ":" + key;
         }
@@ -32,6 +33,7 @@ public class ChatKnowledgeRepository {
         return true;
     }
 
+    /** Đọc toàn bộ đoạn kiến thức kèm vector để nạp vào bộ nhớ. */
     public List<Stored> loadAll() {
         return db.query(
                 "SELECT source_type, source_key, content, content_hash, embedding FROM chat_knowledge",
@@ -43,6 +45,7 @@ public class ChatKnowledgeRepository {
                         ChatKnowledge.fromBytes(rs.getBytes("embedding"))));
     }
 
+    /** Thêm đoạn mới, hoặc ghi đè nội dung và vector nếu đoạn đã có. */
     public void upsert(String type, String key, String content, String hash, float[] vector, String model) {
         db.update(
                 "INSERT INTO chat_knowledge (source_type, source_key, content, content_hash, embedding, model, updated_at)"

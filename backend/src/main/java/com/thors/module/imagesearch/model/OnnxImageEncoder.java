@@ -54,6 +54,7 @@ public final class OnnxImageEncoder implements ImageEncoder, AutoCloseable {
         return new Vectors(original, cut == null ? original : run(SiglipPreprocessor.toTensor(cut)));
     }
 
+    /** Chạy SigLIP: 3 x 224 x 224 số -> vector 768 số, chuẩn hóa độ dài về 1 để so sánh bằng tích vô hướng. */
     private float[] run(float[] pixels) {
         long[] shape = {1, 3, SiglipPreprocessor.SIZE, SiglipPreprocessor.SIZE};
         try (OnnxTensor input = OnnxTensor.createTensor(env, FloatBuffer.wrap(pixels), shape);

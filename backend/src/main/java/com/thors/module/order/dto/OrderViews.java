@@ -3,6 +3,7 @@ package com.thors.module.order.dto;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/** Các kiểu dữ liệu đơn hàng trả cho giao diện (chỉ chứa dữ liệu, không có nghiệp vụ). */
 public class OrderViews {
 
     /** Một dòng sản phẩm rút gọn trong danh sách đơn: ảnh, tên, phân loại, số lượng, giá. */
@@ -39,6 +40,7 @@ public class OrderViews {
             // Chỉ có ở màn hình cửa hàng (lọc theo tab): giao vận, mốc xác nhận / hủy, yêu cầu trả hàng
             StoreInfo store) {
 
+        // record không sửa được sau khi tạo: ba hàm with... trả về bản sao có thay một phần dữ liệu
         public ListItem withLines(List<Preview> newLines) {
             return new ListItem(
                     id, orderNumber, orderDate, orderStatus, paymentMethod, paymentStatus,
@@ -72,8 +74,10 @@ public class OrderViews {
             // Lý do giao không thành công gần nhất (cửa hàng tự giao); null nếu không có
             String deliveryFailReason) {}
 
+    /** Một trang của danh sách đơn kèm tổng số đơn và tổng số trang. */
     public record Page(List<ListItem> items, int page, int size, long total, int totalPages) {}
 
+    /** Một dòng hàng trong chi tiết đơn; tên, size, màu, giá là giá trị lúc đặt. */
     public record Line(
             int orderItemId,
             int detailId,
@@ -115,9 +119,10 @@ public class OrderViews {
      */
     public record BankAccount(String bankBin, String bankName, String accountNumber, String accountName) {}
 
-    /** Thông tin khách đặt đơn; chỉ trả cho Owner, Family Member và Staff. */
+    /** Thông tin khách đặt đơn; chỉ trả cho Owner và Family Member. */
     public record Customer(int userId, String fullName, String email, String phone) {}
 
+    /** Toàn bộ thông tin của trang chi tiết đơn. */
     public record Detail(
             int id,
             String orderNumber,

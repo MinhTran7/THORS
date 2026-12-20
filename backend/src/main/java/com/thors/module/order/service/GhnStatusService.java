@@ -73,6 +73,9 @@ public class GhnStatusService {
     }
 
     /**
+     * Áp dụng một sự kiện GHN vào đơn: đổi mã trạng thái GHN sang trạng thái của hệ thống, bỏ sự kiện trùng / cũ, cập nhật
+     * chuyến giao và đơn, rồi báo cho khách và cửa hàng.
+     *
      * @param orderCode mã vận đơn GHN (OrderCode)
      * @param ghnStatus trạng thái GHN, ví dụ "delivered"
      * @param time thời điểm GHN ghi trạng thái (chuỗi ISO, ví dụ 2026-11-04T05:10:47.75Z); null = bây giờ
@@ -92,6 +95,7 @@ public class GhnStatusService {
             return Result.UNKNOWN_ORDER;
         }
 
+        // Mã sự kiện = vận đơn + trạng thái + thời điểm: webhook và việc hỏi định kỳ cùng báo một sự kiện thì chỉ xử lý một lần
         LocalDateTime at = parseUtc(time);
         String eventId = limit(orderCode + "|" + status + "|" + (time == null ? "" : time.trim()), 100);
         if (eventId.equals(t.lastEventId())) return Result.DUPLICATE;
@@ -99,6 +103,7 @@ public class GhnStatusService {
         if (t.lastEventId() != null && t.shipmentUpdatedAt() != null && at.isBefore(t.shipmentUpdatedAt()))
             return Result.STALE;
 
+        // Luôn cập nhật chuyến giao (shipment); trạng thái đơn chỉ đổi ở các trường hợp trong switch bên dưới
         orders.applyShipmentEvent(
                 t.orderId(), mapped, eventId, at, "IN_TRANSIT".equals(mapped), "DELIVERED".equals(mapped));
 
@@ -181,6 +186,7 @@ public class GhnStatusService {
                 t.userId(), NotificationTypes.ORDER_STATUS, title, message, NotificationTypes.ENTITY_ORDER, t.orderId());
     }
 
+    /** Báo cho những người xử lý đơn của cửa hàng: chủ shop và người nhà. */
     private void notifyOwner(Tracked t, String title, String message) {
         for (String role : STORE_NOTIFY_ROLES)
             notifications.toRole(

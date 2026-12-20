@@ -8,6 +8,7 @@ import { C, btnSx } from 'features/shop/storeTheme';
  * Cần trang chạy trên https hoặc localhost (trình duyệt chặn camera trên http thường).
  */
 
+// Lỗi mở camera của trình duyệt -> câu hướng dẫn cho khách
 const errorText = (e) => {
   if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') {
     return 'Bạn chưa cho phép dùng camera. Hãy bấm biểu tượng camera / ổ khóa trên thanh địa chỉ để cho phép, hoặc chọn ảnh có sẵn.';
@@ -21,6 +22,7 @@ const errorText = (e) => {
   return 'Không mở được camera. Hãy chọn ảnh có sẵn.';
 };
 
+// Trình duyệt có cho mở camera không
 export const canUseWebcam = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 
 export default function WebcamCapture({ onCapture, onCancel, onError }) {
@@ -29,6 +31,7 @@ export default function WebcamCapture({ onCapture, onCancel, onError }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // Xin quyền và mở camera; hộp thoại đóng trước khi camera mở xong thì tắt camera ngay
     let cancelled = false;
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false })
@@ -54,6 +57,7 @@ export default function WebcamCapture({ onCapture, onCancel, onError }) {
     };
   }, [onError]);
 
+  // Chụp: vẽ khung hình hiện tại lên canvas, xuất thành file JPEG
   const capture = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;

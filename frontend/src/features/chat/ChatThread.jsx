@@ -6,13 +6,16 @@ import { parseUtc } from 'features/account/format';
 import { formatVnd, orderStatusMeta } from 'features/order/constants';
 import { chatApi } from './api';
 
+// Hỏi tin mới mỗi 3 giây
 const POLL_MS = 3000;
 
 const pad = (n) => String(n).padStart(2, '0');
+// Giờ:phút của một tin (theo giờ người xem)
 const timeOf = (value) => {
   const d = parseUtc(value);
   return d ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
 };
+// Nhãn ngày: "Hôm nay", "Hôm qua" hoặc dd/mm/yyyy
 const dayOf = (value) => {
   const d = parseUtc(value);
   if (!d) return '';
@@ -91,11 +94,13 @@ const senderLabel = (message, mine) => {
   return message.senderName ? `${message.senderName} · ` : '';
 };
 
+// Nhận ra mã đơn (ORD-...) trong nội dung tin
 const ORDER_NUMBER_RE = /(\bORD-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/;
 
 // Câu trả lời nhắc nhiều đơn: chỉ hiện thẻ cho vài đơn đầu, các mã còn lại vẫn là link trong chữ
 const MAX_ORDER_CARDS = 5;
 
+// Thẻ đơn hàng đính kèm tin nhắn, bấm để mở chi tiết đơn
 function OrderAttachment({ order, palette }) {
   return (
     <AttachmentCard
@@ -133,6 +138,7 @@ const visibleBody = (message, orderCards) => {
   return lines.filter((line) => line.startsWith('• Đơn ')).length === orderCards.length ? lines[0] : message.body;
 };
 
+// Một tin nhắn: chữ, ảnh, thẻ đơn / sản phẩm. mine = tin của phía đang xem (nằm bên phải)
 function MessageBubble({ message, mine, seen, showName, palette, onPreview, storeView = false }) {
   // Cửa hàng / trợ lý nhắc tới đơn nào thì hiện thẻ đơn đó dưới tin (tin của khách chỉ gắn link)
   const orderCards =

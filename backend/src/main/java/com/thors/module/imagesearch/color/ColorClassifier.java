@@ -38,6 +38,7 @@ public final class ColorClassifier {
         this.logitScale = logitScale;
     }
 
+    /** Đọc các vector câu mô tả màu đã tính sẵn từ file resources. */
     public static ColorClassifier loadDefault() {
         try (InputStream in = ColorClassifier.class.getResourceAsStream(RESOURCE)) {
             if (in == null) {
@@ -49,6 +50,7 @@ public final class ColorClassifier {
         }
     }
 
+    /** Đọc JSON: danh sách màu và, với từng nhóm hàng, một vector cho mỗi màu. */
     static ColorClassifier load(InputStream in) throws IOException {
         JsonNode root = new ObjectMapper().readTree(in);
         int dim = root.path("dimension").asInt();
@@ -91,6 +93,7 @@ public final class ColorClassifier {
             logits[i] = logitScale * s;
             max = Math.max(max, logits[i]);
         }
+        // Softmax: đổi điểm giống thành xác suất (tổng = 1). Trừ max trước khi lấy exp để không tràn số
         double total = 0;
         int best = 0;
         for (int i = 0; i < logits.length; i++) {

@@ -121,6 +121,7 @@ public class ChatSizeAdvice {
         return v == null ? null : BigDecimal.valueOf(v);
     }
 
+    /** Ưu tiên số đo khách vừa nói, không có thì lấy số đã lưu. */
     private static BigDecimal or(Double given, BigDecimal saved) {
         return given == null ? saved : decimal(given);
     }
@@ -130,10 +131,12 @@ public class ChatSizeAdvice {
         return v.stripTrailingZeros().toPlainString();
     }
 
+    /** Ghi một số đo kèm đơn vị; chưa có thì bỏ qua. */
     private static void put(ObjectNode n, String key, BigDecimal v, String unit) {
         if (v != null) n.put(key, text(v) + unit);
     }
 
+    /** Ghi một khoảng số đo "từ - đến" của bảng size. */
     private static void range(ObjectNode n, String key, BigDecimal min, BigDecimal max, String unit) {
         if (min != null && max != null) n.put(key, text(min) + " - " + text(max) + unit);
     }

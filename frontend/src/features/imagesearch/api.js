@@ -16,6 +16,7 @@ export const imageSearchApi = {
   }
 };
 
+// Mở file ảnh trong trình duyệt để vẽ lại lên canvas
 async function loadBitmap(file) {
   if (typeof createImageBitmap === 'function') {
     try {

@@ -19,6 +19,7 @@ public final class ImageDecoder {
 
     private ImageDecoder() {}
 
+    /** Giải mã ảnh; không đọc được, sai định dạng hoặc quá lớn thì ném IOException. */
     public static BufferedImage decode(byte[] bytes) throws IOException {
         try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
             if (in == null) {

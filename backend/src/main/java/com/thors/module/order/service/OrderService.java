@@ -20,8 +20,22 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * NGHIỆP VỤ ĐƠN HÀNG ONLINE sau khi đơn đã được tạo (việc tạo đơn nằm ở CheckoutService).
+ *
+ * <ul>
+ *   <li>Xem: danh sách, số đơn theo trạng thái / tab, chi tiết đơn. Khách chỉ thấy đơn của chính mình.
+ *   <li>Đổi trạng thái: xác nhận, từ chối, giao hàng, đã giao, hủy, hoàn tất ({@link #changeStatus}).
+ *   <li>Giao không thành công: báo thất bại, giao lại, hủy đơn.
+ *   <li>Tiền: ghi nhận khách đã trả online, lưu tài khoản nhận hoàn, xác nhận đã hoàn tiền.
+ *   <li>Việc nền (OrderScheduler gọi): hủy đơn quá hạn thanh toán, tự hoàn tất đơn đã giao.
+ * </ul>
+ *
+ * Mỗi lần đổi trạng thái đều báo cho các bên liên quan: thông báo trên web, email, tin Messenger (đơn Facebook).
+ */
 @Service
 public class OrderService {
+    /** Số đơn tối đa mỗi trang; client xin nhiều hơn thì cũng chỉ trả bấy nhiêu. */
     private static final int MAX_SIZE = 50;
 
     /** Các vai trò xử lý đơn online của cửa hàng. */
@@ -136,6 +150,7 @@ public class OrderService {
         this.events = events;
     }
 
+    /** Người của cửa hàng: chủ shop hoặc người nhà. */
     private static boolean isStore(Account actor) {
         return STORE_ROLES.contains(actor.role());
     }
@@ -144,6 +159,7 @@ public class OrderService {
         return "CUSTOMER".equals(actor.role());
     }
 
+    /** Chỉ khách, chủ shop và người nhà dùng được module đơn online; vai trò khác (vd Staff, Admin) bị chặn 403. */
     private static void requireOrderAccess(Account actor) {
         if (!isCustomer(actor) && !isStore(actor))
             throw new ApiException(403, "ROLE", "Vai trò này không được xem đơn hàng online.");
@@ -247,6 +263,7 @@ public class OrderService {
         return new OrderBoard.Filter(safeTab, safeSub, safeCarrier, safeSort);
     }
 
+    /** Chuẩn hóa tham số lọc: bỏ khoảng trắng, viết hoa; rỗng thì null. */
     private static String upper(String value) {
         String v = blankToNull(value);
         return v == null ? null : v.toUpperCase();
@@ -259,6 +276,7 @@ public class OrderService {
         return orders.boardCounts(OrderStatus.TYPE_ONLINE, normalizeSource(actor, source));
     }
 
+    /** Kiểm tra bộ lọc nguồn đơn (WEB / FACEBOOK); khách thì luôn null vì chỉ xem đơn của mình. */
     private String normalizeSource(Account actor, String source) {
         String safeSource = isCustomer(actor) ? null : blankToNull(source);
         if (safeSource != null) {
@@ -361,6 +379,7 @@ public class OrderService {
                 OWNER_ROLE, NotificationTypes.ORDER_STATUS, title, message, NotificationTypes.ENTITY_ORDER, orderId);
     }
 
+    /** Tên người thao tác để ghi trong thông báo; chưa có tên thì gọi theo vai trò. */
     private static String actorName(Account actor) {
         String name = actor.fullName();
         if (name == null || name.isBlank()) return "OWNER".equals(actor.role()) ? "chủ shop" : "người nhà";
@@ -379,7 +398,9 @@ public class OrderService {
     @Transactional
     public void onOnlinePaymentPaid(int orderId) {
         var p = orders.findPayableForUpdate(orderId).orElse(null);
+        // Đơn đã được khóa dòng và đã PAID thì bỏ qua: webhook PayOS có thể gọi lại nhiều lần cho cùng một đơn
         if (p == null || "PAID".equalsIgnoreCase(p.paymentStatus())) return;
+        // Đơn bán tại quầy trả bằng chuyển khoản: chuyển cho module bán tại quầy xử lý
         if ("In-Store".equals(p.orderType())) {
             if (inStoreSales != null) inStoreSales.onTransferPaid(orderId);
             return;
@@ -408,6 +429,7 @@ public class OrderService {
         }
     }
 
+    /** Chữ mô tả lý do đơn đã đóng, ghép vào thông báo hoàn tiền. */
     private static String closedLabel(String status) {
         return switch (status) {
             case OrderStatus.EXPIRED -> "hết hạn thanh toán";
@@ -456,6 +478,7 @@ public class OrderService {
             Integer ghnWardId,
             OrderViews.BankAccount refundAccount) {
         requireOrderAccess(actor);
+        // Bước 1: kiểm tra quyền và dữ liệu gửi lên (trạng thái đích, lý do, hình thức giao)
         if (!isCustomer(actor) && !isStore(actor))
             throw new ApiException(403, "ROLE", "Chỉ chủ shop và người nhà được xử lý đơn hàng online.");
         if (target == null || !OrderStatus.ALL.contains(target))
@@ -477,6 +500,7 @@ public class OrderService {
                         .filter(f -> !isCustomer(actor) || f.userId() == actor.id())
                         .orElseThrow(
                                 () -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+        // Bước 2: tra bảng luồng trạng thái theo vai trò, không cho nhảy cóc (vd chờ xác nhận -> đã giao)
         String current = found.detail().orderStatus();
         String number = found.detail().orderNumber();
 
@@ -519,6 +543,8 @@ public class OrderService {
         if (finalReason == null && OrderStatus.REJECTED.equals(target)) finalReason = "Cửa hàng từ chối đơn";
         if (finalReason == null && OrderStatus.CANCELLED.equals(target)) finalReason = "Khách hủy đơn";
 
+        // Bước 3: ghi trạng thái mới. orders.transition chỉ cập nhật khi đơn VẪN còn ở trạng thái current, nên nếu hai người
+        // cùng thao tác thì người sau nhận lỗi 409 "vừa thay đổi" thay vì ghi đè lên người trước.
         boolean confirm = OrderStatus.AWAITING_PICKUP.equals(target);
         // Khóa kho trước khi đổi trạng thái, cùng thứ tự với các thao tác kho khác.
         if (confirm) warehouse.lock();
@@ -529,6 +555,8 @@ public class OrderService {
             throw new ApiException(
                     409, "ORDER_STATE", "Trạng thái đơn vừa thay đổi, vui lòng tải lại trang.");
         if (confirm) {
+            // Xác nhận đơn = xuất kho thật từng dòng hàng. Cùng transaction với việc đổi trạng thái: một dòng thiếu hàng thì
+            // tất cả được hoàn tác, đơn vẫn ở "Chờ xác nhận".
             for (var line : orders.unshippedLines(orderId))
                 warehouse.sell(
                         actor.id(),
@@ -543,6 +571,7 @@ public class OrderService {
 
         int customerId = found.userId();
 
+        // Bước 4: hoàn tiền (nếu có)
         // Đơn đã thanh toán online mà bị hủy / từ chối: cần hoàn tiền cho khách
         boolean refundNeeded =
                 (OrderStatus.CANCELLED.equals(target) || OrderStatus.REJECTED.equals(target))
@@ -570,6 +599,7 @@ public class OrderService {
                                     + ". Vui lòng vào chi tiết đơn để nhập tài khoản nhận tiền hoàn.");
         }
 
+        // Bước 5: báo cho khách và cửa hàng theo trạng thái mới
         switch (target) {
             case OrderStatus.AWAITING_PICKUP -> {
                 notifyCustomer(customerId, orderId, "Đơn hàng đã được xác nhận",
@@ -658,6 +688,7 @@ public class OrderService {
         return found;
     }
 
+    /** Bắt buộc có lý do, tối đa 255 ký tự (độ dài cột trong DB). */
     private static String requireReason(String reason) {
         String safe = blankToNull(reason);
         if (safe == null) throw new ApiException(400, "REASON", "Vui lòng chọn hoặc nhập lý do.");
@@ -839,9 +870,11 @@ public class OrderService {
         return detail(actor, orderId);
     }
 
+    /** Từ khóa nhận ra tài khoản của ví / công ty trung gian: hoàn tiền vào đó thì khách không nhận được. */
     private static final List<String> INTERMEDIARY_PAYER_KEYWORDS =
             List.of("CONG TY", "DICH VU DI DONG", "M_SERVICE", "ZALOPAY", "SHOPEEPAY", "VNPAY");
 
+    /** Tài khoản khách đã dùng để chuyển khoản, chỉ khi dùng lại được để hoàn tiền; không thì null (khách phải tự nhập). */
     private OrderViews.BankAccount usablePayerAccount(int orderId) {
         OrderViews.BankAccount payer = orders.payerAccount(orderId);
         return isUsableRefundAccount(payer) ? payer : null;
@@ -859,6 +892,7 @@ public class OrderService {
         return !isIntermediaryName(name);
     }
 
+    /** Tên chủ tài khoản có phải ví / công ty trung gian không. */
     private static boolean isIntermediaryName(String name) {
         String upper = name.trim().toUpperCase(java.util.Locale.ROOT);
         return INTERMEDIARY_PAYER_KEYWORDS.stream().anyMatch(upper::contains);
@@ -966,6 +1000,10 @@ public class OrderService {
         return count;
     }
 
+    /**
+     * Phát sự kiện để module Facebook nhắn Messenger cho khách. Dùng sự kiện thay vì gọi thẳng để module đơn hàng không
+     * phụ thuộc module Facebook. Đơn không đến từ Facebook (không có psid) thì bỏ qua.
+     */
     void publishFacebookStatus(
             int orderId,
             String orderNumber,
@@ -1003,10 +1041,10 @@ public class OrderService {
                 orderId);
     }
 
-    /** status là một trạng thái hoặc nhiều trạng thái ngăn cách bằng dấu phẩy (ví dụ tab "Đã hủy"). */
     /** Giá trị đặc biệt của tham số status cho tab "Trả hàng". */
     static final String RETURNS_TAB = "RETURNS";
 
+    /** status là một trạng thái hoặc nhiều trạng thái ngăn cách bằng dấu phẩy (ví dụ tab "Đã hủy"). */
     private static List<String> parseStatuses(String status) {
         String safe = blankToNull(status);
         if (safe == null) return List.of();
@@ -1021,6 +1059,7 @@ public class OrderService {
         return out;
     }
 
+    /** Bỏ khoảng trắng hai đầu; chuỗi rỗng coi như không có (null). */
     private static String blankToNull(String value) {
         if (value == null) return null;
         String s = value.trim();

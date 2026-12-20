@@ -79,6 +79,7 @@ public class ChatKnowledge {
 
     // ------------------------------------------------------------------ Đồng bộ (SD1)
 
+    /** Đồng bộ kho tri thức 1 phút sau khi khởi động rồi mỗi 30 phút, để sản phẩm / chính sách mới sửa được cập nhật. */
     @Scheduled(fixedDelay = 30 * 60_000L, initialDelay = 60_000L)
     void scheduledSync() {
         try {
@@ -90,6 +91,10 @@ public class ChatKnowledge {
         }
     }
 
+    /**
+     * So dữ liệu hiện tại của cửa hàng với kho đã lưu. Chỉ chunk mới hoặc đổi nội dung (hash khác) mới gọi Gemini, để tiết
+     * kiệm hạn mức; chunk không còn (sản phẩm ngừng bán) thì xóa.
+     */
     public SyncResult sync() {
         if (!embeddings.configured()) return new SyncResult(0, 0, 0, "Chưa cấu hình Gemini API key");
         if (!store.ready()) return new SyncResult(0, 0, 0, "Chưa chạy migration 2026-11-24_chat_rag.sql");
@@ -111,6 +116,7 @@ public class ChatKnowledge {
             changed.add(TextSegment.from(c.text(), c.metadata().copy().put(MySqlEmbeddingStore.HASH, h).put(MySqlEmbeddingStore.MODEL, model)));
         }
 
+        // Gửi theo lô, lưu ngay sau mỗi lô
         for (int from = 0; from < changed.size(); from += GeminiEmbeddings.BATCH) {
             int to = Math.min(from + GeminiEmbeddings.BATCH, changed.size());
             List<TextSegment> batch = changed.subList(from, to);
@@ -129,6 +135,7 @@ public class ChatKnowledge {
         store.reload();
     }
 
+    /** Mã "TYPE:key" của một chunk. */
     private static String idOf(TextSegment s) {
         return MySqlEmbeddingStore.id(s.metadata().getString(ChatKnowledgeLoader.TYPE), s.metadata().getString(ChatKnowledgeLoader.KEY));
     }
@@ -140,6 +147,7 @@ public class ChatKnowledge {
                 .toList();
     }
 
+    /** Đoạn văn mô tả một sản phẩm để tạo vector: tên, danh mục, mô tả. */
     static String productText(ProductDoc p) {
         String text = p.name() + ". Danh mục: " + p.category();
         // Không cắt mô tả: đoạn dài được ChatKnowledgeLoader chia thành nhiều chunk
@@ -193,6 +201,7 @@ public class ChatKnowledge {
         return clean(raw);
     }
 
+    /** Thêm một ý vào mô tả (bỏ HTML và dấu chấm cuối); ý rỗng thì bỏ qua. */
     private static void addPart(List<String> parts, String text) {
         String t = clean(text).replaceAll("[.\\s]+$", "");
         if (!t.isEmpty()) parts.add(t);
@@ -203,6 +212,7 @@ public class ChatKnowledge {
         return text == null ? "" : text.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
     }
 
+    /** SHA-256 của tên model + nội dung: đổi nội dung hoặc đổi model thì hash đổi và vector được tạo lại. */
     static String hash(String model, String content) {
         try {
             byte[] h = MessageDigest.getInstance("SHA-256").digest((model + "\n" + content).getBytes(StandardCharsets.UTF_8));
@@ -235,6 +245,7 @@ public class ChatKnowledge {
         if (found.isEmpty()) return List.of();
 
         List<Hit> hits = found.stream().map(ChatKnowledge::toHit).toList(); // điểm giảm dần
+        // Bỏ các đoạn kém đoạn tốt nhất quá xa: thường chỉ là nhiễu
         double best = hits.get(0).score();
         return hits.stream().filter(h -> h.score() >= best - MAX_GAP).toList();
     }
@@ -262,12 +273,14 @@ public class ChatKnowledge {
 
     // ------------------------------------------------------------------ Lưu vector (float32 little-endian)
 
+    /** Vector -> byte để lưu vào cột nhị phân embedding (4 byte mỗi số). */
     public static byte[] toBytes(float[] v) {
         ByteBuffer buf = ByteBuffer.allocate(v.length * 4).order(ByteOrder.LITTLE_ENDIAN);
         for (float f : v) buf.putFloat(f);
         return buf.array();
     }
 
+    /** Byte đọc từ DB -> vector (ngược với toBytes). */
     public static float[] fromBytes(byte[] b) {
         if (b == null || b.length % 4 != 0)
             throw new IllegalArgumentException("Dữ liệu vector không hợp lệ (" + (b == null ? 0 : b.length) + " byte).");

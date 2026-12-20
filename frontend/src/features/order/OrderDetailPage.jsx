@@ -229,6 +229,7 @@ import {
 } from './storeStyle';
 import { StoreCrumb } from 'features/account/components/StoreAccount';
 
+// "dd/mm/yyyy · hh:mm:ss"; chưa có thời điểm thì null
 const dateTime = (value) => (value ? `${formatLogDate(value)} · ${formatTime(value)}` : null);
 
 // Các bước khách thấy trên thanh tiến trình, và số bước đã xong theo trạng thái đơn
@@ -249,6 +250,7 @@ const CURRENT_STEP_LABEL = {
   DELIVERED: 'Chờ hoàn tất'
 };
 
+// Câu hướng dẫn cho khách theo trạng thái đơn
 function customerHint(order) {
   // Đơn đã có yêu cầu trả hàng: hướng dẫn theo trạng thái trả hàng (giống dòng trạng thái ở danh sách đơn)
   if (order.returnStatus && RETURN_STATUS[order.returnStatus]) return RETURN_STATUS[order.returnStatus].hint;
@@ -271,6 +273,7 @@ function customerHint(order) {
   }
 }
 
+// Các khối hiển thị nhỏ của giao diện quản trị: khung có tiêu đề, dòng thông tin, dòng tiền, hàng nút thao tác
 function Section({ title, children }) {
   return (
     <Box sx={{ ...cardSx, p: 3 }}>
@@ -325,6 +328,7 @@ function ActionButtons({ actions, busy, onAction }) {
 
 /* ------------------------------------------------------------------ Khách hàng (giao diện cửa hàng) */
 
+// Khung có tiêu đề và dòng thông tin theo giao diện cửa hàng
 function StorePanel({ title, children, sx }) {
   return (
     <Box component="section" sx={{ ...panelSx, p: { xs: 2.5, sm: 3.5 }, ...sx }}>
@@ -349,6 +353,7 @@ function StoreRow({ label, children, strong = false }) {
   );
 }
 
+// Chi tiết đơn phía khách: thanh tiến trình, thanh toán, hủy đơn, đã nhận hàng, mua lại, trả hàng
 function CustomerView({ order, status, actions, busy, onAction, actionError, onPayNow, payLoading, payError, onOpenReturn, back, onSaveRefund }) {
   const payment = orderPaymentMeta(order);
   const closed = CLOSED.includes(order.orderStatus);
@@ -600,6 +605,7 @@ function CustomerView({ order, status, actions, busy, onAction, actionError, onP
 
 /* ------------------------------------------------------------------ Chủ shop và người xử lý đơn */
 
+// Chi tiết đơn phía cửa hàng: thông tin khách, xử lý đơn, kiểm tra thanh toán, hoàn tiền
 function StaffView({
   order,
   status,
@@ -879,6 +885,8 @@ function StaffView({
 
 /* ------------------------------------------------------------------ Trang */
 
+// Trang chi tiết đơn dùng chung một địa chỉ /orders/:id. Component này tải dữ liệu, giữ trạng thái các hộp thoại và gọi
+// API; phần hiển thị giao cho CustomerView hoặc StaffView. Đơn chưa kết thúc thì tự hỏi lại backend để cập nhật trạng thái.
 export default function OrderDetailPage() {
   const { id } = useParams();
   const location = useLocation();

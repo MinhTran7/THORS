@@ -14,6 +14,7 @@ import { PageHeader } from '../components/Blocks';
 import { useToast } from '../components/Toast';
 import UserAvatar from '../components/UserAvatar';
 
+// Một dòng "nhãn - giá trị"
 function Row({ label, children }) {
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '180px 1fr' }, gap: { xs: 0.25, sm: 2 }, py: 1.5 }}>
@@ -27,6 +28,7 @@ function Row({ label, children }) {
   );
 }
 
+// Trang chi tiết một người nhà
 export default function FamilyDetailPage() {
   const { id } = useParams();
   const location = useLocation();
@@ -45,6 +47,7 @@ export default function FamilyDetailPage() {
   const locked = data?.status === 'LOCKED';
   const pending = data?.status === 'PENDING_VERIFICATION';
 
+  // Bật / vô hiệu hóa tài khoản người nhà
   async function toggle() {
     // Chỉ cho bật/tắt khi tài khoản đang ACTIVE hoặc DISABLED.
     if (data.status !== 'ACTIVE' && data.status !== 'DISABLED') return;

@@ -58,5 +58,6 @@ public final class ChatViews {
     /** Nội dung gửi lên: chữ, ảnh (URL đã tải lên), thẻ đơn hàng, thẻ sản phẩm; cần ít nhất một thứ. */
     public record SendRequest(String body, String imageUrl, Integer orderId, Integer productId) {}
 
+    /** Mã tin mới nhất người dùng đã xem. */
     public record ReadRequest(Long upTo) {}
 }

@@ -2,6 +2,7 @@ package com.thors.module.chat.service;
 
 import com.thors.common.ApiException;
 import com.thors.module.chat.repository.ChatRepository;
+import com.thors.module.imagesearch.color.ProductGroup;
 import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -21,6 +22,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -38,6 +40,7 @@ public class ChatTools {
     private static final Logger log = LoggerFactory.getLogger(ChatTools.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** Số sản phẩm tối đa search_products trả cho mô hình. */
     static final int MAX_PRODUCTS = 6;
     /** Số thẻ sản phẩm tối đa gửi kèm (mẫu gần giống ảnh khách gửi, hoặc kết quả tìm sản phẩm). */
     static final int MAX_CARDS = 3;
@@ -54,6 +57,8 @@ public class ChatTools {
     private final ChatImageSearch images;
     /** Ảnh khách gửi gần nhất trong cuộc chat (ChatBot.customerImages), cũ trước mới sau. */
     private final List<String> imageUrls;
+    /** Chữ khách tự viết trong đoạn chat gần đây (ChatBot.customerTexts), để kiểm tra điều AI nói là khách đã cho biết. */
+    private final List<String> customerTexts;
 
     private final ChatWeather weather;
     private final ChatSizeAdvice sizes;
@@ -65,10 +70,11 @@ public class ChatTools {
     /** Sản phẩm search_products đã tìm thấy trong lượt này, theo thứ tự phù hợp. */
     private final Map<Integer, Found> found = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
+    /** Sản phẩm đã tìm thấy: tên (để so với câu trả lời) và còn hàng không. */
     private record Found(String name, boolean inStock) {}
 
     public ChatTools(ChatRepository chats, ChatAutoReply settings, ShopRepository shop, ChatKnowledge knowledge, GhnClient ghn, int customerId,
-            ChatImageSearch images, List<String> imageUrls, ChatWeather weather, ChatSizeAdvice sizes, ChatShopping shopping) {
+            ChatImageSearch images, List<String> imageUrls, List<String> customerTexts, ChatWeather weather, ChatSizeAdvice sizes, ChatShopping shopping) {
         this.chats = chats;
         this.settings = settings;
         this.shop = shop;
@@ -77,6 +83,7 @@ public class ChatTools {
         this.customerId = customerId;
         this.images = images;
         this.imageUrls = imageUrls;
+        this.customerTexts = customerTexts;
         this.weather = weather;
         this.sizes = sizes;
         this.shopping = shopping;
@@ -171,10 +178,33 @@ public class ChatTools {
         return run("track_order", () -> trackOrderJson(orderNumber));
     }
 
-    @Tool(name = "get_weather", value = "Xem thời tiết hiện tại và dự báo 7 ngày tới ở một thành phố của Việt Nam.")
+    @Tool(name = "get_weather", value = "Xem thời tiết hiện tại và dự báo 7 ngày tới ở một thành phố của Việt Nam. Chỉ gọi khi khách đã nói mình ở đâu hoặc muốn xem nơi nào; chưa nói thì hỏi lại, không tự chọn thành phố.")
     public String getWeather(
-            @P("Tên thành phố lớn, có dấu, ví dụ: Hà Nội, Hồ Chí Minh (không dùng Sài Gòn), Đà Nẵng. Khách nói huyện / xã / tỉnh thì dùng thành phố trung tâm, ví dụ Nghệ An -> Vinh, Thạch Thất -> Hà Nội") String city) {
-        return run("get_weather", () -> weather.weather(city));
+            @P("Tên thành phố lớn, có dấu, ví dụ: Hà Nội, Hồ Chí Minh (không dùng Sài Gòn), Đà Nẵng. Khách nói huyện / xã / tỉnh thì dùng thành phố trung tâm, ví dụ Nghệ An -> Vinh, Thạch Thất -> Hà Nội") String city,
+            @P("Chép nguyên văn địa danh khách đã viết trong đoạn chat, ví dụ: Nghệ An, sài gòn, hcm. Khách chưa viết địa danh nào thì để chuỗi rỗng, không tự điền") String customerPlace) {
+        return run("get_weather", () -> customerWrote(customerPlace)
+                ? weather.weather(city)
+                : JSON.createObjectNode().put("error", "Khách chưa nói ở đâu nên chưa xem được thời tiết. Không đoán thành phố; hãy hỏi lại: "
+                        + "\"Bạn đang ở tỉnh / thành phố nào để mình xem thời tiết giúp bạn?\""));
+    }
+
+    /** Các từ hay đi kèm câu hỏi thời tiết; cụm chỉ gồm các từ này ("hôm nay", "chỗ mình") không phải địa danh. */
+    private static final Set<String> NOT_PLACE_WORDS = Set.of("thoi", "tiet", "hom", "nay", "ngay", "mai", "bay", "gio", "the", "nao",
+            "ra", "sao", "o", "cho", "day", "toi", "minh", "em", "ben", "tinh", "thanh", "pho", "troi", "nong", "lanh", "mua", "nang");
+
+    /**
+     * Địa danh AI đưa ra có đúng là khách đã viết không (không phân biệt hoa thường, dấu). Dặn trong prompt là chưa đủ: khách
+     * chỉ hỏi "thời tiết hôm nay thế nào" thì AI vẫn có thể tự chọn một thành phố, nên phải đối chiếu với tin của khách.
+     */
+    private boolean customerWrote(String place) {
+        String words = plainWords(place);
+        if (words.isEmpty() || NOT_PLACE_WORDS.containsAll(List.of(words.split(" ")))) return false;
+        return customerTexts.stream().anyMatch(text -> (" " + plainWords(text) + " ").contains(" " + words + " "));
+    }
+
+    /** "TP. Đà Nẵng" -> "tp da nang": bỏ dấu, viết thường, chỉ giữ chữ và số. */
+    private static String plainWords(String text) {
+        return ProductGroup.fold(text).replaceAll("[^a-z0-9]+", " ").trim();
     }
 
     @Tool(name = "get_my_measurements", value = "Xem số đo cơ thể chính khách đang chat đã lưu ở mục \"Số đo của tôi\": giới tính, chiều cao, cân nặng, vòng ngực / eo / hông, chiều dài bàn chân, kiểu mặc (ôm / vừa / rộng).")
@@ -248,6 +278,7 @@ public class ChatTools {
      * thức lỗi / chưa sẵn sàng thì chỉ còn tìm theo tên.
      */
     ObjectNode searchProductsJson(String query, Long maxPrice) {
+        // Phần 1: tìm theo nghĩa trong kho tri thức ("đồ mặc đi biển"). Giá, tồn kho luôn đọc mới từ DB, không lấy từ kho tri thức
         ArrayNode out = JSON.createArrayNode();
         var prices = shopping.prices();
         java.util.Set<Long> seen = new java.util.HashSet<>();
@@ -285,6 +316,7 @@ public class ChatTools {
             seen.add((long) id);
         }
 
+        // Phần 2: bổ sung kết quả tìm theo tên
         // Tìm theo tên sản phẩm (khớp cả cụm). Tên thường không có màu ("giày màu đen" không ra gì), nên không có
         // kết quả thì bớt dần từ cuối: "giày màu" rồi "giày".
         String used = query.trim().replaceAll("\\s+", " ");
@@ -315,6 +347,7 @@ public class ChatTools {
         return result;
     }
 
+    /** Thêm một sản phẩm vào kết quả và ghi nhớ để gửi thẻ. */
     private void addProduct(ArrayNode out, long id, String name, String category, long min, long max, long stock) {
         found.putIfAbsent((int) id, new Found(name, stock > 0));
         out.addObject()
@@ -365,6 +398,7 @@ public class ChatTools {
         return result;
     }
 
+    /** Thông tin một sản phẩm tìm được bằng ảnh, giá đã trừ khuyến mãi. */
     private static ObjectNode imageProduct(ObjectNode n, ImageSearchResult.Product p, BiFunction<Integer, BigDecimal, SalePrice> prices) {
         n.put("product_id", p.productId()).put("name", p.productName()).put("category", p.categoryName());
         if (p.minPrice() != null) n.put("price_from", vnd(salePrice(prices, p.productId(), p.minPrice())));
@@ -398,6 +432,7 @@ public class ChatTools {
 
     // ------------------------------------------------------------------ Chi tiết sản phẩm
 
+    /** Chi tiết một sản phẩm đang bán: mô tả, giá và tồn kho từng màu / size. */
     ObjectNode getProductJson(int productId) {
         Map<String, Object> p = productId > 0 ? shop.findProduct(productId) : null;
         if (p == null) return JSON.createObjectNode().put("error", "Không tìm thấy sản phẩm đang bán với mã này");
@@ -424,6 +459,7 @@ public class ChatTools {
 
     // ------------------------------------------------------------------ Đơn hàng (SD5, SD6)
 
+    /** Trạng thái đơn -> chữ cho khách. */
     private static final Map<String, String> STATUS =
             Map.of(
                     "AWAITING_PAYMENT", "Chờ thanh toán", "PENDING_CONFIRMATION", "Chờ cửa hàng xác nhận",
@@ -481,6 +517,7 @@ public class ChatTools {
         }
     }
 
+    /** Tên đơn vị vận chuyển để nói với khách. */
     private static String carrierName(String carrier) {
         return "GHN".equals(carrier) ? "Giao Hàng Nhanh" : "SELF".equals(carrier) ? "Cửa hàng tự giao" : carrier;
     }
@@ -593,10 +630,12 @@ public class ChatTools {
         return prices.apply(productId, BigDecimal.valueOf(number(original))).price().longValue();
     }
 
+    /** 180000 -> "180.000 ₫" */
     static String vnd(long amount) {
         return NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(amount) + " ₫";
     }
 
+    /** Gộp khoảng trắng và cắt bớt cho ngắn, để không gửi thừa chữ cho mô hình. */
     private static String shorten(String s, int max) {
         String t = s.replaceAll("\\s+", " ").trim();
         return t.length() > max ? t.substring(0, max) + "…" : t;

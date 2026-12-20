@@ -8,6 +8,7 @@ export function parseUtc(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+// Chữ cái đầu của hai từ đầu trong tên, hiện khi chưa có ảnh đại diện
 export const initials = (name = '') =>
   name
     .trim()
@@ -25,9 +26,11 @@ export const formatMonthYear = (value) => parseUtc(value)?.toLocaleDateString(LO
 export const formatLogDate = (value) =>
   parseUtc(value)?.toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit', year: 'numeric' }) ?? '—'; // ngày/tháng/năm
 
+// Giờ:phút:giây theo múi giờ của người xem
 export const formatTime = (value) =>
   parseUtc(value)?.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) ?? '';
 
+// "Thứ Hai, 30 tháng 11, 2026"
 export function formatToday(date = new Date()) {
   const weekday = date.toLocaleDateString(LOCALE, { weekday: 'long' });
   const rest = date.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' });
@@ -37,6 +40,7 @@ export function formatToday(date = new Date()) {
 // Múi giờ của người xem: số phút lệch về phía đông UTC (Việt Nam = 420)
 export const tzOffsetMinutes = () => -new Date().getTimezoneOffset();
 
+// Nhãn múi giờ của người xem, ví dụ "UTC+7"
 export function tzLabel() {
   const minutes = tzOffsetMinutes();
   const sign = minutes >= 0 ? '+' : '-';
@@ -46,6 +50,7 @@ export function tzLabel() {
   return `UTC${sign}${hours}${rest ? `:${String(rest).padStart(2, '0')}` : ''}`;
 }
 
+// Ngày dạng yyyy-MM-dd để gửi cho API
 export const toYmd = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 

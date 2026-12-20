@@ -35,6 +35,7 @@ export const CameraIcon = ({ size = 20 }) => (
   </Icon>
 );
 
+// Link sang trang sản phẩm; onNavigate để đóng hộp thoại khi khách bấm
 function ProductLink({ product, onNavigate, children, sx }) {
   return (
     <Box component={RouterLink} to={`/shop/products/${product.productId}`} onClick={onNavigate} sx={{ ...linkSx, display: 'block', ...sx }}>
@@ -43,6 +44,7 @@ function ProductLink({ product, onNavigate, children, sx }) {
   );
 }
 
+// Khung sản phẩm nổi bật: mẫu khớp với ảnh, hoặc mẫu gần giống nhất (khi có label)
 function MatchedProduct({ product, detectedColor, onNavigate, label }) {
   return (
     <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
@@ -96,6 +98,7 @@ function MatchedProduct({ product, detectedColor, onNavigate, label }) {
   );
 }
 
+// Lưới các sản phẩm gợi ý
 function Suggestions({ items, onNavigate, title }) {
   if (!items?.length) return null;
   return (
@@ -134,6 +137,7 @@ function Suggestions({ items, onNavigate, title }) {
   );
 }
 
+// Hộp thoại tìm bằng ảnh, đi qua các bước: chọn ảnh (pick) / chụp webcam (camera) -> đang tìm (searching) -> kết quả (result)
 export default function ImageSearchDialog({ open, onClose }) {
   const [phase, setPhase] = useState('pick'); // pick | camera | searching | result
   const [preview, setPreview] = useState('');
@@ -142,8 +146,10 @@ export default function ImageSearchDialog({ open, onClose }) {
   const [dragging, setDragging] = useState(false);
   const cameraRef = useRef(null);
   const fileRef = useRef(null);
+  // Số thứ tự lượt tìm: khách đổi ảnh hoặc đóng hộp thoại thì kết quả của lượt cũ về sau bị bỏ qua
   const requestId = useRef(0);
 
+  // Về bước chọn ảnh và giải phóng ảnh xem trước
   const reset = useCallback(() => {
     requestId.current += 1;
     setPhase('pick');
@@ -159,6 +165,7 @@ export default function ImageSearchDialog({ open, onClose }) {
     if (!open) reset();
   }, [open, reset]);
 
+  // Thu nhỏ ảnh trên trình duyệt, gửi backend tìm rồi hiện kết quả
   const handleFile = async (file) => {
     if (!file) return;
     const id = ++requestId.current;
