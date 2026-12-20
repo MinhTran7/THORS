@@ -299,6 +299,8 @@ public class ChatBot {
         List<Message> messages = chats.messages(c.id(), 0, 0, HISTORY);
         List<Turn> turns = new ArrayList<>();
         for (Message m : messages) {
+            // Tin tự động (chào / ngoài giờ) không phải câu trả lời: bỏ qua, giống ChatRepository.unanswered
+            if (ChatService.AUTO.equals(m.side())) continue;
             boolean user = ChatService.CUSTOMER.equals(m.side());
             if (turns.isEmpty() && !user) continue;
             // Tin phía cửa hàng chỉ đưa phần chữ: nếu đưa cả ghi chú đính kèm, mô hình sẽ bắt chước chép ra cho khách

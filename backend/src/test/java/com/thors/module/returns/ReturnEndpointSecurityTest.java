@@ -17,7 +17,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * API quản lý hoàn hàng chỉ dành cho nội bộ (OWNER / ADMIN / STAFF): khách hàng không xem được
+ * API quản lý hoàn hàng chỉ dành cho chủ cửa hàng (OWNER, theo SecurityConfig): khách hàng không xem được
  * yêu cầu hoàn (có STK ngân hàng) của người khác. Luồng khách / khách vãng lai vẫn mở như cũ.
  */
 @SpringBootTest

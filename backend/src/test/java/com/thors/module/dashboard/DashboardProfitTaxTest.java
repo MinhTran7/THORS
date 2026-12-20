@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,7 +38,7 @@ class DashboardProfitTaxTest {
                 "jdbc:h2:mem:dashp_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("dashboard-schema.sql")).execute(dataSource);
         db = new H2JdbcTemplate(dataSource);
-        service = new DashboardService(db, mock(WarehouseInventory.class));
+        service = new DashboardService(db, InventoryStub.noLedgerCosts());
     }
 
     @SuppressWarnings("unchecked")
@@ -65,6 +66,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-021: Monthly view groups revenue by month")
     void monthlyGroupsByMonth() {
         var result = service.summary(account(1, "OWNER"), LocalDate.of(2026, 10, 1), LocalDate.of(2026, 11, 30), true);
         var buckets = list(result, "daily");
@@ -78,6 +80,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-022: An order before 07:00 VN time counts on the Vietnam day")
     void orderBeforeSevenAmBelongsToVietnamDay() {
         paidOrder(20, "2026-11-04 18:00:00", "COMPLETED", "PAID", 50_000); // 01:00 ngày 05/11 giờ VN
 
@@ -87,6 +90,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-023: A cancelled paid order is not revenue")
     void cancelledPaidOrderIsNotRevenue() {
         paidOrder(20, "2026-11-03 09:00:00", "CANCELLED", "REFUND_PENDING", 500_000);
 
@@ -94,6 +98,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-024: Years list only years with revenue, newest first")
     void yearsListsYearsWithRevenue() {
         paidOrder(20, "2025-03-03 09:00:00", "COMPLETED", "PAID", 50_000);
 
@@ -101,6 +106,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-025: Profit without cost price counts missing items")
     void profitWithoutCostBasisCountsMissingItems() {
         var sales = map(owner(), "sales");
 
@@ -110,6 +116,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-026: Profit uses the average receipt cost")
     void profitUsesReceiptAverageCost() {
         db.update("INSERT INTO stock_receipt_item VALUES (100, 10, 60000), (102, 10, 200000)");
 
@@ -122,6 +129,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-027: Family member gets no profit and no tax")
     void familyMemberHasNoProfitNorTax() {
         var result = service.summary(account(2, "FAMILY_MEMBER"), FROM, TO);
 
@@ -130,6 +138,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-028: Yearly revenue up to 1 billion is tax exempt")
     void taxExemptUpToOneBillion() {
         var tax = map(owner(), "tax");
 
@@ -140,6 +149,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-029: Revenue between 1 and 3 billion picks the cheaper tax method")
     void taxBetweenOneAndThreeBillionPicksCheaperMethod() {
         paidOrder(20, "2026-05-05 09:00:00", "COMPLETED", "PAID", 2_000_000_000L);
 
@@ -153,6 +163,7 @@ class DashboardProfitTaxTest {
     }
 
     @Test
+    @DisplayName("UTC-DSH-030: Revenue above 3 billion is taxed on profit")
     void taxAboveThreeBillionUsesProfit() {
         paidOrder(20, "2026-05-05 09:00:00", "COMPLETED", "PAID", 4_000_000_000L);
 

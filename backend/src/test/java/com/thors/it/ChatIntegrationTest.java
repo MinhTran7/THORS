@@ -487,7 +487,7 @@ class ChatIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("IT-CHAT-10: Khách không vào được trang chat của cửa hàng")
     void itChat10() throws Exception {
-        error(get("/api/chat/conversations", login(customer)), 403, "ROLE", "Chỉ cửa hàng xem được tin nhắn của khách.");
+        error(get("/api/chat/conversations", login(customer)), 403, "FORBIDDEN", "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
     }
 
     @Test
@@ -526,8 +526,8 @@ class ChatIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("IT-CHAT-14: Family Member không sửa được cài đặt")
     void itChat14() throws Exception {
-        error(put("/api/chat/settings", Map.of("chatGreeting", "Hi"), login(family)), 403, "ROLE",
-                "Chỉ chủ cửa hàng được sửa tin nhắn tự động.");
+        error(put("/api/chat/settings", Map.of("chatGreeting", "Hi"), login(family)), 403, "FORBIDDEN",
+                "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
         assertEquals(0, count("SELECT COUNT(*) FROM website_setting WHERE setting_key = 'chatGreeting'"));
     }
 

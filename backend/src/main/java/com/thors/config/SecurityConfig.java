@@ -178,7 +178,7 @@ public class SecurityConfig {
                                                 .requestMatchers(HttpMethod.GET, "/api/categories/*/direct-products")
                                                 .hasRole("OWNER")
                                                 .requestMatchers(HttpMethod.GET, "/api/categories", "/api/categories/**")
-                                                .hasAnyRole("OWNER", "FAMILY_MEMBER", "STAFF")
+                                                .hasAnyRole("OWNER", "FAMILY_MEMBER")
                                                 // Khuyến mãi: khách chỉ xem voucher của mình lúc thanh toán (GET danh sách)
                                                 .requestMatchers(HttpMethod.GET, "/api/promotions")
                                                 .hasAnyRole("OWNER", "CUSTOMER")
@@ -234,9 +234,9 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/dashboard/**")
                                                 .hasAnyRole("OWNER", "FAMILY_MEMBER")
                                                 // Xem danh sách/chi tiết sản phẩm quản trị (gồm sản phẩm ẩn, tồn thật):
-                                                // Owner, Family Member, Staff (POS, Facebook, khuyến mãi, tra cứu kho). Khách dùng /api/shop/**
+                                                // Owner, Family Member (POS, Facebook, khuyến mãi, tra cứu kho). Khách dùng /api/shop/**
                                                 .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/**")
-                                                .hasAnyRole("OWNER", "FAMILY_MEMBER", "STAFF")
+                                                .hasAnyRole("OWNER", "FAMILY_MEMBER")
                                                 // Tạo danh mục: cả Family Member (hộp thoại tạo nhanh khi lập phiếu kho)
                                                 .requestMatchers(HttpMethod.POST, "/api/categories")
                                                 .hasAnyRole("OWNER", "FAMILY_MEMBER")

@@ -54,7 +54,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Unit test cho chức năng "Bán tại quầy" (InStoreSalesService, InStoreSaleCompleter, InStoreSalesScheduler,
- * InStoreSalesRepository.colorImage), viết theo sheet "InStoreSales" của Report-5.1_Unit Test (UTC-POS-001..).
+ * InStoreSalesRepository.colorImage), viết theo sheet "InStoreSales" của Report-5.1_Unit Test (UTC-POS-001..100).
  * Mỗi test mang đúng mã Test Case ID trong sheet.
  */
 @DisplayName("Bán tại quầy - Unit Test")
@@ -65,7 +65,6 @@ class InStoreSalesUnitTest {
     static final String RID = "req-12345678";
     static final Account OWNER = account(1, "OWNER");
     static final Account FAMILY = account(2, "FAMILY_MEMBER");
-    static final Account STAFF = account(3, "STAFF");
 
     // Tài khoản người bán theo vai trò
     static Account account(int id, String role) {
@@ -661,20 +660,26 @@ class InStoreSalesUnitTest {
             assertEquals(2, onlyLine(d).reservedQuantity());
             assertEquals(d.orderNumber(), r.orderNumber());
             assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 5)), r.lines());
+            assertEquals(1200, r.holdSeconds());
         }
 
         @Test
         @DisplayName("UTC-POS-042: Tăng số lượng, cộng cả hàng tab đang giữ")
         void pos042() {
             InStoreOrder d = draft(1, 2);
+            ReflectionTestUtils.setField(d, "orderDate", ShopTime.nowUtc().minusMinutes(15));
             hasDraft(d);
             stock(shirt(3));
+            LocalDateTime before = ShopTime.nowUtc();
 
             HoldDraftResponse r = hold(OWNER, item(101, 4));
 
             assertSame(d, saved());
             assertEquals(4, onlyLine(d).quantity());
             assertEquals(List.of(new HoldDraftResponse.Line(101, 4, 5)), r.lines());
+            assertEquals(1200, r.holdSeconds());
+            // Đổi giỏ thì đồng hồ giữ hàng 20 phút tính lại từ bây giờ
+            assertFalse(((LocalDateTime) field(d, "orderDate")).isBefore(before));
         }
 
         @Test
@@ -752,6 +757,66 @@ class InStoreSalesUnitTest {
             money(270000, line.total());
             assertNull(field(line, "promotionId"));
         }
+
+        // Bấm "Tiếp tục giữ" (fit = true) cho tab "tab-0001"
+        HoldDraftResponse renew(ItemRequest... items) {
+            return service.holdDraft(OWNER, "tab-0001", new HoldDraftRequest(List.of(items), true));
+        }
+
+        @Test
+        @DisplayName("UTC-POS-051: Tiếp tục giữ: dòng thiếu hàng giảm về số còn bán được")
+        void pos051() {
+            InStoreOrder d = draft(1, 2);
+            hasDraft(d);
+            stock(shirt(1));
+
+            HoldDraftResponse r = renew(item(101, 5));
+
+            assertSame(d, saved());
+            assertEquals(3, onlyLine(d).quantity());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 3, 3)), r.lines());
+            assertEquals(1200, r.holdSeconds());
+        }
+
+        @Test
+        @DisplayName("UTC-POS-052: Tiếp tục giữ: bỏ dòng đã ngừng bán, không báo lỗi")
+        void pos052() {
+            stock(new Variant(102, 11, "Quần jean", "32", "Xanh", vnd(300000), 3, false));
+
+            HoldDraftResponse r = renew(item(101, 2), item(102, 1));
+
+            InStoreOrderItem line = onlyLine(saved());
+            assertEquals(101, line.detailId());
+            assertEquals(2, line.quantity());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 5)), r.lines());
+        }
+
+        @Test
+        @DisplayName("UTC-POS-053: Tiếp tục giữ: mọi dòng đều hết hàng thì không giữ gì")
+        void pos053() {
+            stock(shirt(1));
+            defects.put(101, 1);
+
+            HoldDraftResponse r = renew(item(101, 2));
+
+            assertEquals(new HoldDraftResponse(null, List.of(), 0), r);
+            verify(orders, never()).save(any());
+            verify(orders, never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("UTC-POS-054: Tiếp tục giữ: hóa đơn chờ cũ có mọi dòng đã ngừng bán thì bị xóa")
+        void pos054() {
+            InStoreOrder d = draft(1, 2);
+            hasDraft(d);
+            stock(new Variant(101, 10, "Áo thun", "M", "Đen", vnd(150000), 0, false));
+
+            HoldDraftResponse r = renew(item(101, 2));
+
+            verify(orders).delete(d);
+            verify(orders, never()).save(any());
+            assertEquals(new HoldDraftResponse(null, List.of(), 0), r);
+        }
     }
 
     @Nested
@@ -759,8 +824,8 @@ class InStoreSalesUnitTest {
     class ReleaseDraftTests extends ServiceTests {
 
         @Test
-        @DisplayName("UTC-POS-051: Bỏ hóa đơn chờ của tab")
-        void pos051() {
+        @DisplayName("UTC-POS-055: Bỏ hóa đơn chờ của tab")
+        void pos055() {
             InStoreOrder d = draft(1, 2);
             hasDraft(d);
 
@@ -772,16 +837,16 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-052: draftKey rỗng thì không làm gì")
-        void pos052() {
+        @DisplayName("UTC-POS-056: draftKey rỗng thì không làm gì")
+        void pos056() {
             service.releaseDraft(OWNER, "  ");
 
             verifyNoInteractions(warehouse, orders);
         }
 
         @Test
-        @DisplayName("UTC-POS-053: Hóa đơn chờ của người bán khác")
-        void pos053() {
+        @DisplayName("UTC-POS-057: Hóa đơn chờ của người bán khác")
+        void pos057() {
             hasDraft(draft(2, 2));
 
             api(403, "FORBIDDEN", BAD_DATA, () -> service.releaseDraft(OWNER, "tab-0001"));
@@ -794,8 +859,8 @@ class InStoreSalesUnitTest {
     class ReleaseIdleDraftsTests extends ServiceTests {
 
         @Test
-        @DisplayName("UTC-POS-054: Xóa các hóa đơn chờ quá 20 phút không thao tác")
-        void pos054() {
+        @DisplayName("UTC-POS-058: Xóa các hóa đơn chờ quá 20 phút không thao tác")
+        void pos058() {
             List<InStoreOrder> idle = List.of(draft(1, 1), draft(3, 2));
             when(orders.lockIdleDrafts(eq(InStoreOrder.DRAFT_KEY), any())).thenReturn(idle);
             LocalDateTime before = ShopTime.nowUtc().minusMinutes(20);
@@ -830,8 +895,8 @@ class InStoreSalesUnitTest {
     class CancelTests extends TransferTests {
 
         @Test
-        @DisplayName("UTC-POS-055: Hủy đơn chờ chuyển khoản, trả hàng về kho")
-        void pos055() {
+        @DisplayName("UTC-POS-059: Hủy đơn chờ chuyển khoản, trả hàng về kho")
+        void pos059() {
             assertEquals(50, service.cancel(OWNER, 50, null).orderId());
 
             InOrder order = inOrder(payOS, sales);
@@ -844,8 +909,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-056: Hủy đơn và giữ lại hàng vào giỏ của tab")
-        void pos056() {
+        @DisplayName("UTC-POS-060: Hủy đơn và giữ lại hàng vào giỏ của tab")
+        void pos060() {
             service.cancel(OWNER, 50, "tab-0001");
 
             assertTrue(pending.isCancelled());
@@ -856,8 +921,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-057: payOS báo khách đã trả thì không hủy")
-        void pos057() {
+        @DisplayName("UTC-POS-061: payOS báo khách đã trả thì không hủy")
+        void pos061() {
             when(payOS.cancelPaymentLink(OWNER, 50)).thenReturn(true);
 
             service.cancel(OWNER, 50, null);
@@ -867,8 +932,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-058: Đơn không còn chờ chuyển khoản")
-        void pos058() {
+        @DisplayName("UTC-POS-062: Đơn không còn chờ chuyển khoản")
+        void pos062() {
             when(orders.isAwaitingTransfer(50)).thenReturn(false);
 
             assertEquals(50, service.cancel(OWNER, 50, null).orderId());
@@ -877,8 +942,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-059: draftKey không hợp lệ")
-        void pos059() {
+        @DisplayName("UTC-POS-063: draftKey không hợp lệ")
+        void pos063() {
             api(400, "INVALID_SALE", BAD_DATA, () -> service.cancel(OWNER, 50, "bad"));
             verify(payOS, never()).cancelPaymentLink(any(), anyInt());
             assertTrue(pending.isAwaitingPayment());
@@ -890,8 +955,8 @@ class InStoreSalesUnitTest {
     class SimulateTransferPaidTests extends TransferTests {
 
         @Test
-        @DisplayName("UTC-POS-060: Giả lập khách đã chuyển khoản")
-        void pos060() {
+        @DisplayName("UTC-POS-064: Giả lập khách đã chuyển khoản")
+        void pos064() {
             assertEquals(50, service.simulateTransferPaid(OWNER, 50).orderId());
 
             InOrder order = inOrder(payOS, warehouse, orderRecords, orderService);
@@ -902,8 +967,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-061: payOS báo khách đã trả thật thì không ghi thêm")
-        void pos061() {
+        @DisplayName("UTC-POS-065: payOS báo khách đã trả thật thì không ghi thêm")
+        void pos065() {
             when(payOS.cancelPaymentLink(OWNER, 50)).thenReturn(true);
 
             service.simulateTransferPaid(OWNER, 50);
@@ -913,8 +978,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-062: Đơn không còn chờ chuyển khoản")
-        void pos062() {
+        @DisplayName("UTC-POS-066: Đơn không còn chờ chuyển khoản")
+        void pos066() {
             when(orders.isAwaitingTransfer(50)).thenReturn(false);
 
             service.simulateTransferPaid(OWNER, 50);
@@ -929,8 +994,8 @@ class InStoreSalesUnitTest {
     class KeepTransferTests extends TransferTests {
 
         @Test
-        @DisplayName("UTC-POS-063: Gia hạn giữ hàng thêm 20 phút")
-        void pos063() {
+        @DisplayName("UTC-POS-067: Gia hạn giữ hàng thêm 20 phút")
+        void pos067() {
             LocalDateTime before = ShopTime.nowUtc().plusMinutes(20);
 
             assertEquals(50, service.keepTransfer(50).orderId());
@@ -941,8 +1006,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-064: Đơn không còn chờ chuyển khoản")
-        void pos064() {
+        @DisplayName("UTC-POS-068: Đơn không còn chờ chuyển khoản")
+        void pos068() {
             when(orders.isAwaitingTransfer(50)).thenReturn(false);
 
             service.keepTransfer(50);
@@ -957,8 +1022,8 @@ class InStoreSalesUnitTest {
     class ExpireTransferTests extends TransferTests {
 
         @Test
-        @DisplayName("UTC-POS-065: Tìm đơn chờ chuyển khoản quá hạn")
-        void pos065() {
+        @DisplayName("UTC-POS-069: Tìm đơn chờ chuyển khoản quá hạn")
+        void pos069() {
             when(orders.findExpiredTransfers(eq(InStoreOrder.SALE_KEY), any(), any())).thenReturn(List.of(pending));
 
             assertEquals(List.of(pending), service.findExpiredTransfers());
@@ -970,8 +1035,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-066: Tự hủy đơn quá hạn, không giữ lại hàng")
-        void pos066() {
+        @DisplayName("UTC-POS-070: Tự hủy đơn quá hạn, không giữ lại hàng")
+        void pos070() {
             service.expireTransfer(OWNER, 50);
 
             verify(sales).failPendingPayments(50, "Hết thời gian chờ chuyển khoản");
@@ -988,8 +1053,8 @@ class InStoreSalesUnitTest {
         final LocalDate to = LocalDate.of(2026, 12, 14);
 
         @Test
-        @DisplayName("UTC-POS-067: Lọc theo từ khóa, ngày, người bán, phương thức và phân trang")
-        void pos067() {
+        @DisplayName("UTC-POS-071: Lọc theo từ khóa, ngày, người bán, phương thức và phân trang")
+        void pos071() {
             Filter filter = new Filter("POS-1", from, to, 3, InStoreOrder.TRANSFER);
             List<InStoreSalePageResponse.Item> items = List.of(
                     new InStoreSalePageResponse.Item(50, NUMBER, LocalDateTime.of(2026, 12, 14, 9, 0), "User 3", vnd(300000), "ONLINE"));
@@ -1002,8 +1067,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-068: Bộ lọc rỗng thì không lọc")
-        void pos068() {
+        @DisplayName("UTC-POS-072: Bộ lọc rỗng thì không lọc")
+        void pos072() {
             service.listSales("   ", null, null, 0, "", 0, 20);
 
             Filter none = new Filter(null, null, null, null, null);
@@ -1012,16 +1077,16 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-069: Trang âm và cỡ trang 100")
-        void pos069() {
+        @DisplayName("UTC-POS-073: Trang âm và cỡ trang 100")
+        void pos073() {
             service.listSales(null, null, null, null, null, -1, 100);
 
             verify(sales).findSales(any(), eq(50), eq(0L));
         }
 
         @Test
-        @DisplayName("UTC-POS-070: Cỡ trang 0")
-        void pos070() {
+        @DisplayName("UTC-POS-074: Cỡ trang 0")
+        void pos074() {
             when(sales.countSales(any())).thenReturn(3L);
 
             InStoreSalePageResponse page = service.listSales(null, null, null, null, null, 1, 0);
@@ -1031,22 +1096,23 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-071: Từ ngày sau đến ngày")
-        void pos071() {
+        @DisplayName("UTC-POS-075: Từ ngày sau đến ngày")
+        void pos075() {
             api(400, "INVALID_SALE", "Từ ngày không được sau đến ngày.",
                     () -> service.listSales(null, to, from, null, null, 0, 20));
             verify(sales, never()).countSales(any());
+            verify(sales, never()).findSales(any(), anyInt(), anyLong());
         }
 
         @Test
-        @DisplayName("UTC-POS-072: Phương thức thanh toán không hợp lệ")
-        void pos072() {
+        @DisplayName("UTC-POS-076: Phương thức thanh toán không hợp lệ")
+        void pos076() {
             api(400, "INVALID_SALE", BAD_DATA, () -> service.listSales(null, null, null, null, "CARD", 0, 20));
         }
 
         @Test
-        @DisplayName("UTC-POS-073: Không có hóa đơn nào")
-        void pos073() {
+        @DisplayName("UTC-POS-077: Không có hóa đơn nào")
+        void pos077() {
             when(sales.countSales(any())).thenReturn(0L);
 
             InStoreSalePageResponse page = service.listSales(null, null, null, null, null, 0, 20);
@@ -1061,8 +1127,8 @@ class InStoreSalesUnitTest {
     class GetSaleTests extends ServiceTests {
 
         @Test
-        @DisplayName("UTC-POS-074: Chi tiết hóa đơn")
-        void pos074() {
+        @DisplayName("UTC-POS-078: Chi tiết hóa đơn")
+        void pos078() {
             assertEquals(detail(50), service.getSale(50));
             InOrder order = inOrder(orders, sales);
             order.verify(orders).flush();
@@ -1070,8 +1136,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-075: Không có hóa đơn")
-        void pos075() {
+        @DisplayName("UTC-POS-079: Không có hóa đơn")
+        void pos079() {
             when(sales.findSale(99)).thenReturn(Optional.empty());
 
             api(404, "NOT_FOUND", "Không tìm thấy thông tin hóa đơn.", () -> service.getSale(99));
@@ -1084,8 +1150,8 @@ class InStoreSalesUnitTest {
         final LocalDate day = LocalDate.of(2026, 12, 14);
 
         @Test
-        @DisplayName("UTC-POS-076: Chủ cửa hàng xem tổng thu cả cửa hàng trong ngày")
-        void pos076() {
+        @DisplayName("UTC-POS-080: Chủ cửa hàng xem tổng thu cả cửa hàng trong ngày")
+        void pos080() {
             PaymentSummary summary = new PaymentSummary(vnd(500000), 2, vnd(300000), 1);
             when(sales.paymentSummary(any(), any(), any())).thenReturn(summary);
 
@@ -1094,16 +1160,16 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-077: Nhân viên chỉ xem đơn của mình")
-        void pos077() {
-            service.paymentSummary(STAFF, day, day);
+        @DisplayName("UTC-POS-081: Thành viên gia đình chỉ xem đơn của mình")
+        void pos081() {
+            service.paymentSummary(FAMILY, day, day);
 
-            verify(sales).paymentSummary(any(), any(), eq(3));
+            verify(sales).paymentSummary(any(), any(), eq(2));
         }
 
         @Test
-        @DisplayName("UTC-POS-078: Không chọn ngày thì lấy hôm nay")
-        void pos078() {
+        @DisplayName("UTC-POS-082: Không chọn ngày thì lấy hôm nay")
+        void pos082() {
             LocalDate today = ShopTime.today();
 
             service.paymentSummary(FAMILY, null, null);
@@ -1112,16 +1178,16 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-079: Chỉ chọn đến ngày thì từ ngày = đến ngày")
-        void pos079() {
+        @DisplayName("UTC-POS-083: Chỉ chọn đến ngày thì từ ngày = đến ngày")
+        void pos083() {
             service.paymentSummary(OWNER, null, day);
 
             verify(sales).paymentSummary(LocalDateTime.of(2026, 12, 13, 17, 0), LocalDateTime.of(2026, 12, 14, 17, 0), null);
         }
 
         @Test
-        @DisplayName("UTC-POS-080: Từ ngày sau đến ngày")
-        void pos080() {
+        @DisplayName("UTC-POS-084: Từ ngày sau đến ngày")
+        void pos084() {
             api(400, "INVALID_SALE", "Từ ngày không được sau đến ngày.",
                     () -> service.paymentSummary(OWNER, day.plusDays(1), day));
         }
@@ -1132,8 +1198,8 @@ class InStoreSalesUnitTest {
     class VariantSalesTests extends ServiceTests {
 
         @Test
-        @DisplayName("UTC-POS-081: Giá sau khuyến mãi và số còn bán được (trừ hàng lỗi)")
-        void pos081() {
+        @DisplayName("UTC-POS-085: Giá sau khuyến mãi và số còn bán được (trừ hàng lỗi)")
+        void pos085() {
             Map<Integer, VariantStock> stocks = new LinkedHashMap<>();
             stocks.put(101, new VariantStock(vnd(150000), 5));
             stocks.put(103, new VariantStock(vnd(200000), 2));
@@ -1151,8 +1217,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-082: Hàng lỗi nhiều hơn tồn thì còn 0")
-        void pos082() {
+        @DisplayName("UTC-POS-086: Hàng lỗi nhiều hơn tồn thì còn 0")
+        void pos086() {
             when(sales.findVariantStocks(10)).thenReturn(Map.of(101, new VariantStock(vnd(150000), 1)));
             defects.put(101, 3);
 
@@ -1160,8 +1226,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-083: Giá gốc và giá khuyến mãi của mọi biến thể")
-        void pos083() {
+        @DisplayName("UTC-POS-087: Giá gốc và giá khuyến mãi của mọi biến thể")
+        void pos087() {
             Map<Integer, VariantPrice> prices = new LinkedHashMap<>();
             prices.put(101, new VariantPrice(10, vnd(150000)));
             prices.put(102, new VariantPrice(11, vnd(300000)));
@@ -1209,8 +1275,8 @@ class InStoreSalesUnitTest {
     class CompleteTests extends CompleterTests {
 
         @Test
-        @DisplayName("UTC-POS-084: Chốt đơn tiền mặt: trừ kho, ghi thanh toán")
-        void pos084() {
+        @DisplayName("UTC-POS-088: Chốt đơn tiền mặt: trừ kho, ghi thanh toán")
+        void pos088() {
             InStoreOrder o = given(order(50, "pos:" + RID, 1, "CASH", 2, 0));
 
             completer.complete(50, "CASH");
@@ -1227,8 +1293,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-085: Đơn 0đ không ghi thanh toán")
-        void pos085() {
+        @DisplayName("UTC-POS-089: Đơn 0đ không ghi thanh toán")
+        void pos089() {
             InStoreOrder o = given(order(50, "pos:" + RID, 1, "CASH", 2, 300000));
 
             completer.complete(50, "CASH");
@@ -1239,8 +1305,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-086: Đơn không còn chờ thanh toán")
-        void pos086() {
+        @DisplayName("UTC-POS-090: Đơn không còn chờ thanh toán")
+        void pos090() {
             InStoreOrder o = order(50, "pos:" + RID, 1, "CASH", 2, 0);
             o.complete("CASH", ShopTime.nowUtc());
             given(o);
@@ -1250,8 +1316,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-087: Không có đơn")
-        void pos087() {
+        @DisplayName("UTC-POS-091: Không có đơn")
+        void pos091() {
             when(orders.lockById(99)).thenReturn(Optional.empty());
 
             api(404, "NOT_FOUND", BAD_DATA, () -> completer.complete(99, "CASH"));
@@ -1263,8 +1329,8 @@ class InStoreSalesUnitTest {
     class OnTransferPaidTests extends CompleterTests {
 
         @Test
-        @DisplayName("UTC-POS-088: Khách đã chuyển khoản thì chốt đơn")
-        void pos088() {
+        @DisplayName("UTC-POS-092: Khách đã chuyển khoản thì chốt đơn")
+        void pos092() {
             InStoreOrder o = given(order(50, "pos:" + RID, 1, InStoreOrder.TRANSFER, 2, 0));
 
             completer.onTransferPaid(50);
@@ -1276,8 +1342,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-089: Khách chuyển khoản sau khi đơn đã hủy")
-        void pos089() {
+        @DisplayName("UTC-POS-093: Khách chuyển khoản sau khi đơn đã hủy")
+        void pos093() {
             InStoreOrder o = order(50, "pos:" + RID, 1, InStoreOrder.TRANSFER, 2, 0);
             o.cancel("Hết thời gian chờ chuyển khoản", ShopTime.nowUtc());
             given(o);
@@ -1290,8 +1356,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-090: Không có đơn")
-        void pos090() {
+        @DisplayName("UTC-POS-094: Không có đơn")
+        void pos094() {
             when(orders.lockById(99)).thenReturn(Optional.empty());
 
             assertDoesNotThrow(() -> completer.onTransferPaid(99));
@@ -1316,25 +1382,24 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-091: Lỗi ở một đơn không làm dừng các đơn khác")
-        void pos091() {
-            Account seller4 = account(4, "STAFF");
+        @DisplayName("UTC-POS-095: Lỗi ở một đơn không làm dừng các đơn khác")
+        void pos095() {
             when(service.findExpiredTransfers()).thenReturn(List.of(
-                    order(50, "pos:a1234567", 3, InStoreOrder.TRANSFER, 1, 0),
-                    order(51, "pos:b1234567", 4, InStoreOrder.TRANSFER, 1, 0)));
-            when(accounts.byId(3)).thenReturn(Optional.of(STAFF));
-            when(accounts.byId(4)).thenReturn(Optional.of(seller4));
-            doThrow(new IllegalStateException("payOS lỗi")).when(service).expireTransfer(STAFF, 50);
+                    order(50, "pos:a1234567", 2, InStoreOrder.TRANSFER, 1, 0),
+                    order(51, "pos:b1234567", 1, InStoreOrder.TRANSFER, 1, 0)));
+            when(accounts.byId(2)).thenReturn(Optional.of(FAMILY));
+            when(accounts.byId(1)).thenReturn(Optional.of(OWNER));
+            doThrow(new IllegalStateException("payOS lỗi")).when(service).expireTransfer(FAMILY, 50);
 
             assertDoesNotThrow(() -> scheduler.releaseIdleHolds());
 
             verify(service).releaseIdleDrafts();
-            verify(service).expireTransfer(seller4, 51);
+            verify(service).expireTransfer(OWNER, 51);
         }
 
         @Test
-        @DisplayName("UTC-POS-092: Lỗi khi trả hàng hóa đơn chờ thì dừng lượt này")
-        void pos092() {
+        @DisplayName("UTC-POS-096: Lỗi khi trả hàng hóa đơn chờ thì dừng lượt này")
+        void pos096() {
             when(service.releaseIdleDrafts()).thenThrow(new IllegalStateException("DB lỗi"));
 
             assertDoesNotThrow(() -> scheduler.releaseIdleHolds());
@@ -1351,28 +1416,28 @@ class InStoreSalesUnitTest {
         final List<String> images = List.of("a.jpg", "b.jpg");
 
         @Test
-        @DisplayName("UTC-POS-093: Chọn ảnh đúng màu (không phân biệt dấu, hoa thường)")
-        void pos093() {
+        @DisplayName("UTC-POS-097: Chọn ảnh đúng màu (không phân biệt dấu, hoa thường)")
+        void pos097() {
             assertEquals("b.jpg", InStoreSalesRepository.colorImage(images,
                     "{\"imageColors\": {\"a.jpg\": \"Trắng\", \"b.jpg\": \"Đen\"}}", "đen"));
         }
 
         @Test
-        @DisplayName("UTC-POS-094: Không có ảnh đúng màu thì lấy ảnh chính")
-        void pos094() {
+        @DisplayName("UTC-POS-098: Không có ảnh đúng màu thì lấy ảnh chính")
+        void pos098() {
             assertEquals("a.jpg", InStoreSalesRepository.colorImage(images,
                     "{\"imageColors\": {\"b.jpg\": \"Đen\"}}", "Xanh"));
         }
 
         @Test
-        @DisplayName("UTC-POS-095: Sản phẩm không có ảnh")
-        void pos095() {
+        @DisplayName("UTC-POS-099: Sản phẩm không có ảnh")
+        void pos099() {
             assertNull(InStoreSalesRepository.colorImage(List.of(), "{}", "Đen"));
         }
 
         @Test
-        @DisplayName("UTC-POS-096: Mô tả không phải JSON thì lấy ảnh chính")
-        void pos096() {
+        @DisplayName("UTC-POS-100: Mô tả không phải JSON thì lấy ảnh chính")
+        void pos100() {
             assertEquals("a.jpg", InStoreSalesRepository.colorImage(images, "Áo thun cotton", "Đen"));
         }
     }

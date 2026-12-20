@@ -607,7 +607,7 @@ public class DashboardService {
                         + " WHERE p.status = 'ACTIVE' AND d.status = 'ACTIVE' AND d.online_sales_enabled = 1"));
         shop.put("activeMembers", count(
                 "SELECT COUNT(*) FROM `user` u"
-                        + " WHERE u.role IN ('FAMILY_MEMBER','STAFF') AND u.account_status = 'ACTIVE'"));
+                        + " WHERE u.role = 'FAMILY_MEMBER' AND u.account_status = 'ACTIVE'"));
         return shop;
     }
 

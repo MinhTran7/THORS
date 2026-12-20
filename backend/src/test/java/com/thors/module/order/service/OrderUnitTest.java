@@ -55,6 +55,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,15 +68,19 @@ import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Unit test cho chức năng "Đơn hàng online & giao hàng" (OrderService, DeliveryProofService, GhnShippingService,
  * GhnStatusService, GhnController, GhnWebhookController, GhnTrackingScheduler, OrderScheduler), viết theo sheet
- * "Order" của Report-5.1_Unit Test (UTC-ORD-001..188). Mỗi test mang đúng mã Test Case ID trong sheet.
+ * "Order" của Report-5.1_Unit Test (UTC-ORD-001..193). Mỗi test mang đúng mã Test Case ID trong sheet.
  */
 @DisplayName("Đơn hàng - Unit Test")
 class OrderUnitTest {
@@ -2204,6 +2211,92 @@ class OrderUnitTest {
             service.onOnlinePaymentPaid(16);
             verify(inStore).onTransferPaid(16);
             verify(orders, never()).markOnlinePaid(anyInt());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // OrderRepository: lọc nguồn đơn (chạy SQL thật trên H2, schema v4)
+    // ------------------------------------------------------------------
+
+    /**
+     * Đơn gắn tài khoản CUSTOMER là đơn web, đơn gắn tài khoản cửa hàng (Social POS tạo hộ khách Facebook) là
+     * đơn Facebook. Dùng chung it-v4-schema.sql với test tích hợp để không lệch khi bảng thay đổi.
+     */
+    @Nested
+    @DisplayName("OrderRepository.search / countByStatus - lọc nguồn đơn")
+    class SourceFilter {
+        OrderRepository orders;
+
+        @BeforeEach
+        void setUp() {
+            var dataSource = new DriverManagerDataSource("jdbc:h2:mem:source_" + UUID.randomUUID()
+                    + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+            new ResourceDatabasePopulator(new ClassPathResource("it-v4-schema.sql")).execute(dataSource);
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            db.update("""
+                    INSERT INTO `user` (user_id, role, full_name, email, password_hash)
+                    VALUES (10, 'CUSTOMER', 'Khach', 'khach@thors.vn', 'x'),
+                           (20, 'OWNER', 'Chu shop', 'owner@thors.vn', 'x'),
+                           (30, 'FAMILY_MEMBER', 'Nguoi nha', 'family@thors.vn', 'x')""");
+            // 2 đơn web của khách, 2 đơn Facebook do cửa hàng tạo, 1 đơn tại quầy không thuộc danh sách online
+            db.update("""
+                    INSERT INTO orders (order_id, order_number, order_type, user_id, order_status, payment_method,
+                      payment_status, items_amount, total_amount)
+                    VALUES (1, 'ORD-W1', 'Online', 10, 'PENDING_CONFIRMATION', 'COD', 'UNPAID', 100, 100),
+                           (2, 'ORD-W2', 'Online', 10, 'COMPLETED', 'COD', 'PAID', 100, 100),
+                           (3, 'ORD-FB1', 'Online', 20, 'PENDING_CONFIRMATION', 'COD', 'UNPAID', 100, 100),
+                           (4, 'ORD-FB2', 'Online', 30, 'SHIPPING', 'COD', 'UNPAID', 100, 100),
+                           (5, 'ORD-S1', 'In-Store', 30, 'COMPLETED', 'CASH', 'PAID', 100, 100)""");
+            orders = new OrderRepository(db);
+        }
+
+        Slice search(List<String> statuses, String source) {
+            return orders.search(null, "Online", statuses, null, null, null, null, source, 0, 20);
+        }
+
+        Set<String> numbers(Slice slice) {
+            return slice.items().stream().map(ListItem::orderNumber).collect(Collectors.toSet());
+        }
+
+        @Test
+        @DisplayName("UTC-ORD-189: Không lọc nguồn: trả về mọi đơn online, không tính đơn tại quầy")
+        void utcOrd189() {
+            Slice all = search(null, null);
+            assertEquals(4, all.total());
+            assertEquals(Set.of("ORD-W1", "ORD-W2", "ORD-FB1", "ORD-FB2"), numbers(all));
+        }
+
+        @Test
+        @DisplayName("UTC-ORD-190: Nguồn WEB: chỉ đơn do tài khoản khách đặt")
+        void utcOrd190() {
+            Slice web = search(null, "WEB");
+            assertEquals(2, web.total());
+            assertEquals(Set.of("ORD-W1", "ORD-W2"), numbers(web));
+        }
+
+        @Test
+        @DisplayName("UTC-ORD-191: Nguồn FACEBOOK: chỉ đơn do tài khoản cửa hàng tạo")
+        void utcOrd191() {
+            Slice facebook = search(null, "FACEBOOK");
+            assertEquals(2, facebook.total());
+            assertEquals(Set.of("ORD-FB1", "ORD-FB2"), numbers(facebook));
+        }
+
+        @Test
+        @DisplayName("UTC-ORD-192: Lọc nguồn kết hợp lọc trạng thái")
+        void utcOrd192() {
+            assertEquals(1, search(List.of("PENDING_CONFIRMATION"), "FACEBOOK").total());
+        }
+
+        @Test
+        @DisplayName("UTC-ORD-193: Đếm đơn theo trạng thái có áp dụng lọc nguồn")
+        void utcOrd193() {
+            assertEquals(Map.of("PENDING_CONFIRMATION", 1L, "COMPLETED", 1L),
+                    orders.countByStatus(null, "Online", "WEB"));
+            assertEquals(Map.of("PENDING_CONFIRMATION", 1L, "SHIPPING", 1L),
+                    orders.countByStatus(null, "Online", "FACEBOOK"));
+            assertEquals(Map.of("PENDING_CONFIRMATION", 2L, "COMPLETED", 1L, "SHIPPING", 1L),
+                    orders.countByStatus(null, "Online", null));
         }
     }
 }
