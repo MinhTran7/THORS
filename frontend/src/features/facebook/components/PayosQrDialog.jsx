@@ -107,7 +107,14 @@ export default function PayosQrDialog({
                   </Box>
                 )}
               </Box>
-              <Typography sx={{ fontSize: 12, color: '#64748B', mt: 1 }}>Đã gửi mã này vào Messenger cho khách</Typography>
+              {/* Chỉ báo "Đã gửi" khi tin nhắn + ảnh QR thật sự tới Messenger; Meta chặn (quá 24h) thì nhắc nhân viên gửi tay */}
+              {qrModal.messengerSent ? (
+                <Typography sx={{ fontSize: 12, color: '#64748B', mt: 1 }}>Đã gửi mã này vào Messenger cho khách</Typography>
+              ) : (
+                <Typography sx={{ fontSize: 12, color: '#B45309', fontWeight: 600, mt: 1, maxWidth: 222, mx: 'auto' }}>
+                  Chưa gửi được mã vào Messenger (khách quá 24h chưa nhắn Page). Nhờ khách nhắn 1 tin vào Page, hoặc mở link thanh toán và gửi tay cho khách.
+                </Typography>
+              )}
             </Box>
 
             {/* Cột phải: thông tin chuyển khoản, mỗi dòng có nút sao chép */}

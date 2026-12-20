@@ -51,6 +51,14 @@ public class PayOSService {
                 .build();
     }
 
+    // ===== TỔNG QUAN LUỒNG THANH TOÁN PAYOS =====
+    // 1) FE gọi POST /create-link  -> createPaymentLink(): kiểm tra đơn, tạo (hoặc mở lại) mã QR, lưu bảng payment
+    // 2) Khách quét QR chuyển khoản -> PayOS gọi POST /webhook -> handleWebhook(): xác thực chữ ký, đánh dấu SUCCESS
+    // 3) Webhook trễ/mất -> FE polling GET /status/{orderId} -> checkPaymentStatus(): hỏi thẳng PayOS để đồng bộ
+    // 4) Khách hủy / đơn quá hạn 10 phút -> cancelPaymentLink() / isSurelyUnpaid() trước khi hủy đơn, trả hàng về kho
+    // Mọi đường "đã trả tiền" đều đi qua orderService.onOnlinePaymentPaid() (chỉ báo một lần dù gọi lại).
+
+    // Chặn sớm nếu PayOS chưa bật hoặc thiếu clientId / apiKey / checksumKey trong cấu hình
     private void checkPayOSEnabled() {
         if (!properties.isEnabled()
                 || properties.getClientId() == null || properties.getClientId().isBlank()
@@ -60,6 +68,7 @@ public class PayOSService {
         }
     }
 
+    // Phân quyền: khách chỉ thao tác đơn của chính mình; cửa hàng chỉ OWNER / FAMILY_MEMBER; vai trò khác bị chặn
     private void checkOrderAccess(Account actor, PaymentRepository.OrderPayable order) {
         if ("CUSTOMER".equals(actor.role()) && order.userId() != actor.id()) {
             throw new ApiException(403, "FORBIDDEN", "Bạn không có quyền truy cập đơn hàng này.");
@@ -74,6 +83,16 @@ public class PayOSService {
      */
     @Transactional
     public PaymentLinkResponse createPaymentLink(Account actor, CreatePaymentLinkRequest req) {
+        return createPaymentLink(actor, req, null);
+    }
+
+    /**
+     * Như trên, nhưng trang quay về sau khi thanh toán / hủy dùng {@code frontendBase} (địa chỉ web khách đang mở,
+     * vd. http://localhost:3000 hoặc https://thors-shop.duckdns.org). Để trống thì dùng thors.frontend-url.
+     */
+    @Transactional
+    public PaymentLinkResponse createPaymentLink(Account actor, CreatePaymentLinkRequest req, String frontendBase) {
+        // Bước 1: kiểm tra cấu hình, đơn tồn tại, quyền truy cập
         checkPayOSEnabled();
 
         var order = paymentRepository.findOrderPayable(req.getOrderId())
@@ -81,6 +100,7 @@ public class PayOSService {
 
         checkOrderAccess(actor, order);
 
+        // Bước 2: chặn các trạng thái không được thanh toán (đã trả, đã đóng/hủy, số tiền sai, quá hạn 10 phút)
         if ("PAID".equalsIgnoreCase(order.paymentStatus())) {
             throw new ApiException(400, "ALREADY_PAID", "Đơn hàng đã được thanh toán thành công trước đó.");
         }
@@ -109,6 +129,7 @@ public class PayOSService {
             }
         }
 
+        // Bước 3 (đến đây là phải tạo mã mới): dựng dữ liệu gửi PayOS -> orderCode, nội dung CK, url quay về, chữ ký, items
         // Tạo orderCode duy nhất (13 chữ số, nhỏ hơn 9007199254740991 của JS number)
         long orderCode = System.currentTimeMillis();
 
@@ -119,9 +140,11 @@ public class PayOSService {
             description = description.substring(0, 25);
         }
 
-        String frontendUrl = settings.frontendUrl() != null && !settings.frontendUrl().isBlank()
-                ? settings.frontendUrl()
-                : "http://localhost:3000";
+        String frontendUrl = frontendBase != null && !frontendBase.isBlank()
+                ? frontendBase
+                : settings.frontendUrl() != null && !settings.frontendUrl().isBlank()
+                        ? settings.frontendUrl()
+                        : "http://localhost:3000";
 
         String cancelUrl = req.getCancelUrl() != null && !req.getCancelUrl().isBlank()
                 ? req.getCancelUrl()
@@ -163,6 +186,7 @@ public class PayOSService {
             payosReq.setExpiredAt(java.time.Instant.now().getEpochSecond() + secondsLeft);
         }
 
+        // Bước 4: gọi PayOS POST /v2/payment-requests; thành công thì lưu payment + QR rồi trả cho FE hiển thị
         try {
             String jsonPayload = objectMapper.writeValueAsString(payosReq);
             HttpRequest request = HttpRequest.newBuilder()
@@ -223,6 +247,9 @@ public class PayOSService {
      */
     @Transactional
     public Map<String, Object> handleWebhook(PayOSWebhookPayload payload) {
+        // Luồng: PayOS gọi vào -> xác thực chữ ký -> code "00" = thành công -> tìm payment theo orderCode
+        //        -> markPaymentSuccess + lưu tài khoản người chuyển -> báo order đã trả
+        // Lưu ý: xử lý xong luôn trả error=0 (kể cả không tìm thấy giao dịch) để PayOS không gọi lại mãi.
         checkPayOSEnabled();
 
         if (payload == null || payload.getData() == null) {
@@ -268,6 +295,8 @@ public class PayOSService {
      */
     @Transactional
     public Map<String, Object> checkPaymentStatus(Account actor, int orderId) {
+        // Luồng: đơn đã PAID -> trả luôn; chưa có giao dịch -> chưa trả; DB đã SUCCESS -> chốt đơn;
+        //        còn lại hỏi PayOS (phòng webhook trễ), nếu PAID thì tự đồng bộ như webhook
         var order = paymentRepository.findOrderPayable(orderId)
                 .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
 
@@ -317,6 +346,8 @@ public class PayOSService {
      */
     @Transactional
     public boolean cancelPaymentLink(Account actor, int orderId) {
+        // Luồng: gọi PayOS hủy mã -> thành công thì xong (false) -> thất bại thì hỏi lại trạng thái để biết
+        //        mã đã đóng (coi như hủy xong), đã trả (true), hay lỗi thật (ném 502)
         var latest = paymentRepository.findLatestByOrderId(orderId).orElse(null);
         if (latest == null || latest.transactionRef() == null || !properties.isEnabled()) {
             return false;
@@ -392,13 +423,14 @@ public class PayOSService {
         return res;
     }
 
-    // Thông tin link thanh toán trên PayOS; null nếu PayOS tắt hoặc không gọi được
     /**
      * Hỏi lần cuối trước khi hủy đơn quá hạn. true = chắc chắn chưa trả tiền; false = đã trả (đã ghi nhận luôn) hoặc
      * không hỏi được PayOS (để lần sau, không hủy).
      */
     @Transactional
     public boolean isSurelyUnpaid(int orderId) {
+        // Thứ tự: chưa có giao dịch -> chắc chưa trả; DB đã SUCCESS -> chốt đơn; hỏi PayOS: không hỏi được -> không hủy;
+        //         PayOS báo PAID -> ghi nhận rồi không hủy; trạng thái khác -> chắc chắn chưa trả
         var latest = paymentRepository.findLatestByOrderId(orderId).orElse(null);
         if (latest == null || latest.transactionRef() == null) return true;
         if ("SUCCESS".equalsIgnoreCase(latest.paymentStatus())) {
@@ -413,6 +445,8 @@ public class PayOSService {
         return false;
     }
 
+    // Hỏi PayOS GET /v2/payment-requests/{ref}: trả data (có "status": PENDING/PAID/CANCELLED/EXPIRED);
+    // null nếu PayOS tắt, lỗi mạng hoặc phản hồi không thành công. Nơi gọi phải tự xử lý trường hợp null.
     private Map<String, Object> fetchPaymentRequest(String ref) {
         if (!properties.isEnabled() || properties.getApiKey() == null || properties.getApiKey().isBlank()) {
             return null;
