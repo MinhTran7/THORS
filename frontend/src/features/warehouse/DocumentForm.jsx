@@ -861,20 +861,23 @@ function SourceDocumentForm({
                           </TableCell>
 
                           <TableCell align="right">
-                            <MoneyInput
-                              fullWidth={false}
-                              sx={{ width: 150 }}
-                              value={item.unitPrice}
-                              disabled={type !== 'PURCHASE_ORDER'}
-                              onChange={(v) => f.setFieldValue(`items.${idx}.unitPrice`, v)}
-                              slotProps={{
-                                htmlInput: {
-                                  inputMode: 'numeric',
-                                  maxLength: 15,
-                                  'aria-label': isReturn ? 'Đơn giá trả' : 'Đơn giá nhập'
-                                }
-                              }}
-                            />
+                            {type === 'PURCHASE_ORDER' ? (
+                              <MoneyInput
+                                fullWidth={false}
+                                sx={{ width: 150 }}
+                                value={item.unitPrice}
+                                onChange={(v) => f.setFieldValue(`items.${idx}.unitPrice`, v)}
+                                slotProps={{
+                                  htmlInput: {
+                                    inputMode: 'numeric',
+                                    maxLength: 15,
+                                    'aria-label': isReturn ? 'Đơn giá trả' : 'Đơn giá nhập'
+                                  }
+                                }}
+                              />
+                            ) : (
+                              money(Number(item.unitPrice))
+                            )}
                           </TableCell>
 
                           <TableCell align="right">
@@ -1076,18 +1079,16 @@ function SourcePicker({ label, placeholder, options, value, onChange, disabled, 
     return (
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Field
-            label="1. Nhà cung cấp"
-            value={supplierName(selected)}
-            slotProps={{ input: { readOnly: true }, htmlInput: { 'aria-label': 'Nhà cung cấp' } }}
-          />
+          <Field label="1. Nhà cung cấp">
+            <Typography aria-label="Nhà cung cấp">{supplierName(selected)}</Typography>
+          </Field>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Field
-            label={`2. ${label}`}
-            value={`${docCode(selected)} · ${shortDate(sourceDate(selected))}`}
-            slotProps={{ input: { readOnly: true }, htmlInput: { 'aria-label': label } }}
-          />
+          <Field label={`2. ${label}`}>
+            <Typography aria-label={label}>
+              {`${docCode(selected)} · ${shortDate(sourceDate(selected))}`}
+            </Typography>
+          </Field>
         </Box>
       </Stack>
     );

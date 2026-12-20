@@ -90,9 +90,16 @@ function SettlementDialog({ doc, type, info, onClose }) {
   const line = exchangeable.find((i) => i.receipt_item_id === Number(item));
   const exchangeAmount = line ? Number(quantity) * Number(line.unit_price) : 0;
 
+  // Ngày sớm nhất: phiếu trả thì từ ngày lập phiếu trả, phiếu nhập thì từ ngày đặt hàng (đơn nguồn).
+  const origin = isReturn ? doc : documents.find((d) => d.receipt_id === doc.source_receipt_id);
+  const earliest = origin?.receipt_date ? new Date(origin.receipt_date).toLocaleDateString('en-CA') : '';
+  const earliestLabel = isReturn ? 'ngày lập phiếu trả' : 'ngày đặt hàng';
+
   const problem =
     !date || date > today()
       ? 'Chọn ngày giao dịch, không sau hôm nay.'
+      : earliest && date < earliest
+        ? `Ngày giao dịch không được trước ${earliestLabel} (${new Date(origin.receipt_date).toLocaleDateString('vi-VN')}).`
       : type === 'EXCHANGE'
         ? !line
           ? 'Không còn dòng hàng nào có thể đổi.'
@@ -181,7 +188,7 @@ function SettlementDialog({ doc, type, info, onClose }) {
               fullWidth
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              slotProps={{ htmlInput: { max: today() } }}
+              slotProps={{ htmlInput: { min: earliest || undefined, max: today() } }}
             />
           </Field>
           {problem && <TimedAlert severity="warning">{problem}</TimedAlert>}
