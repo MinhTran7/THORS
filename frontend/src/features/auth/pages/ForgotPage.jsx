@@ -1,3 +1,6 @@
+/**
+ * Trang QUÊN MẬT KHẨU (/forgot-password): nhập email đã xác minh, server gửi OTP, rồi chuyển sang trang nhập mã.
+ */
 import { Link, useNavigate } from 'react-router-dom';
 import { MailOutlined } from '@ant-design/icons';
 import * as Yup from 'yup';
@@ -6,9 +9,11 @@ import { FieldsForm } from '../components/AuthForm';
 import { newEmail } from '../validation';
 import { post } from 'services/http';
 
+/** Form một ô email; gửi thành công thì sang /auth/verify?reset=1. */
 export default function ForgotPage() {
   const navigate = useNavigate();
 
+  /** Gửi POST /api/auth/forgot-password rồi sang trang nhập mã OTP. */
   async function sendCode(values) {
     await post('/auth/forgot-password', values);
     navigate('/auth/verify?reset=1');

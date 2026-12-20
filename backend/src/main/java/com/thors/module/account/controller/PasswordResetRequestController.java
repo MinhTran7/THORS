@@ -16,6 +16,13 @@ public class PasswordResetRequestController {
         this.service = service;
     }
 
+    /**
+     * POST /api/auth/password-reset-requests — chủ cửa hàng quên mật khẩu gửi yêu cầu (chưa đăng nhập).
+     * Luôn trả cùng một câu để không lộ email nào là tài khoản chủ cửa hàng.
+     *
+     * @param r { identifier } — email
+     * @return { message }
+     */
     @PostMapping("/password-reset-requests")
     Object request(@Valid @RequestBody PasswordResetRequest r) {
         service.requestOwnerReset(r.identifier());

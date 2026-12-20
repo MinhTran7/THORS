@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Ghi dòng phiếu kiểm kê (bảng stock_count_item). */
 @Transactional
 public interface StockCountItemRepository extends JpaRepository<StockCountItemEntity, Integer> {
+    /** Xóa mọi dòng đếm của phiếu kiểm kê (sửa phiếu ghi lại từ đầu). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from StockCountItemEntity i where i.countId = :count")
     int deleteLines(@Param("count") int count);

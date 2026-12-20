@@ -36,9 +36,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class WarehouseSettlements {
     private static final Set<String> FOR_RETURN = Set.of("REFUND", "DEBT_OFFSET", "CREDIT_HOLD", "EXCHANGE");
+    private static final java.time.format.DateTimeFormatter VN_DATE = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final WarehouseStore s;
     private final WarehousePolicy policy;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param policy kiểm tra quyền
+     */
     public WarehouseSettlements(WarehouseStore s, WarehousePolicy policy) {
         this.s = s;
         this.policy = policy;
@@ -50,19 +55,23 @@ public class WarehouseSettlements {
         return value.subtract((BigDecimal) paidBefore).subtract(reductions).max(BigDecimal.ZERO);
     }
 
+    /** Định dạng số tiền kiểu Việt Nam, vd "1.200.000 ₫". */
     private static String vnd(BigDecimal v) {
         return NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi")).format(v) + " ₫";
     }
 
+    /** Mã hiển thị của phiếu: tiền tố + 5 chữ số, vd PN00012. */
     private static String code(String prefix, int id) {
         return prefix + String.format("%05d", id);
     }
 
+    /** Tên nhà cung cấp của một phiếu (lấy từ phiếu hoặc phiếu nguồn); không có thì chuỗi rỗng. */
     private String supplierOf(int doc) {
         var name = s.supplierName(doc);
         return name == null ? "" : name;
     }
 
+    /** Giá trị phiếu: tổng số lượng × đơn giá các dòng. */
     private BigDecimal value(int doc) {
         return s.jpa().receiptItems().value(doc);
     }
@@ -136,6 +145,15 @@ public class WarehouseSettlements {
         return result;
     }
 
+    /**
+     * Kiểm tra khoản trừ nợ trên một phiếu nhập: phải chọn phiếu, cùng nhà cung cấp, phiếu đã khai báo
+     * số trả trước, và không vượt số còn nợ.
+     *
+     * @param target   id phiếu nhập
+     * @param supplier nhà cung cấp của khoản tiền
+     * @param amount   số tiền
+     * @throws ApiException 400 kèm câu báo
+     */
     private void checkDebt(Integer target, String supplier, BigDecimal amount) {
         if (target == null) throw invalid("Chọn phiếu nhập.");
         var p = purchase(target);
@@ -153,6 +171,17 @@ public class WarehouseSettlements {
                             + vnd(amount) + ".");
     }
 
+    /**
+     * GHI MỘT KHOẢN THANH TOÁN / ĐỐI TRỪ với nhà cung cấp (chỉ chủ cửa hàng):
+     *   - Cho phiếu trả đã xuất: REFUND (hoàn tiền), DEBT_OFFSET (trừ nợ một phiếu nhập), CREDIT_HOLD (để NCC giữ),
+     *     EXCHANGE (NCC giao lại hàng cùng màu/size).
+     *   - Cho phiếu nhập: PAYMENT (trả tiền), DEBT_OFFSET, CREDIT_USE (dùng tiền NCC đang giữ).
+     * Gửi lại cùng requestKey thì trả khoản đã ghi (không ghi trùng).
+     *
+     * @param a người đang đăng nhập
+     * @param r loại, phiếu, số tiền / số lượng, cách trả, ngày, requestKey
+     * @return khoản vừa ghi
+     */
     public Map<String, Object> record(Account a, Settlement r) {
         policy.owner(a);
         s.lock();
@@ -216,6 +245,10 @@ public class WarehouseSettlements {
         entry.amount = amount;
         entry.paymentMethod = money ? r.method() : null;
         entry.transactionDate = r.date() == null ? LocalDate.now() : r.date();
+        var earliest = earliestDate(returnId, target);
+        if (earliest != null && entry.transactionDate.isBefore(earliest))
+            throw invalid("Ngày giao dịch không được trước " + (returnId != null ? "ngày lập phiếu trả" : "ngày đặt hàng")
+                    + " (" + earliest.format(VN_DATE) + ").");
         entry.note = r.note() == null || r.note().isBlank() ? null : r.note().trim();
         entry.createdBy = a.id();
         entry.requestKey = r.requestKey();
@@ -225,11 +258,39 @@ public class WarehouseSettlements {
         return entry(id);
     }
 
+    /**
+     * Ngày sớm nhất được ghi giao dịch: khoản của phiếu trả thì từ ngày lập phiếu trả, khoản của phiếu nhập thì
+     * từ ngày lập đơn đặt hàng của phiếu nhập đó.
+     *
+     * @param returnId id phiếu trả (null nếu khoản thuộc phiếu nhập)
+     * @param target   id phiếu nhập
+     * @return ngày sớm nhất, null nếu không xác định được
+     */
+    private LocalDate earliestDate(Integer returnId, Integer target) {
+        Integer doc = returnId != null ? returnId : target;
+        if (doc == null) return null;
+        String sql = returnId != null
+                ? "SELECT receipt_date FROM stock_receipt WHERE receipt_id=?"
+                : "SELECT p.receipt_date FROM stock_receipt r JOIN stock_receipt p ON p.receipt_id=r.source_receipt_id WHERE r.receipt_id=?";
+        var dates = s.jdbc().queryForList(sql, java.sql.Timestamp.class, doc);
+        return dates.isEmpty() || dates.get(0) == null ? null : dates.get(0).toLocalDateTime().toLocalDate();
+    }
+
+    /** Đọc một khoản thanh toán kèm tên nhà cung cấp. */
     private Map<String, Object> entry(int id) {
         return s.one("SELECT x.*," + SUPPLIER_NAME + " AS supplier_name FROM supplier_settlement x" + SUPPLIER_JOIN
                 + " WHERE x.settlement_id=?", id);
     }
 
+    /**
+     * HỦY MỘT KHOẢN THANH TOÁN (chỉ chủ cửa hàng, bắt buộc lý do). Khoản chỉ bị đánh dấu hủy, không xóa.
+     * Không hủy được phần hàng đổi đã nhận qua phiếu nhập, hoặc tiền NCC giữ đã được dùng.
+     *
+     * @param a      người đang đăng nhập
+     * @param id     id khoản
+     * @param reason lý do hủy
+     * @return khoản sau khi hủy
+     */
     public Map<String, Object> voidEntry(Account a, int id, String reason) {
         policy.owner(a);
         s.lock();

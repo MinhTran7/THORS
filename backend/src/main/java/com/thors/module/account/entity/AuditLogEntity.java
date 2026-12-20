@@ -36,7 +36,16 @@ public class AuditLogEntity {
   @Column(name = "performed_at", insertable = false, updatable = false)
   public LocalDateTime performedAt;
 
-  /** Một dòng nhật ký; {@code actor} null = hệ thống (SQL_v4.1 bỏ cột actor_type: user_id NULL = hệ thống). */
+  /**
+   * Tạo một dòng nhật ký; {@code actor} null = hệ thống (SQL_v4.1 bỏ cột actor_type: user_id NULL = hệ thống).
+   *
+   * @param actor    id người làm; null = hệ thống
+   * @param action   loại hành động, vd LOGIN
+   * @param entity   loại đối tượng bị tác động, vd user
+   * @param entityId id đối tượng bị tác động
+   * @param detail   ghi chú (lưu vào new_value)
+   * @return dòng nhật ký chưa lưu
+   */
   public static AuditLogEntity of(Integer actor, String action, String entity, long entityId, String detail) {
     var log = new AuditLogEntity();
     log.userId = actor;

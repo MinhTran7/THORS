@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * Lỗi trong tác vụ được ném lại nguyên bản (ApiException, lỗi SQL...) khi gọi {@code get()}.
  */
 public final class ParallelReads {
+  /** Lớp chỉ có hàm tĩnh, không tạo đối tượng. */
   private ParallelReads() {}
 
   private static final AtomicInteger COUNTER = new AtomicInteger();

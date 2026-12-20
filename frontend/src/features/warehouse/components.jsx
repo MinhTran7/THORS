@@ -1,3 +1,7 @@
+/**
+ * CÁC THÀNH PHẦN GIAO DIỆN DÙNG CHUNG của các trang kho: nhãn trạng thái, ô nhập có nhãn, ô chọn,
+ * ô tìm nhận mã từ máy quét, hộp thoại xác nhận...
+ */
 import { useEffect, useState } from 'react';
 import { pageTitleSx } from 'themes/pageType';
 import {
@@ -40,6 +44,7 @@ import {
 } from '@ant-design/icons';
 import StatusCard from 'components/StatusCard';
 import { brand, cardSx } from 'features/account/tokens';
+/** Cờ 0 / 1 (hoặc true / false) từ server thành true / false. */
 export const active = (v) => Boolean(Number(v));
 /**
  * Ô tìm nhận mã từ máy quét: máy quét "gõ" mã rồi bấm Enter. Nếu ô còn mã cũ thì hai mã bị nối
@@ -167,6 +172,13 @@ export function StoppedChip({ row, then }) {
   );
 }
 
+/**
+ * Nhãn trạng thái phiếu có màu.
+ *
+ * @param value trạng thái
+ * @param type  loại phiếu (để lấy đúng tên trạng thái)
+ * @param label tên tự đặt (thay tên mặc định)
+ */
 export function Status({ value, type, label }) {
   return (
     <Chip
@@ -281,6 +293,7 @@ export function MoneyInput({ value, onChange, slotProps, ...props }) {
   );
 }
 
+/** Ô nhập có nhãn phía trên (nhãn gắn với ô qua id). */
 export function Field({ label, children, ...props }) {
   return (
     <Stack spacing={0.75}>
@@ -291,6 +304,7 @@ export function Field({ label, children, ...props }) {
     </Stack>
   );
 }
+/** Ô chọn (sổ xuống) có nhãn phía trên. */
 export function Choice({ label, children, ...props }) {
   return (
     <Field label={label}>

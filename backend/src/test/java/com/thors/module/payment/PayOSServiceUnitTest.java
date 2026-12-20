@@ -308,6 +308,23 @@ class PayOSServiceUnitTest {
     }
 
     @Test
+    @DisplayName("UTC-PAY-027: Customer link returns to the web address the customer opened (localhost or domain)")
+    void createLink_customerReturnsToOpenedAddress() throws Exception {
+        responses.put("/v2/payment-requests", "{\"code\":\"00\",\"desc\":\"success\",\"data\":{"
+                + "\"checkoutUrl\":\"https://pay.payos.vn/web/abc\",\"qrCode\":\"qr\"}}");
+        when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 200000, "UNPAID", "AWAITING_PAYMENT")));
+        when(paymentRepository.secondsUntilPaymentDeadline(10)).thenReturn(Optional.of(500L));
+        when(paymentRepository.findOrderItems(10)).thenReturn(List.of());
+
+        service.createPaymentLink(account(1, "CUSTOMER"), new CreatePaymentLinkRequest(10, null, null),
+                "https://thors-shop.duckdns.org");
+
+        Map<String, Object> sent = lastRequestJson();
+        assertEquals("https://thors-shop.duckdns.org/orders/10", sent.get("cancelUrl"));
+        assertEquals("https://thors-shop.duckdns.org/orders/10?payment=success", sent.get("returnUrl"));
+    }
+
+    @Test
     @DisplayName("UTC-PAY-012: PayOS rejects the request (PAYOS_API_ERROR)")
     void createLink_payosRejectsRequest() {
         responses.put("/v2/payment-requests", "{\"code\":\"20\",\"desc\":\"Invalid parameters\",\"data\":null}");

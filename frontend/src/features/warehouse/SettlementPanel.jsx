@@ -1,3 +1,9 @@
+/**
+ * THANH TOÁN VỚI NHÀ CUNG CẤP trong chi tiết phiếu:
+ *   - Phiếu nhập: số còn nợ, ghi trả tiền / trừ nợ / dùng tiền NCC đang giữ, khai số đã trả trước (phiếu cũ).
+ *   - Phiếu trả đã xuất: NCC hoàn tiền / trừ nợ phiếu nhập khác / giữ lại tiền / đổi hàng.
+ * Mọi khoản chỉ hủy (kèm lý do), không xóa.
+ */
 import { useRef, useState } from 'react';
 import { TimedAlert } from 'components/FlashAlert';
 import useSWR from 'swr';
@@ -20,12 +26,16 @@ import {
 
 const statusColor = { UNSETTLED: 'warning', PARTIAL: 'info', SETTLED: 'success', NOT_APPLICABLE: 'default' };
 
+/** Nhãn tình trạng thanh toán của phiếu (chưa trả, trả một phần, xong...). */
 export function SettlementStatus({ value }) {
   return <Chip size="small" variant="outlined" color={statusColor[value] || 'default'} label={settlementStatusLabel[value] || value} />;
 }
 
+/** Số còn đổi được của một dòng phiếu trả = số trả − số NCC đã đồng ý đổi. */
 const exchangeLeft = (i) => Number(i.quantity) - Number(i.exchanged_quantity || 0);
+/** Ngày hôm nay dạng yyyy-mm-dd (giờ máy). */
 const today = () => new Date().toLocaleDateString('en-CA'); // yyyy-mm-dd in local time
+/** Mã phiếu: tiền tố + 5 chữ số, vd PN00012. */
 const code = (prefix, id) => `${prefix}${String(id).padStart(5, '0')}`;
 
 const intro = {
@@ -38,6 +48,14 @@ const intro = {
   CREDIT_USE: 'Dùng tiền nhà cung cấp đang giữ để trừ vào số còn nợ của phiếu nhập này.'
 };
 
+/**
+ * Hộp thoại GHI MỘT KHOẢN thanh toán / đối trừ / đổi hàng theo loại {@code type}, kèm requestKey chống ghi trùng.
+ *
+ * @param doc     phiếu đang xem
+ * @param type    loại khoản (PAYMENT, REFUND, DEBT_OFFSET, CREDIT_HOLD, CREDIT_USE, EXCHANGE)
+ * @param info    số liệu tiền của phiếu (còn nợ, còn phải hoàn...)
+ * @param onClose đóng hộp thoại
+ */
 function SettlementDialog({ doc, type, info, onClose }) {
   const { documents, run } = useWarehouse();
   const requestKey = useRef(crypto.randomUUID());
@@ -72,9 +90,16 @@ function SettlementDialog({ doc, type, info, onClose }) {
   const line = exchangeable.find((i) => i.receipt_item_id === Number(item));
   const exchangeAmount = line ? Number(quantity) * Number(line.unit_price) : 0;
 
+  // Ngày sớm nhất: phiếu trả thì từ ngày lập phiếu trả, phiếu nhập thì từ ngày đặt hàng (đơn nguồn).
+  const origin = isReturn ? doc : documents.find((d) => d.receipt_id === doc.source_receipt_id);
+  const earliest = origin?.receipt_date ? new Date(origin.receipt_date).toLocaleDateString('en-CA') : '';
+  const earliestLabel = isReturn ? 'ngày lập phiếu trả' : 'ngày đặt hàng';
+
   const problem =
     !date || date > today()
       ? 'Chọn ngày giao dịch, không sau hôm nay.'
+      : earliest && date < earliest
+        ? `Ngày giao dịch không được trước ${earliestLabel} (${new Date(origin.receipt_date).toLocaleDateString('vi-VN')}).`
       : type === 'EXCHANGE'
         ? !line
           ? 'Không còn dòng hàng nào có thể đổi.'
@@ -163,7 +188,7 @@ function SettlementDialog({ doc, type, info, onClose }) {
               fullWidth
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              slotProps={{ htmlInput: { max: today() } }}
+              slotProps={{ htmlInput: { min: earliest || undefined, max: today() } }}
             />
           </Field>
           {problem && <TimedAlert severity="warning">{problem}</TimedAlert>}
@@ -213,6 +238,7 @@ function SettlementDialog({ doc, type, info, onClose }) {
 }
 
 // Receipts confirmed before payment tracking: the Owner states what had already been paid.
+/** Hộp thoại KHAI SỐ ĐÃ TRẢ TRƯỚC của phiếu nhập cũ (trước khi có theo dõi thanh toán). */
 function BasisDialog({ doc, debt, onClose }) {
   const { run } = useWarehouse();
   const max = Number(debt.value) - Number(debt.paid_amount) - Number(debt.offset_amount);

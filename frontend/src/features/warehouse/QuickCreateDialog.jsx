@@ -31,12 +31,14 @@ import { money, number } from './model';
 
 const MAX_MONEY = 999999999999;
 const PRICE_STEP = 1000;
+/** Một dòng màu/size trống của bảng tạo nhanh (số lượng mặc định 1). */
 const emptyRow = (v = {}) => ({ color: v.color || '', size: v.size || '', quantity: '1', unitPrice: '', salePrice: '' });
 // Whitespace is normalised; case is ignored only for duplicate checks; accents/wording are kept.
 const clean = (v) =>
   String(v ?? '')
     .trim()
     .replace(/\s+/g, ' ');
+/** Khóa so trùng màu + size (không phân biệt hoa thường). */
 const key = (color, size) => `${clean(color).toLocaleLowerCase('vi')}\u0000${clean(size).toLocaleLowerCase('vi')}`;
 
 /**
@@ -52,10 +54,12 @@ export function parseMoney(text) {
   }
   return { invalid: true };
 }
+/** Đọc số lượng: số nguyên 1–1.000.000; sai thì null. */
 const parseQty = (text) => {
   const s = String(text ?? '').trim();
   return /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 1000000 ? Number(s) : null;
 };
+/** Định dạng số tiền kiểu Việt Nam, vd 80000 → 80.000. */
 const formatMoney = (v) => new Intl.NumberFormat('vi-VN').format(v);
 
 /** Field-level checks; an empty purchase price is an error, never 0. Sale price is optional. */
@@ -85,6 +89,7 @@ function rowErrors(rows, withOrderFields, existingKeys) {
   });
 }
 
+/** Nút nhỏ − hoặc + cạnh ô số lượng. */
 const stepper = (label, onClick, disabled, icon) => (
   <IconButton size="small" aria-label={label} disabled={disabled} onClick={onClick} edge={icon === 'minus' ? 'start' : 'end'}>
     {icon === 'minus' ? <MinusOutlined /> : <PlusOutlined />}
@@ -186,6 +191,7 @@ function SuggestField({ value, onChange, options, label, error, disabled, maxLen
 }
 
 const NEW_HERE = '__new__';
+/** So sánh hai danh mục theo tên (thứ tự tiếng Việt). */
 const byName = (a, b) => a.categoryName.localeCompare(b.categoryName, 'vi');
 
 /**
@@ -200,12 +206,16 @@ function CategoryCascade({ categories, path, onPath, disabled, error, onCreate }
   const [addError, setAddError] = useState('');
   const [saving, setSaving] = useState(false);
   const byId = useMemo(() => new Map(categories.map((c) => [String(c.categoryId), c])), [categories]);
+  /** Các danh mục con trực tiếp của một danh mục (null = danh mục gốc), sắp theo tên. */
   const childrenOf = (parentId) =>
     categories
       .filter((c) => (parentId == null ? !c.parentId || !byId.has(String(c.parentId)) : String(c.parentId) === String(parentId)))
       .sort(byName);
+  /** Danh mục còn danh mục con không. */
   const hasChildren = (id) => byId.get(String(id))?.childCount > 0 || childrenOf(id).length > 0;
+  /** Tên danh mục theo id. */
   const nameOf = (id) => byId.get(String(id))?.categoryName || '';
+  /** Đường dẫn danh mục dạng chữ, vd Áo › Áo thun. */
   const pathText = (ids) => ids.map(nameOf).join(' › ');
 
   // Ô i hiện khi: là ô đầu, hoặc danh mục chọn ở ô trước còn con, hoặc đang thêm con vào danh mục đó
@@ -217,17 +227,22 @@ function CategoryCascade({ categories, path, onPath, disabled, error, onCreate }
   const last = path.at(-1);
   const lastIsLeaf = last && !hasChildren(last);
 
+  /** Mở ô nhập tên để thêm danh mục mới ở ô thứ i. */
   const startAdd = (i) => {
     setAdding(i);
     setText('');
     setAddError('');
   };
+  /** Chọn danh mục ở ô thứ i (bỏ các ô sau); chọn "+ Thêm mới ở đây" thì mở ô nhập tên. */
   const choose = (i, value) => {
     if (value === NEW_HERE) return startAdd(i);
     setAdding(null);
     onPath([...path.slice(0, i), value]);
     return undefined;
   };
+  /**
+   * Lưu danh mục mới (tên 1–100 ký tự) vào danh mục cha của ô đang thêm, rồi chọn luôn danh mục vừa tạo.
+   */
   const save = async () => {
     const name = clean(text);
     if (!name) return setAddError('Nhập tên danh mục.');
@@ -350,6 +365,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const categoryId = categoryPath.at(-1) || '';
   const chosenCategory = categories.find((c) => String(c.categoryId) === categoryId);
 
+  /** Tải danh mục đang hoạt động (API module Danh mục). */
   const loadCategories = () =>
     getCategories().then((list) => {
       const active = (list || []).filter((c) => c.status === 'ACTIVE');
@@ -376,6 +392,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
 
   // Suggestions come from existing variants; no colour/size table is added.
   const suggestions = useMemo(() => {
+    /** Các giá trị màu (hoặc size) khác nhau đã có của sản phẩm, để gợi ý khi nhập. */
     const pick = (field) =>
       [...new Map(variants.map((v) => [clean(v[field]).toLocaleLowerCase('vi'), clean(v[field])])).values()].filter(Boolean);
     return { color: pick('color').sort((a, b) => a.localeCompare(b, 'vi')), size: pick('size') };
@@ -392,6 +409,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
           ? 'Danh mục đã chọn còn danh mục con — chọn tiếp ở ô bên cạnh.'
           : '';
   const exact = similar.filter((p) => p.exact);
+  /** Thành tiền một dòng = số lượng × giá nhập; thiếu số thì null. */
   const lineAmount = (r) => {
     const q = parseQty(r.quantity);
     const p = parseMoney(r.unitPrice).value;
@@ -400,6 +418,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
   const totalQty = rows.reduce((n, r) => n + (parseQty(r.quantity) ?? 0), 0);
   const totalAmount = rows.reduce((n, r) => n + (lineAmount(r) ?? 0), 0);
   const locked = Boolean(created.current);
+  /** Sửa một phần của dòng thứ idx. */
   const setRow = (idx, patch) => setRows((old) => old.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
 
   // Tạo danh mục qua API của module Danh mục (tên danh mục không được trùng trong toàn hệ thống), rồi tải lại cây.
@@ -430,11 +449,19 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
       };
     });
 
+  /**
+   * Tạo xong: gửi các màu/size vừa tạo (kèm số lượng, giá nhập nếu đang lập phiếu) cho nơi mở hộp thoại;
+   * nơi đó báo lỗi thì hiện lỗi, bấm lại sẽ không tạo trùng.
+   */
   const finish = (result) => {
     const message = onCreated(withOrder(result));
     if (message) setError(`${message} Hàng đã tạo trong catalog được giữ lại; bấm lại sẽ không tạo lần nữa.`);
   };
 
+  /**
+   * Bấm Tạo: kiểm tra các ô, gọi POST /api/warehouse/catalog/products tạo sản phẩm + màu/size.
+   * Chặn bấm 2 lần; đã tạo rồi thì chỉ chạy lại bước finish. Trùng tên sản phẩm thì hỏi xác nhận.
+   */
   const submit = async () => {
     if (sending.current) return; // double-click guard
     setError('');
@@ -459,6 +486,7 @@ export default function QuickCreateDialog({ initial = {}, variants = [], withOrd
     }
   };
 
+  /** Câu lỗi của một ô (chỉ hiện sau khi đã bấm Tạo). */
   const err = (idx, field) => (showErrors ? errors[idx][field] : '');
 
   return (

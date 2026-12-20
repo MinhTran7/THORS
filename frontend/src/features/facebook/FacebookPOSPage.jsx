@@ -1418,16 +1418,21 @@ export default function FacebookPOSPage() {
       }
 
       // Bước E: Gửi trực tiếp ảnh Mã QR VietQR vào Messenger nếu là đơn ONLINE
+      // qrImageSent: ảnh QR có tới Messenger của khách không (hộp QR dựa vào đây để báo đúng, không ghi cứng "Đã gửi")
+      let qrImageSent = false;
       if (isOnline && qrImageUrl && sendSuccess) {
         try {
-          await api('/facebook/webhook/send-image', {
+          const imgRes = await api('/facebook/webhook/send-image', {
             method: 'POST',
             body: {
               recipientPsid: selectedPsid,
               imageUrl: qrImageUrl
             }
           });
-        } catch {}
+          qrImageSent = !(imgRes && imgRes.success === false);
+        } catch {
+          qrImageSent = false;
+        }
       }
 
       // Mở modal hiển thị mã QR VietQR nếu là đơn chuyển khoản PayOS
@@ -1442,6 +1447,8 @@ export default function FacebookPOSPage() {
           bankName: bankInfo ? `Ngân hàng (BIN: ${bankInfo.bin})` : 'VietQR / PayOS',
           accountNumber: bankInfo?.accountNumber || '',
           accountName: bankInfo?.accountName || 'THORS',
+          // Tin nhắn chốt đơn + ảnh QR đều gửi được thì mới báo "Đã gửi"; quá 24h (Meta chặn) thì hộp QR báo chưa gửi
+          messengerSent: sendSuccess && qrImageSent,
           copied: false,
           paid: false,
           checking: false,

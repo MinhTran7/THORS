@@ -17,6 +17,7 @@ import { useAutoHide, ERROR_MS } from './components';
 const SAME_CODE_PAUSE_MS = 2500; // a label held in front of the camera is read many times per second
 const ANY_CODE_PAUSE_MS = 800;
 
+/** Đổi lỗi mở camera của trình duyệt thành câu báo dễ hiểu. */
 function cameraError(error) {
   if (error.name === 'NotAllowedError' || error.name === 'SecurityError')
     return 'Chưa được cấp quyền camera. Hãy cho phép truy cập camera trong trình duyệt.';
@@ -46,6 +47,7 @@ export default function CameraScanDialog({ title = 'Quét mã bằng camera', on
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [log, setLog] = useState([]);
 
+  /** Tắt camera: dừng đọc mã, tắt luồng video, gỡ khỏi khung hình. */
   const release = useCallback(() => {
     session.current += 1;
     controls.current?.stop();
@@ -55,6 +57,10 @@ export default function CameraScanDialog({ title = 'Quét mã bằng camera', on
     if (video.current) video.current.srcObject = null;
   }, []);
 
+  /**
+   * Camera đọc được một mã: bỏ qua nếu đang xử lý mã trước, hoặc mã vừa đọc quá gần lần trước
+   * (cùng mã trong 2,5 giây, mã bất kỳ trong 0,8 giây), rồi gửi mã cho trang đang mở.
+   */
   const detected = useCallback(async (code) => {
     const now = Date.now();
     if (busy.current) return;
@@ -71,6 +77,7 @@ export default function CameraScanDialog({ title = 'Quét mã bằng camera', on
     }
   }, []);
 
+  /** Mở camera theo id và bắt đầu đọc mã liên tục. */
   const start = useCallback(
     async (id) => {
       release();

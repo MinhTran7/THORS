@@ -17,6 +17,7 @@ export const canHold = (data, t) =>
 
 /** Khu tạm: "kệ" mang khu vực "Kho tạm" (sàn kho, phòng sau…), luôn nhận hàng khi kho đầy. */
 export const TEMP_ZONE = 'Kho tạm';
+/** Kệ có phải Khu tạm không. */
 export const isTempRack = (r) => r?.zone === TEMP_ZONE;
 
 /** Hàng sẽ vào kho của phiếu: mỗi màu/size một dòng, số = số đã quét. */
@@ -64,6 +65,7 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
     );
 
   const lines = receiveLines(doc);
+  /** Màu/size đã được chọn ít nhất một chỗ cất chưa (đủ thì mới nhập kho được). */
   const lineOk = (i) => (places[i.detail_id] || []).length > 0;
   const ready = lines.every(lineOk);
 
@@ -71,7 +73,9 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
   // khỏi phải bấm sơ đồ; mặc định là ô Khu tạm đầu tiên khi kệ chính đã hết chỗ.
   const openTiers = data.tiers.filter((t) => canHold(data, t));
   const rackById = new Map(data.racks.map((r) => [r.rack_id, r]));
+  /** Tầng thuộc kệ chính ('main') hay Khu tạm ('temp'). */
   const kindOf = (t) => (isTempRack(rackById.get(t.rack_id)) ? 'temp' : 'main');
+  /** Sắp tầng theo mã kệ rồi số tầng. */
   const byPlace = (a, b) =>
     String(rackById.get(a.rack_id)?.rack_code).localeCompare(String(rackById.get(b.rack_id)?.rack_code), 'vi') ||
     a.level_number - b.level_number;
@@ -93,6 +97,7 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
       return next;
     });
   };
+  /** Tạo thêm một Khu tạm (khi kệ chính hết chỗ) rồi tải lại dữ liệu kho. */
   const createTemp = async () => {
     setCreatingTemp(true);
     setError('');
@@ -105,11 +110,18 @@ export default function ReceivePlacement({ doc, places, setPlaces, current, setC
       setCreatingTemp(false);
     }
   };
+  /** Bỏ một chỗ cất đã chọn của màu/size. */
   const remove = (detail, shelfId) => setPlaces((m) => ({ ...m, [detail]: (m[detail] || []).filter((r) => r.shelfId !== shelfId) }));
   // Ảnh thực tế tại chỗ để (không bắt buộc)
+  /** Gắn ảnh thực tế cho một chỗ cất của màu/size. */
   const setPhotos = (detail, shelfId, keys) =>
     setPlaces((m) => ({ ...m, [detail]: (m[detail] || []).map((r) => (r.shelfId === shelfId ? { ...r, photoKeys: keys } : r)) }));
 
+  /**
+   * XÁC NHẬN NHẬP KHO: gửi POST /api/warehouse/documents/{id}/receive kèm chỗ cất của từng màu/size,
+   * lý do / cách xử lý hàng thừa đã chọn ở bước kiểm hàng (lưu tạm trong sessionStorage; chủ cửa hàng
+   * xác nhận yêu cầu người nhà thì lấy từ yêu cầu). Xong thì xóa dữ liệu tạm.
+   */
   const confirm = async () => {
     setSaving(true);
     setError('');

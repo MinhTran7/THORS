@@ -1,3 +1,7 @@
+/**
+ * Trang NHÀ CUNG CẤP (/warehouse/suppliers): mỗi nhà cung cấp một dòng, tổng hợp từ các phiếu
+ * (không có bảng nhà cung cấp riêng): đã nhập bao nhiêu, còn nợ bao nhiêu, hàng đã trả và tiền NCC còn giữ.
+ */
 import { useState } from 'react';
 import {
   Autocomplete,
@@ -18,6 +22,9 @@ import { DataTable, Metrics, Status, Title } from './components';
 import { docCode, docStatusLabel, money, number, textMatches, totalQty, typeLabel, when } from './model';
 import { DocumentAction, DocumentDetail } from './DocumentsPage';
 import DocumentForm from './DocumentForm';
+/**
+ * Hai tab: Nhập hàng (mua và còn nợ) và Trả hàng (đã trả, NCC đã hoàn / còn giữ); bấm một nhà cung cấp để xem phiếu.
+ */
 export default function SuppliersPage() {
   const { documents, owner } = useWarehouse();
   const [tab, setTab] = useState('receipts');
@@ -31,6 +38,7 @@ export default function SuppliersPage() {
   );
   // Không phân biệt hoa/thường và dấu: "giay dong" tìm ra "Giày Dép Đồng Xuân".
   const names = allNames.filter((n) => textMatches(n, search));
+  /** Cộng giá trị {@code f(d)} của mọi phần tử. */
   const sum = (list, f) => list.reduce((n, d) => n + Number(f(d) || 0), 0);
 
   // Nhập hàng: what the shop bought from the supplier and still owes them.
@@ -90,6 +98,7 @@ export default function SuppliersPage() {
       </Typography>
     )
   };
+  /** Tổng một cột của bảng. */
   const total = (rows, key) => sum(rows, (r) => r[key]);
 
   return (

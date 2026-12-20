@@ -13,6 +13,11 @@ import org.springframework.stereotype.Repository;
 public class PasswordChangeRequirementRepository {
   private final UserJpaRepository users;
 
+  /**
+   * Tạo repository trong Spring.
+   *
+   * @param jpa nơi lấy JPA repository của bảng user
+   */
   @Autowired
   public PasswordChangeRequirementRepository(AccountJpa jpa) {
     this.users = jpa == null ? null : jpa.users();
@@ -34,11 +39,22 @@ public class PasswordChangeRequirementRepository {
     users.setMustChangePassword(userId, 1);
   }
 
+  /**
+   * Tài khoản có đang bị bắt đổi mật khẩu không.
+   *
+   * @param userId id tài khoản
+   * @return true nếu phải đổi mật khẩu trước khi dùng hệ thống
+   */
   public boolean required(int userId) {
     if (!ready()) return false;
     return users.countMustChangePassword(userId) > 0;
   }
 
+  /**
+   * Bỏ đánh dấu bắt đổi mật khẩu (sau khi người dùng đã đổi).
+   *
+   * @param userId id tài khoản
+   */
   public void clear(int userId) {
     if (!ready()) return;
     users.setMustChangePassword(userId, 0);

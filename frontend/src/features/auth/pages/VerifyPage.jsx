@@ -1,3 +1,8 @@
+/**
+ * Trang NHẬP MÃ OTP (/auth/verify), dùng cho cả đăng ký, xác minh email và quên mật khẩu.
+ * Hiện đếm ngược gửi lại mã, số lần nhập còn lại, thời gian bị khóa (sai 5 lần khóa 15 phút).
+ * F5 chỉ hỏi lại trạng thái mã (GET /api/auth/otp/context), không gửi mã mới.
+ */
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Button, Typography } from '@mui/material';
@@ -9,6 +14,13 @@ import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { api, post } from 'services/http';
 import { useAuth } from '../AuthProvider';
 import { safeReturn } from '../validation';
+/**
+ * Form nhập mã 6 số + nút "Gửi lại mã". Nhập đúng thì:
+ *   - quên mật khẩu (RESET) → sang trang đặt lại mật khẩu;
+ *   - xác minh email mới ở Hồ sơ (CONTACT) → tải lại tài khoản, về trang Hồ sơ;
+ *   - đăng ký / xác minh tài khoản → về trang đăng nhập kèm câu báo, đăng nhập xong quay lại trang đã nhớ.
+ * Nhập sai thì hỏi lại server số lần còn lại / thời gian khóa.
+ */
 export default function VerifyPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -69,6 +81,7 @@ export default function VerifyPage() {
   const locked = lockLeft > 0;
   // Mã không còn dùng được (hết hạn / đã hủy) hoặc đang khóa → khóa nút "Xác minh"
   const cannotVerify = locked || (context && context.codeActive === false);
+  /** Đổi số giây thành dạng phút:giây, vd 125 → 2:05. */
   const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   return (
     <ShopAuthShell

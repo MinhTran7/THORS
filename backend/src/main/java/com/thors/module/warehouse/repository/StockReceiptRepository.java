@@ -21,12 +21,15 @@ public interface StockReceiptRepository extends JpaRepository<StockReceiptEntity
     List<StockReceiptEntity> findBySourceReceiptIdAndReceiptTypeAndStatusInOrderByReceiptId(
             int source, String type, Collection<String> statuses);
 
+    /** Đếm các phiếu loại {@code type} lập từ phiếu {@code source} đang ở một trong các trạng thái. */
     long countBySourceReceiptIdAndReceiptTypeAndStatusIn(int source, String type, Collection<String> statuses);
 
+    /** Sửa nhà cung cấp và ghi chú của phiếu. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockReceiptEntity r set r.manufacturerName = :manufacturer, r.note = :note where r.receiptId = :id")
     int setHeader(@Param("id") int id, @Param("manufacturer") String manufacturer, @Param("note") String note);
 
+    /** Đặt trạng thái phiếu (không kiểm tra trạng thái cũ). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockReceiptEntity r set r.status = :status where r.receiptId = :id")
     int setStatus(@Param("id") int id, @Param("status") String status);
@@ -48,6 +51,7 @@ public interface StockReceiptRepository extends JpaRepository<StockReceiptEntity
             + "receive_note=:note WHERE receipt_id=:id", nativeQuery = true)
     int receive(@Param("id") int id, @Param("by") int by, @Param("note") String note);
 
+    /** Đóng phiếu kèm lý do và lúc đóng (không kiểm tra trạng thái cũ). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE stock_receipt SET status='CLOSED',closed_at=CURRENT_TIMESTAMP,status_reason=:reason"
             + " WHERE receipt_id=:id", nativeQuery = true)
@@ -76,6 +80,7 @@ public interface StockReceiptRepository extends JpaRepository<StockReceiptEntity
             + " where r.receiptId = :id and r.paidBeforeTracking is null")
     int startPaymentTracking(@Param("id") int id);
 
+    /** Khai báo số đã trả trước khi có theo dõi thanh toán. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockReceiptEntity r set r.paidBeforeTracking = :paid where r.receiptId = :id")
     int setPaidBefore(@Param("id") int id, @Param("paid") BigDecimal paid);

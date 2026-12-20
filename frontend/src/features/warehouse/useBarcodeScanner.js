@@ -11,10 +11,18 @@ import { useEffect, useRef } from 'react';
 const MAX_GAP_MS = 60; // scanners send a key every ~5–30 ms; people rarely type under 60 ms per key
 const MIN_LENGTH = 4;
 
+/** Phần tử đang nhập chữ được không (ô nhập, vùng soạn thảo) — đang gõ thì không coi là quét mã. */
 const isEditable = (el) =>
   !!el &&
   (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button'].includes(el.type)));
 
+/**
+ * Nghe MÁY QUÉT MÃ VẠCH dạng bàn phím: máy quét "gõ" rất nhanh các ký tự rồi Enter.
+ * Gom các phím bấm liền nhau thành một mã; đủ dài thì gọi onScan(mã). Không bắt khi đang gõ trong ô nhập.
+ *
+ * @param onScan  hàm nhận mã quét được
+ * @param enabled bật / tắt việc nghe
+ */
 export default function useBarcodeScanner(onScan, enabled = true) {
   const handler = useRef(onScan);
   handler.current = onScan;
@@ -23,6 +31,9 @@ export default function useBarcodeScanner(onScan, enabled = true) {
     if (!enabled) return undefined;
     let buffer = '';
     let last = 0;
+    /**
+     * Mỗi phím bấm: cộng vào mã đang gom nếu bấm sát phím trước; Enter / Tab thì kết thúc mã và gọi onScan.
+     */
     const onKeyDown = (event) => {
       if (event.ctrlKey || event.altKey || event.metaKey || isEditable(event.target)) {
         buffer = '';

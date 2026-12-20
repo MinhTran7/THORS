@@ -10,12 +10,16 @@ import { DataTable, Metrics, Title, useAutoHide, ERROR_MS, lastScannedCode, sele
 import { money, number } from './model';
 import { exportSheet } from './excelWorkbook';
 
+/** Ngày hôm nay dạng yyyy-mm-dd. */
 const today = () => new Date().toLocaleDateString('sv-SE');
+/** Ngày đầu tháng này dạng yyyy-mm-dd. */
 const monthStart = () => `${today().slice(0, 8)}01`;
+/** Ngày dạng Việt Nam, vd 19/12/2026. */
 const dayLabel = (d) => new Date(d).toLocaleDateString('vi-VN');
 
 // Cộng tiền; một dòng thiếu giá thì tổng cũng là "chưa có giá" (null)
 const addMoney = (a, b) => (a == null || b == null ? null : Number(a) + Number(b));
+/** Số tiền, hoặc "Chưa có giá nhập" nếu không tính được. */
 const moneyOrMissing = (v) => (v == null ? 'Chưa có giá nhập' : money(v));
 
 /** Gộp các màu/size của cùng một sản phẩm thành một dòng; giữ danh sách màu/size để bấm mở ra. */
@@ -45,6 +49,7 @@ export default function ReportPage() {
   const to = params.get('to') || today();
   const [q, setQ] = useState(params.get('q') || '');
   const [open, setOpen] = useState(() => new Set());
+  /** Đổi bộ lọc trên URL (giá trị trống thì bỏ khỏi URL). */
   const set = (patch) => {
     const next = new URLSearchParams(params);
     Object.entries(patch).forEach(([k, v]) => (v === '' || v == null ? next.delete(k) : next.set(k, v)));
@@ -61,6 +66,7 @@ export default function ReportPage() {
   const cost = data?.cost_visible;
   const items = data?.items || [];
   const products = byProduct(items);
+  /** Mở / đóng danh sách màu/size của một sản phẩm. */
   const toggle = (code) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -78,8 +84,10 @@ export default function ReportPage() {
 
   // Excel giống hệt màn hình: cùng cột; mỗi sản phẩm một dòng, các màu/size của nó ngay bên dưới; cuối có dòng tổng
   const excelMoney = (v) => (v == null ? 'Chưa có giá nhập' : Number(v));
+  /** Xuất báo cáo nhập - xuất - tồn của khoảng ngày đang chọn ra file Excel. */
   const exportExcel = async () => {
     setExportError('');
+    /** Một dòng của file Excel: số đầu kỳ, nhập, xuất, cuối kỳ (và tiền nếu có). */
     const line = (r, extra) => ({
       increase: Number(r.increase || 0),
       decrease: Number(r.decrease || 0),

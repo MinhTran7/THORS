@@ -1,3 +1,8 @@
+/**
+ * Hộp thoại IN TEM MÃ VẠCH: chọn mẫu tem (cuộn / A4), số tem mỗi màu/size, nội dung in trên tem;
+ * nhập giá bán cho màu/size chưa có giá (bắt buộc trước khi in); rồi in thẳng hoặc tải PDF.
+ * Tùy chọn tem được nhớ trong trình duyệt (localStorage).
+ */
 import { useMemo, useState } from 'react';
 import { TimedAlert } from 'components/FlashAlert';
 import {
@@ -44,6 +49,7 @@ import { api } from 'services/http';
 
 const STORAGE_KEY = 'thors.labelOptions';
 
+/** Đọc tùy chọn tem đã lưu trong trình duyệt; lỗi hoặc mẫu tem không còn thì dùng mặc định. */
 function loadOptions() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '{}');
@@ -55,6 +61,7 @@ function loadOptions() {
   }
 }
 
+/** Lưu tùy chọn tem vào trình duyệt (bị chặn thì thôi, chỉ là không nhớ được). */
 function saveOptions(options) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(options));
@@ -67,9 +74,12 @@ function saveOptions(options) {
 const hasPrice = (v) => Number(v.price) > 0;
 // Giá nhập để so với giá bán: mở từ phiếu nhập thì là đơn giá nhập của dòng phiếu, mở từ Tồn kho thì là giá nhập trung bình.
 const importPrice = (v) => (v.unit_price != null ? Number(v.unit_price) : v.unit_cost != null ? Number(v.unit_cost) : null);
+/** Định dạng số tiền kiểu Việt Nam, vd 120000 → 120.000. */
 const formatPrice = (value) => new Intl.NumberFormat('vi-VN').format(value);
 
+/** Số chưa xếp kệ của màu/size (không âm). */
 const unassigned = (v) => Math.max(0, Number(v.unassigned_quantity) || 0);
+/** Tổng tồn của màu/size (không âm). */
 const stock = (v) => Math.max(0, Number(v.stock_quantity) || 0);
 
 /** Goods just received sit in "chưa xếp vị trí" until labelled and shelved, so that is the natural default. */
@@ -122,6 +132,9 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
   const noPrice = items.filter((v) => !hasPrice(v));
   // Chuỗi chữ số của giá (ô MoneyInput tự hiện dấu chấm hàng nghìn)
   const priceText = (v) => priceDrafts[v.detail_id] ?? (hasPrice(v) ? moneyDigits(Number(v.price)) : '');
+  /**
+   * Câu lỗi giá bán của một dòng: trống, không phải số > 0, hoặc không lớn hơn giá nhập; hợp lệ thì chuỗi rỗng.
+   */
   const priceError = (v) => {
     const parsed = parseMoney(priceText(v));
     if (parsed.empty) return 'Nhập giá bán.';
@@ -142,6 +155,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
   const changed = (v) => v.detail_id in priceDrafts && parseMoney(priceDrafts[v.detail_id]).value !== Number(v.price);
   const unsaved = items.filter(changed);
 
+  /** Lưu giá bán cho các dòng chưa có giá hoặc vừa sửa giá (dừng nếu còn dòng lỗi). */
   const savePrices = async () => {
     setShowPriceErrors(true);
     setNoPriceNotice(true); // bấm Lưu thì hiện lại cảnh báo vàng thêm 3 giây
@@ -164,14 +178,20 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
     }
   };
 
+  /** Đổi một phần tùy chọn tem và lưu lại vào trình duyệt. */
   const setOptions = (patch) =>
     setOptionsState((previous) => {
       const next = { ...previous, ...patch };
       saveOptions(next);
       return next;
     });
+  /** Đặt số tem của một màu/size. */
   const setQuantity = (id, value) => setQuantities((previous) => ({ ...previous, [id]: value }));
+  /** Tăng / giảm số tem của một màu/size (ít nhất 1). */
   const step = (id, delta) => setQuantity(id, Math.max(1, (Number.parseInt(quantities[id], 10) || 0) + delta));
+  /**
+   * Điền số tem cho mọi dòng theo một cách (mỗi mã 1 tem, theo tổng tồn...); dòng ra 0 thì đặt 1 và báo.
+   */
   const fill = (fn) => {
     const zero = items.filter((v) => fn(v) < 1);
     setQuantities((previous) => ({ ...previous, ...Object.fromEntries(items.map((v) => [labelKey(v), Math.max(1, fn(v))])) }));
@@ -198,6 +218,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
     28 + Math.ceil(items.length / Math.max(1, Math.floor(700 / (template.w * 3.8 + 12)))) * (template.h * 3.8 + 12)
   );
 
+  /** Chạy thao tác in / tải PDF, hiện trạng thái đang chạy và câu lỗi nếu hỏng. */
   const runAction = async (action, fn) => {
     setError('');
     setBusyAction(action);

@@ -50,6 +50,7 @@ const SURPLUS_OPTIONS = [
   ['RETURN', 'Trả lại NCC', 'hệ thống tự lập phiếu trả, bạn chỉ cần báo nhà cung cấp']
 ];
 
+/** Số đã đếm (đã quét) của một dòng phiếu nhập. */
 const scannedOf = (i) => Number(i.scanned_quantity || 0);
 
 /** Danh sách hàng đếm thiếu: nhóm theo sản phẩm, mỗi màu/size một dòng, cuộn riêng khi dài. */
@@ -106,6 +107,9 @@ function CountInput({ line, disabled, onSave }) {
     setLast(scannedOf(line));
     setValue(String(scannedOf(line)));
   }
+  /**
+   * Lưu số gõ tay: không hợp lệ thì trả về số cũ; không cho vượt số trên phiếu; bằng số cũ thì không gửi.
+   */
   const commit = () => {
     const n = Number.parseInt(value, 10);
     if (!Number.isFinite(n) || n < 0) return setValue(String(scannedOf(line)));
@@ -185,6 +189,13 @@ export default function ReceiptCheck({ doc, readOnly }) {
   // Chỉ tải lại dữ liệu một lần khi hàng đợi gửi xong hết (không tải lại sau từng ô), rồi mới bỏ số tạm
   // đang hiện trên màn hình — nhờ vậy số không bị nháy về giá trị cũ trong lúc chờ.
   const inFlight = useRef(0);
+  /**
+   * Gửi một lần quét / đặt số (POST .../scan). Các lần gửi xếp hàng chạy lần lượt; hiện câu báo kết quả
+   * (thừa thì nhắc chọn cách xử lý khi nhập kho). Gửi xong hết thì tải lại dữ liệu kho.
+   *
+   * @param body { code } hoặc { itemId, quantity }
+   * @returns Promise kết quả { ok, message }
+   */
   const send = (body) => {
     inFlight.current += 1;
     setSending(true);
@@ -217,11 +228,13 @@ export default function ReceiptCheck({ doc, readOnly }) {
     });
     return queue.current;
   };
+  /** Quét được một mã: gửi để cộng 1 vào dòng có mã đó. */
   const scan = (raw) => {
     const value = String(raw || '').trim();
     if (!value) return Promise.resolve({ ok: false, message: 'Chưa đọc được mã.' });
     return send({ code: value });
   };
+  /** Đặt số đã đếm của một dòng. */
   const setCount = (line, quantity) =>
     send({ itemId: line.receipt_item_id, quantity, over: quantity > Number(line.quantity) || undefined });
   // Gõ số rồi Enter / rời ô: số, Chênh lệch và tổng "Đã đếm" đổi ngay, việc lưu chạy ngầm (không khóa ô nào).

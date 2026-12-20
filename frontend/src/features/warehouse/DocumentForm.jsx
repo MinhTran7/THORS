@@ -1,3 +1,7 @@
+/**
+ * FORM LẬP / SỬA PHIẾU KHO. Đơn đặt hàng dùng PurchaseOrderForm; phiếu nhập và phiếu trả NCC dùng
+ * SourceDocumentForm (luôn lập từ một phiếu nguồn: phiếu nhập từ đơn đặt / phiếu trả, phiếu trả từ phiếu nhập).
+ */
 import { useRef, useState } from 'react';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
@@ -48,6 +52,7 @@ import PurchaseOrderForm from './PurchaseOrderForm';
 // Các cột số / ô nhập số trong bảng hàng: cùng độ rộng, canh phải, để các cột cách đều nhau
 const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
 
+/** Chọn form theo loại phiếu. */
 export default function DocumentForm(props) {
   return props.type === 'PURCHASE_ORDER' ? (
     <PurchaseOrderForm document={props.document} onClose={props.onClose} />
@@ -56,6 +61,15 @@ export default function DocumentForm(props) {
   );
 }
 
+/**
+ * Form PHIẾU NHẬP / PHIẾU TRẢ NCC: chọn nhà cung cấp → phiếu nguồn, các dòng lấy từ phiếu nguồn
+ * (số mặc định = số còn chờ / còn trả được), nhập lý do khi nhận thiếu / thừa hoặc khi trả; lưu nháp / gửi / xác nhận.
+ *
+ * @param type     RECEIPT hoặc SUPPLIER_RETURN
+ * @param document phiếu đang sửa (trống = lập mới)
+ * @param source   phiếu nguồn chọn sẵn
+ * @param onClose  đóng form
+ */
 function SourceDocumentForm({
   type,
   document,
@@ -98,6 +112,10 @@ function SourceDocumentForm({
   // supplier return line (exchange): replacement agreed − replacement already received.
   const exchangeLine = (i) =>
     documents.find((d) => d.receipt_id === i.receipt_id)?.receipt_type === 'SUPPLIER_RETURN';
+  /**
+   * Số còn làm được của một dòng nguồn: phiếu trả = số còn trả được (trừ số đã nằm trong phiếu trả khác chưa xuất);
+   * phiếu nhập = số còn chờ nhận (hàng đổi theo số NCC đồng ý đổi).
+   */
   const open = (i) =>
     isReturn
       ? // Trừ cả số đã nằm trong phiếu trả khác chưa xuất, để không lập trùng
@@ -135,6 +153,9 @@ function SourceDocumentForm({
         unitPrice: i.unit_price
       }));
 
+  /**
+   * Các dòng của phiếu nguồn còn làm được, đổi sẵn thành dòng phiếu mới (số = số còn lại, giá = giá dòng nguồn).
+   */
   const available = (id) =>
     (
       documents.find(
@@ -840,20 +861,23 @@ function SourceDocumentForm({
                           </TableCell>
 
                           <TableCell align="right">
-                            <MoneyInput
-                              fullWidth={false}
-                              sx={{ width: 150 }}
-                              value={item.unitPrice}
-                              disabled={type !== 'PURCHASE_ORDER'}
-                              onChange={(v) => f.setFieldValue(`items.${idx}.unitPrice`, v)}
-                              slotProps={{
-                                htmlInput: {
-                                  inputMode: 'numeric',
-                                  maxLength: 15,
-                                  'aria-label': isReturn ? 'Đơn giá trả' : 'Đơn giá nhập'
-                                }
-                              }}
-                            />
+                            {type === 'PURCHASE_ORDER' ? (
+                              <MoneyInput
+                                fullWidth={false}
+                                sx={{ width: 150 }}
+                                value={item.unitPrice}
+                                onChange={(v) => f.setFieldValue(`items.${idx}.unitPrice`, v)}
+                                slotProps={{
+                                  htmlInput: {
+                                    inputMode: 'numeric',
+                                    maxLength: 15,
+                                    'aria-label': isReturn ? 'Đơn giá trả' : 'Đơn giá nhập'
+                                  }
+                                }}
+                              />
+                            ) : (
+                              money(Number(item.unitPrice))
+                            )}
                           </TableCell>
 
                           <TableCell align="right">
@@ -1021,11 +1045,17 @@ function SourceDocumentForm({
 // Two-step source picker: supplier first (short list with how many open receipts each has),
 // then only that supplier's receipts, searchable by code or date. Newest first.
 const plain = plainText;
+/** Ngày của phiếu nguồn: ngày xác nhận, không có thì ngày lập. */
 const sourceDate = (d) => d.confirmed_at || d.receipt_date;
+/** Ngày dạng ngắn kiểu Việt Nam, vd 19/12/2026. */
 const shortDate = (v) => (v ? new Date(v).toLocaleDateString('vi-VN') : '');
+/** Tên nhà cung cấp của phiếu; trống thì "Chưa ghi nhà cung cấp". */
 const supplierName = (d) => d.manufacturer_name || 'Chưa ghi nhà cung cấp';
 const matches = textMatches;
 
+/**
+ * Ô CHỌN PHIẾU NGUỒN 2 bước: chọn nhà cung cấp → chọn phiếu của nhà cung cấp đó (chỉ có 1 phiếu thì chọn luôn).
+ */
 function SourcePicker({ label, placeholder, options, value, onChange, disabled, error, helperText }) {
   const sorted = [...options].sort((a, b) => b.receipt_id - a.receipt_id);
   const selected = sorted.find((d) => d.receipt_id === Number(value)) || null;
@@ -1049,22 +1079,21 @@ function SourcePicker({ label, placeholder, options, value, onChange, disabled, 
     return (
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Field
-            label="1. Nhà cung cấp"
-            value={supplierName(selected)}
-            slotProps={{ input: { readOnly: true }, htmlInput: { 'aria-label': 'Nhà cung cấp' } }}
-          />
+          <Field label="1. Nhà cung cấp">
+            <Typography aria-label="Nhà cung cấp">{supplierName(selected)}</Typography>
+          </Field>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Field
-            label={`2. ${label}`}
-            value={`${docCode(selected)} · ${shortDate(sourceDate(selected))}`}
-            slotProps={{ input: { readOnly: true }, htmlInput: { 'aria-label': label } }}
-          />
+          <Field label={`2. ${label}`}>
+            <Typography aria-label={label}>
+              {`${docCode(selected)} · ${shortDate(sourceDate(selected))}`}
+            </Typography>
+          </Field>
         </Box>
       </Stack>
     );
 
+  /** Chọn nhà cung cấp; nhà cung cấp chỉ có một phiếu thì chọn luôn phiếu đó. */
   const chooseSupplier = (s) => {
     setSupplierKey(s ? s.key : '');
     if (!s) return onChange('');

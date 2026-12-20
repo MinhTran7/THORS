@@ -85,7 +85,7 @@ const AI_SIDES = new Set(['BOT', 'HANDOFF']);
 // Ai đã gửi tin của cửa hàng. Phía cửa hàng (mine): người, tin tự động hay trợ lý AI; phía khách: chỉ ghi khi là AI
 const senderLabel = (message, mine) => {
   if (!mine) return AI_SIDES.has(message.side) ? 'Trợ lý AI của cửa hàng · ' : '';
-  if (message.side === 'AUTO') return 'Trả lời tự động · ';
+  if (message.side === 'AUTO' || message.side === 'FAQ') return 'Trả lời tự động · ';
   if (message.side === 'BOT') return 'Trợ lý AI · ';
   if (message.side === 'HANDOFF') return 'Trợ lý AI đã chuyển cho nhân viên · ';
   return message.senderName ? `${message.senderName} · ` : '';

@@ -7,8 +7,9 @@
 // <tên>+<nhãn>@<miền> của email Owner (Gmail gửi về cùng hộp thư), không tạo tài khoản nào vì không nhập đúng OTP.
 // ST-AUTH-11 khóa đăng nhập Customer B 15 phút rồi chờ hết 15 phút để kiểm tra mở lại (ST_SKIP_WAIT=1 để bỏ bước chờ).
 import { ACCOUNTS, BASE, api, apiLogin, check, fillLogin, launch, newPage, openLogin, recorder, seeText, settle, sleep, uiLogin } from './st-lib.mjs';
+import { withEvidence } from './st-evidence.mjs';
 
-const rec = recorder('auth');
+const rec = withEvidence(recorder('auth'), 'auth');
 const browser = await launch();
 const pathOf = (page) => new URL(page.url()).pathname;
 
@@ -158,6 +159,7 @@ await rec.tc('ST-AUTH-07', async () => {
     await page.getByText(group, { exact: true }).first().waitFor();
   await page.goto(`${BASE}/warehouse/inventory`);
   await seeText(page, 'Tồn kho');
+  await rec.shot(page);
   await page.context().close();
 });
 
@@ -187,6 +189,7 @@ await rec.tc('ST-AUTH-09', async () => {
   await page.goto(`${BASE}/login?returnTo=${encodeURIComponent(productPath)}`);
   await fillLogin(page, ACCOUNTS.customerA);
   await page.waitForURL((u) => u.pathname === productPath, { timeout: 20000 });
+  await rec.shot(page);
   await page.context().close();
 });
 
@@ -195,6 +198,7 @@ await rec.tc('ST-AUTH-10', async () => {
   await openLogin(page);
   await fillLogin(page, { email: ACCOUNTS.owner.email, password: ACCOUNTS.owner.password + 'x' });
   await seeText(page, MSG.credentials);
+  await rec.shot(page, { quick: true });
   await openLogin(page);
   await fillLogin(page, { email: `khong-ton-tai-${Date.now()}@thors.vn`, password: NEW_PASSWORD });
   await seeText(page, MSG.credentials);
@@ -230,6 +234,7 @@ await rec.tc('ST-AUTH-12', async () => {
     await cust.waitForURL('**/login**', { timeout: 15000 });
     await fillLogin(cust, ACCOUNTS.customerB);
     await seeText(cust, MSG.blocked);
+    await rec.shot(cust, { quick: true });
     check(pathOf(cust) === '/login', `Tài khoản bị khóa vẫn vào được ${pathOf(cust)}`);
   } finally {
     const back = await api(admin, 'POST', `/accounts/${target.id}/unlock`);
@@ -274,6 +279,7 @@ await rec.tc('ST-AUTH-23', async () => {
     await seeText(page, MSG.passwordUpdated, { timeout: 20000 }).catch((e) => {
       throw new Error(`Không thấy "${MSG.passwordUpdated}" (đang ở ${page.url()}): ${e.message.split('\n')[0]}`);
     });
+    await rec.shot(page, { quick: true });
     check(pathOf(page) === '/login', `Sau khi đổi mật khẩu không về /login mà ở ${page.url()}`);
     await fillLogin(page, acc);
     await seeText(page, MSG.credentials);
@@ -316,6 +322,7 @@ await rec.tc('ST-AUTH-25', async () => {
   await page.waitForURL('**/workspace', { timeout: 20000 });
   await page.goto(`${BASE}/warehouse/locations`);
   await seeText(page, 'Vị trí kho');
+  await rec.shot(page);
   await page.context().close();
 });
 
@@ -342,6 +349,7 @@ await rec.tc('ST-AUTH-11', async () => {
   await openLogin(page);
   await fillLogin(page, acc);
   await seeText(page, MSG.cooldown);
+  await rec.shot(page, { quick: true });
   check(pathOf(page) === '/login', `Đang khóa mà vẫn vào được ${pathOf(page)}`);
   if (process.env.ST_SKIP_WAIT) throw new Error('PARTIAL: bỏ bước chờ hết 15 phút (ST_SKIP_WAIT=1)');
   await sleep(COOLDOWN_MS + 30000);

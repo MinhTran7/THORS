@@ -1,3 +1,8 @@
+/**
+ * DỮ LIỆU KHO DÙNG CHUNG cho mọi trang kho (đọc bằng useWarehouse()).
+ * Tải snapshot kho và danh sách phiếu bằng useSWR, cung cấp hàm reload (tải lại) và run (chạy một thao tác lưu
+ * rồi tải lại, hiện câu báo thành công / lỗi).
+ */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import useSWR, { mutate as mutateGlobal } from 'swr';
@@ -6,6 +11,12 @@ import { api } from 'services/http';
 import { useAuth } from 'features/auth/AuthProvider';
 import { refreshNotifications } from 'features/notification/api';
 const Context = createContext();
+/**
+ * Tải dữ liệu kho; đang tải thì hiện vòng xoay, lỗi thì hiện nút Thử lại; xong thì hiện các trang con.
+ * Câu báo thành công / lỗi tự ẩn sau 3 giây.
+ *
+ * @param children các trang kho bên trong
+ */
 export function WarehouseProvider({ children }) {
   const { account } = useAuth();
   const snapshot = useSWR('/warehouse/snapshot', api, { revalidateOnFocus: true });
@@ -27,6 +38,7 @@ export function WarehouseProvider({ children }) {
   const [busy, setBusy] = useState(false);
   // Lần cuối tải lại toàn bộ dữ liệu kho (để chuyển trang không tải lại khi dữ liệu còn mới)
   const lastReload = useRef(Date.now());
+  /** Tải lại toàn bộ dữ liệu kho: snapshot, phiếu, chuông thông báo và mọi danh sách kho khác đang mở. */
   const reload = async () => {
     lastReload.current = Date.now();
     await Promise.all([
@@ -66,6 +78,14 @@ export function WarehouseProvider({ children }) {
     if (samePage && prev.search === location.search) reloadRef.current();
     else if (!samePage && Date.now() - lastReload.current > 60000) refreshRef.current();
   }, [location]);
+  /**
+   * Chạy một thao tác lưu: khóa nút (busy), xong thì tải lại dữ liệu và hiện câu báo thành công;
+   * lỗi thì hiện câu lỗi rồi ném tiếp cho nơi gọi.
+   *
+   * @param fn      thao tác (gọi API)
+   * @param success câu báo khi thành công
+   * @returns kết quả của fn
+   */
   const run = async (fn, success) => {
     setError('');
     setMessage('');
@@ -123,4 +143,5 @@ export function WarehouseProvider({ children }) {
     </Context.Provider>
   );
 }
+/** Lấy dữ liệu kho dùng chung (data, documents, owner, account, reload, run, busy). */
 export const useWarehouse = () => useContext(Context);

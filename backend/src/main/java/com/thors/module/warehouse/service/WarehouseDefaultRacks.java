@@ -20,10 +20,17 @@ public class WarehouseDefaultRacks implements ApplicationRunner {
 
     private final WarehouseLayout layout;
 
+    /** @param layout sơ đồ kho (tạo kệ mặc định) */
     public WarehouseDefaultRacks(WarehouseLayout layout) {
         this.layout = layout;
     }
 
+    /**
+     * Chạy một lần khi ứng dụng khởi động: kho chưa có kệ nào thì tạo sẵn các kệ mặc định.
+     * Lỗi DB chỉ ghi log, không chặn khởi động.
+     *
+     * @param args tham số dòng lệnh (không dùng)
+     */
     @Override
     public void run(ApplicationArguments args) {
         try {

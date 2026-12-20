@@ -15,6 +15,7 @@ public interface ShelfLevelRepository extends JpaRepository<ShelfLevelEntity, In
     /** Theo kệ, tầng cao ở trên (như sơ đồ kho). */
     List<ShelfLevelEntity> findAllByOrderByRackIdAscLevelNumberDesc();
 
+    /** Một tầng, chỉ khi nó thuộc đúng kệ {@code rack}. */
     Optional<ShelfLevelEntity> findByShelfLevelIdAndRackId(int id, int rack);
 
     /** status = trạng thái đã chọn, hoặc INACTIVE khi ẩn tầng ({@link ShelfLevelEntity#stored}). */

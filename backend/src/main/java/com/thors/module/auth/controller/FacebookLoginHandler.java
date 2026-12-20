@@ -11,6 +11,14 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
+/**
+ * CHẠY KHI FACEBOOK XÁC THỰC XONG (Spring gọi, khai báo trong security/SecurityConfig: oauth2Login successHandler).
+ * Lúc này mới biết "Facebook nói đây là người X", CHƯA được vào THORS. Quyết định:
+ *   - Facebook đã liên kết với tài khoản THORS đã xác minh email → tạo phiên, về /auth/facebook/callback.
+ *   - Chưa liên kết / đang liên kết từ hồ sơ → cất thông tin Facebook vào phiên (FACEBOOK_PENDING),
+ *     về /auth/facebook/complete để nhập email + OTP (FacebookController).
+ *   - Lỗi → hủy phiên, về /login?error=<mã lỗi>.
+ */
 @Component
 public class FacebookLoginHandler implements AuthenticationSuccessHandler {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(FacebookLoginHandler.class);
@@ -22,6 +30,15 @@ public class FacebookLoginHandler implements AuthenticationSuccessHandler {
             PublicUrls publicUrls) {
         this.facebook = facebook; this.sessions = sessions; this.settings = settings; this.publicUrls = publicUrls;
     }
+    /**
+     * Xử lý kết quả Facebook trả về (xem 3 trường hợp ở đầu lớp).
+     * Yêu cầu liên kết từ hồ sơ (FACEBOOK_LINK_USER) quá 10 phút thì coi như hết hạn.
+     *
+     * @param req  request hiện tại
+     * @param res  response (để chuyển hướng về frontend)
+     * @param auth kết quả xác thực của Facebook (id, tên, email)
+     * @throws IOException nếu không chuyển hướng được
+     */
     @Override
     public void onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)
             throws IOException {

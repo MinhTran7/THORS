@@ -69,7 +69,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Unit test cho chức năng "Tìm sản phẩm bằng ảnh", viết theo sheet "Image Search" của Report-5.1_Unit Test
- * (UTC-IMG-001..072). Mỗi test mang đúng mã Test Case ID trong sheet. Không tải mô hình thật: encoder, chỉ mục và
+ * (UTC-IMG-001..086). Mỗi test mang đúng mã Test Case ID trong sheet. Không tải mô hình thật: encoder, chỉ mục và
  * repository là mock; ảnh sản phẩm tải qua HttpServer cục bộ.
  */
 @DisplayName("Tìm sản phẩm bằng ảnh - Unit Test")
@@ -833,6 +833,35 @@ class ImageSearchUnitTest {
             assertEquals("NOT_FOUND", r.status());
             assertEquals("Giày", r.suggestionCategory());
             assertEquals(List.of(31, 32), ids(r));
+        }
+
+        /** Shop bán Áo và, trong danh mục gốc "Phụ Kiện", có Ví Nam (70) và Thắt Lưng Nam (36). */
+        void accessories() {
+            rank(55, 0.75, "Áo");
+            scores.add(new ProductScore(70, 0.72));
+            roots.add(new ProductRoot(70, 9, "Phụ Kiện", List.of("Ví Nam", "Phụ Kiện")));
+            scores.add(new ProductScore(36, 0.70));
+            roots.add(new ProductRoot(36, 9, "Phụ Kiện", List.of("Thắt Lưng Nam", "Phụ Kiện")));
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-085: Ảnh thắt lưng, shop bán Thắt Lưng Nam trong Phụ Kiện: chỉ gợi ý thắt lưng, không báo NOT_SOLD")
+        void img085() {
+            accessories();
+            ImageSearchResult r = service(type("Thắt Lưng", 0.01)).answer(v);
+            assertEquals("NOT_FOUND", r.status());
+            assertEquals(List.of(36), ids(r));
+            assertEquals("Thắt Lưng", r.suggestionCategory());
+        }
+
+        @Test
+        @DisplayName("UTC-IMG-086: Ảnh mũ, không danh mục gốc hay danh mục con nào là mũ: NOT_SOLD")
+        void img086() {
+            accessories();
+            ImageSearchResult r = service(type("Mũ", 0.01)).answer(v);
+            assertEquals("NOT_SOLD", r.status());
+            assertEquals("Hiện shop bán: Áo, Phụ Kiện.", r.message());
+            assertEquals(List.of(), r.suggestions());
         }
     }
 

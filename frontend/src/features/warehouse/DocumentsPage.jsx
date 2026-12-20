@@ -1,3 +1,8 @@
+/**
+ * Trang DANH SÁCH PHIẾU KHO dùng chung cho Nhập hàng và Trả hàng NCC (type = RECEIPT / SUPPLIER_RETURN),
+ * kèm hộp thoại xem chi tiết phiếu và hộp thoại thao tác (xác nhận, từ chối, hủy, đóng, xuất trả...).
+ * Trang Nhập hàng tự hiện mỗi đơn đặt đã xác nhận còn hàng chờ về thành một dòng "Chờ nhập hàng".
+ */
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -64,6 +69,17 @@ function BackToOrder({ to }) {
   );
 }
 
+/**
+ * Hộp thoại CHI TIẾT PHIẾU (đặt / nhập): thông tin phiếu, các dòng hàng, số thiếu / thừa so với đơn đặt,
+ * lịch sử, và các nút thao tác theo vai trò và trạng thái. Phiếu trả dùng ReturnDetail.
+ *
+ * @param id       id phiếu
+ * @param onClose  đóng hộp thoại
+ * @param onEdit   mở form sửa phiếu
+ * @param onAction mở hộp thoại thao tác (xác nhận, hủy...)
+ * @param readOnly chỉ xem, ẩn nút thao tác
+ * @param backTo   đường dẫn nút "Quay lại đơn đặt hàng"
+ */
 export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false, backTo = null }) {
   const { documents, owner, account, busy } = useWarehouse();
   const [nested, setNested] = useState(null);
@@ -92,6 +108,7 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   // (Số lượng đặt / Số lượng thực nhận kèm thiếu, thừa / Đơn giá / Thành tiền), không hiện cột trả NCC.
   const reviewing = d.receipt_type === 'RECEIPT' && REVIEW_STATUSES.includes(d.status);
   const exchange = source?.receipt_type === 'SUPPLIER_RETURN';
+  /** Dòng của phiếu nguồn mà dòng này lấy làm nguồn. */
   const sourceLineOf = (i) => (source?.items || []).find((x) => x.receipt_item_id === i.source_receipt_item_id);
   // Số còn chờ nhận của dòng phiếu nguồn, tính như form nhận hàng
   const openOf = (line) => (exchange ? Number(line.exchanged_quantity) : Number(line.quantity)) - Number(line.handled_quantity);
@@ -321,6 +338,10 @@ export function DocumentDetail({ id, onClose, onEdit, onAction, readOnly = false
   );
 }
 
+/**
+ * Hộp thoại CHI TIẾT PHIẾU TRẢ NCC: các dòng trả, lý do, tiền / hàng đổi NCC đã xử lý (SettlementPanel),
+ * nút duyệt / xuất trả / hủy theo vai trò và trạng thái.
+ */
 function ReturnDetail({ d, onClose, onEdit, onAction, readOnly, backTo }) {
   const { documents, owner, account, busy } = useWarehouse();
   const [nested, setNested] = useState(null);
@@ -473,6 +494,14 @@ const expectedRemaining = (doc, documents) => {
   });
   return result;
 };
+/**
+ * Hộp thoại THAO TÁC trên một phiếu (gửi, xác nhận, duyệt, từ chối, hủy, đóng, sao chép...): hỏi xác nhận,
+ * nhập lý do khi cần, rồi gọi API. Xuất trả phiếu trả NCC dùng hộp thoại riêng (ReturnDispatchDialog).
+ *
+ * @param action { doc, kind } phiếu và loại thao tác
+ * @param onClose đóng hộp thoại
+ * @param onDone  gọi khi xong
+ */
 export function DocumentAction({ action, onClose, onDone }) {
   const { run, documents } = useWarehouse();
   const { doc, kind } = action;
@@ -543,6 +572,12 @@ export function DocumentAction({ action, onClose, onDone }) {
 // Nhãn trạng thái ở trang Nhập hàng: cùng một độ rộng, chữ canh giữa, nhìn thẳng hàng
 const STATUS_CHIP_SX = { width: 124, justifyContent: 'center' };
 
+/**
+ * Trang danh sách phiếu: ô tìm, tab trạng thái, bảng phiếu; bấm một dòng thì mở form (dòng chờ nhập / nháp
+ * sửa được) hoặc mở chi tiết. Mở sẵn chi tiết khi URL có ?id=.
+ *
+ * @param type RECEIPT hoặc SUPPLIER_RETURN
+ */
 export default function DocumentsPage({ type }) {
   const { documents, owner, account } = useWarehouse();
   const [params] = useSearchParams();
@@ -564,6 +599,7 @@ export default function DocumentsPage({ type }) {
   const isReturn = type === 'SUPPLIER_RETURN';
   const isReceipt = type === 'RECEIPT';
   const docs = documents.filter((d) => d.receipt_type === type);
+  /** Phiếu nguồn của phiếu. */
   const sourceOf = (d) => documents.find((x) => x.receipt_id === d.source_receipt_id);
   // Receipts page: every confirmed purchase order (or exchange return) with goods still to come shows up
   // as a "Chờ nhập hàng" row, so no separate "create receipt" step is needed. A source that already has a
@@ -593,6 +629,7 @@ export default function DocumentsPage({ type }) {
         })
         .filter((d) => d._open > 0 && !d._received)
     : [];
+  /** Phiếu có khớp ô tìm không (mã phiếu, mã phiếu nguồn, nhà cung cấp, người lập). */
   const matches = (d) =>
     `${docCode(d)} ${(isReturn || isReceipt) && sourceOf(d) ? docCode(sourceOf(d)) : ''} ${d.manufacturer_name || ''} ${d.creator_name}`
       .toLocaleLowerCase('vi')
@@ -608,6 +645,7 @@ export default function DocumentsPage({ type }) {
         : ['CANCELLED', 'REJECTED'].includes(d.status)
           ? 'CANCELLED'
           : 'WAITING';
+  /** Phiếu có thuộc tab trạng thái đang chọn không. */
   const statusMatches = (d) =>
     !status || (isReceipt ? receiptGroup(d) === status : isReturn ? returnStage(d) === status : d.status === status);
   const filtered = [
@@ -618,6 +656,9 @@ export default function DocumentsPage({ type }) {
   const canCreate = owner || type === 'RECEIPT' || isReturn;
   // Phiếu nhập đang nhập dở: mở thẳng form để sửa số lượng rồi xác nhận, không qua màn chi tiết.
   const editableDraft = (d) => isReceipt && d.status === 'DRAFT' && (owner || d.created_by === account?.id);
+  /**
+   * Bấm một dòng: dòng "Chờ nhập hàng" → mở form lập phiếu nhập; nháp sửa được → mở form sửa; còn lại → mở chi tiết.
+   */
   const openRow = (d) => (d._waiting ? setForm({ source: d }) : editableDraft(d) ? setForm({ document: d }) : setDetail(d.receipt_id));
   // Phiếu nhập chưa nhận gì vào kho (nháp, chờ xác nhận, chờ kiểm hàng chưa quét tem nào): hủy ngay ở danh sách.
   // Phiếu đang "Nhập kho" không còn nút Hủy phiếu ở danh sách.

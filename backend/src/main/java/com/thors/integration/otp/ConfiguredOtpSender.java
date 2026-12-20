@@ -13,6 +13,11 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
 
+/**
+ * GỬI MÃ OTP THẬT theo cấu hình (thors.delivery.* trong application.yml).
+ *   - EMAIL: gửi thư qua máy chủ mail (Spring JavaMailSender). Đây là kênh đang dùng.
+ *   - SMS : gửi tin qua Twilio. Còn code nhưng hệ thống không dùng (capabilities luôn báo sms = false).
+ */
 @Component
 public class ConfiguredOtpSender implements OtpSender {
   private final Settings settings;
@@ -20,11 +25,22 @@ public class ConfiguredOtpSender implements OtpSender {
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
+  /**
+   * @param settings cấu hình gửi (bật email / SMS, địa chỉ gửi, khóa Twilio)
+   * @param mail     bộ gửi mail của Spring; không có nếu chưa cấu hình máy chủ mail
+   */
   public ConfiguredOtpSender(Settings settings, ObjectProvider<JavaMailSender> mail) {
     this.settings = settings;
     this.mail = mail;
   }
 
+  /**
+   * Kênh đã cấu hình đủ chưa. EMAIL: đã bật + có máy chủ mail + có địa chỉ gửi.
+   * SMS: đã bật + có đủ thông tin tài khoản Twilio.
+   *
+   * @param channel EMAIL hoặc SMS
+   * @return true nếu gửi được
+   */
   public boolean available(String channel) {
     var d = settings.delivery();
     return "EMAIL".equals(channel)
@@ -36,6 +52,16 @@ public class ConfiguredOtpSender implements OtpSender {
             && !d.smsFrom().isBlank();
   }
 
+  /**
+   * Gửi mã. Email: thư tiếng Việt có dấu, ghi rõ thời hạn (phút nếu chia hết 60, không thì giây).
+   * Mọi lỗi gửi đều đổi thành một câu chung để không lộ chi tiết máy chủ.
+   *
+   * @param channel EMAIL hoặc SMS
+   * @param dest    địa chỉ nhận
+   * @param code    mã 6 số
+   * @param seconds thời hạn mã (giây)
+   * @throws ApiException 503 DELIVERY_NOT_CONFIGURED chưa cấu hình; 503 DELIVERY_FAILED gửi lỗi
+   */
   public void send(String channel, String dest, String code, int seconds) {
     if (!available(channel))
       throw new ApiException(
@@ -100,6 +126,7 @@ public class ConfiguredOtpSender implements OtpSender {
     }
   }
 
+  /** Mã hóa chuỗi để đặt vào body form gửi Twilio (dấu cách, ký tự đặc biệt...). */
   private static String enc(String s) {
     return URLEncoder.encode(s, StandardCharsets.UTF_8);
   }

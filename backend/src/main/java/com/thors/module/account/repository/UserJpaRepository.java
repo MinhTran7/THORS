@@ -26,6 +26,7 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
 
   // ===== Mã OTP =====
 
+  /** Lưu mã OTP mới (token:HMAC) và hạn dùng, đặt lại số lần sai về 0. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.verificationCodeHash = :hash, u.verificationExpiresAt = :expires,"
       + " u.verificationAttemptCount = 0 where u.userId = :id")
@@ -43,6 +44,7 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
       + " u.verificationAttemptCount = 0 where u.userId = :id and u.verificationCodeHash like :like")
   int clearCodeIf(@Param("id") int id, @Param("like") String like);
 
+  /** Ghi số lần nhập sai, chỉ khi mã hiện tại vẫn là lần gửi {@code like} (token + ":%"). */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.verificationAttemptCount = :attempts"
       + " where u.userId = :id and u.verificationCodeHash like :like")
@@ -61,24 +63,29 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   @Query(value = "UPDATE `user` SET email_verified_at=CURRENT_TIMESTAMP WHERE user_id=:id", nativeQuery = true)
   int verifyEmail(@Param("id") int id);
 
+  /** Đánh dấu email đã xác minh và chuyển tài khoản sang ACTIVE. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query(value = "UPDATE `user` SET email_verified_at=CURRENT_TIMESTAMP,account_status='ACTIVE' WHERE user_id=:id",
       nativeQuery = true)
   int verifyEmailAndActivate(@Param("id") int id);
 
+  /** Ghi mật khẩu mới (đã mã hóa). */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.passwordHash = :hash where u.userId = :id")
   int setPassword(@Param("id") int id, @Param("hash") String hash);
 
+  /** Ghi mật khẩu mới và chuyển tài khoản về PENDING_VERIFICATION. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.passwordHash = :hash, u.accountStatus = 'PENDING_VERIFICATION'"
       + " where u.userId = :id")
   int setPasswordPending(@Param("id") int id, @Param("hash") String hash);
 
+  /** Đổi trạng thái tài khoản. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.accountStatus = :status where u.userId = :id")
   int setStatus(@Param("id") int id, @Param("status") String status);
 
+  /** Đổi số điện thoại. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.phone = :phone where u.userId = :id")
   int setPhone(@Param("id") int id, @Param("phone") String phone);
@@ -88,10 +95,12 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   @Query("update UserEntity u set u.fullName = :name, u.phone = :phone where u.userId = :id")
   int setProfile(@Param("id") int id, @Param("name") String name, @Param("phone") String phone);
 
+  /** Đổi đường dẫn ảnh đại diện (null = gỡ). */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.avatarUrl = :url where u.userId = :id")
   int setAvatar(@Param("id") int id, @Param("url") String url);
 
+  /** Đổi họ tên. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("update UserEntity u set u.fullName = :name where u.userId = :id")
   int setName(@Param("id") int id, @Param("name") String name);
@@ -101,8 +110,10 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   @Query("update UserEntity u set u.mustChangePassword = :required where u.userId = :id")
   int setMustChangePassword(@Param("id") int id, @Param("required") int required);
 
+  /** Đếm 1 nếu tài khoản đang bị bắt đổi mật khẩu, 0 nếu không. */
   @Query("select count(u) from UserEntity u where u.userId = :id and u.mustChangePassword = 1")
   long countMustChangePassword(@Param("id") int id);
 
+  /** Số tài khoản có vai trò này. */
   long countByRole(String role);
 }

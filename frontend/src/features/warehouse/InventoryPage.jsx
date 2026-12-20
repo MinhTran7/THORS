@@ -57,6 +57,7 @@ const METRIC_CARDS = {
 // Có thể bán = Tồn kho − Đang giữ cho đơn; Tình trạng dựa trên Tồn kho, Có thể bán và Báo sắp hết khi còn;
 // Tiền hàng tồn = Tồn kho × Giá nhập trung bình.
 const QTY = { numFmt: '#,##0' };
+/** Các cột của file Excel tồn kho; cột tiền chỉ có khi là chủ cửa hàng. */
 function exportColumns(owner) {
   return [
     { header: 'Mã SP', key: 'product_code', width: 10 },
@@ -82,6 +83,10 @@ function exportColumns(owner) {
   ];
 }
 
+/**
+ * Trang TỒN KHO (/warehouse/inventory): 3 thẻ số liệu, bộ lọc, bảng sản phẩm (bấm để xổ màu/size,
+ * bấm màu/size để mở chi tiết), chọn nhiều dòng để in tem, xuất Excel. Bộ lọc nằm trên URL.
+ */
 export default function InventoryPage() {
   const { owner, data: snapshot, reload: reloadWarehouse } = useWarehouse();
   const [params, setParams] = useSearchParams();
@@ -98,7 +103,9 @@ export default function InventoryPage() {
   const [exportError, setExportError] = useState('');
   useAutoHide(exportError, () => setExportError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
 
+  /** Giá trị một bộ lọc trên URL (trống nếu chưa có). */
   const value = (key) => params.get(key) || '';
+  /** Đổi bộ lọc trên URL; đổi bộ lọc khác trang thì về trang đầu. */
   const update = (patch) => {
     const next = new URLSearchParams(params);
     Object.entries(patch).forEach(([k, v]) => (v === '' || v == null ? next.delete(k) : next.set(k, String(v))));
@@ -129,7 +136,9 @@ export default function InventoryPage() {
     .map((k) => value(k))
     .join('|');
   useEffect(() => setFlip(new Set()), [filterKey]);
+  /** Sản phẩm có đang được mở ra (hiện các màu/size) không. */
   const isOpen = (id) => flip.has(id);
+  /** Mở / thu gọn một sản phẩm. */
   const toggleOpen = (id) =>
     setFlip((prev) => {
       const next = new Set(prev);
@@ -148,6 +157,7 @@ export default function InventoryPage() {
             : [])
         ]
   );
+  /** Đánh dấu / bỏ đánh dấu các màu/size (để in tem). */
   const setChecked = (variants, checked) =>
     setSelected((prev) => {
       const next = { ...prev };
@@ -170,6 +180,7 @@ export default function InventoryPage() {
     }))
     .sort((a, b) => a.label.localeCompare(b.label, 'vi'));
 
+  /** Xuất mọi dòng khớp bộ lọc (không chỉ trang đang xem) ra file Excel tồn kho. */
   const exportExcel = async () => {
     setExportError('');
     setExporting(true);

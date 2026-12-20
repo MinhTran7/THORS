@@ -9,6 +9,18 @@ import java.util.Set;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * BỘ LỌC TRẠNG THÁI TÀI KHOẢN: chạy 1 lần cho MỌI request, ngay sau khi Spring đọc phiên từ cookie
+ * (gắn trong SecurityConfig.security). Chỉ xử lý request của người đã đăng nhập; chưa đăng nhập thì cho đi tiếp.
+ *
+ * Hai việc:
+ *   1. Phiên còn hiệu lực không? So SessionUser trong phiên với tài khoản trong DB. Tài khoản bị xóa / khóa,
+ *      đã đổi mật khẩu hoặc đổi vai trò → hủy phiên; request đi tiếp như người chưa đăng nhập
+ *      (API cần đăng nhập sẽ trả 401 ở bước luật đường dẫn).
+ *   2. Tài khoản đang bị BẮT ĐỔI MẬT KHẨU (do Admin/Owner tạo hoặc reset) → chặn mọi API bằng
+ *      403 PASSWORD_CHANGE_REQUIRED, trừ vài API trong ALLOWED_WHILE_PASSWORD_CHANGE_REQUIRED
+ *      và trang shop công khai. Frontend (http.js) nhận mã này → ép sang trang đổi mật khẩu.
+ */
 public class AccountStateFilter extends OncePerRequestFilter {
   /** API vẫn dùng được khi tài khoản đang bị bắt đổi mật khẩu. */
   private static final Set<String> ALLOWED_WHILE_PASSWORD_CHANGE_REQUIRED =
@@ -27,6 +39,13 @@ public class AccountStateFilter extends OncePerRequestFilter {
     this.passwordChanges = passwordChanges;
   }
 
+  /**
+   * Kiểm tra một request (xem 2 việc ở đầu lớp), rồi cho đi tiếp hoặc trả 403 ngay.
+   *
+   * @param req   request đang tới
+   * @param res   response (ghi 403 nếu phải chặn)
+   * @param chain các bộ lọc tiếp theo; gọi chain.doFilter để cho request đi tiếp
+   */
   @Override
   protected void doFilterInternal(
       HttpServletRequest req, HttpServletResponse res, FilterChain chain)
@@ -52,7 +71,13 @@ public class AccountStateFilter extends OncePerRequestFilter {
     chain.doFilter(req, res);
   }
 
-  /** Chỉ chặn API (trừ danh sách được phép và trang shop công khai); không chặn OAuth2, trang lỗi... */
+  /**
+   * Request này có bị chặn khi tài khoản đang bị bắt đổi mật khẩu không?
+   * Chỉ chặn API (/api/...), trừ danh sách được phép và trang shop công khai; không chặn OAuth2, trang lỗi...
+   *
+   * @param req request đang tới
+   * @return true nếu phải chặn
+   */
   private static boolean blockedUntilPasswordChange(HttpServletRequest req) {
     String path = req.getRequestURI().substring(req.getContextPath().length());
     return path.startsWith("/api/")

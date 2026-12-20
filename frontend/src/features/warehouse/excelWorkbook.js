@@ -1,3 +1,7 @@
+/**
+ * Đọc / tạo FILE EXCEL cho việc nhập phiếu từ Excel (thư viện exceljs, chỉ tải khi cần):
+ * đọc file .xlsx thành các sheet, lấy các dòng dữ liệu, tải file mẫu.
+ */
 import {
   MAX_FILE_BYTES,
   MAX_IMPORT_ROWS,
@@ -7,6 +11,7 @@ import {
 
 let library;
 
+/** Tải thư viện exceljs lần đầu dùng (các lần sau dùng lại). */
 async function excel() {
   if (!library) {
     library = import('exceljs/dist/exceljs.min.js')
@@ -16,6 +21,10 @@ async function excel() {
   return library;
 }
 
+/**
+ * Giá trị của một ô Excel dạng chữ: số / chữ giữ nguyên, chữ có định dạng → chữ thường.
+ * Ô công thức, ô lỗi hoặc kiểu không hỗ trợ → câu báo trong ngoặc vuông để người dùng sửa file.
+ */
 function value(cell) {
   const v = cell.value;
 
@@ -42,6 +51,12 @@ function value(cell) {
   return '[Kiểu dữ liệu không hỗ trợ]';
 }
 
+/**
+ * Đọc file .xlsx người dùng chọn: kiểm tra đuôi file, dung lượng, số dòng; trả về các sheet và dòng của chúng.
+ *
+ * @param file file người dùng chọn
+ * @returns danh sách sheet
+ */
 export async function loadImportWorkbook(file) {
   if (!/\.xlsx$/i.test(file.name)) {
     throw new Error(
@@ -103,6 +118,7 @@ export async function loadImportWorkbook(file) {
   return sheets;
 }
 
+/** Các dòng dữ liệu của sheet (sau dòng tiêu đề), kèm số dòng thật trong Excel để báo lỗi. */
 export function importRows(sheet, headerIndex) {
   if (!sheet || sheet.error) {
     throw new Error(
@@ -129,6 +145,7 @@ export function importRows(sheet, headerIndex) {
   return rows;
 }
 
+/** Giá trị ban đầu khi chọn một sheet: đoán dòng tiêu đề, đoán cột, lấy các dòng dữ liệu. */
 export function sheetDefaults(sheet) {
   if (!sheet || sheet.error) {
     return {
@@ -147,6 +164,10 @@ export function sheetDefaults(sheet) {
   };
 }
 
+/**
+ * Tải FILE MẪU Excel cho loại phiếu đang lập: có sẵn tiêu đề cột, các dòng gợi ý (dòng của phiếu nguồn
+ * hoặc màu/size hiện có), ô chọn danh mục cho phiếu đặt hàng.
+ */
 export async function downloadImportTemplate({
   type,
   variants,

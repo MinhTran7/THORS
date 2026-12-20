@@ -43,6 +43,11 @@ const googleMessages = {
 /** Tiêu đề khung lỗi: cho biết lỗi đến từ nút Google hay nút Facebook. */
 const socialTitle = (code) =>
   code.startsWith('google') ? 'Đăng nhập bằng Google chưa được' : code.startsWith('facebook') ? 'Tiếp tục với Facebook chưa được' : 'Chưa đăng nhập được';
+/**
+ * Trang ĐĂNG NHẬP: form email + mật khẩu, nút Google / Facebook (nếu server bật).
+ * Tài khoản chưa xác minh email thì chuyển sang bước gửi mã xác minh.
+ * Đăng nhập xong quay lại trang returnTo (chỉ nhận đường dẫn nội bộ an toàn).
+ */
 export default function LoginPage() {
   const capabilities = useCapabilities();
   const { setAccount } = useAuth();

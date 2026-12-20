@@ -1,3 +1,8 @@
+/**
+ * Trang KIỂM KÊ (/warehouse/counts): danh sách phiếu kiểm kê, lập / sửa phiếu, xem chi tiết.
+ * Mỗi dòng ghi tồn hệ thống và số đếm được theo màu/size; dòng lệch phải chọn lý do.
+ * Thành viên gia đình gửi phiếu cho chủ cửa hàng; chủ cửa hàng xác nhận thì tồn được đặt bằng số đếm.
+ */
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -89,6 +94,15 @@ function linesFor(data, variant) {
   ];
 }
 
+/**
+ * Hộp thoại LẬP / SỬA PHIẾU KIỂM KÊ: thêm màu/size (tìm hoặc quét mã), nhập số đếm, chọn lý do cho dòng lệch,
+ * rồi lưu nháp / gửi (người nhà) / xác nhận (chủ cửa hàng).
+ *
+ * @param count          phiếu đang sửa (trống = lập mới)
+ * @param initialVariant màu/size thêm sẵn khi mở từ trang tồn kho
+ * @param onClose        đóng hộp thoại
+ * @param onSaved        gọi sau khi lưu, kèm id phiếu
+ */
 function CountForm({ count, initialVariant, onClose, onSaved }) {
   const { data, owner, run, busy } = useWarehouse();
   const [requestKey] = useState(() => crypto.randomUUID());
@@ -126,6 +140,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   // Số hàng đã báo mất (ở phiếu kiểm kê đã xác nhận hoặc mất lúc nhập kho) mà chưa tìm lại, theo màu/size
   const { data: recoverable } = useSWR('/warehouse/counts/recoverable', api);
+  /** Số hàng đã báo mất mà chưa tìm lại của màu/size (giới hạn cho lý do "Tìm lại hàng đã báo mất"). */
   const openLost = (l) => Number(recoverable?.[l.detailId] || 0);
   // Đổi số đếm thì lý do phải hợp chiều lệch: chỉ còn một lý do thì tự chọn sẵn,
   // lý do đang chọn không còn hợp thì bỏ chọn.
@@ -135,6 +150,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
     if (allowed.length === 1) return { ...l, reason: allowed[0] };
     return allowed.includes(l.reason) ? l : { ...l, reason: '' };
   };
+  /** Sửa một dòng đếm rồi chỉnh lại lý do cho hợp với chiều lệch mới. */
   const change = (key, patch) => setLines((all) => all.map((l) => (l.key === key ? fitReason({ ...l, ...patch }) : l)));
   const problems = lines.filter(
     (l) =>
@@ -155,6 +171,11 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
       note: l.note || null
     }))
   };
+  /**
+   * Lưu phiếu (tạo hoặc sửa), rồi tùy nút bấm: gửi cho chủ cửa hàng (submit) hoặc xác nhận (confirm).
+   *
+   * @param next '' (chỉ lưu nháp), 'submit' hoặc 'confirm'
+   */
   const save = async (next) => {
     setError('');
     try {
@@ -178,6 +199,7 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
   const [scanHint, setScanHint] = useState('');
   const [listOpen, setListOpen] = useState(false);
   useAutoHide(scanHint, () => setScanHint(''));
+  /** Thêm một màu/size vào phiếu (đã có thì báo, không thêm trùng). */
   const addVariant = (v) => {
     setSearch('');
     if (used.has(v.detail_id)) return setScanHint(`${variantLabel(v)} đã có trong phiếu.`);
@@ -185,6 +207,9 @@ function CountForm({ count, initialVariant, onClose, onSaved }) {
     // Kiểm tra trùng ngay trong lúc cập nhật, phòng hai lần thêm liên tiếp trước khi giao diện kịp vẽ lại
     setLines((all) => (all.some((l) => l.detailId === v.detail_id) ? all : [...all, ...linesFor(data, v)]));
   };
+  /**
+   * Ô tìm thay đổi: chỉ khi người dùng gõ / quét; chữ kết thúc bằng đúng một mã vạch thì thêm luôn màu/size đó.
+   */
   const onSearch = (_, text, reason) => {
     // Chỉ nhận mã vạch khi người dùng gõ / quét. Chọn một dòng trong danh sách cũng làm ô hiện tên dòng đó
     // (có mã vạch ở cuối) — không được coi là vừa quét, nếu không sản phẩm bị thêm 2 lần.
@@ -398,6 +423,14 @@ function DocumentFollowUp({ line: l }) {
   );
 }
 
+/**
+ * Hộp thoại CHI TIẾT PHIẾU KIỂM KÊ: các dòng đếm, chênh lệch, lý do; nút sửa / gửi / xác nhận / hủy
+ * theo vai trò và trạng thái. Báo khi tồn đã đổi sau lúc đếm (cần lưu lại phiếu để lấy số mới).
+ *
+ * @param id      id phiếu
+ * @param onClose đóng hộp thoại
+ * @param onEdit  mở form sửa
+ */
 function CountDetail({ id, onClose, onEdit }) {
   const { owner, account, run, busy } = useWarehouse();
   const { data: c, error } = useSWR(`/warehouse/counts/${id}`, api);
@@ -561,6 +594,9 @@ function CountDetail({ id, onClose, onEdit }) {
   );
 }
 
+/**
+ * Trang danh sách phiếu kiểm kê: tab trạng thái, bảng phiếu, nút lập phiếu; lọc theo màu/size khi URL có ?variant=.
+ */
 export default function CountsPage() {
   const { owner, data: warehouse } = useWarehouse();
   const [params, setParams] = useSearchParams();
@@ -639,8 +675,8 @@ export default function CountsPage() {
               { key: 'code', label: 'Mã phiếu', render: (c) => countCode(c.count_id) },
               { key: 'counted_at', label: 'Ngày đếm', render: (c) => when(c.counted_at) },
               { key: 'creator_name', label: 'Người lập phiếu' },
-              { key: 'line_count', label: 'Số mặt hàng đã đếm', align: 'right', render: (c) => number(c.line_count) },
-              { key: 'diff_lines', label: 'Số mặt hàng bị lệch', align: 'right', render: (c) => number(c.diff_lines) },
+              { key: 'line_count', label: 'Số mặt hàng đã đếm', align: 'center', render: (c) => number(c.line_count) },
+              { key: 'diff_lines', label: 'Số mặt hàng bị lệch', align: 'center', render: (c) => number(c.diff_lines) },
               {
                 key: 'status',
                 label: 'Trạng thái',
