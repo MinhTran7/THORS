@@ -1,3 +1,4 @@
+/** Trang ĐẶT LẠI MẬT KHẨU (/auth/reset-password), mở sau khi nhập đúng OTP quên mật khẩu. */
 import { useNavigate } from 'react-router-dom';
 import { LockOutlined } from '@ant-design/icons';
 import * as Yup from 'yup';
@@ -6,6 +7,10 @@ import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { password, confirmation } from '../validation';
 import { post, clearCsrf } from 'services/http';
 import { useAuth } from '../AuthProvider';
+/**
+ * Form mật khẩu mới + nhập lại. Lưu bằng POST /api/auth/reset-password, rồi xóa phiên ở trình duyệt
+ * và về trang đăng nhập kèm câu báo "Đã đặt lại mật khẩu".
+ */
 export default function ResetPage() {
   const navigate = useNavigate();
   const { setAccount } = useAuth();

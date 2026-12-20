@@ -28,6 +28,7 @@ public class FacebookOrderLedgerHook implements BeanPostProcessor {
     private final ObjectProvider<FacebookOrderLedger> ledger;
     private final String targetClass;
 
+    /** @param ledger nơi ghi thẻ kho cho đơn Facebook (lấy lúc cần, tránh vòng phụ thuộc khi khởi động) */
     @Autowired
     public FacebookOrderLedgerHook(ObjectProvider<FacebookOrderLedger> ledger) {
         this(ledger, TARGET_CLASS);
@@ -38,6 +39,14 @@ public class FacebookOrderLedgerHook implements BeanPostProcessor {
         this.targetClass = targetClass;
     }
 
+    /**
+     * Spring gọi hàm này cho mọi bean lúc khởi động. Nếu là FacebookService có hàm createOrderFromFacebook
+     * thì bọc thêm một lớp: chạy hàm gốc trước, xong mới gọi afterOrder. Bean khác trả nguyên.
+     *
+     * @param bean     bean vừa tạo
+     * @param beanName tên bean
+     * @return bean gốc hoặc bean đã bọc
+     */
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
         Class<?> type = AopUtils.getTargetClass(bean);
@@ -60,6 +69,11 @@ public class FacebookOrderLedgerHook implements BeanPostProcessor {
         return proxy.getProxy(type.getClassLoader());
     }
 
+    /**
+     * Sau khi tạo đơn Facebook: lấy orderId trong kết quả và ghi thẻ kho. Lỗi chỉ ghi log, không làm hỏng đơn.
+     *
+     * @param result kết quả của hàm tạo đơn Facebook
+     */
     private void afterOrder(Object result) {
         try {
             if (result instanceof Map<?, ?> m && m.get("orderId") instanceof Number id)

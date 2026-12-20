@@ -35,6 +35,7 @@ public class ShelfLevelEntity {
     @Column(name = "status")
     public String status;
 
+    /** Tầng còn dùng không (status khác INACTIVE). */
     public boolean active() {
         return !INACTIVE.equals(status);
     }

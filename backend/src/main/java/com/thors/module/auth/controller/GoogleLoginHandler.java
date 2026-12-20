@@ -11,6 +11,12 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
+/**
+ * CHẠY KHI GOOGLE XÁC THỰC XONG (Spring gọi, khai báo trong security/SecurityConfig: oauth2Login successHandler).
+ * Khác Facebook: Google luôn trả email ĐÃ XÁC MINH, nên không cần bước nhập OTP.
+ * GoogleAccountService.resolve tìm / liên kết / tạo tài khoản → tạo phiên → về /auth/google/callback
+ * (frontend GoogleCallback gọi /api/auth/me rồi chuyển trang). Lỗi → hủy phiên, về /login?error=<mã lỗi>.
+ */
 @Component
 public class GoogleLoginHandler implements AuthenticationSuccessHandler {
   private final GoogleAccountService google;
@@ -26,6 +32,15 @@ public class GoogleLoginHandler implements AuthenticationSuccessHandler {
     this.publicUrls = publicUrls;
   }
 
+  /**
+   * Xử lý kết quả Google trả về. Nếu đang liên kết từ hồ sơ (GOOGLE_LINK_USER, đặt bởi
+   * AuthController.link) thì gắn Google vào đúng tài khoản đó; quá 10 phút thì coi như hết hạn.
+   *
+   * @param req            request hiện tại
+   * @param res            response (để chuyển hướng về frontend)
+   * @param authentication kết quả xác thực của Google (id Google, email, họ tên, email đã xác minh chưa)
+   * @throws IOException nếu không chuyển hướng được
+   */
   @Override
   public void onAuthenticationSuccess(
       HttpServletRequest req, HttpServletResponse res, Authentication authentication)

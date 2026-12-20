@@ -11,11 +11,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * MÃ VẠCH CỦA MÀU/SIZE (product_detail.barcode, vd TH000006): mỗi màu/size một mã chung, in lên tem.
+ *   - Tạo mã cho các màu/size chưa có mã (mã đã có thì không bao giờ đổi, để tem đã in vẫn dùng được).
+ *   - Tra một mã quét được ra màu/size, kèm số chiếc đang báo lỗi.
+ */
 @Service
 public class WarehouseBarcodes {
     private final WarehouseStore s;
     private final WarehousePolicy policy;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param policy kiểm tra quyền
+     */
     public WarehouseBarcodes(WarehouseStore s, WarehousePolicy policy) {
         this.s = s;
         this.policy = policy;
@@ -52,10 +61,12 @@ public class WarehouseBarcodes {
         return Map.of("generated", generated, "codes", codes);
     }
 
+    /** Cắt chuỗi còn tối đa 480 ký tự (thêm "..." khi bị cắt). */
     private static String trim(String v) {
         return v.length() > 480 ? v.substring(0, 477) + "..." : v;
     }
 
+    /** Tạo mã cho TẤT CẢ màu/size chưa có mã (xem bản có danh sách id bên dưới). */
     public Map<String, Object> generate(Account actor) {
         return generate(actor, null);
     }

@@ -1,9 +1,19 @@
+/**
+ * Trang Google / Facebook chuyển về (/auth/google/callback, /auth/facebook/callback) sau khi đăng nhập thành công (server đã tạo phiên).
+ * Trang hỏi lại GET /api/auth/me để biết ai vừa đăng nhập rồi chuyển tới trang phù hợp.
+ */
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CircularProgress, Stack, Typography } from '@mui/material';
 import { api, clearCsrf } from 'services/http';
 import { useAuth } from '../AuthProvider';
 import { landingAfterLogin, safeReturn } from '../validation';
+/**
+ * Hiện "Đang đăng nhập…" trong lúc hỏi server. Xong thì: đang liên kết từ trang Hồ sơ → quay lại Hồ sơ;
+ * còn lại → trang đã lưu (thorsReturnTo) hoặc trang mặc định theo vai trò. Lỗi thì về trang đăng nhập.
+ *
+ * @param provider google hoặc facebook
+ */
 export default function GoogleCallback({ provider = 'google' }) {
   const { setAccount } = useAuth();
   const navigate = useNavigate();

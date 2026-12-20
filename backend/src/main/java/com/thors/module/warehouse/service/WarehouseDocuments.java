@@ -14,22 +14,57 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * PHIẾU KHO: đặt hàng, nhập hàng, trả hàng nhà cung cấp. Cả ba lưu chung bảng stock_receipt
+ * (cột receipt_type) và stock_receipt_item (các dòng hàng).
+ *
+ * Ba loại phiếu:
+ *   - PURCHASE_ORDER (đơn đặt hàng, mã PD): đặt hàng nhà cung cấp, KHÔNG đổi tồn kho.
+ *   - RECEIPT (phiếu nhập, mã PN): nhận hàng theo một đơn đặt (hoặc hàng đổi của một phiếu trả).
+ *     Xác nhận → "Chờ kiểm hàng" (APPROVED) → quét tem từng sản phẩm (scan) → chốt nhập kho (receive)
+ *     mới CỘNG tồn. Nhận thiếu thì đơn đặt tự đóng.
+ *   - SUPPLIER_RETURN (phiếu trả, mã PT): trả hàng của một phiếu nhập. Duyệt (approve) → "Chờ xuất trả";
+ *     xác nhận xuất trả (confirm) mới TRỪ tồn.
+ *
+ * Trạng thái chung: DRAFT (nháp) → PENDING_CONFIRMATION (đã gửi chủ cửa hàng) → APPROVED / CONFIRMED;
+ * kết thúc khác: REJECTED (từ chối), CANCELLED (hủy), CLOSED (đóng đơn đặt).
+ * Nháp là việc riêng của người lập: chủ cửa hàng và thành viên gia đình không thấy nháp của nhau.
+ * Mọi thao tác ghi đổi dữ liệu đều chạy sau s.lock() (khóa chung của kho) để hai người bấm cùng lúc không đè nhau,
+ * và ghi audit_log (DOCUMENT_*).
+ */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class WarehouseDocuments {
     private final WarehouseStore s;
     private final WarehousePolicy policy;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung (SQL, JPA, khóa kho, thẻ kho, thông báo)
+     * @param policy kiểm tra quyền chủ cửa hàng / thành viên gia đình
+     */
     public WarehouseDocuments(WarehouseStore s, WarehousePolicy policy) {
         this.s = s;
         this.policy = policy;
     }
 
+    /**
+     * Đọc phần đầu phiếu (loại, trạng thái, nhà cung cấp, phiếu nguồn...).
+     *
+     * @param id id phiếu
+     * @return phiếu dạng bảng tên cột → giá trị
+     * @throws ApiException 404 NOT_FOUND nếu không có
+     */
     private Map<String, Object> header(int id) {
         return s.jpa().receipts().findById(id).map(StockReceiptEntity::row)
                 .orElseThrow(() -> new com.thors.common.ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
     }
 
+    /**
+     * Các dòng hàng của phiếu, kèm tên sản phẩm, màu, size.
+     *
+     * @param id id phiếu
+     * @return các dòng theo thứ tự lập
+     */
     private List<Map<String, Object>> lines(int id) {
         return s.jdbc()
                 .queryForList(
@@ -41,6 +76,14 @@ public class WarehouseDocuments {
                         id);
     }
 
+    /**
+     * Số đã xử lý của một dòng nguồn: tổng số lượng trên các phiếu loại {@code type} ĐÃ XÁC NHẬN lấy dòng này làm nguồn
+     * (vd đã nhận bao nhiêu của một dòng đơn đặt).
+     *
+     * @param sourceItem id dòng nguồn
+     * @param type       loại phiếu con: RECEIPT hoặc SUPPLIER_RETURN
+     * @return tổng số lượng
+     */
     private long handled(int sourceItem, String type) {
         return s.count(
                 """
@@ -208,6 +251,19 @@ public class WarehouseDocuments {
         return docs;
     }
 
+    /**
+     * KIỂM TRA NỘI DUNG PHIẾU trước khi lưu / gửi / xác nhận:
+     *   - Đơn đặt: có nhà cung cấp, không có phiếu nguồn, dòng không có dòng nguồn.
+     *   - Phiếu nhập / trả: có phiếu nguồn đã xác nhận đúng loại; mỗi dòng phải thuộc phiếu nguồn,
+     *     đúng màu/size và đơn giá của dòng nguồn.
+     *   - Phiếu nhập theo đơn: đơn còn hàng chưa nhận; nhận thiếu / thừa so với đơn thì bắt buộc ghi lý do.
+     *   - Không trả vượt số đã nhập; không nhận hàng đổi vượt số nhà cung cấp đồng ý đổi.
+     *   - Mỗi màu/size chỉ một dòng.
+     *
+     * @param r    nội dung phiếu
+     * @param self id phiếu đang sửa (để không tính chính nó vào số đã trả); null khi tạo mới
+     * @throws ApiException 400 kèm câu báo cụ thể
+     */
     private void validate(Document r, Integer self) {
         if ("PURCHASE_ORDER".equals(r.type())) {
             if (r.sourceId() != null || r.manufacturer() == null || r.manufacturer().isBlank())
@@ -298,10 +354,14 @@ public class WarehouseDocuments {
         }
     }
 
+    /**
+     * Phiếu nguồn là phiếu trả nhà cung cấp, tức phiếu nhập đang nhận HÀNG ĐỔI (không phải hàng theo đơn đặt).
+     */
     private static boolean exchangeSource(Map<String, Object> source) {
         return is(source, "receipt_type", "SUPPLIER_RETURN");
     }
 
+    /** Đọc phiếu nguồn của phiếu đang lập. */
     private Map<String, Object> source(Document r) {
         return header(r.sourceId());
     }
@@ -314,6 +374,15 @@ public class WarehouseDocuments {
                 returnItem);
     }
 
+    /**
+     * TẠO PHIẾU NHÁP (đặt hàng, nhập hàng, trả nhà cung cấp).
+     * Một đơn đặt chỉ có MỘT phiếu nhập đang xử lý: ai bấm trước lập được, người sau báo lỗi.
+     *
+     * @param a người đang đăng nhập
+     * @param r loại phiếu, phiếu nguồn, nhà cung cấp, ghi chú, các dòng hàng
+     * @return phiếu vừa tạo
+     * @throws ApiException 409 RECEIPT_IN_PROGRESS nếu đơn đã có phiếu nhập đang xử lý; lỗi từ validate
+     */
     public Map<String, Object> create(Account a, Document r) {
         policy.create(a, r.type());
         // Khóa chung: 2 người bấm cùng lúc thì lần lượt từng người, người sau thấy phiếu của người trước
@@ -361,6 +430,12 @@ public class WarehouseDocuments {
         return s.added(s.jpa().receipts().save(doc)).receiptId;
     }
 
+    /**
+     * Ghi các dòng hàng của phiếu (màu/size, số lượng, đơn giá, dòng nguồn).
+     *
+     * @param id id phiếu
+     * @param r  nội dung phiếu
+     */
     private void writeLines(int id, Document r) {
         var lines = new ArrayList<StockReceiptItemEntity>();
         for (var l : r.items()) {
@@ -375,6 +450,15 @@ public class WarehouseDocuments {
         s.jpa().receiptItems().saveAll(lines);
     }
 
+    /**
+     * SỬA PHIẾU NHÁP: thay toàn bộ dòng hàng. Chủ cửa hàng còn sửa được đơn đặt người nhà đã gửi xác nhận.
+     * Không được đổi loại phiếu hoặc phiếu nguồn.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id phiếu
+     * @param r  nội dung mới
+     * @return phiếu sau khi sửa
+     */
     public Map<String, Object> edit(Account a, int id, Document r) {
         policy.view(a);
         s.lock();
@@ -402,6 +486,14 @@ public class WarehouseDocuments {
         return header(id);
     }
 
+    /**
+     * GỬI PHIẾU NHÁP cho chủ cửa hàng xác nhận (DRAFT → PENDING_CONFIRMATION) và báo cho chủ cửa hàng.
+     * Phiếu trả bắt buộc có lý do.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id phiếu
+     * @return phiếu sau khi gửi
+     */
     public Map<String, Object> submit(Account a, int id) {
         policy.view(a);
         s.lock();
@@ -426,6 +518,12 @@ public class WarehouseDocuments {
         return header(id);
     }
 
+    /**
+     * Kiểm tra lại phiếu ĐÃ LƯU (đọc dòng từ DB rồi chạy validate): phải có dòng hàng;
+     * đơn đặt không được có hàng ngừng kinh doanh.
+     *
+     * @param doc phần đầu phiếu
+     */
     private void validateExisting(Map<String, Object> doc) {
         var items =
                 lines(num(doc, "receipt_id")).stream()
@@ -471,12 +569,14 @@ public class WarehouseDocuments {
                     + ". Bật lại bên Sản phẩm hoặc xóa khỏi phiếu rồi mới đặt được.");
     }
 
+    /** Phiếu trả nhà cung cấp phải có lý do (ghi chú) trước khi gửi duyệt hoặc xác nhận. */
     private void requireReturnReason(Map<String, Object> doc) {
         Object note = doc.get("note");
         if (is(doc, "receipt_type", "SUPPLIER_RETURN") && (note == null || note.toString().isBlank()))
             throw invalid("Nhập lý do trả hàng trước khi gửi duyệt hoặc xác nhận.");
     }
 
+    /** Xác nhận phiếu không kèm số liệu đơn đặt mà màn hình đang thấy (xem bản đầy đủ bên dưới). */
     public Map<String, Object> confirm(Account a, int id) {
         return confirm(a, id, null);
     }
@@ -517,6 +617,7 @@ public class WarehouseDocuments {
         return header(id);
     }
 
+    /** Tên hiển thị một dòng hàng: "Tên sản phẩm · Màu · Size". */
     private static String label(Map<String, Object> v) {
         return v.get("product_name") + " · " + v.get("color") + " · " + v.get("size");
     }
@@ -579,6 +680,12 @@ public class WarehouseDocuments {
         return result;
     }
 
+    /**
+     * Bắt buộc phiếu là phiếu nhập đang "Chờ kiểm hàng" (APPROVED).
+     *
+     * @param id id phiếu
+     * @return phần đầu phiếu
+     */
     private Map<String, Object> waitingCheck(int id) {
         var doc = header(id);
         if (!is(doc, "receipt_type", "RECEIPT") || !is(doc, "status", "APPROVED"))
@@ -598,6 +705,16 @@ public class WarehouseDocuments {
         return s.migrated(() -> scanLine(a, id, r));
     }
 
+    /**
+     * Ghi một lần kiểm hàng: quét mã → cộng 1 vào dòng có màu/size đó; nhập số (itemId + quantity) → đặt số đã đếm.
+     * Không được đếm quá số trên phiếu.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id phiếu nhập
+     * @param r  mã quét được, hoặc dòng + số lượng
+     * @return dòng sau khi cập nhật
+     * @throws ApiException 404 BARCODE_NOT_FOUND; 409 SCAN_NOT_IN_RECEIPT / SCAN_OVER / SCAN_OVER_EXCHANGE
+     */
     private Map<String, Object> scanLine(Account a, int id, Scan r) {
         var lines = lines(id);
         Map<String, Object> line;
@@ -696,6 +813,23 @@ public class WarehouseDocuments {
         return text.length() > 255 ? text.substring(0, 255) : text;
     }
 
+    /**
+     * CHỐT KIỂM HÀNG của phiếu nhập — nơi duy nhất phiếu nhập CỘNG tồn kho (theo số đã quét).
+     *   - Phải quét đủ số trên phiếu; riêng chủ cửa hàng được nhập kho số đã đếm khi hàng mất trong cửa hàng
+     *     (lost = true, bắt buộc lý do; phần thiếu ghi là hao hụt, phiếu giữ nguyên số và tiền).
+     *   - Phần quét thừa: chủ cửa hàng chọn mua thêm (BUY), nhà cung cấp tặng (GIFT, dòng riêng giá 0đ)
+     *     hoặc trả lại (RETURN: tự lập phiếu trả "Chờ xuất trả").
+     *   - Ghi thẻ kho, cảnh báo tồn, ghi audit DOCUMENT_RECEIVE.
+     *   - Phiếu theo đơn đặt: bắt đầu theo dõi thanh toán; nhận thiếu mà không còn phiếu nhập nào khác đang xử lý
+     *     thì đơn đặt TỰ ĐÓNG và báo chủ cửa hàng.
+     *
+     * @param a       người đang đăng nhập
+     * @param doc     phần đầu phiếu nhập
+     * @param reason  lý do (khi có chênh lệch)
+     * @param surplus cách xử lý phần thừa theo dòng: BUY / GIFT / RETURN
+     * @param lost    true = nhập kho số đã đếm, phần thiếu là hàng mất
+     * @return phiếu sau khi chốt (kèm surplus_return_id nếu có tự lập phiếu trả)
+     */
     private Map<String, Object> closeCheck(
             Account a, Map<String, Object> doc, String reason, Map<Integer, String> surplus, boolean lost) {
         int id = num(doc, "receipt_id");
@@ -872,6 +1006,12 @@ public class WarehouseDocuments {
         return header(id);
     }
 
+    /**
+     * Duyệt phiếu trả: DRAFT | PENDING_CONFIRMATION → APPROVED ("Chờ xuất trả"). Chưa trừ tồn, chưa giữ hàng.
+     *
+     * @param a   người đang đăng nhập
+     * @param doc phần đầu phiếu trả
+     */
     private void approveReturn(Account a, Map<String, Object> doc) {
         if (!is(doc, "status", "DRAFT") && !is(doc, "status", "PENDING_CONFIRMATION"))
             throw invalid("Phiếu trả không ở trạng thái có thể duyệt.");
@@ -907,6 +1047,15 @@ public class WarehouseDocuments {
         return header(id);
     }
 
+    /**
+     * TRỪ TỒN cho một dòng phiếu trả: kiểm tra đủ tồn và không đụng vào hàng đang giữ cho đơn bán,
+     * ghi thẻ kho, cảnh báo tồn, bỏ khỏi kệ nếu hết hàng, đóng các lỗi hàng đang mở của màu/size này.
+     *
+     * @param a      người đang đăng nhập
+     * @param line   dòng phiếu trả
+     * @param reason lý do ghi lên thẻ kho
+     * @throws ApiException 400 nếu tồn không đủ
+     */
     private void takeStock(Account a, Map<String, Object> line, String reason) {
         // Kho không đếm số lượng theo kệ: chỉ trừ tổng tồn, một dòng thẻ kho cho mỗi dòng phiếu.
         int detail = num(line, "detail_id"),
@@ -968,6 +1117,18 @@ public class WarehouseDocuments {
         return Map.of("actions", actions, "movements", movements);
     }
 
+    /**
+     * Ghi một dòng thẻ kho (stock_adjustment) cho phiếu.
+     *
+     * @param a      người làm
+     * @param detail id màu/size
+     * @param change số thay đổi (+ nhập, - xuất)
+     * @param type   loại thay đổi, vd SUPPLIER_RETURN
+     * @param item   id dòng phiếu
+     * @param source vị trí lấy hàng (null nếu không có)
+     * @param key    khóa chống ghi trùng
+     * @param reason lý do
+     */
     private void movement(
             Account a,
             int detail,
@@ -980,6 +1141,19 @@ public class WarehouseDocuments {
         s.movement(a.id(), detail, change, type, item, source, key, reason);
     }
 
+    /**
+     * KẾT THÚC PHIẾU (chỉ chủ cửa hàng):
+     *   - reject → REJECTED: từ chối phiếu đang chờ xác nhận.
+     *   - cancel → CANCELLED: hủy phiếu (phiếu trả không cần lý do).
+     *   - close  → CLOSED: đóng đơn đặt đã xác nhận, không chờ nhận phần còn thiếu nữa.
+     * Các thao tác khác bắt buộc lý do. Không đóng / hủy được khi còn phiếu con đang xử lý.
+     *
+     * @param a      người đang đăng nhập
+     * @param id     id phiếu
+     * @param action reject, cancel hoặc close
+     * @param reason lý do
+     * @return phiếu sau khi kết thúc
+     */
     public Map<String, Object> end(Account a, int id, String action, String reason) {
         policy.owner(a);
         s.lock();
@@ -1088,6 +1262,14 @@ public class WarehouseDocuments {
         return header(newId);
     }
 
+    /**
+     * Chặn xác nhận phiếu nhập khi số còn thiếu của đơn đặt đã đổi so với lúc người dùng xem
+     * (có đợt nhập khác vừa được xác nhận).
+     *
+     * @param id       id phiếu nhập
+     * @param expected id dòng đơn đặt → số còn thiếu màn hình đang thấy
+     * @throws ApiException 409 WAREHOUSE_STALE kèm danh sách dòng đã đổi
+     */
     private void checkStale(int id, Map<Integer, Integer> expected) {
         var changes = new ArrayList<String>();
         for (var line : lines(id)) {
@@ -1116,12 +1298,26 @@ public class WarehouseDocuments {
                             + ". Hãy tải lại và xác nhận lại.");
     }
 
+    /**
+     * Tổng số còn thiếu của đơn đặt: mỗi dòng = số đặt - số đã nhận (không âm).
+     *
+     * @param po id đơn đặt
+     * @return tổng số sản phẩm còn thiếu
+     */
     private long remaining(int po) {
         return lines(po).stream()
                 .mapToLong(l -> Math.max(0, num(l, "quantity") - handled(num(l, "receipt_item_id"), "RECEIPT")))
                 .sum();
     }
 
+    /**
+     * Gửi thông báo về phiếu kho cho chủ cửa hàng.
+     *
+     * @param entity  id phiếu
+     * @param title   tiêu đề
+     * @param message nội dung
+     * @param type    loại thông báo
+     */
     private void notifyOwners(int entity, String title, String message, String type) {
         s.notifyOwners("stock_receipt", entity, title, message, type);
     }

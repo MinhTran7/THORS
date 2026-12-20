@@ -9,10 +9,37 @@ import java.io.Serializable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * NGHIỆP VỤ ĐĂNG NHẬP / LIÊN KẾT FACEBOOK. Gọi từ FacebookLoginHandler (Facebook vừa xác thực xong)
+ * và FacebookController (trang nhập email + OTP).
+ *
+ * Quy tắc: Facebook xác thực xong CHƯA đủ để vào THORS. Phải có email THORS đã xác minh bằng OTP:
+ *   - Facebook đã liên kết tài khoản đã xác minh email → đăng nhập luôn (login).
+ *   - Chưa liên kết → nhập email, gửi OTP (send); đúng mã → liên kết + kích hoạt (finish).
+ *     Email chưa có tài khoản thì tạo tài khoản CUSTOMER tạm (chờ xác minh) để giữ chỗ.
+ *     Email đã có tài khoản thật thì từ chối: phải đăng nhập tài khoản đó rồi liên kết trong hồ sơ.
+ *   - Liên kết từ hồ sơ (actor != null): luôn gửi OTP tới email của tài khoản đang đăng nhập.
+ */
 @Service
 public class FacebookAccountService {
+    /**
+     * Thông tin Facebook đang chờ hoàn tất, cất trong phiên (FACEBOOK_PENDING).
+     *
+     * @param subject id Facebook của người dùng (chỉ gồm chữ số)
+     * @param name    tên trên Facebook
+     * @param email   email Facebook trả về (có thể không có)
+     * @param actor   người đang đăng nhập nếu đang liên kết từ hồ sơ; null nếu đăng nhập bằng Facebook
+     * @param expires hết hạn lúc nào (mili giây, 20 phút sau khi Facebook trả về)
+     */
     public record Pending(String subject, String name, String email, SessionUser actor, long expires)
             implements Serializable {}
+
+    /**
+     * Kết quả kiểm tra mã ở finish().
+     *
+     * @param check   kết quả kiểm tra mã OTP
+     * @param account tài khoản đã liên kết (null nếu mã sai)
+     */
     public record Result(OtpService.Check check, Account account) {}
     private final AccountRepository users;
     private final OtpService otp;
@@ -22,6 +49,12 @@ public class FacebookAccountService {
         this.otp = otp;
     }
 
+    /**
+     * Kiểm tra thông tin Facebook trong phiên còn dùng được: có, chưa hết 20 phút, id Facebook hợp lệ.
+     *
+     * @param p thông tin Facebook trong phiên
+     * @throws ApiException 400 FACEBOOK_EXPIRED hoặc FACEBOOK_FAILED
+     */
     public void valid(Pending p) {
         if (p == null || p.expires() < System.currentTimeMillis())
             throw new ApiException(400, "FACEBOOK_EXPIRED", "Phiên Facebook đã hết hạn. Vui lòng bắt đầu lại.");
@@ -29,6 +62,14 @@ public class FacebookAccountService {
             throw new ApiException(400, "FACEBOOK_FAILED", "Thông tin Facebook không hợp lệ.");
     }
 
+    /**
+     * Lấy tài khoản đang liên kết Facebook (từ hồ sơ) và kiểm tra phiên của họ còn hiệu lực
+     * (không bị khóa, chưa đổi mật khẩu / vai trò kể từ lúc bấm liên kết).
+     *
+     * @param p thông tin Facebook có actor
+     * @return tài khoản đang liên kết
+     * @throws ApiException 401 LINK_EXPIRED nếu phiên liên kết không còn hiệu lực
+     */
     private Account actor(Pending p) {
         var a = users.lock(p.actor().userId());
         if (!a.active() || a.authVersion() != p.actor().authVersion()
@@ -37,7 +78,15 @@ public class FacebookAccountService {
         return a;
     }
 
-    /** Returns a THORS account only for an already linked, verified identity. */
+    /**
+     * Facebook vừa xác thực xong: có được đăng nhập thẳng không?
+     * Chỉ trả tài khoản khi Facebook này ĐÃ liên kết với tài khoản đang hoạt động và đã xác minh email.
+     * Trả null khi phải qua bước nhập email + OTP (chưa liên kết, hoặc đang liên kết từ hồ sơ).
+     *
+     * @param p thông tin Facebook
+     * @return tài khoản để đăng nhập, hoặc null
+     * @throws ApiException 403 ACCOUNT_BLOCKED; 403 FACEBOOK_EMAIL_REQUIRED nếu tài khoản chưa xác minh email
+     */
     @Transactional
     public Account login(Pending p) {
         valid(p);
@@ -54,8 +103,29 @@ public class FacebookAccountService {
         return a;
     }
 
+    /**
+     * Giá trị đặt tạm vào ô password_hash của tài khoản giữ chỗ (tạo bởi send()).
+     * Bắt đầu bằng "!" nên không đăng nhập bằng mật khẩu được; gắn id Facebook để chỉ đúng
+     * người Facebook đó mới hoàn tất được tài khoản này.
+     *
+     * @param p thông tin Facebook
+     * @return chuỗi "!FACEBOOK_PENDING:<khóa Facebook>"
+     */
     private String pendingHash(Pending p) { return "!FACEBOOK_PENDING:" + users.facebookKey(p.subject()); }
 
+    /**
+     * GỬI MÃ OTP để hoàn tất Facebook. Xác định tài khoản sẽ nhận mã:
+     *   - Liên kết từ hồ sơ: tài khoản đang đăng nhập.
+     *   - Email chưa có tài khoản: tạo tài khoản CUSTOMER giữ chỗ (PENDING_VERIFICATION).
+     *   - Email là tài khoản giữ chỗ của chính Facebook này: dùng lại.
+     *   - Email đã có tài khoản thật: từ chối.
+     * Rồi kiểm tra Facebook / tài khoản chưa liên kết chỗ khác, và gửi mã.
+     *
+     * @param p            thông tin Facebook
+     * @param enteredEmail email người dùng nhập (bỏ qua khi liên kết từ hồ sơ)
+     * @return yêu cầu OTP để cất vào phiên
+     * @throws ApiException 409 FACEBOOK_LINK_REQUIRED / FACEBOOK_IN_USE / FACEBOOK_ALREADY_LINKED; lỗi gửi mã
+     */
     @Transactional
     public OtpChallenge send(Pending p, String enteredEmail) {
         valid(p);
@@ -86,6 +156,18 @@ public class FacebookAccountService {
         return otp.issue(a.id(), "FACEBOOK", "EMAIL", false);
     }
 
+    /**
+     * KIỂM TRA MÃ và HOÀN TẤT: đúng mã → gắn Facebook vào tài khoản, đánh dấu email đã xác minh,
+     * ghi audit FACEBOOK_EMAIL_VERIFIED. Tài khoản giữ chỗ thì được kích hoạt và đổi password_hash
+     * thành "!FACEBOOK_ONLY" (chỉ đăng nhập bằng Facebook).
+     * Mã sai KHÔNG ném lỗi mà trả Result, để số lần sai vẫn được lưu vào DB.
+     *
+     * @param p    thông tin Facebook
+     * @param c    yêu cầu OTP trong phiên
+     * @param code mã người dùng nhập
+     * @return kết quả kiểm tra + tài khoản (khi đúng)
+     * @throws ApiException 400 OTP_CONTEXT chưa gửi mã / không khớp; 400 FACEBOOK_EXPIRED tài khoản giữ chỗ không còn
+     */
     @Transactional
     public Result finish(Pending p, OtpChallenge c, String code) {
         valid(p);

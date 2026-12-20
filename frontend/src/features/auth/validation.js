@@ -44,6 +44,7 @@ export const identity = Yup.string()
 // Backend kiểm tra lại y hệt ở ContactNormalizer.newEmail.
 const EMAIL_RULE =
   /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+/** Chuẩn hóa email: bỏ khoảng trắng hai đầu, chữ thường. */
 export const tidyEmail = (v) => v.trim().toLowerCase();
 // Tên miền hay bị gõ nhầm → tên miền đúng. Gặp là báo lỗi ngay, gợi ý email đúng.
 // (Backend còn tra DNS để chặn mọi tên miền không nhận email, vd gmail.co.)
@@ -68,6 +69,7 @@ const DOMAIN_TYPOS = {
   'outlok.com': 'outlook.com',
   'icloud.co': 'icloud.com'
 };
+/** Email gõ nhầm tên miền (vd gmail.co) → trả email đúng để gợi ý; không nhầm thì null. */
 const typoFix = (v) => {
   const at = v.lastIndexOf('@');
   const fix = at > 0 && DOMAIN_TYPOS[v.slice(at + 1)];

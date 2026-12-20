@@ -31,7 +31,7 @@ export function clearCsrf() {
  */
 export async function api(path, options = {}) {
   const method = options.method || 'GET';
-  // Request ghi dữ liệu (POST/PUT/DELETE) cần CSRF token: chưa có thì lấy trước
+  // Request ghi dữ liệu (POST/PUT/DELETE) cần CSRF token: chưa có thì lấy trước -> Token này chống trang web lạ gửi request giả danh bạn.
   if (!['GET', 'HEAD'].includes(method) && !csrf) await refreshCsrf();
   let response;
   try {

@@ -38,15 +38,26 @@ public class WarehouseCounts {
     private final WarehouseStore s;
     private final WarehousePolicy policy;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param policy kiểm tra quyền
+     */
     public WarehouseCounts(WarehouseStore s, WarehousePolicy policy) {
         this.s = s;
         this.policy = policy;
     }
 
+    /** Mã hiển thị của phiếu kiểm kê, vd KK00012. */
     static String code(int id) {
         return String.format(Locale.ROOT, "KK%05d", id);
     }
 
+    /**
+     * Đọc phần đầu phiếu kiểm kê.
+     *
+     * @param id id phiếu
+     * @throws ApiException 404 nếu không có
+     */
     private Map<String, Object> header(int id) {
         return s.jpa().counts().findById(id).map(StockCountEntity::row)
                 .orElseThrow(() -> new com.thors.common.ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho."));
@@ -103,6 +114,17 @@ public class WarehouseCounts {
         return codes;
     }
 
+    /**
+     * Ghi các dòng đếm của phiếu. Mỗi dòng lưu tồn hệ thống lúc đếm và số đếm được.
+     * Dòng lệch phải có lý do hợp lệ:
+     *   - đếm dư: "Thừa chưa rõ nguồn gốc" hoặc "Tìm lại hàng đã báo mất" (không vượt số đã báo mất mà chưa tìm lại);
+     *   - đếm thiếu: không chọn được hai lý do trên;
+     *   - "Quên lập phiếu" không còn dùng.
+     * Mỗi màu/size chỉ một dòng.
+     *
+     * @param id id phiếu
+     * @param r  các dòng đếm
+     */
     private void writeLines(int id, Count r) {
         var seen = new HashSet<Integer>();
         for (var l : r.lines()) {
@@ -141,6 +163,13 @@ public class WarehouseCounts {
         }
     }
 
+    /**
+     * LẬP PHIẾU KIỂM KÊ NHÁP. Gửi lại cùng requestKey thì trả phiếu đã lập (không tạo trùng).
+     *
+     * @param a người đang đăng nhập
+     * @param r ghi chú, các dòng đếm, requestKey
+     * @return chi tiết phiếu
+     */
     public Map<String, Object> create(Account a, Count r) {
         policy.view(a);
         s.lock();
@@ -166,10 +195,17 @@ public class WarehouseCounts {
         return detail(a, id);
     }
 
+    /** Chuỗi rỗng / chỉ khoảng trắng thành null, còn lại bỏ khoảng trắng hai đầu. */
     private static String blank(String v) {
         return v == null || v.isBlank() ? null : v.trim();
     }
 
+    /**
+     * Bắt buộc người này được sửa phiếu: người lập hoặc chủ cửa hàng; phiếu nháp
+     * (chủ cửa hàng còn sửa được phiếu chờ xác nhận).
+     *
+     * @throws ApiException 403 / 400 nếu không được sửa
+     */
     private void editable(Account a, Map<String, Object> doc) {
         boolean ownerUser = "OWNER".equals(a.role());
         if (!ownerUser && num(doc, "created_by") != a.id())
@@ -191,6 +227,14 @@ public class WarehouseCounts {
         return detail(a, id);
     }
 
+    /**
+     * THÀNH VIÊN GIA ĐÌNH GỬI PHIẾU NHÁP cho chủ cửa hàng xác nhận (DRAFT → PENDING_CONFIRMATION).
+     * Chủ cửa hàng không cần gửi, xác nhận trực tiếp.
+     *
+     * @param a  người đang đăng nhập (người lập phiếu)
+     * @param id id phiếu
+     * @return chi tiết phiếu
+     */
     public Map<String, Object> submit(Account a, int id) {
         policy.view(a);
         s.lock();
@@ -315,10 +359,23 @@ public class WarehouseCounts {
         return result;
     }
 
+    /** Cắt chuỗi còn tối đa 255 ký tự (độ dài cột lý do). */
     private static String trim(String v) {
         return v.length() > 255 ? v.substring(0, 255) : v;
     }
 
+    /**
+     * KẾT THÚC PHIẾU KIỂM KÊ:
+     *   - reject: chủ cửa hàng từ chối phiếu đang chờ xác nhận (bắt buộc lý do).
+     *   - cancel: người lập hoặc chủ cửa hàng hủy phiếu nháp / chờ xác nhận (lý do không bắt buộc).
+     * Không đổi tồn kho.
+     *
+     * @param a      người đang đăng nhập
+     * @param id     id phiếu
+     * @param action reject hoặc cancel
+     * @param reason lý do
+     * @return chi tiết phiếu
+     */
     public Map<String, Object> end(Account a, int id, String action, String reason) {
         policy.view(a);
         s.lock();
@@ -439,6 +496,10 @@ public class WarehouseCounts {
         }
     }
 
+    /**
+     * Đổi một mốc thời gian đọc từ DB (Timestamp / LocalDateTime / OffsetDateTime) ra mili giây để so sánh;
+     * kiểu khác thì trả Long.MIN_VALUE.
+     */
     private static long epoch(Object t) {
         if (t instanceof java.sql.Timestamp ts) return ts.getTime();
         if (t instanceof java.time.LocalDateTime d) return d.toInstant(java.time.ZoneOffset.UTC).toEpochMilli();

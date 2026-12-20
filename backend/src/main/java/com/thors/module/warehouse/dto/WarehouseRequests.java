@@ -5,9 +5,18 @@ import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * Dữ liệu frontend gửi lên các API kho (/api/warehouse/...). Mỗi record là thân (body) của một loại yêu cầu;
+ * các annotation (@NotNull, @Size, @Pattern...) được Spring kiểm tra trước khi vào controller,
+ * sai thì trả 400 ngay.
+ */
 public final class WarehouseRequests {
+    /** Lớp chỉ chứa record, không tạo đối tượng. */
     private WarehouseRequests() {}
 
+    /**
+     * Một dòng hàng của phiếu kho: màu/size, số lượng, đơn giá, dòng nguồn (bắt buộc với phiếu nhập / trả).
+     */
     public record Line(
             @NotNull @Positive Integer detailId,
             @NotNull @Min(1) @Max(1000000) Integer quantity,
@@ -18,6 +27,7 @@ public final class WarehouseRequests {
             BigDecimal unitPrice,
             @Positive Integer sourceItemId) {}
 
+    /** Nội dung phiếu kho khi tạo / sửa: loại phiếu, phiếu nguồn, nhà cung cấp, ghi chú, các dòng hàng. */
     public record Document(
             @NotBlank
             @Pattern(regexp = "PURCHASE_ORDER|RECEIPT|SUPPLIER_RETURN")
@@ -28,6 +38,7 @@ public final class WarehouseRequests {
             @NotEmpty @Size(max = 200)
             List<@NotNull @Valid Line> items) {}
 
+    /** Lý do bắt buộc (từ chối / hủy / đóng phiếu...). */
     public record Reason(
             @NotBlank @Size(max = 255) String reason) {}
 
@@ -111,6 +122,7 @@ public final class WarehouseRequests {
             @Digits(integer = 12, fraction = 0)
             BigDecimal paidBefore) {}
 
+    /** Một màu/size tạo nhanh khi lập phiếu, giá bán không bắt buộc. */
     public record QuickVariant(
             @NotBlank @Size(max = 30) String color,
             @NotBlank @Size(max = 10) String size,
@@ -120,6 +132,10 @@ public final class WarehouseRequests {
             @Digits(integer = 12, fraction = 0)
             BigDecimal salePrice) {}
 
+    /**
+     * Tạo nhanh sản phẩm mới ngay trong kho: danh mục, tên, mô tả, các màu/size.
+     * allowSimilar = true: vẫn tạo dù có sản phẩm tên gần giống.
+     */
     public record QuickProduct(
             @NotNull @Positive Integer categoryId,
             @NotBlank @Size(max = 200) String productName,
@@ -127,6 +143,7 @@ public final class WarehouseRequests {
             @NotEmpty @Size(max = 50) List<@NotNull @Valid QuickVariant> variants,
             Boolean allowSimilar) {}
 
+    /** Thêm nhanh màu/size cho sản phẩm đã có. */
     public record QuickVariants(
             @NotEmpty @Size(max = 50) List<@NotNull @Valid QuickVariant> variants) {}
 
@@ -139,12 +156,14 @@ public final class WarehouseRequests {
             @Digits(integer = 12, fraction = 0)
             BigDecimal price) {}
 
+    /** Nhiều giá bán cùng lúc (khi in tem). */
     public record SalePrices(@NotEmpty @Size(max = 500) List<@NotNull @Valid SalePrice> prices) {}
 
     /** Mã kệ: chữ (có dấu), số, dấu cách, - hoặc _; tối đa 100 ký tự (không tính dấu cách đầu/cuối). */
     public static final String RACK_CODE = "\\s*[\\p{L}\\p{M}\\p{N}_-][\\p{L}\\p{M}\\p{N} _-]{0,99}\\s*";
     public static final String RACK_CODE_MESSAGE ="Mã kệ tối đa 100 ký tự, chỉ gồm chữ, số, dấu cách, dấu - hoặc _.";
 
+    /** Thêm / sửa kệ theo tọa độ: mã kệ, khu, tọa độ x, y trên sơ đồ, đang dùng hay ẩn. */
     public record Rack(
             @NotBlank
             @Pattern(regexp = RACK_CODE, message = RACK_CODE_MESSAGE)
@@ -162,6 +181,9 @@ public final class WarehouseRequests {
             @Pattern(regexp = "|" + RACK_CODE, message = RACK_CODE_MESSAGE)
             String name) {}
 
+    /**
+     * Thêm / sửa kệ theo kệ mốc + hướng: KEEP (giữ chỗ), FIRST (kệ đầu tiên), RIGHT / LEFT / ABOVE / BELOW.
+     */
     public record RelativeRack(
             @NotBlank
             @Pattern(regexp = RACK_CODE, message = RACK_CODE_MESSAGE)
@@ -173,6 +195,7 @@ public final class WarehouseRequests {
             @Pattern(regexp = "KEEP|FIRST|RIGHT|LEFT|ABOVE|BELOW")
             String direction) {}
 
+    /** Thêm / sửa tầng: số tầng (1–10), trạng thái AVAILABLE / FULL / MAINTENANCE, đang dùng hay ẩn, tên. */
     public record Tier(
             @NotNull @Min(1) @Max(10) Integer number,
             @NotBlank
@@ -182,12 +205,17 @@ public final class WarehouseRequests {
             // Tên tầng hiển thị (không bắt buộc); để trống = mã kệ + số tầng (vd A2).
             @Size(max = 50) String name) {}
 
+    /** Sửa mô tả và ảnh của một vị trí hàng: mô tả, id ảnh giữ lại, khóa ảnh mới. */
     public record Metadata(
             @Size(max = 2000) String description,
             @Size(max = 8) List<@Positive Integer> keepImageIds,
             @Size(max = 8)
             List<@Pattern(regexp = "[a-f0-9]{32}\\.(jpg|png|webp)") String> photoKeys) {}
 
+    /**
+     * Xếp / chuyển hàng: màu/size, tầng nguồn (null = xếp mới), tầng đích (null = bỏ khỏi tầng nguồn),
+     * mô tả, ảnh, requestKey chống bấm trùng.
+     */
     public record Move(
             @NotNull @Positive Integer detailId,
             @Positive Integer fromLocationId,
@@ -206,6 +234,7 @@ public final class WarehouseRequests {
             @Pattern(regexp = "COUNT_ERROR|DAMAGED|LOST|FOUND|MISSING_DOCUMENT|UNKNOWN_SURPLUS") String reason,
             @Size(max = 255) String note) {}
 
+    /** Phiếu kiểm kê: ghi chú, các dòng đếm, requestKey chống gửi trùng. */
     public record Count(
             @Size(max = 255) String note,
             @NotNull @Size(min = 1, max = 500) List<@Valid @NotNull CountLine> lines,
@@ -215,10 +244,12 @@ public final class WarehouseRequests {
     public static final int MAX_THRESHOLD = 1_000_000;
     public static final String THRESHOLD_RANGE_MESSAGE = "Ngưỡng tối thiểu phải từ 0 đến 1.000.000.";
 
+    /** Ngưỡng tồn tối thiểu của một màu/size (null = bỏ ngưỡng). */
     public record Threshold(
             @Min(value = 0, message = THRESHOLD_RANGE_MESSAGE)
             @Max(value = MAX_THRESHOLD, message = THRESHOLD_RANGE_MESSAGE)
             Integer min) {}
 
+    /** Tạo mã vạch cho các màu/size được chọn. */
     public record BarcodeGenerate(@Size(max = 500) List<@Positive Integer> detailIds) {}
 }

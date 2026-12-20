@@ -13,6 +13,21 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * NGHIỆP VỤ XÁC THỰC: các quy tắc về mật khẩu và tài khoản. AuthController gọi vào đây;
+ * lớp này không biết gì về request / phiên, chỉ làm việc với dữ liệu và DB.
+ *
+ * Các việc:
+ *   - startRegistration / completeRegistration : đăng ký 2 bước (kiểm tra → nhập đúng OTP mới tạo tài khoản)
+ *   - authenticate                             : kiểm tra email + mật khẩu khi đăng nhập
+ *   - reset                                    : đặt lại mật khẩu sau khi quên (đã qua OTP)
+ *   - change                                   : đổi mật khẩu khi đang đăng nhập
+ *   - confirm                                  : kiểm tra mật khẩu mới hợp lệ và khớp ô xác nhận
+ *
+ * Đổi / đặt lại mật khẩu đều: mã hóa mật khẩu mới (BCrypt), hủy mã OTP cũ, ghi audit_log
+ * và gửi thông báo bảo mật. Ghi mật khẩu mới làm phiên cũ hết hiệu lực trên mọi thiết bị
+ * (AccountRepository.password ghi PASSWORD_INVALIDATE).
+ */
 @Service
 public class AuthService {
   private final AccountRepository users;
@@ -42,6 +57,11 @@ public class AuthService {
   /**
    * ĐĂNG KÝ bước 1: kiểm tra dữ liệu và email chưa có tài khoản. CHƯA ghi gì vào DB —
    * thông tin giữ trong PendingRegistration (AuthController cất vào session rồi gửi OTP).
+   *
+   * @param r { fullName, identifier (email), password, confirmPassword }
+   * @return thông tin đăng ký đã chuẩn hóa (họ tên gọn, email chữ thường, mật khẩu đã mã hóa)
+   * @throws ApiException 400 mật khẩu sai luật / không khớp / email sai dạng; 503 DELIVERY_NOT_CONFIGURED
+   *                      chưa cấu hình gửi email; 409 EMAIL_IN_USE email đã có tài khoản đã xác minh
    */
   public PendingRegistration startRegistration(Register r) {
     confirm(r.password(), r.confirmPassword());
@@ -58,6 +78,11 @@ public class AuthService {
   /**
    * ĐĂNG KÝ bước 2 — chỉ gọi khi đã nhập ĐÚNG OTP: lúc này mới tạo tài khoản trong DB,
    * đã xác minh email và hoạt động ngay (ACTIVE).
+   * Khóa bảng định danh (lockIdentityRegistry) để hai người đăng ký cùng email cùng lúc không tạo trùng.
+   *
+   * @param p thông tin đăng ký lấy từ phiên (đã qua bước 1)
+   * @return tài khoản vừa tạo (vai trò CUSTOMER) hoặc tài khoản cũ chưa xác minh vừa được kích hoạt
+   * @throws ApiException 409 EMAIL_IN_USE nếu trong lúc chờ OTP đã có người đăng ký xong email này
    */
   @Transactional
   public Account completeRegistration(PendingRegistration p) {
@@ -88,6 +113,10 @@ public class AuthService {
    *   - 429 LOGIN_COOLDOWN  : mật khẩu ĐÚNG nhưng đang bị khóa 15 phút do sai 5 lần liên tiếp
    *   - 403 ACCOUNT_BLOCKED : mật khẩu ĐÚNG nhưng tài khoản bị khóa / vô hiệu hóa
    * noRollbackFor = ApiException: khi ném lỗi, các dòng audit_log đã ghi (LOGIN_FAILURE, LOGIN_LOCK) VẪN được lưu.
+   *
+   * @param identifier email người dùng nhập
+   * @param password   mật khẩu người dùng nhập
+   * @return tài khoản được phép đăng nhập (có thể đang chờ xác minh — AuthController tự xử lý trường hợp đó)
    */
   @Transactional(noRollbackFor = ApiException.class)
   public Account authenticate(String identifier, String password) {
@@ -123,6 +152,18 @@ public class AuthService {
     return account;
   }
 
+  /**
+   * ĐẶT LẠI MẬT KHẨU sau khi quên (gọi từ AuthController.reset, khi đã nhập đúng OTP).
+   * Kiểm tra mật khẩu mới → mã hóa và lưu → hủy mã OTP cũ → ghi audit PASSWORD_RESET → gửi thông báo.
+   * Ghi mật khẩu mới làm mọi phiên đăng nhập cũ của tài khoản hết hiệu lực.
+   *
+   * @param user         id tài khoản
+   * @param version      authVersion lúc nhập đúng OTP; khác hiện tại (mật khẩu / trạng thái đã đổi) thì từ chối
+   * @param password     mật khẩu mới
+   * @param confirmation ô xác nhận mật khẩu mới
+   * @throws ApiException 400 RESET_INVALID nếu tài khoản bị khóa, là Admin, hoặc yêu cầu đã cũ;
+   *                      400 lỗi luật mật khẩu / không khớp (confirm)
+   */
   @Transactional
   public void reset(int user, long version, String password, String confirmation) {
     confirm(password, confirmation);
@@ -139,6 +180,16 @@ public class AuthService {
             "Mật khẩu của bạn vừa được đặt lại và bạn đã bị đăng xuất khỏi mọi thiết bị. Nếu không phải bạn thực hiện, hãy liên hệ quản trị viên ngay.");
   }
 
+  /**
+   * ĐỔI MẬT KHẨU khi đang đăng nhập (gọi từ AuthController.change), gồm cả lần đổi bắt buộc đầu tiên.
+   * Kiểm tra mật khẩu mới hợp lệ → đúng mật khẩu hiện tại → mật khẩu mới khác mật khẩu cũ
+   * → lưu → bỏ cờ "bắt đổi mật khẩu" → hủy mã OTP cũ → ghi audit PASSWORD_CHANGE → gửi thông báo.
+   *
+   * @param actor   tài khoản đang đăng nhập (SessionAccess.current)
+   * @param request { currentPassword, password, confirmPassword }
+   * @throws ApiException 400 PASSWORD_CURRENT sai mật khẩu hiện tại (hoặc tài khoản không có mật khẩu,
+   *                      vd tạo bằng Google); 400 PASSWORD_SAME mật khẩu mới trùng cũ; 400 lỗi luật mật khẩu
+   */
   @Transactional
   public void change(Account actor, ChangePassword request) {
     confirm(request.password(), request.confirmPassword());
@@ -161,6 +212,14 @@ public class AuthService {
             "Mật khẩu của bạn vừa được thay đổi và bạn đã bị đăng xuất khỏi mọi thiết bị. Nếu không phải bạn thực hiện, hãy liên hệ quản trị viên ngay.");
   }
 
+  /**
+   * KIỂM TRA MẬT KHẨU MỚI: đúng luật (ContactNormalizer.password: 8–64 ký tự, có chữ và số,
+   * không khoảng trắng, không quá 72 byte vì giới hạn của BCrypt) và trùng ô xác nhận. Dùng chung cho đăng ký, đổi và đặt lại mật khẩu.
+   *
+   * @param p            mật khẩu mới
+   * @param confirmation ô xác nhận
+   * @throws ApiException 400 lỗi luật mật khẩu; 400 PASSWORD_CONFIRM nếu không khớp
+   */
   public static void confirm(String p, String confirmation) {
     ContactNormalizer.password(p);
     if (!p.equals(confirmation))

@@ -1,5 +1,13 @@
 package com.thors.module.account.dto;
 
+/**
+ * THÔNG TIN TÀI KHOẢN GỬI FRONTEND (tạo bởi AccountMapper). Không có password_hash.
+ *
+ * @param emailVerified   đã xác minh email chưa
+ * @param phoneVerified   luôn false (không còn xác minh số điện thoại; giữ để không đổi dạng JSON)
+ * @param googleLinked    đã liên kết Google chưa
+ * @param passwordEnabled có mật khẩu không (false = chỉ đăng nhập Google / Facebook)
+ */
 public record AccountView(
         int id,
         String role,

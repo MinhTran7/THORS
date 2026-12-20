@@ -11,6 +11,12 @@ import { CheckOutlined, DownOutlined } from '@ant-design/icons';
  */
 const byName = (a, b) => (a.categoryName || '').localeCompare(b.categoryName || '', 'vi');
 
+/**
+ * Dựng cây danh mục từ danh sách phẳng (theo parentId), sắp theo tên ở mọi cấp.
+ *
+ * @param categories danh sách danh mục
+ * @returns các danh mục gốc, mỗi cái có children
+ */
 function buildTree(categories) {
   const ids = new Set(categories.map((c) => c.categoryId));
   const nodes = new Map(categories.map((c) => [c.categoryId, { ...c, children: [] }]));
@@ -19,6 +25,7 @@ function buildTree(categories) {
     if (node.parentId && ids.has(node.parentId) && node.parentId !== node.categoryId) nodes.get(node.parentId).children.push(node);
     else roots.push(node);
   });
+  /** Sắp một cấp theo tên rồi sắp tiếp các cấp con. */
   const sort = (list) => {
     list.sort(byName);
     list.forEach((n) => sort(n.children));
@@ -38,6 +45,10 @@ function pathTo(nodes, id, trail = []) {
   return [];
 }
 
+/**
+ * Một dòng trong cây danh mục: nút mở / đóng nhánh con, bấm vào tên để chọn.
+ * Chỉ danh mục không còn danh mục con mới chọn được.
+ */
 function Row({ node, depth, value, expanded, onToggle, onPick }) {
   const hasKids = node.children.length > 0;
   const open = expanded.has(node.categoryId);
@@ -92,6 +103,16 @@ Row.propTypes = {
   onPick: PropTypes.func.isRequired
 };
 
+/**
+ * Ô CHỌN DANH MỤC dạng cây: ô hiện đường dẫn danh mục đang chọn (vd Áo › Áo thun), bấm vào mở cây để chọn.
+ *
+ * @param categories danh sách danh mục
+ * @param value      id danh mục đang chọn
+ * @param onChange   gọi khi chọn danh mục khác (id dạng chuỗi)
+ * @param disabled   khóa ô
+ * @param error      câu lỗi hiện dưới ô
+ * @param label      nhãn ô
+ */
 export default function CategoryTreeSelect({ categories, value, onChange, disabled, error, label = 'Danh mục' }) {
   const tree = useMemo(() => buildTree(categories), [categories]);
   const anchor = useRef(null);
@@ -105,6 +126,7 @@ export default function CategoryTreeSelect({ categories, value, onChange, disabl
     if (path.length > 1) setExpanded((prev) => new Set([...prev, ...path.slice(0, -1).map((n) => n.categoryId)]));
     setOpen(true);
   };
+  /** Mở / đóng nhánh con của một danh mục. */
   const toggle = (id) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -112,6 +134,7 @@ export default function CategoryTreeSelect({ categories, value, onChange, disabl
       else next.add(id);
       return next;
     });
+  /** Chọn một danh mục và đóng cây. */
   const pick = (id) => {
     onChange(String(id));
     setOpen(false);

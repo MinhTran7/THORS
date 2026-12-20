@@ -1,3 +1,10 @@
+/**
+ * Trang SƠ ĐỒ KHO (/warehouse/locations): vẽ các kệ / tầng / Khu tạm, xem hàng đang nằm ở từng tầng.
+ *   - Chủ cửa hàng: thêm / sửa / xóa kệ và tầng, kéo thả kệ trên sơ đồ ("Sửa bố cục kho"), tạo Khu tạm,
+ *     xếp / chuyển hàng, sửa mô tả - ảnh vị trí, xác nhận / hủy yêu cầu của người nhà.
+ *   - Thành viên gia đình: xếp / chuyển / sửa mô tả - ảnh chỉ gửi YÊU CẦU, chờ chủ cửa hàng xác nhận.
+ * Kho không đếm số lượng theo tầng, chỉ ghi màu/size nằm ở những tầng nào.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useFormik } from 'formik';
@@ -44,6 +51,16 @@ import {
 } from './rackLayout';
 import ReceivePlacement, { canHold, isTempRack, receiveLines } from './ReceivePlacement';
 
+/**
+ * Hộp thoại THÊM / SỬA / XÓA KỆ hoặc TẦNG (có rackId = đang làm với tầng của kệ đó).
+ * Tầng còn hàng thì không chuyển sang Bảo trì được; chỉ xóa được kệ / tầng khi đã hết hàng.
+ *
+ * @param rack        kệ đang sửa (trống = thêm kệ)
+ * @param tier        tầng đang sửa (trống = thêm tầng)
+ * @param rackId      id kệ khi làm với tầng
+ * @param startDelete mở sẵn bước xác nhận xóa
+ * @param onClose     đóng hộp thoại
+ */
 function RackForm({ rack, tier, rackId, startDelete = false, onClose }) {
   const { data, run } = useWarehouse();
   const [error, setError] = useState('');
@@ -63,6 +80,7 @@ function RackForm({ rack, tier, rackId, startDelete = false, onClose }) {
       ? tierName(rack || data.racks.find((r) => r.rack_id === rackId), tier)
       : ''
     : `Kệ ${rack?.rack_code || ''}`;
+  /** Xóa kệ hoặc tầng đang mở (DELETE), xong thì đóng hộp thoại; lỗi thì hiện câu lỗi. */
   const remove = async () => {
     setDeleting(true);
     setError('');
@@ -283,6 +301,7 @@ function RackForm({ rack, tier, rackId, startDelete = false, onClose }) {
     }
   }
 
+  /** Vẽ một ô nhập của form kệ / tầng. */
   const field = (name, label, type = 'text', htmlInput) => (
     <Field
       id={`rack-${name}`}
@@ -444,6 +463,7 @@ export function MoveForm({ variant, selectedShelf, from, mode, mainOnly, onClose
   const requestKey = useRef(crypto.randomUUID());
   const lockSource = mode === 'place' || mode === 'move';
 
+  /** Vị trí nguồn (tầng hàng đang nằm) theo id. */
   const sourceOf = (fromLocationId) => data.locations.find((l) => l.product_location_id === Number(fromLocationId));
 
   const f = useFormik({
@@ -616,6 +636,13 @@ export function MoveForm({ variant, selectedShelf, from, mode, mainOnly, onClose
   );
 }
 
+/**
+ * Hộp thoại SỬA MÔ TẢ VÀ ẢNH của một vị trí hàng: sửa mô tả, bỏ ảnh cũ, thêm ảnh mới.
+ * Thành viên gia đình bấm lưu thì chỉ gửi yêu cầu.
+ *
+ * @param location vị trí đang sửa
+ * @param onClose  đóng hộp thoại
+ */
 function MetadataForm({ location, onClose }) {
   const { data, run, owner } = useWarehouse();
   const [description, setDescription] = useState(location.description || '');
@@ -738,6 +765,7 @@ function RequestCard({ location: l }) {
   const keep = l.pending_keep_image_ids;
   const dropped = keep ? current.filter((i) => !keep.includes(i.product_location_image_id)).length : 0;
   const newImages = l.pending_image_urls || [];
+  /** Xác nhận hoặc hủy yêu cầu (POST .../request/{kind}), xong thì hiện câu báo {@code done}. */
   const act = (kind, done) =>
     run(() => api(`/warehouse/locations/${l.product_location_id}/request/${kind}`, { method: 'POST', body: {} }), done).catch(() => {});
 
@@ -793,6 +821,10 @@ function RequestCard({ location: l }) {
   );
 }
 
+/**
+ * Trang sơ đồ kho: danh sách / sơ đồ kệ, bảng hàng của tầng đang chọn, các yêu cầu đang chờ,
+ * chế độ sửa bố cục (kéo thả kệ) cho chủ cửa hàng.
+ */
 export default function LocationsPage() {
   const { data, owner, busy, run, documents } = useWarehouse();
   // Bố cục kho không còn là trang riêng: chủ cửa hàng bấm "Sửa bố cục kho" ngay trên trang này.
@@ -885,6 +917,7 @@ export default function LocationsPage() {
   const contents = data.locations.filter((l) => l.shelf_level_id === selected && l.quantity > 0);
   // Yêu cầu của Family đang chờ chủ cửa hàng xác nhận (xếp / chuyển / sửa mô tả - ảnh)
   const requests = data.locations.filter((l) => l.pending_action);
+  /** Các yêu cầu đang chờ liên quan tới một tầng (hàng đang ở đó hoặc sắp chuyển tới đó). */
   const requestsOn = (shelf) => requests.filter((l) => l.shelf_level_id === shelf || l.pending_shelf_level_id === shelf);
   const [showRequests, setShowRequests] = useState(false);
 
@@ -897,12 +930,15 @@ export default function LocationsPage() {
 
   const canvasHeight = Math.max(520, ...visible.map((r) => (positions[r.rack_id]?.y ?? r.y) + r.height + 40));
 
+  /** Bỏ thao tác kéo đang dở, kệ về chỗ cũ trên màn hình. */
   const clearDrag = () => {
     drag.current = null;
     setPositions({});
   };
 
+  /** Tính vị trí mới của kệ đang kéo theo con trỏ (tính cả cuộn trang), kẹp trong sơ đồ và hút vào lưới. */
   const targetAt = (e, d) => {
+    /** Kẹp tọa độ trong 0..MAX_COORDINATE, làm tròn 2 chữ số. */
     const clamp = (v) => Math.round(Math.max(0, Math.min(MAX_COORDINATE, v)) * 100) / 100;
 
     return snapRack(
@@ -915,6 +951,7 @@ export default function LocationsPage() {
     );
   };
 
+  /** Kệ {@code id} đặt ở {@code point} có chồng lên kệ khác không; có thì trả kệ bị chồng. */
   const blockedAt = (id, point) =>
     findCollision(
       {
@@ -924,6 +961,7 @@ export default function LocationsPage() {
       layout
     );
 
+  /** Bắt đầu kéo một kệ (chỉ chủ cửa hàng, đang ở chế độ sửa bố cục, chuột trái). */
   const beginDrag = (e, r) => {
     if (!editLayout || !owner || busy || drag.current || e.button !== 0) {
       return;
@@ -946,6 +984,7 @@ export default function LocationsPage() {
     };
   };
 
+  /** Đang kéo: dời kệ theo con trỏ trên màn hình (chưa lưu). */
   const updateDrag = (e) => {
     const d = drag.current;
 
@@ -963,6 +1002,10 @@ export default function LocationsPage() {
     setPositions({ [d.id]: point });
   };
 
+  /**
+   * Thả kệ: chồng lên kệ khác thì báo lỗi và giữ chỗ cũ; dời quá ít thì bỏ qua;
+   * ngược lại lưu tọa độ mới (PUT /api/warehouse/racks/{id}).
+   */
   const endDrag = async (e, r) => {
     const d = drag.current;
 
@@ -1006,6 +1049,7 @@ export default function LocationsPage() {
     }
   };
 
+  /** Mở hộp thoại thêm kệ. */
   const addRack = () => {
     setLayoutError('');
     setRackForm({});
@@ -1013,6 +1057,7 @@ export default function LocationsPage() {
 
   // Khu tạm: chỗ để hàng ngoài kệ (hàng để dưới sàn, phòng sau…) khi kệ đã đầy. Tạo được nhiều khu, mỗi khu một tên.
   const [tempName, setTempName] = useState(null); // null = hộp tạo Khu tạm đang đóng
+  /** Tạo một Khu tạm mới (tên để trống = tự đặt "Khu tạm", "Khu tạm 2"...). */
   const addTempArea = () => {
     const name = tempName.trim();
     setLayoutError('');

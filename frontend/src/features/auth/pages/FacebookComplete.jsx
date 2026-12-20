@@ -1,3 +1,9 @@
+/**
+ * Trang HOÀN TẤT ĐĂNG NHẬP FACEBOOK (/auth/facebook/complete). Facebook không cho biết email chắc chắn,
+ * nên sau khi Facebook chuyển về, người dùng phải xác minh email bằng OTP:
+ *   1. Nhập email (hoặc khi đang liên kết: gửi tới email của tài khoản THORS đang đăng nhập).
+ *   2. Nhập mã OTP 6 số → server tạo / liên kết tài khoản và đăng nhập → chuyển tới trang phù hợp.
+ */
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Button } from '@mui/material';
@@ -11,6 +17,7 @@ import { useAuth } from '../AuthProvider';
 import { landingAfterLogin, newEmail } from '../validation';
 import { api, post, clearCsrf } from 'services/http';
 
+/** Màn hình 2 bước: gửi mã về email → nhập mã OTP. Có nút gửi lại mã (đếm ngược) và nhập email khác. */
 export default function FacebookComplete() {
   const [context, setContext] = useState(null);
   const [error, setError] = useState('');

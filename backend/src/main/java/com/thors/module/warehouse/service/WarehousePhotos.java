@@ -31,6 +31,10 @@ public class WarehousePhotos {
     private final Cloudinary cloudinary;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
+    /**
+     * @param directory  thư mục ảnh cũ trên ổ đĩa
+     * @param cloudinary kết nối Cloudinary (nơi lưu ảnh mới)
+     */
     @org.springframework.beans.factory.annotation.Autowired
     public WarehousePhotos(
             @Value("${thors.warehouse.photo-directory:./data/warehouse-photos}") String directory,
@@ -44,6 +48,13 @@ public class WarehousePhotos {
         this(directory, null);
     }
 
+    /**
+     * TẢI ẢNH KHO LÊN CLOUDINARY: chỉ nhận JPG/PNG tối đa 5 MB và 20 triệu điểm ảnh, đọc thử ảnh để loại file hỏng.
+     *
+     * @param file ảnh người dùng chọn
+     * @return key (mã ảnh, vd abc...123.jpg) và url Cloudinary
+     * @throws ApiException 400 PHOTO_SIZE / PHOTO_INVALID; 502 PHOTO_UPLOAD nếu Cloudinary lỗi
+     */
     public Map<String, String> upload(MultipartFile file) {
         if (file.isEmpty() || file.getSize() > 5 * 1024 * 1024)
             throw new ApiException(400, "PHOTO_SIZE", "Ảnh JPG/PNG tối đa 5 MB.");
@@ -128,18 +139,26 @@ public class WarehousePhotos {
         return path == null ? null : new FileSystemResource(path);
     }
 
+    /**
+     * Đường dẫn ảnh cũ trên ổ đĩa của mã ảnh; null nếu không có trên ổ đĩa.
+     * Chặn mã ảnh sai mẫu và đường dẫn ra ngoài thư mục ảnh.
+     *
+     * @throws ApiException 404 nếu mã ảnh sai mẫu
+     */
     private Path local(String key) {
         if (key == null || !key.matches(KEY)) throw notFound();
         Path path = root.resolve(key).normalize();
         return path.startsWith(root) && Files.isRegularFile(path) && !Files.isSymbolicLink(path) ? path : null;
     }
 
+    /** Link https của ảnh trên Cloudinary từ mã ảnh. */
     private String cloudUrl(String key) {
         int dot = key.indexOf('.');
         return cloudinary.url().secure(true).resourceType("image").format(key.substring(dot + 1))
                 .generate(FOLDER + "/" + key.substring(0, dot));
     }
 
+    /** Ảnh có thật trên Cloudinary không (gửi yêu cầu HEAD tới link ảnh, chờ tối đa 8 giây). */
     private boolean onCloud(String key) {
         if (cloudinary == null) return false;
         try {
@@ -158,6 +177,7 @@ public class WarehousePhotos {
         }
     }
 
+    /** Lỗi 404 PHOTO_NOT_FOUND. */
     private static ApiException notFound() {
         return new ApiException(404, "PHOTO_NOT_FOUND", "Không tìm thấy ảnh.");
     }

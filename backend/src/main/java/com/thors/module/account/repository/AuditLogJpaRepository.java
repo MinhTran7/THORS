@@ -35,6 +35,9 @@ public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Lon
   List<Entry> findTop6ByEntityAffectedAndEntityIdAndActionTypeInOrderByLogIdDesc(
       String entity, Long entityId, Collection<String> actions);
 
+  /**
+   * Đếm số dòng của một loại thao tác trên một đối tượng sau một thời điểm (vd số lần gửi OTP trong 1 giờ).
+   */
   long countByEntityAffectedAndEntityIdAndActionTypeAndPerformedAtAfter(
       String entity, Long entityId, String action, LocalDateTime after);
 }

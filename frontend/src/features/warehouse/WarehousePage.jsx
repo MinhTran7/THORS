@@ -37,6 +37,9 @@ function Content() {
     </Box>
   );
 }
+/**
+ * Khung của mọi trang kho (/warehouse/...): bọc WarehouseProvider để các trang con dùng chung dữ liệu kho.
+ */
 export default function WarehousePage() {
   return (
     <WarehouseProvider>

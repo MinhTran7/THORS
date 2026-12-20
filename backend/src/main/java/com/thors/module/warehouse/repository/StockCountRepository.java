@@ -19,20 +19,24 @@ public interface StockCountRepository extends JpaRepository<StockCountEntity, In
     @Query(value = "UPDATE stock_count SET note=:note,counted_at=CURRENT_TIMESTAMP WHERE count_id=:id", nativeQuery = true)
     int resave(@Param("id") int id, @Param("note") String note);
 
+    /** Gửi xác nhận: DRAFT → PENDING_CONFIRMATION (phiếu không ở nháp thì không đổi). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockCountEntity c set c.status = 'PENDING_CONFIRMATION' where c.countId = :id and c.status = 'DRAFT'")
     int submit(@Param("id") int id);
 
+    /** Xác nhận phiếu nháp / chờ xác nhận: ghi người và lúc xác nhận. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE stock_count SET status='CONFIRMED',confirmed_by=:by,confirmed_at=CURRENT_TIMESTAMP"
             + " WHERE count_id=:id AND status IN ('DRAFT','PENDING_CONFIRMATION')", nativeQuery = true)
     int confirm(@Param("id") int id, @Param("by") int by);
 
+    /** Từ chối phiếu đang chờ xác nhận, kèm lý do, người và lúc từ chối. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE stock_count SET status='REJECTED',status_reason=:reason,confirmed_by=:by,"
             + "confirmed_at=CURRENT_TIMESTAMP WHERE count_id=:id AND status='PENDING_CONFIRMATION'", nativeQuery = true)
     int reject(@Param("id") int id, @Param("reason") String reason, @Param("by") int by);
 
+    /** Hủy phiếu nháp / chờ xác nhận, kèm lý do. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockCountEntity c set c.status = 'CANCELLED', c.statusReason = :reason"
             + " where c.countId = :id and c.status in ('DRAFT', 'PENDING_CONFIRMATION')")

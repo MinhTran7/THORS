@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Đọc / ghi bảng stock_receipt_item (dòng hàng của phiếu kho). */
 @Transactional
 public interface StockReceiptItemRepository extends JpaRepository<StockReceiptItemEntity, Integer> {
+    /** Các dòng của phiếu, theo thứ tự lập. */
     List<StockReceiptItemEntity> findByReceiptIdOrderByReceiptItemId(int receipt);
 
     /** Giá trị phiếu: Σ số lượng × đơn giá. */
@@ -33,6 +34,7 @@ public interface StockReceiptItemRepository extends JpaRepository<StockReceiptIt
     @Query("update StockReceiptItemEntity i set i.scannedQuantity = 0 where i.receiptId = :receipt")
     int resetScans(@Param("receipt") int receipt);
 
+    /** Đặt số đã quét (đã đếm) của một dòng khi kiểm hàng. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update StockReceiptItemEntity i set i.scannedQuantity = :scanned where i.receiptItemId = :id")
     int setScanned(@Param("id") int id, @Param("scanned") int scanned);

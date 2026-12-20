@@ -1,3 +1,7 @@
+/**
+ * Hộp thoại NHẬP PHIẾU TỪ EXCEL: chọn file → chọn sheet, dòng tiêu đề, gán cột → xem từng dòng (sửa / bỏ dòng lỗi)
+ * → điền vào phiếu đang lập. Phiếu đặt hàng còn tạo được hàng mới (kèm danh mục) ngay từ file.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -40,6 +44,18 @@ import {
   sheetDefaults
 } from './excelWorkbook';
 
+/**
+ * @param type           loại phiếu đang lập
+ * @param variants       các màu/size chọn được
+ * @param sourceItems    dòng của phiếu nguồn (phiếu nhập / trả)
+ * @param currentItems   dòng đang có trên phiếu
+ * @param onApply        điền các dòng hợp lệ vào phiếu
+ * @param onClose        đóng hộp thoại
+ * @param onQuickCreate  mở hộp thoại tạo nhanh hàng mới
+ * @param leafCategories danh mục con đang hoạt động
+ * @param allCategories  mọi danh mục
+ * @param onCreateNew    tạo hàng mới trong catalog (chỉ chủ cửa hàng)
+ */
 export default function ExcelImportDialog({
   type,
   variants,
@@ -121,10 +137,12 @@ export default function ExcelImportDialog({
         )
       : variants;
 
+  /** Người dùng sửa một dòng: tắt chế độ tự chạy rồi sửa. */
   const updateRow = (rowNumber, patch) => {
     setAuto(false);
     editRows(rowNumber, patch);
   };
+  /** Sửa một phần của dòng có số dòng {@code rowNumber}. */
   const editRows = (rowNumber, patch) =>
     setRows((old) =>
       old.map((r) =>
@@ -142,6 +160,7 @@ export default function ExcelImportDialog({
     setAuto(Boolean(categoryId));
   };
 
+  /** Chọn sheet: đặt lại trang, lỗi, dòng tiêu đề, cột và các dòng theo sheet mới. */
   const chooseSheet = (index, all = sheets) => {
     setAuto(false);
     setSheetIndex(index);
@@ -160,6 +179,7 @@ export default function ExcelImportDialog({
     }
   };
 
+  /** Đổi dòng tiêu đề: đoán lại cột và lấy lại các dòng dữ liệu. */
   const changeHeader = (index) => {
     setAuto(false);
     setHeader(index);

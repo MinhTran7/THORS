@@ -85,6 +85,10 @@ function WorkspaceEntry() {
   return account && home !== '/workspace' ? <Navigate to={home} replace /> : <WorkspacePage />;
 }
 
+//path: đường dẫn, ví dụ /warehouse
+//element: component sẽ hiện ra
+//children: các route con, được hiện bên trong element của route cha
+
 export default createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <RegisterPage /> },
@@ -229,4 +233,4 @@ export default createBrowserRouter([
       </ShopAuthShell>
     )
   }
-]);
+]);

@@ -23,6 +23,10 @@ public class WarehouseStore {
     private final WarehouseJpa jpa;
     private final ProductUnits units;
 
+    /**
+     * @param db  chạy câu SQL trực tiếp
+     * @param jpa các repository JPA của kho
+     */
     @Autowired
     public WarehouseStore(JdbcTemplate db, WarehouseJpa jpa) {
         this.db = db;
@@ -115,12 +119,18 @@ public class WarehouseStore {
         }
     }
 
+    /**
+     * Chạy câu SQL và lấy dòng đầu tiên.
+     *
+     * @throws ApiException 404 NOT_FOUND nếu không có dòng nào
+     */
     public Map<String, Object> one(String sql, Object... args) {
         var rows = db.queryForList(sql, args);
         if (rows.isEmpty()) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
         return rows.get(0);
     }
 
+    /** Chạy câu SQL trả về một số (COUNT, SUM...). */
     public long count(String sql, Object... args) {
         return db.queryForObject(sql, Long.class, args);
     }
@@ -250,6 +260,9 @@ public class WarehouseStore {
     /** Business days and displayed times are Vietnamese time. */
     public static final java.time.ZoneId STORE_ZONE = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
 
+    /**
+     * Đổi giá trị thời gian đọc từ DB (LocalDateTime / Timestamp / OffsetDateTime / chuỗi) thành LocalDateTime; null giữ null.
+     */
     public static java.time.LocalDateTime time(Object v) {
         if (v == null) return null;
         if (v instanceof java.time.LocalDateTime t) return t;
@@ -343,6 +356,14 @@ public class WarehouseStore {
         }
     }
 
+    /**
+     * Ghi một dòng audit_log cho kho (entity_affected = warehouse).
+     *
+     * @param actor  id người làm
+     * @param action loại thao tác, vd DOCUMENT_CREATE
+     * @param id     id đối tượng (phiếu, kệ, vị trí...)
+     * @param detail mô tả thêm
+     */
     public void audit(int actor, String action, int id, String detail) {
         jpa.logs().save(AuditLogEntity.of(actor, action, "warehouse", id, detail));
     }
@@ -354,6 +375,7 @@ public class WarehouseStore {
         return new java.math.BigDecimal(value.toString());
     }
 
+    /** Đọc một cột số nguyên của dòng SQL (cột boolean thành 1 / 0). */
     public static int num(Map<String, Object> row, String field) {
         Object value = row.get(field);
         return value instanceof Boolean b ? (b ? 1 : 0) : ((Number) value).intValue();
@@ -366,10 +388,12 @@ public class WarehouseStore {
         return map;
     }
 
+    /** Cột {@code field} của dòng có bằng đúng {@code value} không. */
     public static boolean is(Map<String, Object> row, String field, String value) {
         return value.equals(row.get(field));
     }
 
+    /** Lỗi nghiệp vụ kho: 409 WAREHOUSE_CONFLICT kèm câu báo cho người dùng. */
     public static ApiException invalid(String message) {
         return new ApiException(409, "WAREHOUSE_CONFLICT", message);
     }

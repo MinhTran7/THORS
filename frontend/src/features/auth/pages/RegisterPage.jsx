@@ -1,3 +1,6 @@
+/**
+ * Trang ĐĂNG KÝ (/register): nhập họ tên, email, mật khẩu; server gửi OTP rồi chuyển sang trang nhập mã.
+ */
 import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { FacebookIcon, GoogleIcon } from '../components/ShopAuthArt';
 import { LockOutlined, MailOutlined, SafetyOutlined, UserOutlined } from '@ant-design/icons';
@@ -7,6 +10,10 @@ import { FieldsForm } from '../components/AuthForm';
 import { useCapabilities } from '../components/ChannelPicker';
 import { PASSWORD_HINT, registerSchema, safeReturn, tidyEmail, tidyName } from '../validation';
 import { post } from 'services/http';
+/**
+ * Form đăng ký. Gửi POST /api/auth/register (tên và email đã chuẩn hóa), nhớ trang cần quay lại,
+ * rồi sang /auth/verify kèm thông tin lần gửi mã (khỏi hỏi lại server).
+ */
 export default function RegisterPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -14,6 +21,7 @@ export default function RegisterPage() {
   // Trang cần quay lại sau khi đăng ký / xác minh xong (vd /cart). Không có thì về trang chủ.
   const returnParam = new URLSearchParams(location.search).get('returnTo');
   const returnTo = returnParam ? safeReturn(returnParam) : '/';
+  /** Nhớ trang cần quay lại sau khi xác minh xong (sessionStorage thorsReturnTo). */
   const rememberReturn = () => sessionStorage.setItem('thorsReturnTo', returnTo);
   return (
     <ShopAuthShell variant="register" title="Tạo tài khoản" subtitle="Chào bạn! Cùng bắt đầu hành trình với THORS.">

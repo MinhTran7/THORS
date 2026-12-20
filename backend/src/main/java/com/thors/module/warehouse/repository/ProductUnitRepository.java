@@ -23,6 +23,7 @@ public interface ProductUnitRepository extends JpaRepository<ProductUnitEntity, 
         String getDefectInfo();
     }
 
+    /** Số thứ tự lớn nhất đã dùng của các dòng hàng lỗi của màu/size (0 nếu chưa có). */
     @Query("select coalesce(max(u.seq), 0) from ProductUnitEntity u where u.detailId = :detail")
     int maxSeq(@Param("detail") int detail);
 
@@ -36,6 +37,7 @@ public interface ProductUnitRepository extends JpaRepository<ProductUnitEntity, 
 
     @Query(value = "SELECT unit_id AS unitId,defect_info AS defectInfo FROM product_unit WHERE unit_id IN (:ids)",
             nativeQuery = true)
+    /** defect_info của nhiều chiếc lỗi cùng lúc. */
     List<Info> info(@Param("ids") Collection<Integer> ids);
 
     /** Mọi nội dung lỗi khác nhau đã ghi (để lấy lại các tên lỗi tự gõ). */

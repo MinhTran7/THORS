@@ -36,6 +36,12 @@ public class WarehouseCatalog {
     private final ProductService products;
     private final ProductRepository productRepository;
 
+    /**
+     * @param s                 truy cập dữ liệu kho dùng chung
+     * @param policy            kiểm tra quyền
+     * @param products          dịch vụ sản phẩm (module Sản phẩm)
+     * @param productRepository repository sản phẩm
+     */
     public WarehouseCatalog(
             WarehouseStore s,
             WarehousePolicy policy,
@@ -47,6 +53,7 @@ public class WarehouseCatalog {
         this.productRepository = productRepository;
     }
 
+    /** Khóa so sánh tên sản phẩm (bỏ dấu, chữ thường). */
     private static String key(String value) {
         return WarehouseOrders.searchKey(value);
     }
@@ -86,10 +93,18 @@ public class WarehouseCatalog {
         return value == null ? "" : value.trim().replaceAll("\\s+", " ");
     }
 
+    /** Khóa so sánh màu + size (chữ thường), để phát hiện màu/size trùng. */
     private static String variantKey(String color, String size) {
         return clean(color).toLowerCase(Locale.ROOT) + "\u0000" + clean(size).toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * Kiểm tra danh sách màu/size tạo nhanh: không trống, không lặp, giá bán là số tiền VNĐ hợp lệ.
+     *
+     * @param variants danh sách gửi lên
+     * @return danh sách đã bỏ khoảng trắng thừa
+     * @throws ApiException 400 CATALOG_INVALID
+     */
     private static List<QuickVariant> checkVariants(List<QuickVariant> variants) {
         var seen = new HashSet<String>();
         var cleaned = new ArrayList<QuickVariant>();
@@ -105,6 +120,14 @@ public class WarehouseCatalog {
         return cleaned;
     }
 
+    /**
+     * TẠO NHANH SẢN PHẨM MỚI ngay trong kho, kèm các màu/size (chỉ chủ cửa hàng).
+     * Danh mục phải đang hoạt động và không còn danh mục con (cùng luật với module Sản phẩm).
+     *
+     * @param a người đang đăng nhập
+     * @param r danh mục, tên, mô tả, các màu/size
+     * @return sản phẩm vừa tạo và các màu/size
+     */
     public Map<String, Object> createProduct(Account a, QuickProduct r) {
         policy.owner(a);
         s.lock();
@@ -155,6 +178,14 @@ public class WarehouseCatalog {
         return result(productId, variants, Set.of());
     }
 
+    /**
+     * THÊM NHANH MÀU/SIZE cho sản phẩm đã có (chỉ chủ cửa hàng). Màu/size đã có thì bỏ qua và đánh dấu already_existed.
+     *
+     * @param a         người đang đăng nhập
+     * @param productId id sản phẩm
+     * @param r         các màu/size
+     * @return sản phẩm và các màu/size được yêu cầu
+     */
     public Map<String, Object> addVariants(Account a, int productId, QuickVariants r) {
         policy.owner(a);
         s.lock();
@@ -206,6 +237,14 @@ public class WarehouseCatalog {
         return rows;
     }
 
+    /**
+     * Kết quả trả về sau khi tạo: thông tin sản phẩm + từng màu/size được yêu cầu (đánh dấu cái nào đã có từ trước).
+     *
+     * @param productId id sản phẩm
+     * @param asked     các màu/size được yêu cầu
+     * @param existing  khóa màu/size đã có từ trước
+     * @return sản phẩm kèm danh sách variants
+     */
     private Map<String, Object> result(int productId, List<QuickVariant> asked, Set<String> existing) {
         var product =
                 s.one(

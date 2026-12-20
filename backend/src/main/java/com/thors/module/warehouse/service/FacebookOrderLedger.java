@@ -32,6 +32,10 @@ public class FacebookOrderLedger {
     private final WarehouseStore s;
     private final TransactionTemplate tx;
 
+    /**
+     * @param s            truy cập dữ liệu kho dùng chung
+     * @param transactions quản lý transaction (ghi thẻ kho trong transaction riêng)
+     */
     public FacebookOrderLedger(WarehouseStore s, PlatformTransactionManager transactions) {
         this.s = s;
         this.tx = new TransactionTemplate(transactions);

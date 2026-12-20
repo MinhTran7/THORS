@@ -56,6 +56,7 @@ export const draftLabel = (d, owner = false) =>
         ? 'Nháp'
         : 'Nháp - chưa gửi'
       : null;
+/** Tên trạng thái hiển thị của phiếu, theo loại phiếu (trả / nhập / đặt), không có thì tên chung. */
 export const statusText = (status, type) =>
   (type === 'SUPPLIER_RETURN' && returnStatusLabel[status]) ||
   (type === 'RECEIPT' && receiptStatusLabel[status]) ||
@@ -73,6 +74,10 @@ export const returnStages = [
   ['DONE', 'Hoàn tất', 'success'],
   ['CANCELLED', 'Đã hủy', 'default']
 ];
+/**
+ * Tab của phiếu trả ở danh sách: DRAFT (nháp, đã gửi, chờ xuất trả), CANCELLED (đã hủy / bị từ chối cũ),
+ * phiếu đã xuất trả thì theo tiền NCC: DONE (xong), PARTIAL (trả một phần), UNPAID (chưa trả).
+ */
 export const returnStage = (d) =>
   // Phiếu người nhà đã gửi duyệt (giống Đặt hàng / Nhập hàng) và phiếu cũ đã duyệt chưa xuất trả: vẫn ở tab Nháp
   ['PENDING_CONFIRMATION', 'APPROVED'].includes(d.status)
@@ -161,8 +166,11 @@ export const reservedReturnQty = (documents, sourceItemId, exceptId) =>
     .flatMap((d) => d.items || [])
     .filter((i) => i.source_receipt_item_id === sourceItemId)
     .reduce((n, i) => n + Number(i.quantity || 0), 0);
+/** Định dạng tiền VNĐ, vd 120000 → 120.000 ₫. */
 export const money = (v) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(Number(v || 0));
+/** Định dạng số kiểu Việt Nam, vd 1200 → 1.200. */
 export const number = (v) => new Intl.NumberFormat('vi-VN').format(Number(v || 0));
+/** Tên hiển thị một màu/size: "Tên sản phẩm · Màu · Size". */
 export const variantLabel = (v) => `${v.product_name} · ${v.color} · ${v.size}`;
 // Trạng thái sản phẩm / biến thể đang bán
 const SELLING = 'ACTIVE';
@@ -174,11 +182,17 @@ export const stoppedVariant = (v) =>
   Boolean(v) && ((v.product_status ?? SELLING) !== SELLING || (v.variant_status ?? v.status ?? SELLING) !== SELLING);
 /** Sản phẩm ẩn → Danh sách sản phẩm, tab "Đã ẩn", tìm đúng mã #ID; chỉ biến thể tắt → trang sửa sản phẩm đó. */
 export const productHidden = (v) => (v.product_status ?? SELLING) !== SELLING;
+/**
+ * Link để bật bán lại hàng ngừng kinh doanh: sản phẩm ẩn → danh sách sản phẩm ẩn; biến thể tắt → trang sửa sản phẩm.
+ */
 export const enableLink = (v) =>
   productHidden(v) ? `/products?${new URLSearchParams({ tab: 'INACTIVE', q: `#${v.product_id}` })}` : `/products/${v.product_id}/edit`;
+/** Mã hiển thị của phiếu: PD (đặt), PN (nhập), PT (trả) + 5 chữ số. */
 export const docCode = (d) =>
   `${d.receipt_type === 'PURCHASE_ORDER' ? 'PD' : d.receipt_type === 'RECEIPT' ? 'PN' : 'PT'}${String(d.receipt_id).padStart(5, '0')}`;
+/** Tổng số lượng các dòng của phiếu. */
 export const totalQty = (d) => (d.items || []).reduce((n, i) => n + Number(i.quantity), 0);
+/** Tổng số đã xử lý (đã nhận / đã trả) các dòng của phiếu. */
 export const handledQty = (d) => (d.items || []).reduce((n, i) => n + Number(i.handled_quantity), 0);
 // Search helpers: ignore case and Vietnamese accents ("giay dep" finds "Giày Dép"); every typed word must match.
 export const plainText = (s) =>
@@ -189,6 +203,7 @@ export const plainText = (s) =>
     .replace(/Đ/g, 'D')
     .toLowerCase()
     .trim();
+/** Chữ có chứa MỌI từ người dùng gõ không (không phân biệt hoa thường, bỏ dấu). */
 export const textMatches = (text, input) => {
   const hay = plainText(text);
   return plainText(input)
@@ -205,6 +220,7 @@ export const when = (v) => {
 };
 /** Tên tầng chủ cửa hàng đặt; chưa đặt thì mã kệ + số tầng (vd A2). */
 export const tierName = (rack, tier) => tier?.level_name?.trim() || `${rack?.rack_code || '?'}${tier?.level_number ?? ''}`;
+/** Tên tầng theo id (vd A2); không tìm thấy thì "Chưa xếp vị trí". */
 export const locationLabel = (data, id) => {
   const t = data.tiers.find((x) => x.shelf_level_id === id);
   const r = data.racks.find((x) => x.rack_id === t?.rack_id);
@@ -253,7 +269,9 @@ export const orderState = (d) => {
   if (['NOT_RECEIVED', 'PARTIAL'].includes(d.progress) || d.status === 'CONFIRMED') return 'WAITING';
   return d.status;
 };
+/** Mã đơn đặt hàng, vd PD00012. */
 export const orderCode = (id) => `PD${String(id).padStart(5, '0')}`;
+/** Khóa so sánh tên nhà cung cấp: bỏ khoảng trắng thừa, chữ thường (giữ dấu), như backend. */
 export const supplierKey = (v) =>
   String(v || '')
     .trim()
@@ -270,12 +288,19 @@ export const movementLabel = {
 };
 export const stockStateLabel = { IN: 'Còn hàng', LOW: 'Sắp hết', OUT: 'Hết hàng' };
 export const stockStateColor = { IN: 'success', LOW: 'warning', OUT: 'error' };
+/** Mã phiếu kiểm kê, vd KK00012. */
 export const countCode = (id) => `KK${String(id).padStart(5, '0')}`;
 // Kiểm kê theo cùng quy tắc Nhập hàng (README "quy tắc Owner / Family"): không có "Từ chối" (phiếu từ chối cũ
 // hiện như Đã hủy); phiếu người nhà đã gửi vẫn nằm ở tab Nháp; tên trạng thái theo người đang xem.
+/** Tab của phiếu kiểm kê: nháp và đã gửi → DRAFT; bị từ chối cũ → CANCELLED; còn lại theo trạng thái. */
 export const countTab = (c) =>
   ['DRAFT', 'PENDING_CONFIRMATION'].includes(c.status) ? 'DRAFT' : c.status === 'REJECTED' ? 'CANCELLED' : c.status;
+/** Trạng thái để hiển thị: REJECTED cũ đổi thành CANCELLED. */
 export const countStatusValue = (c) => (c.status === 'REJECTED' ? 'CANCELLED' : c.status);
+/**
+ * Tên trạng thái phiếu kiểm kê theo người đang xem (chủ cửa hàng thấy "Family kiểm kê - chờ xác nhận",
+ * người nhà thấy "Nháp - đã gửi").
+ */
 export const countStatusLabel = (c, owner) => {
   if (c.status === 'DRAFT') return c.creator_role === 'OWNER' ? 'Nháp' : 'Nháp - chưa gửi';
   if (c.status === 'PENDING_CONFIRMATION') return owner ? 'Family kiểm kê - chờ xác nhận' : 'Nháp - đã gửi';
@@ -299,6 +324,7 @@ export const warehouseCategories = (rows = []) =>
   rows.map((c) => ({ categoryId: c.category_id, categoryName: c.category_name, parentId: c.parent_id ?? null }));
 // Mã sản phẩm SP + 5 số mã sản phẩm, khớp WarehouseInventory.productCode ở backend.
 export const productCode = (id) => `SP${String(id).padStart(5, '0')}`;
+/** Mã kho của sản phẩm (vd SP00012). */
 export const skuLabel = (v) => v.product_code;
 // Where a stock-card row's source document opens (existing pages, prefilled by id).
 export const docLink = (m) =>

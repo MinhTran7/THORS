@@ -19,6 +19,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * NGHIỆP VỤ QUẢN LÝ TÀI KHOẢN (gọi từ AccountController, PasswordResetRequestController).
+ *   - Hồ sơ của chính mình: xem, sửa tên / số điện thoại, ảnh đại diện.
+ *   - Quản lý tài khoản: Admin quản lý mọi tài khoản, chỉ tạo được OWNER;
+ *     Owner chỉ xem / quản lý STAFF và FAMILY_MEMBER do chính mình tạo.
+ *   - Trạng thái: ACTIVE / DISABLED (Owner, Admin), LOCKED (chỉ Admin).
+ *   - Đặt lại mật khẩu thay người dùng và yêu cầu đặt lại của chủ cửa hàng.
+ * Mọi thay đổi đều ghi audit_log.
+ */
 @Service
 public class AccountService {
   private static final List<String> MANAGED_ROLES = List.of("STAFF", "FAMILY_MEMBER");
@@ -175,6 +184,16 @@ public class AccountService {
     return created;
   }
 
+  /**
+   * Admin sửa họ tên và (nếu có) trạng thái tài khoản. Owner không được sửa, chỉ xem.
+   * Kiểm tra trạng thái trước khi ghi để lỗi không để lại thay đổi dở dang.
+   *
+   * @param actor người đang đăng nhập
+   * @param id    id tài khoản cần sửa
+   * @param r     { fullName, status }
+   * @return tài khoản sau khi sửa
+   * @throws ApiException 403 ROLE nếu là Owner; lỗi trạng thái từ checkStatus
+   */
   @Transactional
   public Account edit(Account actor, int id, Edit r) {
     // Chủ cửa hàng chỉ xem chi tiết thành viên gia đình / nhân viên, không sửa thông tin của họ
@@ -253,6 +272,14 @@ public class AccountService {
             target.status() + " -> " + status);
   }
 
+  /**
+   * Chọn loại hành động ghi audit_log theo trạng thái cũ → mới
+   * (ACCOUNT_LOCK, ACCOUNT_UNLOCK, ACCOUNT_DEACTIVATE, ACCOUNT_ACTIVATE).
+   *
+   * @param from trạng thái cũ
+   * @param to   trạng thái mới
+   * @return loại hành động
+   */
   private static String statusAction(String from, String to) {
     if ("LOCKED".equals(to)) return "ACCOUNT_LOCK";
     if ("LOCKED".equals(from) && "ACTIVE".equals(to)) return "ACCOUNT_UNLOCK";
@@ -326,6 +353,13 @@ public class AccountService {
 
   // ---------------------------------------------------------------- helpers
 
+  /**
+   * Đổi tài khoản thành dữ liệu chi tiết gửi frontend: thêm tên người tạo, đã liên kết Google chưa,
+   * có mật khẩu không (password_hash bắt đầu bằng "!" = chỉ đăng nhập bằng Google / Facebook).
+   *
+   * @param a tài khoản
+   * @return thông tin chi tiết (không có mật khẩu)
+   */
   private AccountDetail detail(Account a) {
     String creator =
             a.createdBy() == null
@@ -346,6 +380,14 @@ public class AccountService {
             creator);
   }
 
+  /**
+   * Lấy tài khoản cần thao tác: kiểm tra người làm là Admin / Owner, khóa dòng user,
+   * kiểm tra Owner có quyền với tài khoản này.
+   *
+   * @param actor người đang đăng nhập
+   * @param id    id tài khoản cần thao tác
+   * @return tài khoản (đã khóa dòng)
+   */
   private Account target(Account actor, int id) {
     manager(actor);
     var a = users.lock(id);
@@ -360,16 +402,29 @@ public class AccountService {
       throw new ApiException(403, "OWNERSHIP", "Không được quản lý tài khoản này.");
   }
 
+  /**
+   * Bắt buộc người làm là Admin hoặc Owner.
+   *
+   * @param actor người đang đăng nhập
+   * @throws ApiException 403 ROLE
+   */
   private void manager(Account actor) {
     if (!List.of("ADMIN", "OWNER").contains(actor.role()))
       throw new ApiException(403, "ROLE", "Không có quyền quản lý tài khoản.");
   }
 
+  /**
+   * Bắt buộc người làm là Admin.
+   *
+   * @param actor người đang đăng nhập
+   * @throws ApiException 403 ROLE
+   */
   private void admin(Account actor) {
     if (!"ADMIN".equals(actor.role()))
       throw new ApiException(403, "ROLE", "Chỉ quản trị viên được thực hiện thao tác này.");
   }
 
+  /** Bỏ khoảng trắng hai đầu; chuỗi rỗng thì trả null (coi như không lọc). */
   private static String emptyToNull(String v) {
     if (v == null) return null;
     var s = v.trim();

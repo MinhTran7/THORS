@@ -22,6 +22,18 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * SƠ ĐỒ KHO VÀ VỊ TRÍ HÀNG:
+ *   - Kệ (rack) và tầng (shelf_level): thêm / sửa / xóa, đặt kệ trên sơ đồ, xếp gọn các kệ theo hàng.
+ *     Kệ thuộc "Khu tạm" là chỗ để hàng chưa xếp lên kệ chính.
+ *   - Vị trí hàng (product_location): chỉ đánh dấu "màu/size này CÓ ở tầng này", không đếm số lượng theo kệ.
+ *     Xếp / chuyển hàng không làm đổi tổng tồn.
+ *   - Mô tả và ảnh của từng vị trí.
+ *   - Thành viên gia đình không đổi kho trực tiếp: xếp / chuyển / sửa mô tả - ảnh chỉ tạo YÊU CẦU,
+ *     chủ cửa hàng xác nhận mới áp dụng.
+ *   - Thông báo kho của người đang đăng nhập.
+ * Xóa kệ / tầng chỉ được khi không còn hàng.
+ */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class WarehouseLayout {
@@ -29,6 +41,11 @@ public class WarehouseLayout {
     private final WarehousePolicy policy;
     private final WarehousePhotos photos;
 
+    /**
+     * @param s      truy cập dữ liệu kho dùng chung
+     * @param policy kiểm tra quyền
+     * @param photos kiểm tra / xóa ảnh kho trên Cloudinary
+     */
     public WarehouseLayout(
             WarehouseStore s,
             WarehousePolicy policy,
@@ -106,6 +123,12 @@ ORDER BY p.product_name,d.color,d.size
         return row;
     }
 
+    /**
+     * Ảnh còn dùng (chưa xóa) của một vị trí hàng, theo thứ tự thêm.
+     *
+     * @param location id vị trí (product_location)
+     * @return danh sách ảnh
+     */
     private List<WarehouseMedia> storedImages(int location) {
         return s.jpa().media().findByOwnerTypeAndOwnerIdAndDeletedAtIsNullOrderByMediaId(WarehouseMedia.LOCATION, location);
     }
@@ -135,18 +158,34 @@ ORDER BY p.product_name,d.color,d.size
         return r;
     }
 
+    /** Đổi danh sách kệ sang dạng bảng tên cột → giá trị (dùng cho RackGeometry và trả về giao diện). */
     private static List<Map<String, Object>> rackRows(List<RackEntity> racks) {
         return racks.stream().map(RackEntity::row).toList();
     }
 
+    /**
+     * Đọc một kệ theo id (kể cả kệ đã ẩn).
+     *
+     * @throws ApiException 404 nếu không có
+     */
     private RackEntity rack(int id) {
         return s.jpa().racks().findById(id).orElseThrow(WarehouseLayout::notFound);
     }
 
+    /** Lỗi 404 "Không tìm thấy dữ liệu kho". */
     private static ApiException notFound() {
         return new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
     }
 
+    /**
+     * THÊM / SỬA KỆ theo tọa độ trên sơ đồ (chỉ chủ cửa hàng).
+     * Mã kệ không được trùng; kệ không được đè lên kệ khác; chỉ ẩn được kệ khi đã hết hàng.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id kệ khi sửa; null khi thêm
+     * @param r  mã, khu, tọa độ, đang dùng hay ẩn
+     * @return kệ sau khi lưu
+     */
     public Map<String, Object> saveRack(
             Account a,
             Integer id,
@@ -193,6 +232,16 @@ ORDER BY p.product_name,d.color,d.size
         return rack(id).row();
     }
 
+    /**
+     * THÊM / SỬA KỆ bằng cách chọn KỆ MỐC + HƯỚNG đặt, thay vì nhập tọa độ (chỉ chủ cửa hàng).
+     * KEEP = giữ chỗ cũ; FIRST = kệ đầu tiên của kho; hướng khác = đặt cạnh kệ mốc.
+     * Không đủ chỗ hoặc đè lên kệ khác thì báo lỗi.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id kệ khi sửa; null khi thêm
+     * @param r  mã, khu, kệ mốc, hướng
+     * @return kệ sau khi lưu
+     */
     public Map<String, Object> saveRelativeRack(
             Account a,
             Integer id,
@@ -346,6 +395,7 @@ ORDER BY p.product_name,d.color,d.size
                         r.active()));
     }
 
+    /** Kệ phải nằm trong khung sơ đồ (0..RackGeometry.MAX), không thì báo "Không đủ chỗ theo hướng này". */
     private void requireMapBounds(Map<String, Object> rack) {
         double x = ((Number) rack.get("coordinate_x")).doubleValue();
         double y = ((Number) rack.get("coordinate_y")).doubleValue();
@@ -358,6 +408,13 @@ ORDER BY p.product_name,d.color,d.size
         }
     }
 
+    /**
+     * XẾP GỌN KHO: đặt lại tất cả kệ thành các hàng, mỗi hàng 4 kệ (chỉ chủ cửa hàng).
+     * Không đủ chỗ thì báo lỗi và giữ nguyên bố cục cũ.
+     *
+     * @param a người đang đăng nhập
+     * @return câu báo đã xếp gọn
+     */
     public Map<String, Object> tidyRacks(Account a) {
         policy.owner(a);
         s.lock();
@@ -404,6 +461,18 @@ ORDER BY p.product_name,d.color,d.size
         return Map.of("message", "Đã xếp gọn theo hàng.");
     }
 
+    /**
+     * THÊM / SỬA TẦNG của một kệ (chỉ chủ cửa hàng).
+     *   - Thêm: luôn đặt lên trên cùng, mỗi kệ tối đa 10 tầng.
+     *   - Sửa: đổi số tầng = dời tầng tới vị trí đó, các tầng khác tự dồn lại.
+     *   - Chỉ chuyển sang Bảo trì / ẩn được tầng khi đã hết hàng; Khu tạm không đặt là Đầy được.
+     *
+     * @param a    người đang đăng nhập
+     * @param rack id kệ
+     * @param id   id tầng khi sửa; null khi thêm
+     * @param r    số tầng, tên, trạng thái, đang dùng hay ẩn
+     * @return tầng sau khi lưu
+     */
     public Map<String, Object> saveTier(
             Account a,
             int rack,
@@ -472,6 +541,14 @@ ORDER BY p.product_name,d.color,d.size
 
     // ===== Xóa kệ / tầng: chỉ khi không còn hàng =====
 
+    /**
+     * XÓA KỆ khi kệ không còn hàng (chỉ chủ cửa hàng). Kệ còn tầng giữ lịch sử thì chỉ ẩn
+     * và đổi mã (thêm " - đã xóa id") để mã cũ dùng lại được.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id kệ
+     * @return câu báo đã xóa
+     */
     public Map<String, Object> deleteRack(Account a, int id) {
         policy.owner(a);
         s.lock();
@@ -501,6 +578,14 @@ ORDER BY p.product_name,d.color,d.size
         return Map.of("message", "Đã xóa kệ " + code + ".");
     }
 
+    /**
+     * XÓA TẦNG khi tầng không còn hàng (chỉ chủ cửa hàng), rồi dồn lại số các tầng còn lại.
+     *
+     * @param a    người đang đăng nhập
+     * @param rack id kệ
+     * @param id   id tầng
+     * @return câu báo đã xóa
+     */
     public Map<String, Object> deleteTier(Account a, int rack, int id) {
         policy.owner(a);
         s.lock();
@@ -706,6 +791,13 @@ ORDER BY p.product_name,d.color,d.size
         return s.jpa().racks().save(rack).rackId;
     }
 
+    /**
+     * Thêm một ô (tầng) cho kệ, trạng thái AVAILABLE, kèm tên.
+     *
+     * @param rack   id kệ
+     * @param number số tầng
+     * @param name   tên ô
+     */
     private void addSpot(int rack, int number, String name) {
         var tier = new ShelfLevelEntity();
         tier.rackId = rack;
@@ -714,6 +806,12 @@ ORDER BY p.product_name,d.color,d.size
         s.jpa().tiers().rename(s.jpa().tiers().save(tier).shelfLevelId, name);
     }
 
+    /**
+     * Sửa vị trí các kệ đang chồng lên nhau hoặc lệch khung trong DB (RackGeometry.normalize),
+     * chỉ ghi các kệ thực sự bị dời, kèm audit RACK_LAYOUT_REPAIR.
+     *
+     * @param a người đang đăng nhập
+     */
     private void normalizeStored(Account a) {
         var original = rackRows(live(s.jpa().racks().findAllByOrderByRackCode()));
         var tiers = tierRows();
@@ -862,6 +960,12 @@ ORDER BY p.product_name,d.color,d.size
             throw invalid("Chỉ được đưa hàng vào tầng đang hoạt động và còn chỗ.");
     }
 
+    /**
+     * Thêm ảnh mới vào vị trí, giữ nguyên các ảnh đang có.
+     *
+     * @param location id vị trí
+     * @param keys     khóa các ảnh đã tải lên
+     */
     private void attach(Account a, int location, List<String> keys) {
         var current = storedImages(location);
         saveImages(a, location, current.size(), current, keys);
@@ -895,6 +999,15 @@ ORDER BY p.product_name,d.color,d.size
         s.jpa().media().saveAll(added);
     }
 
+    /**
+     * SỬA MÔ TẢ VÀ ẢNH của một vị trí hàng. Chủ cửa hàng sửa trực tiếp;
+     * thành viên gia đình chỉ gửi yêu cầu chờ chủ cửa hàng xác nhận.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id vị trí
+     * @param r  mô tả, ảnh giữ lại, ảnh mới
+     * @return kết quả sửa hoặc yêu cầu vừa gửi
+     */
     public Map<String, Object> metadata(
             Account a,
             int id,
@@ -905,6 +1018,14 @@ ORDER BY p.product_name,d.color,d.size
         return applyMetadata(a, id, r);
     }
 
+    /**
+     * Ghi mô tả và ảnh của vị trí: bỏ ảnh không còn giữ, thêm ảnh mới (chỉ giữ được ảnh của chính vị trí này).
+     *
+     * @param a  người làm
+     * @param id id vị trí
+     * @param r  mô tả, ảnh giữ lại, ảnh mới
+     * @return câu báo đã cập nhật
+     */
     private Map<String, Object> applyMetadata(Account a, int id, WarehouseRequests.Metadata r) {
         s.jpa().locations().findById(id).orElseThrow(WarehouseLayout::notFound);
 
@@ -950,6 +1071,12 @@ ORDER BY p.product_name,d.color,d.size
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
             new com.fasterxml.jackson.databind.ObjectMapper();
 
+    /**
+     * Đọc danh sách ảnh của một yêu cầu đang chờ (chuỗi JSON {keep, add}).
+     *
+     * @param json nội dung cột pending_images
+     * @return ảnh giữ lại (null = giữ hết) và ảnh mới
+     */
     private static PendingImages pendingImages(String json) {
         if (json == null || json.isBlank()) return new PendingImages(null, List.of());
         try {
@@ -967,6 +1094,13 @@ ORDER BY p.product_name,d.color,d.size
         }
     }
 
+    /**
+     * Ghi danh sách ảnh của yêu cầu thành chuỗi JSON {keep, add} (bỏ ảnh mới trùng nhau).
+     *
+     * @param keep id ảnh giữ lại
+     * @param add  khóa ảnh mới
+     * @return chuỗi JSON
+     */
     private static String pendingImagesJson(List<Integer> keep, List<String> add) {
         var map = new LinkedHashMap<String, Object>();
         map.put("keep", keep);
@@ -1013,6 +1147,13 @@ ORDER BY p.product_name,d.color,d.size
         else work.run();
     }
 
+    /**
+     * Ảnh còn được dùng ở đâu không: trong media, trong yêu cầu vị trí đang chờ, hoặc trong yêu cầu nhập kho.
+     * Còn dùng thì không xóa trên Cloudinary.
+     *
+     * @param key khóa ảnh
+     * @return true nếu còn dùng
+     */
     private boolean photoInUse(String key) {
         String hex = key.substring(0, key.indexOf('.'));
         Integer used = s.jdbc().queryForObject("""
@@ -1034,20 +1175,33 @@ ORDER BY p.product_name,d.color,d.size
         return Map.of("message", "Đã bỏ ảnh.");
     }
 
+    /** Bắt buộc mọi ảnh trong danh sách đã được tải lên thật (WarehousePhotos.existing). */
     private void checkPhotos(List<String> keys) {
         if (keys != null) for (var key : keys) photos.existing(key);
     }
 
+    /** Chuỗi rỗng / chỉ khoảng trắng thành null, còn lại bỏ khoảng trắng hai đầu. */
     private static String clean(String text) {
         return text == null || text.isBlank() ? null : text.trim();
     }
 
+    /** Một vị trí chỉ có một yêu cầu đang chờ: còn yêu cầu cũ thì báo lỗi. */
     private static void requireNoRequest(ProductLocationEntity row) {
         if (row.pendingAction != null)
             throw invalid("Hàng ở vị trí này đang có yêu cầu chờ chủ cửa hàng xác nhận."
                     + " Đợi xác nhận hoặc hủy yêu cầu cũ trước.");
     }
 
+    /**
+     * Lưu YÊU CẦU của thành viên gia đình lên dòng vị trí (pending_*), báo cho chủ cửa hàng và ghi audit.
+     *
+     * @param a           người gửi
+     * @param id          id vị trí
+     * @param action      loại yêu cầu (xếp, chuyển, sửa mô tả - ảnh)
+     * @param shelf       tầng đích (nếu có)
+     * @param description mô tả đề xuất
+     * @param images      ảnh đề xuất dạng JSON
+     */
     private void saveRequest(Account a, int id, String action, Integer shelf, String description, String images) {
         s.jdbc().update("UPDATE product_location SET pending_action=?,pending_shelf_level_id=?,pending_description=?,"
                         + "pending_images=?,requested_by=?,requested_at=CURRENT_TIMESTAMP WHERE product_location_id=?",
@@ -1184,6 +1338,12 @@ ORDER BY p.product_name,d.color,d.size
         return Map.of("message", "Đã hủy yêu cầu. Vị trí trong kho giữ nguyên.");
     }
 
+    /**
+     * 50 thông báo kho mới nhất của người đang đăng nhập (loại WAREHOUSE_*).
+     *
+     * @param a người đang đăng nhập
+     * @return danh sách thông báo
+     */
     public List<Map<String, Object>> notices(Account a) {
         policy.view(a);
 
@@ -1195,6 +1355,12 @@ ORDER BY p.product_name,d.color,d.size
                 .toList();
     }
 
+    /**
+     * Đánh dấu một thông báo kho của người đang đăng nhập là đã đọc.
+     *
+     * @param a  người đang đăng nhập
+     * @param id id thông báo
+     */
     public void readNotice(Account a, int id) {
         policy.view(a);
 

@@ -6,12 +6,20 @@ import { api, post, clearCsrf } from 'services/http';
  * Đăng nhập thành công, LoginPage gọi setAccount(...) để lưu tài khoản vào đây.
  */
 const Context = createContext();
+/**
+ * Bọc toàn bộ app, giữ "ai đang đăng nhập" cho mọi trang (đọc bằng useAuth()).
+ * Lúc mở app hỏi server GET /api/auth/me; nghe sự kiện từ http.js để tự đăng xuất khi hết phiên (401)
+ * hoặc bắt đổi mật khẩu.
+ *
+ * @param children các trang bên trong
+ */
 export function AuthProvider({ children }) {
   // account: tài khoản đang đăng nhập (null = chưa đăng nhập)
   const [account, setAccountState] = useState(null);
   // signedOut: vừa bấm "Đăng xuất" (khác với hết phiên). Trang cần đăng nhập thấy cờ này thì về trang chủ,
   // không mở trang đăng nhập kèm returnTo = trang đang xem -> đăng nhập lại sẽ vào trang chủ, không quay lại trang cũ.
   const [signedOut, setSignedOut] = useState(false);
+  /** Đặt tài khoản đang đăng nhập; có tài khoản mới thì bỏ cờ "vừa đăng xuất". */
   const setAccount = (value) => {
     // Đăng nhập lại (có tài khoản mới) thì bỏ cờ vừa đăng xuất
     if (value && typeof value !== 'function') setSignedOut(false);
@@ -36,7 +44,9 @@ export function AuthProvider({ children }) {
   }, []);
   // http.js phát sự kiện 'thors:unauthorized' khi gặp lỗi 401 → xóa tài khoản đang lưu
   useEffect(() => {
+    /** Hết phiên (http.js báo thors:unauthorized): xóa tài khoản, coi như chưa đăng nhập. */
     const clear = () => setAccount(null);
+    /** Server báo phải đổi mật khẩu (thors:password-change-required): bật cờ passwordChangeRequired. */
     const mustChange = () => setAccount((a) => (a ? { ...a, passwordChangeRequired: true } : a));
     window.addEventListener('thors:unauthorized', clear);
     window.addEventListener('thors:password-change-required', mustChange);

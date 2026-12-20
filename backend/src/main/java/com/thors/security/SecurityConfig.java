@@ -1,5 +1,7 @@
-package com.thors.config;
+package com.thors.security;
 
+import com.thors.config.PublicUrls;
+import com.thors.config.Settings;
 import com.thors.module.account.repository.AccountRepository;
 import com.thors.module.account.repository.PasswordChangeRequirementRepository;
 import com.thors.module.auth.controller.GoogleLoginHandler;
@@ -13,7 +15,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import java.util.ArrayList;
-import com.thors.security.*;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -24,6 +25,28 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.*;
 
+/**
+ * CẤU HÌNH BẢO MẬT CHUNG của backend (Spring Security). Mọi request tới server đều đi qua đây
+ * TRƯỚC khi vào controller.
+ *
+ * Thứ tự một request đi qua:
+ *   1. Kiểm tra CSRF: POST/PUT/PATCH/DELETE phải kèm token lấy từ GET /api/auth/csrf, thiếu/sai → 403.
+ *   2. Đọc phiên đăng nhập từ cookie JSESSIONID (SessionAccess.login đã lưu SessionUser vào phiên).
+ *   3. AccountStateFilter: đối chiếu phiên với DB (tài khoản bị khóa / đổi mật khẩu → hủy phiên;
+ *      đang bị bắt đổi mật khẩu → 403 PASSWORD_CHANGE_REQUIRED).
+ *   4. Luật đường dẫn (authorizeHttpRequests): API công khai (permitAll), API theo vai trò (hasRole),
+ *      còn lại chỉ cần đăng nhập (authenticated). Chưa đăng nhập → 401, sai vai trò → 403.
+ *   5. Qua hết thì request mới tới controller.
+ *
+ * Các file cùng thư mục security/:
+ *   - SessionAccess      : tạo / đọc / hủy phiên đăng nhập.
+ *   - SessionUser        : "thẻ" cất trong phiên (id, vai trò, phiên bản mật khẩu).
+ *   - AccountStateFilter : bộ lọc ở bước 3.
+ *   - RequestLimitFilter : giới hạn số lần gọi /api/auth/** theo IP (CHƯA được đăng ký, chưa có tác dụng).
+ *
+ * Frontend chỉ ẩn trang (RequireAuth trong routes/index.jsx); chặn thật sự là ở file này.
+ * Thêm API mới cần giới hạn vai trò thì thêm luật vào hàm security() bên dưới.
+ */
 @Configuration
 public class SecurityConfig {
         /** Đường bấm "Đăng nhập bằng Google/Facebook" (Spring tạo sẵn). */
@@ -32,8 +55,15 @@ public class SecurityConfig {
         private static final String OAUTH_CALLBACK_PATH = "/login/oauth2/code/";
 
         /**
-         * Redirect URI gửi Google/Facebook lấy theo trang người dùng đang mở (localhost hay tên miền, xem
-         * thors.public-urls). Trang mở bằng địa chỉ không có trong danh sách thì giữ redirect-uri trong cấu hình.
+         * CHỌN ĐỊA CHỈ QUAY VỀ khi đăng nhập Google/Facebook.
+         * Khi người dùng bấm "Đăng nhập bằng Google", Spring tạo yêu cầu gửi sang Google kèm redirect URI
+         * (địa chỉ Google trả người dùng về sau khi xác thực). Hàm này thay redirect URI theo địa chỉ trang
+         * người dùng đang mở (localhost hay tên miền VPS, xem thors.public-urls), để chạy được ở cả hai nơi.
+         * Trang mở bằng địa chỉ không có trong danh sách thì giữ redirect-uri trong cấu hình.
+         *
+         * @param registrations danh sách nhà cung cấp đăng nhập đã bật (google, facebook)
+         * @param publicUrls    các địa chỉ công khai hợp lệ của hệ thống
+         * @return bộ tạo yêu cầu đăng nhập OAuth2 đã sửa redirect URI
          */
         static OAuth2AuthorizationRequestResolver redirectByHost(
                         ClientRegistrationRepository registrations, PublicUrls publicUrls) {
@@ -60,13 +90,26 @@ public class SecurityConfig {
                 };
         }
 
-        // Bộ mã hóa mật khẩu BCrypt (độ khó 12). AuthService.authenticate dùng nó để so mật khẩu nhập vào
-        // với password_hash trong bảng user.
+        /**
+         * BỘ MÃ HÓA MẬT KHẨU BCrypt (độ khó 12). DB chỉ lưu password_hash, không lưu mật khẩu thật.
+         * Dùng ở: AuthService.authenticate (so mật khẩu nhập vào với password_hash trong bảng user),
+         * đăng ký / đổi / đặt lại mật khẩu (mã hóa mật khẩu mới trước khi lưu).
+         */
         @Bean
         PasswordEncoder passwords() {
                 return new BCryptPasswordEncoder(12);
         }
 
+        /**
+         * KHAI BÁO NHÀ CUNG CẤP ĐĂNG NHẬP NGOÀI (Google, Facebook).
+         * Chỉ tạo khi application.yml bật ít nhất một trong hai (thors.google.enabled / thors.facebook.enabled).
+         * Mỗi nhà cung cấp gồm: mã ứng dụng (client id/secret), quyền xin (scope) và các địa chỉ của
+         * Google/Facebook để xin mã, đổi mã lấy token, đọc thông tin người dùng.
+         * Bật Facebook mà thiếu client id / secret / phiên bản API thì báo lỗi ngay lúc khởi động server.
+         *
+         * @param settings cấu hình đọc từ application.yml
+         * @return danh sách nhà cung cấp đăng nhập đã bật
+         */
         @Bean
         @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("${thors.google.enabled:false} or ${thors.facebook.enabled:false}")
         ClientRegistrationRepository googleRegistration(Settings settings) {
@@ -112,6 +155,27 @@ public class SecurityConfig {
                 return new InMemoryClientRegistrationRepository(registrations);
         }
 
+        /**
+         * CHUỖI BỘ LỌC BẢO MẬT: luật chặn áp cho MỌI request (xem thứ tự ở đầu lớp).
+         * Hàm này lần lượt cấu hình:
+         *   1. CSRF (bỏ qua cho các webhook do hệ thống ngoài gọi).
+         *   2. Luật đường dẫn: công khai → theo vai trò → còn lại phải đăng nhập.
+         *   3. Tắt các cơ chế mặc định của Spring không dùng (form đăng nhập, Basic auth, logout, lưu request).
+         *   4. Câu trả lời JSON khi bị chặn: 401 UNAUTHENTICATED (chưa đăng nhập), 403 FORBIDDEN (sai quyền).
+         *   5. Gắn AccountStateFilter ngay sau bước đọc phiên.
+         *   6. Đăng nhập Google/Facebook (nếu bật): thành công → GoogleLoginHandler / FacebookLoginHandler,
+         *      thất bại → về /login?error=google_failed hoặc facebook_failed.
+         *
+         * @param http            bộ dựng cấu hình của Spring Security
+         * @param settings        cấu hình đọc từ application.yml
+         * @param users           đọc tài khoản (cho AccountStateFilter)
+         * @param handler         xử lý khi đăng nhập Google thành công
+         * @param facebookHandler xử lý khi đăng nhập Facebook thành công
+         * @param passwordChanges biết tài khoản nào đang bị bắt đổi mật khẩu
+         * @param publicUrls      địa chỉ công khai, để chuyển hướng về đúng frontend
+         * @param oauthClients    nhà cung cấp đăng nhập ngoài (có thể không có nếu chưa bật)
+         * @return chuỗi bộ lọc đã cấu hình
+         */
         @Bean
         SecurityFilterChain security(
                         HttpSecurity http, Settings settings, AccountRepository users, GoogleLoginHandler handler,
@@ -250,12 +314,19 @@ public class SecurityConfig {
                                                 .requestMatchers(HttpMethod.DELETE, "/api/products/**", "/api/categories/**")
                                                 .hasRole("OWNER")
                                                 // (Khuyến mãi, sổ địa chỉ khách, bán tại quầy: đã chặn theo vai trò ở nhóm luật phía trên)
+                                                // Mọi API còn lại: chỉ cần đã đăng nhập (vai trò nào cũng được)
                                                 .anyRequest()
                                                 .authenticated());
+                // Tắt cơ chế mặc định của Spring: frontend React tự làm trang đăng nhập (POST /api/auth/login)
+                // và đăng xuất (POST /api/auth/logout); không dùng Basic auth; không nhớ request cũ để chuyển lại.
                 http.requestCache(c -> c.disable())
                                 .formLogin(c -> c.disable())
                                 .httpBasic(c -> c.disable())
                                 .logout(c -> c.disable());
+                // Câu trả lời khi bị chặn, dạng JSON { code, message } giống ApiErrors để frontend (http.js) đọc được:
+                //   - authenticationEntryPoint: chưa đăng nhập / phiên hết hạn → 401 UNAUTHENTICATED
+                //     (http.js phát 'thors:unauthorized' → AuthProvider xóa tài khoản → về /login)
+                //   - accessDeniedHandler: sai vai trò hoặc thiếu/sai CSRF token → 403 FORBIDDEN
                 http.exceptionHandling(
                                 c -> c.authenticationEntryPoint(
                                                 (req, res, e) -> {
@@ -275,9 +346,16 @@ public class SecurityConfig {
                                                                                                         "{\"code\":\"FORBIDDEN\",\"message\":\"Yêu cầu không hợp lệ hoặc"
                                                                                                                         + " không có quyền truy cập.\"}");
                                                                 }));
+                // Gắn AccountStateFilter NGAY SAU bước Spring đọc phiên từ cookie (SecurityContextHolderFilter):
+                // lúc đó đã biết ai đang gọi, đối chiếu với DB trước khi xét luật đường dẫn.
                 http.addFilterAfter(
                                 new AccountStateFilter(users, passwordChanges),
                                 org.springframework.security.web.context.SecurityContextHolderFilter.class);
+                // Đăng nhập Google/Facebook (chỉ khi bật trong cấu hình). Đường bắt đầu: /oauth2/authorization/{google|facebook}.
+                //   - successHandler: tách theo nhà cung cấp → FacebookLoginHandler hoặc GoogleLoginHandler
+                //     (tìm/tạo tài khoản, tạo phiên, chuyển về /auth/google/callback của frontend).
+                //   - failureHandler: ghi log nguyên nhân thật, xóa dữ liệu liên kết tạm trong phiên,
+                //     chuyển về /login?error=google_failed hoặc facebook_failed.
                 if (settings.google().enabled() || (settings.facebook() != null && settings.facebook().enabled()))
                         http.oauth2Login(
                                         c -> c.authorizationEndpoint(a -> a.authorizationRequestResolver(

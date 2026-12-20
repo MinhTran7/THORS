@@ -28,6 +28,12 @@ public class AccountRepository {
     private final UserJpaRepository users;
     private final AuditLogJpaRepository logs;
 
+    /**
+     * Tạo repository trong Spring.
+     *
+     * @param db  chạy SQL gốc (đọc / tìm kiếm)
+     * @param jpa nơi lấy JPA repository của bảng user và audit_log (ghi)
+     */
     @Autowired
     public AccountRepository(JdbcTemplate db, AccountJpa jpa) {
         this.db = db;
@@ -80,16 +86,30 @@ public class AccountRepository {
     /** Yêu cầu đặt lại mật khẩu của Shop Owner chưa được Admin xử lý. */
     public record OpenResetRequest(int userId, String fullName, String email, LocalDateTime requestedAt) {}
 
+    /** Đọc cột thời gian; NULL thì trả null. */
     private static LocalDateTime time(ResultSet r, String col) throws SQLException {
         return r.getObject(col, LocalDateTime.class);
     }
 
+    /**
+     * Tìm tài khoản theo id.
+     *
+     * @param id id tài khoản
+     * @return tài khoản, hoặc rỗng nếu không có
+     */
     public Optional<Account> byId(int id) {
         return db.query(SELECT + " WHERE u.user_id=?", mapper, id).stream().findFirst();
     }
 
-    // Khóa dòng user trong transaction hiện tại (SELECT ... FOR UPDATE) rồi đọc lại tài khoản mới nhất.
-    // AuthService.authenticate dùng để 2 lần đăng nhập cùng lúc không đếm sai số lần sai.
+    /**
+     * Khóa dòng user trong transaction hiện tại (SELECT ... FOR UPDATE) rồi đọc lại tài khoản mới nhất.
+     * Dùng trước khi sửa tài khoản, để hai thao tác cùng lúc không ghi đè nhau
+     * (vd AuthService.authenticate: 2 lần đăng nhập cùng lúc không đếm sai số lần sai).
+     *
+     * @param id id tài khoản
+     * @return tài khoản (đọc sau khi khóa)
+     * @throws ApiException 404 ACCOUNT_NOT_FOUND nếu không có
+     */
     public Account lock(int id) {
         // Lock user separately to preserve lock order.
         var rows = db.queryForList("SELECT user_id FROM `user` WHERE user_id=? FOR UPDATE", id);
@@ -104,8 +124,14 @@ public class AccountRepository {
         RowLocks.lock(db, RowLocks.IDENTITY);
     }
 
-    // Tìm tài khoản theo email (có "@": SELECT ... WHERE LOWER(TRIM(email)) = ?) hoặc số điện thoại.
-    // Đăng nhập bằng email đi nhánh email. Không thấy → Optional rỗng.
+    /**
+     * Tìm tài khoản theo email (có "@": so LOWER(TRIM(email))) hoặc số điện thoại (khớp cả dạng 0xxx và +84xxx).
+     * Đăng nhập bằng email đi nhánh email.
+     *
+     * @param value email hoặc số điện thoại
+     * @return tài khoản, hoặc rỗng nếu không có
+     * @throws ApiException 409 IDENTIFIER_AMBIGUOUS nếu khớp nhiều tài khoản
+     */
     public Optional<Account> byIdentifier(String value) {
         value = ContactNormalizer.identifier(value);
         final String identity = value;
@@ -126,6 +152,7 @@ public class AccountRepository {
         return found.stream().findFirst();
     }
 
+    /** Chuẩn hóa số điện thoại về một dạng để so trùng; số không hợp lệ thì trả null. */
     private String normalizedPhone(String value) {
         try {
             return ContactNormalizer.phone(value);
@@ -134,6 +161,13 @@ public class AccountRepository {
         }
     }
 
+    /**
+     * Bắt buộc số điện thoại chưa thuộc tài khoản khác.
+     *
+     * @param phone   số đã chuẩn hóa (null = không kiểm tra)
+     * @param exclude id tài khoản được bỏ qua (chính người đang sửa); null = không bỏ qua ai
+     * @throws ApiException 409 PHONE_IN_USE
+     */
     private void ensurePhoneAvailable(String phone, Integer exclude) {
         if (phone == null) {
             return;
@@ -146,6 +180,12 @@ public class AccountRepository {
         }
     }
 
+    /**
+     * Khóa liên kết Google lưu trong audit_log: "google:" + SHA-256 của id Google (không lưu id Google thật).
+     *
+     * @param sub id Google
+     * @return khóa liên kết
+     */
     public String googleKey(String sub) {
         try {
             return "google:" + HexFormat.of().formatHex(
@@ -155,6 +195,12 @@ public class AccountRepository {
         }
     }
 
+    /**
+     * Tìm tài khoản đã liên kết với id Google này (dòng audit_log GOOGLE_LINK).
+     *
+     * @param sub id Google
+     * @return tài khoản, hoặc rỗng nếu chưa liên kết
+     */
     public Optional<Account> byGoogle(String sub) {
         var found = db.query(
                 SELECT + " WHERE EXISTS (SELECT 1 FROM audit_log a"
@@ -167,10 +213,22 @@ public class AccountRepository {
         return found.stream().findFirst();
     }
 
+    /**
+     * Khóa liên kết Facebook: "facebook:" + SHA-256 của id Facebook.
+     *
+     * @param subject id Facebook
+     * @return khóa liên kết
+     */
     public String facebookKey(String subject) {
         return "facebook:" + googleKey(subject).substring("google:".length());
     }
 
+    /**
+     * Tìm tài khoản đã liên kết với id Facebook này (dòng audit_log FACEBOOK_LINK).
+     *
+     * @param subject id Facebook
+     * @return tài khoản, hoặc rỗng nếu chưa liên kết
+     */
     public Optional<Account> byFacebook(String subject) {
         var found = db.query(SELECT + " WHERE EXISTS (SELECT 1 FROM audit_log a"
                 + " WHERE a.entity_affected='user' AND a.entity_id=u.user_id"
@@ -179,11 +237,24 @@ public class AccountRepository {
         return found.stream().findFirst();
     }
 
+    /**
+     * Khóa Facebook đang liên kết với tài khoản.
+     *
+     * @param userId id tài khoản
+     * @return khóa liên kết, hoặc null nếu chưa liên kết
+     */
     public String facebookLink(int userId) {
         return logs.findFirstByEntityAffectedAndEntityIdAndActionTypeOrderByLogIdDesc("user", (long) userId, "FACEBOOK_LINK")
                 .map(AuditLogJpaRepository.Entry::getNewValue).orElse(null);
     }
 
+    /**
+     * Liên kết Facebook vào tài khoản (ghi audit_log FACEBOOK_LINK). Đã liên kết đúng Facebook này thì không ghi lại.
+     *
+     * @param userId  id tài khoản
+     * @param subject id Facebook
+     * @throws ApiException 409 FACEBOOK_IN_USE / FACEBOOK_ALREADY_LINKED
+     */
     @Transactional
     public void linkFacebook(int userId, String subject) {
         lockIdentityRegistry();
@@ -198,10 +269,27 @@ public class AccountRepository {
         if (current == null) audit(userId, "FACEBOOK_LINK", userId, key);
     }
 
+    /** Số tài khoản Admin (dùng khi khởi động để tạo Admin đầu tiên nếu chưa có). */
     public int countAdmin() {
         return (int) users.countByRole("ADMIN");
     }
 
+    /**
+     * Tạo tài khoản mới (ghi audit ACCOUNT_CREATE; có id Google thì liên kết luôn).
+     * Kiểm tra: có email, email / số điện thoại chưa dùng, vai trò hợp lệ.
+     *
+     * @param role          vai trò: ADMIN, OWNER, FAMILY_MEMBER, STAFF, CUSTOMER
+     * @param name          họ tên đã chuẩn hóa
+     * @param hash          mật khẩu đã mã hóa (hoặc chuỗi bắt đầu bằng "!" nếu không có mật khẩu)
+     * @param email         email
+     * @param phone         số điện thoại (có thể null)
+     * @param status        trạng thái ban đầu
+     * @param creator       id người tạo; null = tự đăng ký / hệ thống
+     * @param subject       id Google để liên kết; null nếu không có
+     * @param emailVerified true = đánh dấu email đã xác minh ngay
+     * @return tài khoản vừa tạo
+     * @throws ApiException 400 EMAIL; 409 EMAIL_IN_USE / PHONE_IN_USE
+     */
     @Transactional
     public Account create(String role, String name, String hash, String email, String phone,
                           String status, Integer creator, String subject, boolean emailVerified) {
@@ -240,6 +328,14 @@ public class AccountRepository {
         return byId(id).orElseThrow();
     }
 
+    /**
+     * Đánh dấu email đã xác minh.
+     *
+     * @param id       id tài khoản
+     * @param channel  kênh (chỉ nhận EMAIL)
+     * @param activate true = đồng thời chuyển tài khoản sang ACTIVE
+     * @throws ApiException 400 CHANNEL nếu không phải EMAIL
+     */
     public void verify(int id, String channel, boolean activate) {
         if (!"EMAIL".equals(channel)) {
             throw new ApiException(400, "CHANNEL", "THORS chỉ xác minh bằng email.");
@@ -248,6 +344,14 @@ public class AccountRepository {
         else users.verifyEmail(id);
     }
 
+    /**
+     * Ghi mật khẩu mới (đã mã hóa) và ghi audit PASSWORD_INVALIDATE.
+     * Dòng audit này làm authVersion đổi → mọi phiên đăng nhập cũ của tài khoản hết hiệu lực.
+     *
+     * @param id      id tài khoản
+     * @param hash    mật khẩu mới đã mã hóa
+     * @param pending true = đồng thời chuyển tài khoản về PENDING_VERIFICATION
+     */
     @Transactional
     public void password(int id, String hash, boolean pending) {
         lock(id);
@@ -256,6 +360,13 @@ public class AccountRepository {
         audit(null, "PASSWORD_INVALIDATE", id, "Thu hồi các phiên đăng nhập và quyền đặt lại mật khẩu cũ");
     }
 
+    /**
+     * Liên kết Google vào tài khoản (ghi audit_log GOOGLE_LINK). Đã liên kết đúng Google này thì không ghi lại.
+     *
+     * @param id  id tài khoản
+     * @param sub id Google
+     * @throws ApiException 409 GOOGLE_IN_USE / GOOGLE_ALREADY_LINKED
+     */
     @Transactional
     public void linkGoogle(int id, String sub) {
         lockIdentityRegistry();
@@ -273,6 +384,13 @@ public class AccountRepository {
         }
     }
 
+    /**
+     * Thêm số điện thoại cho tài khoản.
+     *
+     * @param id    id tài khoản
+     * @param phone số điện thoại người dùng nhập
+     * @throws ApiException 409 PHONE_IN_USE
+     */
     public void addPhone(int id, String phone) {
         phone = ContactNormalizer.phoneInput(phone);
         ensurePhoneAvailable(ContactNormalizer.phone(phone), id);
@@ -291,10 +409,23 @@ public class AccountRepository {
         users.setAvatar(id, avatarUrl);
     }
 
+    /**
+     * Đổi họ tên.
+     *
+     * @param id   id tài khoản
+     * @param name họ tên đã chuẩn hóa
+     */
     public void name(int id, String name) {
         users.setName(id, name);
     }
 
+    /**
+     * Đổi trạng thái tài khoản và ghi audit STATUS_INVALIDATE.
+     * Dòng audit này làm authVersion đổi → mọi phiên đăng nhập cũ của tài khoản hết hiệu lực.
+     *
+     * @param id     id tài khoản
+     * @param status trạng thái mới
+     */
     @Transactional
     public void status(int id, String status) {
         lock(id);
@@ -302,6 +433,12 @@ public class AccountRepository {
         audit(null, "STATUS_INVALIDATE", id, status);
     }
 
+    /**
+     * Tất cả tài khoản người này được quản lý (Admin: mọi tài khoản; Owner: STAFF / FAMILY_MEMBER do mình tạo).
+     *
+     * @param actor người đang đăng nhập
+     * @return danh sách, mới nhất trước
+     */
     public List<Account> managed(Account actor) {
         return "ADMIN".equals(actor.role())
                 ? db.query(SELECT + " ORDER BY u.user_id DESC", mapper)
@@ -345,6 +482,17 @@ public class AccountRepository {
         return new com.thors.module.account.dto.AccountSummary(total[0], byStatus, byRole);
     }
 
+    /**
+     * Tìm tài khoản trong phạm vi quản lý, có lọc và phân trang.
+     *
+     * @param actor  người đang đăng nhập (quyết định phạm vi nhìn thấy)
+     * @param q      từ khóa tìm theo tên / email / số điện thoại; null = không lọc
+     * @param role   lọc vai trò; null = không lọc
+     * @param status lọc trạng thái; null = không lọc
+     * @param page   trang (từ 0)
+     * @param size   số dòng mỗi trang
+     * @return các tài khoản trong trang + tổng số
+     */
     public Page search(Account actor, String q, String role, String status, int page, int size) {
         var where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
@@ -381,6 +529,11 @@ public class AccountRepository {
               AND c.action_type IN ('PASSWORD_RESET_ADMIN','PASSWORD_RESET','PASSWORD_CHANGE'))
       """;
 
+    /**
+     * Các yêu cầu đặt lại mật khẩu của chủ cửa hàng chưa được xử lý, mới nhất trước.
+     *
+     * @return danh sách yêu cầu
+     */
     public List<OpenResetRequest> openResetRequests() {
         return db.query("SELECT u.user_id, u.full_name, u.email, req.performed_at " + OPEN_RESET
                         + " ORDER BY req.log_id DESC",
@@ -388,14 +541,27 @@ public class AccountRepository {
                         rs.getString("email"), time(rs, "performed_at")));
     }
 
+    /**
+     * Chủ cửa hàng này có yêu cầu đặt lại mật khẩu đang chờ không.
+     *
+     * @param userId id tài khoản
+     * @return true nếu có
+     */
     public boolean hasOpenResetRequest(int userId) {
         Integer n = db.queryForObject("SELECT COUNT(*) " + OPEN_RESET + " AND req.entity_id = ?",
                 Integer.class, userId);
         return n != null && n > 0;
     }
 
-    // Ghi 1 dòng audit_log về user `target`. actor = người làm (null = hệ thống).
-    // Vd SessionAccess.login ghi action "LOGIN" kèm IP sau khi đăng nhập thành công.
+    /**
+     * Ghi 1 dòng audit_log về tài khoản target.
+     * Vd SessionAccess.login ghi action "LOGIN" kèm IP sau khi đăng nhập thành công.
+     *
+     * @param actor  người làm; null = hệ thống
+     * @param action loại hành động
+     * @param target id tài khoản bị tác động
+     * @param detail ghi chú
+     */
     public void audit(Integer actor, String action, int target, String detail) {
         logs.save(AuditLogEntity.of(actor, action, "user", target, detail));
     }
