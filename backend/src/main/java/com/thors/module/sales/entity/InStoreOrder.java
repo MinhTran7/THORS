@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,7 +31,7 @@ public class InStoreOrder {
     @Column(name = "order_id")
     private Integer orderId;
 
-    @Column(name = "order_number", nullable = false, updatable = false)
+    @Column(name = "order_number", nullable = false)
     private String orderNumber;
 
     @Column(name = "order_type", nullable = false, updatable = false)
@@ -63,7 +64,7 @@ public class InStoreOrder {
     @Column(name = "total_amount", nullable = false)
     private BigDecimal totalAmount;
 
-    @Column(name = "request_key", updatable = false)
+    @Column(name = "request_key")
     private String requestKey;
 
     @Column(name = "cancelled_at")
@@ -154,16 +155,34 @@ public class InStoreOrder {
         return result;
     }
 
-    // Thay toàn bộ dòng hàng và tính lại tiền hàng, giảm giá, tổng tiền
+    // Đổi các dòng hàng thành đúng danh sách lines rồi tính lại tiền hàng, giảm giá, tổng tiền.
+    // Dòng cũ cùng biến thể thì sửa tại chỗ, nên chỉ ghi xuống DB những dòng thật sự thay đổi
     public void fill(List<InStoreOrderItem> lines, BigDecimal discount) {
-        items.clear();
-        lines.forEach(line -> {
+        Map<Integer, InStoreOrderItem> wanted = new LinkedHashMap<>();
+        lines.forEach(line -> wanted.put(line.detailId(), line));
+        for (InStoreOrderItem item : List.copyOf(items)) {
+            InStoreOrderItem line = wanted.remove(item.detailId());
+            if (line == null) {
+                items.remove(item);
+            } else {
+                item.copyFrom(line);
+            }
+        }
+        wanted.values().forEach(line -> {
             line.attach(this);
             items.add(line);
         });
         itemsAmount = lines.stream().map(InStoreOrderItem::total).reduce(BigDecimal.ZERO, BigDecimal::add);
         discountAmount = discount;
         totalAmount = itemsAmount.subtract(discount);
+    }
+
+    // Bấm thanh toán: hóa đơn chờ của tab thành hóa đơn bán (dùng lại đơn và các dòng đang giữ hàng)
+    public void toSale(String number, String method, String key, LocalDateTime at) {
+        orderNumber = number;
+        paymentMethod = method;
+        requestKey = key;
+        orderDate = at;
     }
 
     // Ghi lại lần thao tác cuối (để biết giỏ bị bỏ quên bao lâu)

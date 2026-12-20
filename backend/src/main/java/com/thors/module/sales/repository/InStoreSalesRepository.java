@@ -7,6 +7,7 @@ import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
+import com.thors.module.sales.dto.VariantBarcode;
 import com.thors.module.sales.entity.InStoreOrder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -16,6 +17,8 @@ import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +30,7 @@ public class InStoreSalesRepository {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String HELD = "(SELECT COALESCE(SUM(reserved_quantity), 0) FROM order_item WHERE detail_id = pd.detail_id)";
+    private static final String DEFECTS = "(SELECT COUNT(*) FROM product_unit WHERE detail_id = pd.detail_id AND defect_status = 'OPEN')";
 
     private final JdbcTemplate jdbc;
 
@@ -37,7 +41,8 @@ public class InStoreSalesRepository {
     public record Filter(String keyword, LocalDate fromDate, LocalDate toDate, Integer sellerId, String paymentMethod) {
     }
 
-    public record VariantStock(BigDecimal price, int available) {
+    // available: tồn trừ hàng đang giữ (chưa trừ hàng lỗi); defects: số chiếc đang báo lỗi
+    public record VariantStock(BigDecimal price, int available, int defects) {
     }
 
     public record VariantPrice(int productId, BigDecimal price) {
@@ -51,24 +56,33 @@ public class InStoreSalesRepository {
         }
     }
 
-    // Lấy và khóa một biến thể để bán: giá, số còn bán được (tồn trừ hàng đang giữ), còn kinh doanh không
-    public Optional<Variant> lockVariant(int detailId) {
+    // Lấy và khóa các biến thể để bán (một câu SQL cho cả giỏ): giá, số còn bán được (tồn trừ hàng đang giữ và
+    // hàng lỗi, có thể âm), còn kinh doanh không. Biến thể không tồn tại thì không có trong kết quả
+    public Map<Integer, Variant> lockVariants(Collection<Integer> detailIds) {
+        Map<Integer, Variant> result = new LinkedHashMap<>();
+        if (detailIds.isEmpty()) {
+            return result;
+        }
         String sql = "SELECT pd.detail_id, pd.product_id, p.product_name, pd.size, pd.color, pd.price, "
-                + "pd.stock_quantity - " + HELD + " AS available, pd.status = 'ACTIVE' AND p.status = 'ACTIVE' AS active "
+                + "pd.stock_quantity - " + HELD + " - " + DEFECTS + " AS available, pd.status = 'ACTIVE' AND p.status = 'ACTIVE' AS active "
                 + "FROM product_detail pd JOIN product p ON p.product_id = pd.product_id "
-                + "WHERE pd.detail_id = ? FOR UPDATE";
-        return jdbc.query(sql, (rs, i) -> new Variant(rs.getInt("detail_id"), rs.getInt("product_id"), rs.getString("product_name"),
-                rs.getString("size"), rs.getString("color"), rs.getBigDecimal("price"), rs.getInt("available"),
-                rs.getBoolean("active")), detailId).stream().findFirst();
+                + "WHERE pd.detail_id IN (" + String.join(", ", Collections.nCopies(detailIds.size(), "?")) + ") "
+                + "ORDER BY pd.detail_id FOR UPDATE";
+        jdbc.query(sql, rs -> {
+            result.put(rs.getInt("detail_id"), new Variant(rs.getInt("detail_id"), rs.getInt("product_id"),
+                    rs.getString("product_name"), rs.getString("size"), rs.getString("color"), rs.getBigDecimal("price"),
+                    rs.getInt("available"), rs.getBoolean("active")));
+        }, detailIds.toArray());
+        return result;
     }
 
-    // Giá gốc và số còn bán được của các biến thể trong một sản phẩm
+    // Giá gốc, số còn lại sau khi trừ hàng đang giữ và số hàng lỗi của các biến thể trong một sản phẩm (một câu SQL)
     public Map<Integer, VariantStock> findVariantStocks(int productId) {
-        String sql = "SELECT pd.detail_id, pd.price, GREATEST(pd.stock_quantity - " + HELD + ", 0) AS available "
+        String sql = "SELECT pd.detail_id, pd.price, GREATEST(pd.stock_quantity - " + HELD + ", 0) AS available, " + DEFECTS + " AS defects "
                 + "FROM product_detail pd WHERE pd.product_id = ? AND pd.price IS NOT NULL";
         Map<Integer, VariantStock> result = new LinkedHashMap<>();
         jdbc.query(sql, rs -> {
-            result.put(rs.getInt("detail_id"), new VariantStock(rs.getBigDecimal("price"), rs.getInt("available")));
+            result.put(rs.getInt("detail_id"), new VariantStock(rs.getBigDecimal("price"), rs.getInt("available"), rs.getInt("defects")));
         }, productId);
         return result;
     }
@@ -80,6 +94,17 @@ public class InStoreSalesRepository {
             result.put(rs.getInt("detail_id"), new VariantPrice(rs.getInt("product_id"), rs.getBigDecimal("price")));
         });
         return result;
+    }
+
+    // Mọi biến thể có mã vạch và chưa bị xóa (cho ô tìm kiếm ở quầy)
+    public List<VariantBarcode> findBarcodes() {
+        String sql = "SELECT pd.detail_id, pd.product_id, pd.barcode, p.product_name, pd.color, pd.size, pd.price, pd.stock_quantity "
+                + "FROM product_detail pd JOIN product p ON p.product_id = pd.product_id "
+                + "WHERE pd.barcode IS NOT NULL AND pd.barcode <> '' AND pd.status <> 'DELETED' "
+                + "ORDER BY p.product_name, pd.color, pd.size, pd.detail_id";
+        return jdbc.query(sql, (rs, i) -> new VariantBarcode(rs.getInt("detail_id"), rs.getInt("product_id"), rs.getString("barcode"),
+                rs.getString("product_name"), rs.getString("color"), rs.getString("size"), rs.getBigDecimal("price"),
+                rs.getInt("stock_quantity")));
     }
 
     // Ghi một lần thanh toán tiền mặt thành công

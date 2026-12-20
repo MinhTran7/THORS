@@ -44,6 +44,8 @@ export default function InStoreSalesPage() {
   const [infoLine, setInfoLine] = useState(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferWorking, setTransferWorking] = useState(false);
+  // Đang tạo đơn chuyển khoản: { tabId, amount } để mở popup QR ngay khi bấm
+  const [creatingQr, setCreatingQr] = useState(null);
 
   // Hiện thông báo lỗi / thành công
   const showError = (error) => setNotice({ error, success: '' });
@@ -102,15 +104,16 @@ export default function InStoreSalesPage() {
     guard(pos.clearActiveOrder().then(() => showSuccess('Đã hủy hóa đơn.')));
   }
 
-  // Thêm sản phẩm từ máy quét, camera hoặc ô tìm kiếm
+  // Thêm sản phẩm từ máy quét, camera hoặc ô tìm kiếm. Hàng hiện ngay, giữ hàng ở nền; giữ không được thì báo lỗi sau
   async function addScanned(code) {
     if (locked) {
       showError(LOCKED);
       return { ok: false, message: LOCKED };
     }
     try {
-      await pos.addScanned(code);
-      showError('');
+      const held = await pos.addScanned(code, (err) => showError(err.message || CONNECTION_ERROR));
+      // Còn giữ ở nền thì không xóa thông báo: có thể đang báo lỗi của món quét trước
+      if (held) showError('');
       return { ok: true, message: code };
     } catch (err) {
       showError(err.message);
@@ -118,7 +121,7 @@ export default function InStoreSalesPage() {
     }
   }
 
-  useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen && !idleOrder);
+  useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen && !creatingQr && !idleOrder);
 
   // Đơn đã thanh toán: hiện hóa đơn và tải lại tồn kho
   function finishOrder(tabId, sale, received) {
@@ -180,10 +183,13 @@ export default function InStoreSalesPage() {
   // Bấm "Hủy hóa đơn" ở popup hết giờ giữ hàng: hủy đơn và trả hàng về kho
   function cancelIdle(id) {
     const order = pos.orders.find((o) => o.id === id);
-    const done = () => pos.removeOrder(id).then(() => showSuccess('Đã hủy hóa đơn.'));
+    const done = () => {
+      showSuccess('Đã hủy hóa đơn.');
+      return pos.removeOrder(id);
+    };
     if (!order?.transfer) return guard(done());
     return guard(
-      pos.cancelTransfer(id, order.transfer.orderId, false).then(({ sale }) => {
+      pos.cancelTransfer(id, order.transfer.orderId, false).then((sale) => {
         if (paidBeforeCancel(id, sale)) return undefined;
         if (id === activeOrder.id) setTransferOpen(false);
         return done();
@@ -224,12 +230,16 @@ export default function InStoreSalesPage() {
   // Bấm "Hủy thanh toán chuyển khoản": hủy QR nhưng vẫn giữ hàng để đổi sang tiền mặt
   const cancelQr = () =>
     runTransfer(async (tabId, transfer) => {
-      const { sale, note } = await pos.cancelTransfer(tabId, transfer.orderId);
+      const sale = await pos.cancelTransfer(tabId, transfer.orderId);
       if (paidBeforeCancel(tabId, sale)) return;
       pos.reopenOrder(tabId);
       setTransferOpen(false);
-      if (note) showError(`Đã hủy thanh toán chuyển khoản. ${note}.`);
-      else showSuccess('Đã hủy thanh toán chuyển khoản.');
+      showSuccess('Đã hủy thanh toán chuyển khoản.');
+      // Cập nhật lại hạn giữ và số còn bán được ở nền; có dòng bị giảm / bị bỏ thì báo
+      pos
+        .keepHolding(tabId)
+        .then((note) => note && showError(`Đã hủy thanh toán chuyển khoản. ${note}.`))
+        .catch((err) => showError(err.message || CONNECTION_ERROR));
     });
 
   // Bấm thanh toán: tiền mặt thì hiện hóa đơn, chuyển khoản thì hiện mã QR
@@ -243,10 +253,17 @@ export default function InStoreSalesPage() {
     submittingRef.current = true;
     setSubmitting(true);
     showError('');
+    if (!cash) setCreatingQr({ tabId: activeOrder.id, amount: total });
+    const failedBefore = pos.failedEditsOf(activeOrder.id);
     const order = await pos.latestOrder(activeOrder.id);
     const totals = saleTotals(order);
     try {
-      if (!order.cart.length) return;
+      // Có thay đổi vừa làm mà server không giữ được hàng: dừng lại để người bán xem giỏ (lỗi đã được báo)
+      if (!order.cart.length || pos.failedEditsOf(order.id) !== failedBefore) return;
+      // Server vừa cập nhật giá khác với giá đang hiện lúc bấm thanh toán
+      const priceOf = new Map(cart.map((line) => [line.key, line.price]));
+      if (order.cart.some((line) => priceOf.has(line.key) && priceOf.get(line.key) !== line.price))
+        return showError('Giá sản phẩm vừa thay đổi. Vui lòng kiểm tra lại hóa đơn rồi thanh toán.');
       const lateProblem = discountError(order.discountType, order.discount, totals.subtotal, maxPercent);
       if (lateProblem) return showError(lateProblem);
       const sale = await pos.checkout(order, paymentMethod);
@@ -267,6 +284,7 @@ export default function InStoreSalesPage() {
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
+      setCreatingQr(null);
     }
   }
 
@@ -299,7 +317,6 @@ export default function InStoreSalesPage() {
           <ProductSearch
             codes={codes}
             onScan={addScanned}
-            onPrefetch={pos.prefetchLine}
             onOpenCamera={() => setCameraOpen(true)}
             onInfo={(entry) => setInfoLine({ productId: entry.productId, variantId: entry.variantId, image: entry.image })}
           />
@@ -382,7 +399,9 @@ export default function InStoreSalesPage() {
 
       <HoldExpiryDialog order={idleOrder} onCancelOrder={cancelIdle} onKeep={keepIdle} />
 
-      {transferOpen && activeOrder.transfer && (
+      {creatingQr?.tabId === activeOrder.id && <TransferDialog order={activeOrder} creating amount={creatingQr.amount} />}
+
+      {!creatingQr && transferOpen && activeOrder.transfer && (
         <TransferDialog
           order={activeOrder}
           working={transferWorking}

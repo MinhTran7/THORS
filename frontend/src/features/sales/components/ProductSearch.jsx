@@ -32,7 +32,7 @@ function findCodes(codes, search) {
 }
 
 // Ô tìm kiếm / quét mã sản phẩm, chọn bằng chuột hoặc phím mũi tên
-export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera, onInfo }) {
+export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -44,10 +44,6 @@ export default function ProductSearch({ codes, onScan, onPrefetch, onOpenCamera,
   useEffect(() => {
     listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
-
-  useEffect(() => {
-    if (current) onPrefetch(current.code, current.productId);
-  }, [current, onPrefetch]);
 
   // Thêm sản phẩm, thành công thì xóa ô tìm kiếm
   async function add(code) {

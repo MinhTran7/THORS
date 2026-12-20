@@ -29,7 +29,6 @@ import com.thors.module.sales.repository.InStoreSalesRepository.Filter;
 import com.thors.module.sales.repository.InStoreSalesRepository.Variant;
 import com.thors.module.sales.repository.InStoreSalesRepository.VariantPrice;
 import com.thors.module.sales.repository.InStoreSalesRepository.VariantStock;
-import com.thors.module.warehouse.repository.ProductUnits;
 import com.thors.module.warehouse.repository.WarehouseStore;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -49,7 +48,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -159,7 +157,8 @@ class InStoreSalesUnitTest {
         OrderRepository orderRecords;
         OrderService orderService;
         InStoreSalesService service;
-        // Số chiếc lỗi theo biến thể; số tiền giảm khuyến mãi theo sản phẩm
+        // Biến thể có trong kho; số chiếc lỗi theo biến thể; số tiền giảm khuyến mãi theo sản phẩm
+        final Map<Integer, Variant> stock = new LinkedHashMap<>();
         final Map<Integer, Integer> defects = new HashMap<>();
         final Map<Integer, Long> promotionOff = new HashMap<>();
 
@@ -175,10 +174,17 @@ class InStoreSalesUnitTest {
             orderService = mock(OrderService.class);
             service = new InStoreSalesService(orders, sales, completer, pricing, payOS, warehouse, orderRecords, orderService);
 
-            JdbcTemplate unitsDb = mock(JdbcTemplate.class);
-            when(unitsDb.queryForObject(anyString(), eq(Integer.class), any()))
-                    .thenAnswer(i -> defects.getOrDefault((Integer) i.getArgument(2), 0));
-            when(warehouse.units()).thenReturn(new ProductUnits(unitsDb));
+            // Câu SQL khóa biến thể trả số còn bán được đã trừ hàng lỗi; biến thể không có thì bỏ qua
+            when(sales.lockVariants(anyCollection())).thenAnswer(i -> {
+                Map<Integer, Variant> found = new LinkedHashMap<>();
+                for (Integer id : i.<java.util.Collection<Integer>>getArgument(0)) {
+                    if (stock.containsKey(id)) {
+                        Variant v = stock.get(id);
+                        found.put(id, v.withAvailable(v.available() - defects.getOrDefault(id, 0)));
+                    }
+                }
+                return found;
+            });
             // Sản phẩm có khuyến mãi id=7 thì giảm theo promotionOff, không có thì giữ giá gốc
             when(pricing.quoter()).thenReturn((productId, price) -> {
                 Long off = promotionOff.get(productId);
@@ -197,9 +203,9 @@ class InStoreSalesUnitTest {
             when(sales.findSale(anyInt())).thenAnswer(i -> Optional.of(detail(i.getArgument(0))));
         }
 
-        // Cho lockVariant trả biến thể v
+        // Cho kho có biến thể v
         void stock(Variant v) {
-            when(sales.lockVariant(v.detailId())).thenReturn(Optional.of(v));
+            stock.put(v.detailId(), v);
         }
 
         // Cho tab "tab-0001" có hóa đơn chờ d
@@ -543,7 +549,7 @@ class InStoreSalesUnitTest {
         @Test
         @DisplayName("UTC-POS-031: Biến thể không còn tồn tại")
         void pos031() {
-            when(sales.lockVariant(101)).thenReturn(Optional.empty());
+            stock.remove(101);
             invalid("Có sản phẩm trong hóa đơn hiện không bán được, vui lòng xóa khỏi hóa đơn.", OWNER, new Sale());
         }
 
@@ -584,7 +590,7 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-036: Hàng tab đang giữ được tính vào số bán được, hóa đơn chờ bị bỏ")
+        @DisplayName("UTC-POS-036: Hàng tab đang giữ được tính vào số bán được, hóa đơn chờ thành hóa đơn bán")
         void pos036() {
             InStoreOrder d = draft(1, 2);
             hasDraft(d);
@@ -594,12 +600,17 @@ class InStoreSalesUnitTest {
             s.expected = vnd(750000);
             s.draftKey = "tab-0001";
 
-            InStoreOrder o = created(OWNER, s);
+            assertEquals(40, service.createSale(OWNER, s.build()).orderId());
 
-            InOrder order = inOrder(orders);
-            order.verify(orders).delete(d);
-            order.verify(orders).save(o);
-            assertEquals(5, onlyLine(o).quantity());
+            assertSame(d, saved());
+            verify(orders, never()).delete(any());
+            verify(completer).complete(40, "CASH");
+            assertEquals("pos:" + RID, field(d, "requestKey"));
+            assertEquals(5, onlyLine(d).quantity());
+            assertEquals(5, onlyLine(d).reservedQuantity());
+            money(750000, d.totalAmount());
+            // Hóa đơn chờ tạo từ hôm khác thì lấy mã mới theo ngày thanh toán
+            assertTrue(d.orderNumber().startsWith("POS-" + ShopTime.today().format(DateTimeFormatter.BASIC_ISO_DATE)));
         }
 
         @Test
@@ -618,7 +629,7 @@ class InStoreSalesUnitTest {
 
             assertEquals(60, service.createSale(OWNER, new Sale().build()).orderId());
             verify(orders, never()).save(any());
-            verify(sales, never()).lockVariant(anyInt());
+            verify(sales, never()).lockVariants(any());
         }
 
         @Test
@@ -659,7 +670,7 @@ class InStoreSalesUnitTest {
             assertEquals(1, d.sellerId());
             assertEquals(2, onlyLine(d).reservedQuantity());
             assertEquals(d.orderNumber(), r.orderNumber());
-            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 5)), r.lines());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 5, vnd(150000), vnd(150000))), r.lines());
             assertEquals(1200, r.holdSeconds());
         }
 
@@ -676,7 +687,7 @@ class InStoreSalesUnitTest {
 
             assertSame(d, saved());
             assertEquals(4, onlyLine(d).quantity());
-            assertEquals(List.of(new HoldDraftResponse.Line(101, 4, 5)), r.lines());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 4, 5, vnd(150000), vnd(150000))), r.lines());
             assertEquals(1200, r.holdSeconds());
             // Đổi giỏ thì đồng hồ giữ hàng 20 phút tính lại từ bây giờ
             assertFalse(((LocalDateTime) field(d, "orderDate")).isBefore(before));
@@ -690,7 +701,7 @@ class InStoreSalesUnitTest {
 
             HoldDraftResponse r = hold(OWNER, item(101, 2));
 
-            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 3)), r.lines());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 3, vnd(150000), vnd(150000))), r.lines());
         }
 
         @Test
@@ -751,11 +762,13 @@ class InStoreSalesUnitTest {
         void pos050() {
             promotionOff.put(11, 30000L);
 
-            hold(OWNER, item(102, 1));
+            HoldDraftResponse r = hold(OWNER, item(102, 1));
 
             InStoreOrderItem line = onlyLine(saved());
             money(270000, line.total());
             assertNull(field(line, "promotionId"));
+            // Giao diện lấy giá mới nhất từ kết quả giữ hàng
+            assertEquals(List.of(new HoldDraftResponse.Line(102, 1, 3, vnd(270000), vnd(300000))), r.lines());
         }
 
         // Bấm "Tiếp tục giữ" (fit = true) cho tab "tab-0001"
@@ -774,7 +787,7 @@ class InStoreSalesUnitTest {
 
             assertSame(d, saved());
             assertEquals(3, onlyLine(d).quantity());
-            assertEquals(List.of(new HoldDraftResponse.Line(101, 3, 3)), r.lines());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 3, 3, vnd(150000), vnd(150000))), r.lines());
             assertEquals(1200, r.holdSeconds());
         }
 
@@ -788,7 +801,7 @@ class InStoreSalesUnitTest {
             InStoreOrderItem line = onlyLine(saved());
             assertEquals(101, line.detailId());
             assertEquals(2, line.quantity());
-            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 5)), r.lines());
+            assertEquals(List.of(new HoldDraftResponse.Line(101, 2, 5, vnd(150000), vnd(150000))), r.lines());
         }
 
         @Test
@@ -1130,9 +1143,8 @@ class InStoreSalesUnitTest {
         @DisplayName("UTC-POS-078: Chi tiết hóa đơn")
         void pos078() {
             assertEquals(detail(50), service.getSale(50));
-            InOrder order = inOrder(orders, sales);
-            order.verify(orders).flush();
-            order.verify(sales).findSale(50);
+            verify(sales).findSale(50);
+            verify(orders, never()).flush(); // chỉ đọc, không mở transaction
         }
 
         @Test
@@ -1201,10 +1213,9 @@ class InStoreSalesUnitTest {
         @DisplayName("UTC-POS-085: Giá sau khuyến mãi và số còn bán được (trừ hàng lỗi)")
         void pos085() {
             Map<Integer, VariantStock> stocks = new LinkedHashMap<>();
-            stocks.put(101, new VariantStock(vnd(150000), 5));
-            stocks.put(103, new VariantStock(vnd(200000), 2));
+            stocks.put(101, new VariantStock(vnd(150000), 5, 1));
+            stocks.put(103, new VariantStock(vnd(200000), 2, 0));
             when(sales.findVariantStocks(10)).thenReturn(stocks);
-            defects.put(101, 1);
             promotionOff.put(10, 15000L);
 
             Map<Integer, VariantSale> result = service.variantSales(10);
@@ -1214,13 +1225,14 @@ class InStoreSalesUnitTest {
             assertEquals(4, result.get(101).available());
             money(185000, result.get(103).price());
             assertEquals(2, result.get(103).available());
+            // Số hàng lỗi có sẵn trong câu SQL, không hỏi DB riêng cho từng biến thể
+            verify(warehouse, never()).units();
         }
 
         @Test
         @DisplayName("UTC-POS-086: Hàng lỗi nhiều hơn tồn thì còn 0")
         void pos086() {
-            when(sales.findVariantStocks(10)).thenReturn(Map.of(101, new VariantStock(vnd(150000), 1)));
-            defects.put(101, 3);
+            when(sales.findVariantStocks(10)).thenReturn(Map.of(101, new VariantStock(vnd(150000), 1, 3)));
 
             assertEquals(0, service.variantSales(10).get(101).available());
         }

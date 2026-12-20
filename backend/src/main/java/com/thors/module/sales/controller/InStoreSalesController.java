@@ -8,6 +8,7 @@ import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
+import com.thors.module.sales.dto.VariantBarcode;
 import com.thors.module.sales.dto.VariantSale;
 import com.thors.module.sales.service.InStoreSalesService;
 import com.thors.security.SessionAccess;
@@ -98,6 +99,12 @@ public class InStoreSalesController {
     @GetMapping("/sellers")
     public List<SellerOption> sellers() {
         return service.listSellers();
+    }
+
+    // Danh sách mã vạch cho ô tìm kiếm
+    @GetMapping("/barcodes")
+    public List<VariantBarcode> barcodes() {
+        return service.listBarcodes();
     }
 
     // Giá gốc và giá sau khuyến mãi của mọi biến thể

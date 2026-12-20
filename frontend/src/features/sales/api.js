@@ -24,6 +24,6 @@ export const salesApi = {
   simulatePaid: (orderId) => api(`/sales/in-store/${orderId}/simulate-paid`, { method: 'POST' }),
   holdDraft: (draftKey, items, fit = false) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'PUT', body: { items, fit } }),
   releaseDraft: (draftKey) => api(`/sales/in-store/drafts/${draftKey}`, { method: 'DELETE' }),
-  variantBarcodes: () => api('/warehouse/inventory?all=true').then((res) => res.items ?? []),
+  variantBarcodes: () => api('/sales/in-store/barcodes'),
   variantInventory: (detailId) => api(`/warehouse/inventory/${detailId}`)
 };

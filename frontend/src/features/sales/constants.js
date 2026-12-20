@@ -1,10 +1,9 @@
 // Câu báo chung khi không gọi được server (giống câu của services/http.js)
 export const CONNECTION_ERROR = 'Không kết nối được với hệ thống. Vui lòng thử lại.';
 
-// Số tab tối đa, thời gian lưu tab, thời gian nhớ tạm, chu kỳ kiểm tra chuyển khoản
+// Số tab tối đa, thời gian lưu tab, chu kỳ kiểm tra chuyển khoản
 export const MAX_ORDERS = 8;
 export const KEEP_MS = 24 * 3600 * 1000;
-export const PREFETCH_MS = 15 * 1000;
 export const TRANSFER_POLL_MS = 3000;
 // Hạn giữ hàng 20 phút (giống server), nhắc trước 5 phút (tức phút thứ 15)
 export const HOLD_MS = 20 * 60 * 1000;

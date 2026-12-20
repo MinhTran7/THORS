@@ -16,6 +16,7 @@ import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
 import com.thors.module.sales.dto.SellerOption;
+import com.thors.module.sales.dto.VariantBarcode;
 import com.thors.module.sales.dto.VariantSale;
 import com.thors.module.sales.entity.InStoreOrder;
 import com.thors.module.sales.entity.InStoreOrderItem;
@@ -35,6 +36,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -95,34 +97,32 @@ public class InStoreSalesService {
         warehouse.lock();
         Optional<InStoreOrder> draft = ownDraft(seller, key);
         Map<Integer, Integer> own = draft.map(InStoreOrder::heldQuantities).orElse(Map.of());
-        Map<Integer, Integer> quantities = request != null && request.fitToStock() ? fitToStock(asked, own) : asked;
+        Map<Integer, Variant> variants = lockVariants(asked.keySet(), own);
+        Map<Integer, Integer> quantities = request != null && request.fitToStock() ? fitToStock(asked, variants) : asked;
         if (quantities.isEmpty()) {
             draft.ifPresent(orders::delete);
             return new HoldDraftResponse(null, List.of());
         }
-        Map<Integer, Variant> variants = lockVariants(quantities.keySet(), own);
+        checkExist(quantities.keySet(), variants);
         quantities.forEach((detailId, quantity) -> {
             if (quantity > own.getOrDefault(detailId, 0)) {
                 checkSellable(variants.get(detailId), quantity);
             }
         });
         InStoreOrder order = saveDraft(seller, key, draft, quantities, variants);
-        List<HoldDraftResponse.Line> lines = quantities.entrySet().stream()
-                .map(e -> new HoldDraftResponse.Line(e.getKey(), e.getValue(),
-                        Math.max(e.getValue(), variants.get(e.getKey()).available())))
+        List<HoldDraftResponse.Line> lines = order.items().stream()
+                .map(item -> new HoldDraftResponse.Line(item.detailId(), item.quantity(),
+                        Math.max(item.quantity(), variants.get(item.detailId()).available()), item.unitPrice(), item.originalPrice()))
                 .toList();
         return new HoldDraftResponse(order.orderNumber(), lines, HOLD_RELEASE_AFTER.toSeconds());
     }
 
     // Số lượng giữ được theo hàng còn bán được: thiếu thì giảm về số còn lại, hết hàng / ngừng bán / không còn thì bỏ dòng
-    private Map<Integer, Integer> fitToStock(Map<Integer, Integer> asked, Map<Integer, Integer> own) {
-        orders.flush();
+    private static Map<Integer, Integer> fitToStock(Map<Integer, Integer> asked, Map<Integer, Variant> variants) {
         Map<Integer, Integer> result = new TreeMap<>();
-        asked.forEach((detailId, quantity) -> sales.lockVariant(detailId)
-                .filter(v -> v.active() && v.price() != null && v.price().signum() >= 0)
-                .map(v -> v.available() - warehouse.units().openDefects(detailId) + own.getOrDefault(detailId, 0))
-                .filter(available -> available > 0)
-                .ifPresent(available -> result.put(detailId, Math.min(quantity, available))));
+        asked.forEach((detailId, quantity) -> Optional.ofNullable(variants.get(detailId))
+                .filter(v -> v.active() && v.price() != null && v.price().signum() >= 0 && v.available() > 0)
+                .ifPresent(v -> result.put(detailId, Math.min(quantity, v.available()))));
         return result;
     }
 
@@ -159,6 +159,7 @@ public class InStoreSalesService {
         }
         Optional<InStoreOrder> draft = sale.draftKey() == null ? Optional.empty() : ownDraft(seller, sale.draftKey());
         Map<Integer, Variant> variants = lockVariants(quantities.keySet(), draft.map(InStoreOrder::heldQuantities).orElse(Map.of()));
+        checkExist(quantities.keySet(), variants);
         quantities.forEach((detailId, quantity) -> checkSellable(variants.get(detailId), quantity));
 
         List<InStoreOrderItem> items = toItems(quantities, variants, false);
@@ -173,10 +174,14 @@ public class InStoreSalesService {
             throw invalid(BAD_DATA);
         }
 
-        draft.ifPresent(orders::delete);
-        orders.flush();
+        // Tab đang giữ hàng thì chuyển luôn hóa đơn chờ thành hóa đơn bán, không xóa rồi tạo lại
         LocalDateTime now = ShopTime.nowUtc();
-        InStoreOrder order = InStoreSalesMapper.toSale(newOrderNumber(), seller.id(), sale.paymentMethod(), sale.requestId(), now);
+        InStoreOrder order = draft.orElseGet(() ->
+                InStoreSalesMapper.toSale(newOrderNumber(), seller.id(), sale.paymentMethod(), sale.requestId(), now));
+        if (draft.isPresent()) {
+            String number = order.orderNumber().startsWith(numberPrefix()) ? order.orderNumber() : newOrderNumber();
+            order.toSale(number, sale.paymentMethod(), InStoreOrder.SALE_KEY + sale.requestId(), now);
+        }
         order.fill(items, sale.discountAmount());
         if (transfer) {
             order.holdUntil(now.plus(HOLD_RELEASE_AFTER));
@@ -185,14 +190,14 @@ public class InStoreSalesService {
         if (!transfer) {
             completer.complete(order.orderId(), InStoreOrder.CASH);
         }
-        return getSale(order.orderId());
+        return savedSale(order.orderId());
     }
 
     // Người bán hủy đơn chờ chuyển khoản; có draftKey thì giữ lại hàng vào hóa đơn chờ của tab đó
     @Transactional
     public InStoreSaleDetailResponse cancel(Account seller, int orderId, String draftKey) {
         cancelTransfer(seller, orderId, CANCEL_REASON, draftKey(draftKey));
-        return getSale(orderId);
+        return savedSale(orderId);
     }
 
     // Giả lập khách đã chuyển khoản (cho đồ án, người bán nào cũng bấm được): dùng lại cách "Xác nhận đã thu tiền" của phần thanh toán
@@ -205,7 +210,7 @@ public class InStoreSalesService {
             orderRecords.recordManualPayment(orderId);
             orderService.onOnlinePaymentPaid(orderId);
         }
-        return getSale(orderId);
+        return savedSale(orderId);
     }
 
     // Người bán chọn "Tiếp tục giữ": gia hạn thời gian giữ hàng của đơn chờ chuyển khoản
@@ -214,7 +219,7 @@ public class InStoreSalesService {
         if (orders.isAwaitingTransfer(orderId)) {
             completer.lockAwaiting(orderId).ifPresent(order -> order.holdUntil(ShopTime.nowUtc().plus(HOLD_RELEASE_AFTER)));
         }
-        return getSale(orderId);
+        return savedSale(orderId);
     }
 
     // Các đơn chờ chuyển khoản đã quá hạn giữ hàng (cho job tự hủy)
@@ -240,13 +245,17 @@ public class InStoreSalesService {
             Map<Integer, Integer> quantities = new TreeMap<>(order.quantities());
             order.cancel(reason, ShopTime.nowUtc());
             if (reholdKey != null) {
-                saveDraft(seller, reholdKey, ownDraft(seller, reholdKey), quantities, lockVariants(quantities.keySet(), Map.of()));
+                orders.flush();
+                Map<Integer, Variant> variants = lockVariants(quantities.keySet(), Map.of());
+                checkExist(quantities.keySet(), variants);
+                saveDraft(seller, reholdKey, ownDraft(seller, reholdKey), quantities, variants);
             }
         });
     }
 
+    // Các hàm chỉ đọc bên dưới không mở transaction: mỗi transaction tốn thêm vài lượt đi về DB
+
     // Một trang lịch sử hóa đơn đã hoàn tất theo bộ lọc
-    @Transactional(readOnly = true)
     public InStoreSalePageResponse listSales(String q, LocalDate fromDate, LocalDate toDate, Integer sellerId,
                                              String paymentMethod, int page, int size) {
         checkDateRange(fromDate, toDate);
@@ -262,16 +271,19 @@ public class InStoreSalesService {
                 total, (int) Math.ceil((double) total / safeSize));
     }
 
-    // Chi tiết một hóa đơn tại quầy
-    @Transactional(readOnly = true)
-    public InStoreSaleDetailResponse getSale(int orderId) {
+    // Ghi các thay đổi đang chờ xuống DB rồi đọc chi tiết hóa đơn (dùng trong transaction)
+    private InStoreSaleDetailResponse savedSale(int orderId) {
         orders.flush();
+        return getSale(orderId);
+    }
+
+    // Chi tiết một hóa đơn tại quầy
+    public InStoreSaleDetailResponse getSale(int orderId) {
         return sales.findSale(orderId)
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "Không tìm thấy thông tin hóa đơn."));
     }
 
     // Tổng tiền mặt / chuyển khoản trong khoảng ngày; chủ cửa hàng xem cả cửa hàng, người khác chỉ xem đơn của mình
-    @Transactional(readOnly = true)
     public PaymentSummary paymentSummary(Account viewer, LocalDate fromDate, LocalDate toDate) {
         LocalDate to = toDate != null ? toDate : ShopTime.today();
         LocalDate from = fromDate != null ? fromDate : to;
@@ -281,20 +293,23 @@ public class InStoreSalesService {
     }
 
     // Danh sách người bán cho bộ lọc lịch sử
-    @Transactional(readOnly = true)
     public List<SellerOption> listSellers() {
         return sales.findSellers();
     }
 
     // Giá bán hiện tại (đã áp khuyến mãi) và số còn bán được của từng biến thể trong một sản phẩm
-    @Transactional(readOnly = true)
     public Map<Integer, VariantSale> variantSales(int productId) {
         BiFunction<Integer, BigDecimal, SalePrice> quoter = pricing.quoter();
         Map<Integer, VariantSale> result = new LinkedHashMap<>();
         sales.findVariantStocks(productId).forEach((detailId, v) ->
                 result.put(detailId, new VariantSale(quoter.apply(productId, v.price()).price(),
-                        Math.max(0, v.available() - warehouse.units().openDefects(detailId)))));
+                        Math.max(0, v.available() - v.defects()))));
         return result;
+    }
+
+    // Danh sách mã vạch của các biến thể (cho ô tìm kiếm sản phẩm)
+    public List<VariantBarcode> listBarcodes() {
+        return sales.findBarcodes();
     }
 
     // Giá gốc và giá sau khuyến mãi đang chạy của mọi biến thể (cho ô tìm kiếm sản phẩm)
@@ -413,16 +428,18 @@ public class InStoreSalesService {
     }
 
     // Khóa các biến thể cần bán; số còn bán được = tồn - hàng đang giữ - hàng lỗi + phần chính đơn này đang giữ
-    private Map<Integer, Variant> lockVariants(Iterable<Integer> detailIds, Map<Integer, Integer> own) {
-        orders.flush();
+    private Map<Integer, Variant> lockVariants(Collection<Integer> detailIds, Map<Integer, Integer> own) {
         Map<Integer, Variant> variants = new LinkedHashMap<>();
-        for (int detailId : detailIds) {
-            Variant variant = sales.lockVariant(detailId).orElseThrow(() -> invalid(
-                    "Có sản phẩm trong hóa đơn hiện không bán được, vui lòng xóa khỏi hóa đơn."));
-            int available = variant.available() - warehouse.units().openDefects(detailId) + own.getOrDefault(detailId, 0);
-            variants.put(detailId, variant.withAvailable(available));
-        }
+        sales.lockVariants(detailIds).forEach((detailId, v) ->
+                variants.put(detailId, v.withAvailable(v.available() + own.getOrDefault(detailId, 0))));
         return variants;
+    }
+
+    // Mọi biến thể trong hóa đơn phải còn tồn tại
+    private static void checkExist(Collection<Integer> detailIds, Map<Integer, Variant> variants) {
+        if (!variants.keySet().containsAll(detailIds)) {
+            throw invalid("Có sản phẩm trong hóa đơn hiện không bán được, vui lòng xóa khỏi hóa đơn.");
+        }
     }
 
     // Tạo các dòng hàng theo giá hiện tại; hóa đơn chờ chỉ ghi giá, chưa gắn khuyến mãi
@@ -456,11 +473,15 @@ public class InStoreSalesService {
         return getSale(order.orderId());
     }
 
-    // Sinh mã hóa đơn chưa trùng dạng POS-yyyyMMdd-XXXXXX (ngày theo giờ Việt Nam)
+    // Phần đầu mã hóa đơn của hôm nay: POS-yyyyMMdd- (ngày theo giờ Việt Nam)
+    private static String numberPrefix() {
+        return "POS-" + ShopTime.today().format(DateTimeFormatter.BASIC_ISO_DATE) + "-";
+    }
+
+    // Sinh mã hóa đơn chưa trùng dạng POS-yyyyMMdd-XXXXXX
     private String newOrderNumber() {
-        String date = ShopTime.today().format(DateTimeFormatter.BASIC_ISO_DATE);
         while (true) {
-            String number = "POS-" + date + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
+            String number = numberPrefix() + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
             if (!orders.existsByOrderNumber(number)) {
                 return number;
             }

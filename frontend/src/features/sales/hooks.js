@@ -3,10 +3,10 @@ import useSWR from 'swr';
 import { getProductById, getProducts } from 'services/productService';
 import { ordersApi } from 'features/order/api';
 import { getImageColors, imagesForColor } from 'features/product/productDescription';
-import { addScannedLine, scanToCartLine } from 'features/warehouse/scanToCart';
+import { scanToCartLine } from 'features/warehouse/scanToCart';
 import { salesApi } from './api';
-import { CONNECTION_ERROR, HOLD_MS, HOLD_WARN_MS, KEEP_MS, MAX_ORDERS, PREFETCH_MS, TRANSFER_POLL_MS } from './constants';
-import { isActive, isPaid, lineLabel, newRequestId, normalizeCode, saleTotals } from './utils';
+import { CONNECTION_ERROR, HOLD_MS, HOLD_WARN_MS, KEEP_MS, MAX_ORDERS, TRANSFER_POLL_MS } from './constants';
+import { isActive, lineLabel, newRequestId, normalizeCode, saleTotals } from './utils';
 
 // Giá bán và số còn bán được của các biến thể một sản phẩm (lỗi thì trả rỗng)
 export const variantSalesOf = (productId) => salesApi.variantSales(productId).catch(() => ({}));
@@ -57,6 +57,36 @@ const saveOrders = (key, value) => {
 // Đổi giỏ hàng thành danh sách gửi lên server
 const toItems = (cart) => cart.map((line) => ({ detailId: line.variantId, quantity: line.quantity }));
 
+// Thêm 1 chiếc vào giỏ: có dòng đó rồi thì tăng số lượng, chưa có thì thêm dòng mới
+const addOne = (cart, line) =>
+  cart.some((item) => item.key === line.key)
+    ? cart.map((item) =>
+        item.key === line.key ? { ...item, quantity: item.quantity + 1, stock: Math.max(item.stock ?? 0, item.quantity + 1) } : item
+      )
+    : [...cart, line];
+
+// Đổi số lượng một dòng (0 = xóa dòng); giỏ không có gì thay đổi thì trả lại đúng giỏ cũ để khỏi gọi server
+const withQuantity = (cart, key, quantity) => {
+  const line = cart.find((item) => item.key === key);
+  if (!line || line.quantity === quantity) return cart;
+  return quantity > 0 ? cart.map((item) => (item === line ? { ...item, quantity } : item)) : cart.filter((item) => item !== line);
+};
+
+// Đổi một mã trong danh sách đã tải sẵn thành dòng hàng của giỏ (giá và tồn chính xác do server trả về khi giữ hàng)
+const lineOfCode = (entry) => ({
+  key: `${entry.productId}-${entry.variantId}`,
+  productId: entry.productId,
+  variantId: entry.variantId,
+  name: entry.productName || 'Sản phẩm',
+  image: entry.image,
+  size: entry.size ?? '',
+  color: entry.color ?? '',
+  originalPrice: Number(entry.originalPrice),
+  price: Number(entry.price),
+  stock: entry.stock,
+  quantity: 1
+});
+
 // Câu báo các dòng bị giảm / bị bỏ khi giữ lại hàng theo số còn bán được (không có dòng nào thì rỗng)
 export const trimNote = (trimmed) =>
   trimmed
@@ -71,33 +101,35 @@ const colorImageOf = (product, color) => {
   return imagesForColor([product.primaryImageUrl, ...Object.keys(imageColors)], imageColors, color)[0] || '';
 };
 
+// Danh sách mã đã tải lần trước: quay lại trang bán hàng là dùng được ngay, danh sách mới tải ở nền
+let lastCodes = [];
+
 // Danh sách mã vạch của các sản phẩm đang bán (cho ô tìm kiếm)
 export function useSaleCodes() {
-  const [codes, setCodes] = useState([]);
+  const [codes, setCodes] = useState(lastCodes);
 
   const reload = useCallback(
     () =>
       Promise.all([getProducts(), salesApi.variantBarcodes(), salesApi.salePrices().catch(() => ({}))]).then(
         ([products, variants, prices]) => {
           const selling = new Map(products.filter(isActive).map((p) => [Number(p.productId), p]));
-          setCodes(
-            variants
-              .filter((v) => v.barcode && selling.has(Number(v.product_id)))
-              .map((v) => ({
-                code: normalizeCode(v.barcode),
-                variantId: Number(v.detail_id),
-                productId: Number(v.product_id),
-                productName: v.product_name,
-                color: v.color,
-                size: v.size,
-                // Tồn kho thật (chưa trừ hàng đang giữ); thiếu hàng thì báo khi thêm vào hóa đơn
-                stock: Math.max(0, Number(v.stock_quantity ?? 0)),
-                // Giá sau khuyến mãi đang chạy và giá gốc (để hiện trong ô tìm kiếm); giá chốt vẫn lấy lại khi thêm vào hóa đơn
-                price: prices[v.detail_id]?.price ?? v.price ?? null,
-                originalPrice: prices[v.detail_id]?.originalPrice ?? v.price ?? null,
-                image: colorImageOf(selling.get(Number(v.product_id)), v.color)
-              }))
-          );
+          lastCodes = variants
+            .filter((v) => selling.has(v.productId))
+            .map((v) => ({
+              code: normalizeCode(v.barcode),
+              variantId: v.detailId,
+              productId: v.productId,
+              productName: v.productName,
+              color: v.color,
+              size: v.size,
+              // Tồn kho thật (chưa trừ hàng đang giữ); thiếu hàng thì báo khi thêm vào hóa đơn
+              stock: Math.max(0, v.stockQuantity),
+              // Giá sau khuyến mãi đang chạy và giá gốc (để hiện trong ô tìm kiếm); giá chốt vẫn lấy lại khi thêm vào hóa đơn
+              price: prices[v.detailId]?.price ?? v.price ?? null,
+              originalPrice: prices[v.detailId]?.originalPrice ?? v.price ?? null,
+              image: colorImageOf(selling.get(v.productId), v.color)
+            }));
+          setCodes(lastCodes);
         }
       ),
     []
@@ -114,6 +146,12 @@ export function usePosOrders(accountId, codes) {
   const [activeOrderId, setActiveOrderId] = useState(() => (saved?.orders.length ? saved.activeOrderId : 1));
   const ordersRef = useRef(orders);
   ordersRef.current = orders;
+  // Các thay đổi giỏ đã hiện trên màn hình nhưng server chưa giữ hàng xong: [{ id, tabId, change }] (không lưu vào trình duyệt)
+  const [pending, setPending] = useState([]);
+  const pendingId = useRef(0);
+  const failedEdits = useRef(new Map());
+  const latestEdits = useRef(new Map());
+  const dropPending = (id) => setPending((prev) => (prev.some((p) => p.id === id) ? prev.filter((p) => p.id !== id) : prev));
   const codesRef = useRef(codes);
   codesRef.current = codes;
 
@@ -141,9 +179,10 @@ export function usePosOrders(accountId, codes) {
   const settled = useCallback((tabId) => (queues.current.get(tabId) ?? Promise.resolve()).catch(() => {}), []);
 
   // Đổi giỏ hàng của tab rồi báo server giữ hàng, lưu hạn giữ server trả về (các lần gọi chạy lần lượt).
-  // fit = true: giữ theo số còn bán được; trả về các dòng bị giảm / bị bỏ [{ line, kept }]
+  // fit = true: giữ theo số còn bán được; trả về các dòng bị giảm / bị bỏ [{ line, kept }].
+  // editId: id thay đổi đang hiện tạm, bỏ cùng lúc với cập nhật giỏ để số lượng không bị nháy
   const holdCart = useCallback(
-    (tabId, change, { force = false, fit = false } = {}) => {
+    (tabId, change, { force = false, fit = false, editId = null } = {}) => {
       const run = settled(tabId).then(async () => {
         const order = ordersRef.current.find((o) => o.id === tabId);
         if (!order) return [];
@@ -160,13 +199,17 @@ export function usePosOrders(accountId, codes) {
           .filter((line) => !fit || held.has(line.variantId))
           .map((line) => {
             const h = held.get(line.variantId);
-            return h ? { ...line, quantity: fit ? h.quantity : line.quantity, stock: h.max } : line;
+            if (!h) return line;
+            // Giá mới nhất server vừa tính khi giữ hàng
+            const prices = { price: Number(h.price ?? line.price), originalPrice: Number(h.originalPrice ?? line.originalPrice) };
+            return { ...line, ...prices, quantity: fit ? h.quantity : line.quantity, stock: h.max };
           });
         // Giỏ trống thì bỏ luôn giảm giá và tiền khách đưa
         const holdUntil = cart.length ? Date.now() + Number(holdSeconds || 0) * 1000 : 0;
         const patch = { cart, draftNumber: orderNumber, holdUntil, ...(cart.length ? {} : EMPTY_PAYMENT) };
         ordersRef.current = ordersRef.current.map((o) => (o.id === tabId ? { ...o, ...patch } : o));
         setOrders((prev) => prev.map((o) => (o.id === tabId ? { ...o, ...patch } : o)));
+        if (editId != null) dropPending(editId);
         return trimmed;
       });
       queues.current.set(tabId, run);
@@ -187,7 +230,10 @@ export function usePosOrders(accountId, codes) {
     saveOrders(storageKey, { orders, activeOrderId });
   }, [storageKey, orders, activeOrderId]);
 
-  const activeOrder = orders.find((o) => o.id === activeOrderId) || orders[0];
+  // Giỏ đang hiện = giỏ đã giữ hàng + các thay đổi còn chờ server
+  const heldOrder = orders.find((o) => o.id === activeOrderId) || orders[0];
+  const waiting = pending.filter((p) => p.tabId === heldOrder.id);
+  const activeOrder = waiting.length ? { ...heldOrder, cart: waiting.reduce((lines, p) => p.change(lines), heldOrder.cart) } : heldOrder;
   const cart = activeOrder.cart;
 
   // Sửa thông tin một tab
@@ -195,14 +241,34 @@ export function usePosOrders(accountId, codes) {
     setOrders((prev) => prev.map((o) => (o.id !== id ? o : typeof patchOrFn === 'function' ? patchOrFn(o) : { ...o, ...patchOrFn })));
   // Sửa thông tin tab đang mở
   const updateActiveOrder = (patchOrFn) => updateOrder(activeOrder.id, patchOrFn);
-  // Đổi giỏ hàng của tab đang mở
-  const setCart = (fn) => holdCart(activeOrder.id, fn);
+
+  // Đổi giỏ của tab đang mở: hiện ngay trên màn hình rồi giữ hàng ở nền; server không giữ được thì trả giỏ về như cũ và ném lỗi.
+  // lineKey: dòng được đặt số lượng mới; bấm +/- liên tiếp thì chỉ gửi lần cuối của dòng đó
+  async function editCart(change, lineKey = null) {
+    const tabId = activeOrder.id;
+    const id = ++pendingId.current;
+    const editKey = `${tabId}|${lineKey}`;
+    if (lineKey) latestEdits.current.set(editKey, id);
+    const replaced = () => lineKey && latestEdits.current.get(editKey) !== id;
+    setPending((prev) => [...prev, { id, tabId, change }]);
+    try {
+      await holdCart(tabId, (current) => (replaced() ? current : change(current)), { editId: id });
+    } catch (err) {
+      failedEdits.current.set(tabId, failedEditsOf(tabId) + 1);
+      throw err;
+    } finally {
+      dropPending(id);
+    }
+  }
 
   // Lấy tab sau khi các thao tác giữ hàng đã xong
   const latestOrder = async (id) => {
     await settled(id);
     return ordersRef.current.find((o) => o.id === id);
   };
+
+  // Số lần đổi giỏ thất bại của tab (để biết giỏ có bị trả về như cũ trong lúc chờ thanh toán không)
+  const failedEditsOf = (id) => failedEdits.current.get(id) ?? 0;
 
   // Mở thêm tab hóa đơn mới; đủ MAX_ORDERS tab thì trả về thông báo
   function addOrder() {
@@ -216,25 +282,26 @@ export function usePosOrders(accountId, codes) {
     return '';
   }
 
-  // Đóng một tab; chưa thanh toán thì trả hàng về kho
+  // Đóng một tab: tab biến mất ngay, chưa thanh toán thì trả hàng về kho ở nền
+  // (trả không được thì server tự trả sau 20 phút)
   async function removeOrder(id) {
     const order = ordersRef.current.find((o) => o.id === id);
-    if (order && !order.paid && !order.transfer) {
-      await settled(id);
-      await salesApi.releaseDraft(order.draftKey);
-    }
-    queues.current.delete(id);
     const fresh = blankOrder(Date.now(), 'Hóa đơn 1');
     const rest = ordersRef.current.filter((o) => o.id !== id);
+    // Bỏ tab khỏi danh sách trước, để các lượt giữ hàng còn xếp hàng của tab này tự dừng
+    ordersRef.current = rest;
     setOrders((prev) => {
       const left = prev.filter((o) => o.id !== id);
       return left.length ? left : [fresh];
     });
     setActiveOrderId((cur) => (cur !== id ? cur : (rest[rest.length - 1]?.id ?? fresh.id)));
+    await settled(id);
+    queues.current.delete(id);
+    if (order && !order.paid && !order.transfer) await salesApi.releaseDraft(order.draftKey);
   }
 
   // Xóa hết giỏ của tab đang mở (giảm giá và tiền khách đưa cũng được bỏ theo)
-  const clearActiveOrder = () => holdCart(activeOrder.id, () => []);
+  const clearActiveOrder = () => editCart((current) => (current.length ? [] : current));
 
   // Gia hạn giữ hàng cho giỏ đang soạn theo số còn bán được; trả về câu báo các dòng bị giảm / bị bỏ (rỗng nếu đủ hàng)
   const keepHolding = (id) => holdCart(id, (current) => current, { force: true, fit: true }).then(trimNote);
@@ -286,14 +353,9 @@ export function usePosOrders(accountId, codes) {
     }
   };
 
-  // Hủy chuyển khoản; keepItems = true thì giữ lại hàng trong giỏ theo số còn bán được.
-  // Trả về { sale, note }: note là câu báo các dòng bị giảm / bị bỏ
-  const cancelTransfer = async (tabId, orderId, keepItems = true) => {
-    const draftKey = keepItems ? ordersRef.current.find((o) => o.id === tabId)?.draftKey : null;
-    const sale = await salesApi.cancel(orderId, draftKey);
-    const note = keepItems && !isPaid(sale) ? await keepHolding(tabId).catch(() => '') : '';
-    return { sale, note };
-  };
+  // Hủy chuyển khoản; keepItems = true thì server giữ luôn hàng lại cho giỏ của tab
+  const cancelTransfer = (tabId, orderId, keepItems = true) =>
+    salesApi.cancel(orderId, keepItems ? ordersRef.current.find((o) => o.id === tabId)?.draftKey : null);
 
   // Tạo link payOS, lấy tài khoản nhận tiền để vẽ QR
   const transferAccount = (orderId) => ordersApi.createPayOSLink(orderId);
@@ -305,7 +367,7 @@ export function usePosOrders(accountId, codes) {
   const markPaid = (id, sale, received = Number(sale.totalAmount)) => updateOrder(id, { transfer: null, paid: { sale, received } });
 
   // Xóa một dòng khỏi giỏ
-  const removeLine = (key) => setCart((current) => current.filter((line) => line.key !== key));
+  const removeLine = (key) => editCart((current) => withQuantity(current, key, 0), key);
 
   // Đổi số lượng một dòng; vượt số bán được thì giữ nguyên số cũ và trả về thông báo lỗi
   async function setLineQuantity(line, qty) {
@@ -315,42 +377,37 @@ export function usePosOrders(accountId, codes) {
     }
     const max = Math.max(1, line.stock ?? qty);
     if (qty > max) return `${lineLabel(line)} chỉ có ${max} sản phẩm có thể bán.`;
-    if (qty !== line.quantity) {
-      await setCart((current) => current.map((item) => (item.key === line.key ? { ...item, quantity: qty } : item)));
-    }
+    if (qty !== line.quantity) await editCart((current) => withQuantity(current, line.key, qty), line.key);
     return '';
   }
 
-  const prefetched = useRef(new Map());
-  // Tải thông tin dòng hàng theo mã vạch (nhớ tạm 15 giây)
-  const loadLine = useCallback((code, productId) => {
-    const cached = prefetched.current.get(code);
-    if (cached && Date.now() - cached.at < PREFETCH_MS) return cached.promise;
-    const promise = Promise.all([scanToCartLine(code), productId ? variantSalesOf(productId) : null]).then(async ([line, sales]) => {
-      const sale = (sales ?? (await variantSalesOf(line.productId)))[line.variantId];
-      const image = codesRef.current?.find((entry) => entry.code === normalizeCode(code))?.image || line.image;
-      return { ...line, image, originalPrice: line.price, price: Number(sale?.price ?? line.price), stock: sale?.available ?? line.stock };
-    });
-    prefetched.current.set(code, { promise, at: Date.now() });
-    promise.catch(() => prefetched.current.delete(code));
-    return promise;
-  }, []);
+  // Hỏi server thông tin dòng hàng theo mã vạch (mã chưa có trong danh sách đã tải, hoặc danh sách báo hết hàng / chưa có giá)
+  async function loadLine(code) {
+    const line = await scanToCartLine(code);
+    const sale = (await variantSalesOf(line.productId))[line.variantId];
+    const image = codesRef.current?.find((entry) => entry.code === normalizeCode(code))?.image || line.image;
+    return { ...line, image, originalPrice: line.price, price: Number(sale?.price ?? line.price), stock: sale?.available ?? line.stock };
+  }
 
-  // Tải trước dòng hàng khi người bán đang chọn trong ô tìm kiếm
-  const prefetchLine = useCallback((code, productId) => loadLine(code, productId).catch(() => {}), [loadLine]);
-
-  // Thêm sản phẩm vừa quét vào giỏ
-  async function addScanned(code) {
+  // Thêm sản phẩm vừa quét vào giỏ. Mã có sẵn trong danh sách thì hiện ngay rồi giữ hàng ở nền: server không giữ được
+  // thì rút món đó lại và gọi onFailed(err). Mã khác thì chờ server; lỗi thì ném ra.
+  // Trả về true nếu đã giữ hàng xong, false nếu còn đang giữ ở nền
+  async function addScanned(code, onFailed) {
+    const tabId = activeOrder.id;
+    const entry = codesRef.current.find((item) => item.code === normalizeCode(code));
+    if (entry && entry.price != null && entry.stock > 0) {
+      const line = lineOfCode(entry);
+      editCart((current) => addOne(current, line)).catch(onFailed);
+      return false;
+    }
     const line = await loadLine(code);
-    await setCart((cart) => {
-      const inThis = cart.find((item) => item.key === line.key)?.quantity ?? 0;
+    await holdCart(tabId, (current) => {
+      const inThis = current.find((item) => item.key === line.key)?.quantity ?? 0;
       // Không còn hàng trống để giữ thêm: báo số tối đa hóa đơn này bán được
       if (line.stock <= 0) throw new Error(`${lineLabel(line)} chỉ có ${inThis} sản phẩm có thể bán.`);
-      const result = addScannedLine(cart, { ...line, stock: line.stock + inThis });
-      if (result.error) throw new Error(result.error);
-      return result.cart;
+      return addOne(current, line);
     });
-    prefetched.current.delete(code);
+    return true;
   }
 
   return {
@@ -376,7 +433,7 @@ export function usePosOrders(accountId, codes) {
     removeLine,
     setLineQuantity,
     addScanned,
-    prefetchLine,
+    failedEditsOf,
     refreshPrices
   };
 }

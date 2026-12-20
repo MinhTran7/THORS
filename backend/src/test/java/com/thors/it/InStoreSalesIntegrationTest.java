@@ -796,4 +796,90 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
         error(post(API, sale("CASH", 200_000, 0, variantA, 1), null), 401, "UNAUTHENTICATED", "Vui lòng đăng nhập.");
         assertEquals(0, orderCount());
     }
+
+    // ------------------------------------------------------------------ Function: Draft reused at checkout, barcode list
+
+    @Test
+    @DisplayName("IT-POS-43: Đổi giỏ: chỉ dòng thay đổi được ghi lại, dòng giữ nguyên không bị xóa tạo lại")
+    void itPos43() throws Exception {
+        assertEquals(200, hold("tab-reuse-01", ownerSession, variantA, 1, variantB, 2).getStatus());
+        String lineOf = "SELECT oi.order_item_id FROM order_item oi JOIN orders o ON o.order_id = oi.order_id"
+                + " WHERE o.request_key = 'pos-draft:tab-reuse-01' AND oi.detail_id = ?";
+        int lineA = count(lineOf, variantA);
+        int lineB = count(lineOf, variantB);
+
+        JsonNode r = body(hold("tab-reuse-01", ownerSession, variantA, 3, variantB, 2));
+
+        assertEquals(lineA, count(lineOf, variantA));
+        assertEquals(lineB, count(lineOf, variantB));
+        assertEquals(3, count("SELECT reserved_quantity FROM order_item WHERE order_item_id = ?", lineA));
+        assertEquals(3, count("SELECT quantity FROM order_item WHERE order_item_id = ?", lineA));
+        assertEquals(1, count("SELECT COUNT(*) FROM orders WHERE request_key = 'pos-draft:tab-reuse-01' AND total_amount = 900000"));
+        assertEquals(2, r.path("lines").size());
+
+        // Bỏ dòng B: chỉ dòng B bị xóa, hàng B được trả lại
+        assertEquals(200, hold("tab-reuse-01", ownerSession, variantA, 3).getStatus());
+        assertEquals(3, heldInTab("tab-reuse-01"));
+        assertEquals(lineA, count(lineOf, variantA));
+        assertEquals(0, count("SELECT COUNT(*) FROM order_item WHERE order_item_id = ?", lineB));
+    }
+
+    @Test
+    @DisplayName("IT-POS-44: Thanh toán từ tab đang giữ hàng: hóa đơn chờ thành hóa đơn bán, ghi đúng khuyến mãi, trừ kho một lần")
+    void itPos44() throws Exception {
+        assertEquals(200, hold("tab-reuse-02", ownerSession, variantA, 1).getStatus());
+        int draftId = count("SELECT order_id FROM orders WHERE request_key = 'pos-draft:tab-reuse-02'");
+        int promotion = discountOnA();
+        Map<String, Object> request = sale("CASH", 320_000 + 150_000, 0, variantA, 2, variantB, 1);
+        request.put("draftKey", "tab-reuse-02");
+
+        JsonNode sale = create(request, ownerSession);
+
+        assertEquals(draftId, sale.path("orderId").asInt());
+        assertEquals("COMPLETED", sale.path("orderStatus").asText());
+        assertEquals(1, orderCount());
+        assertEquals(0, draftCount("tab-reuse-02"));
+        assertEquals(8, stock(variantA));
+        assertEquals(9, stock(variantB));
+        assertEquals(0, count("SELECT SUM(reserved_quantity) FROM order_item WHERE order_id = ?", draftId));
+        assertEquals(1, count("SELECT COUNT(*) FROM order_item WHERE order_id = ? AND detail_id = ? AND quantity = 2"
+                + " AND unit_price = 160000 AND original_price = 200000 AND promotion_id = ?", draftId, variantA, promotion));
+
+        // Bấm lặp lại cùng requestId: trả đúng hóa đơn đó, không trừ kho lần nữa
+        var again = post(API, request, ownerSession);
+        assertEquals(draftId, body(again).path("orderId").asInt());
+        assertEquals(8, stock(variantA));
+    }
+
+    @Test
+    @DisplayName("IT-POS-45: Giá đổi lúc thanh toán từ tab đang giữ hàng: báo lỗi, hóa đơn chờ còn nguyên")
+    void itPos45() throws Exception {
+        assertEquals(200, hold("tab-reuse-03", ownerSession, variantA, 2).getStatus());
+        discountOnA();
+        Map<String, Object> request = sale("CASH", 400_000, 0, variantA, 2);
+        request.put("draftKey", "tab-reuse-03");
+
+        assertEquals(409, post(API, request, ownerSession).getStatus());
+
+        assertEquals(1, draftCount("tab-reuse-03"));
+        assertEquals(2, heldInTab("tab-reuse-03"));
+        assertEquals(10, stock(variantA));
+    }
+
+    @Test
+    @DisplayName("IT-POS-46: Danh sách mã vạch: chỉ biến thể có mã và chưa xóa; khách không xem được")
+    void itPos46() throws Exception {
+        db.update("UPDATE product_detail SET barcode = 'TH900001' WHERE detail_id = ?", variantA);
+        db.update("UPDATE product_detail SET barcode = 'TH900002', status = 'DELETED' WHERE detail_id = ?", variantB);
+
+        JsonNode codes = body(get(API + "/barcodes", familySession));
+
+        assertEquals(1, codes.size());
+        assertEquals("TH900001", codes.get(0).path("barcode").asText());
+        assertEquals(variantA, codes.get(0).path("detailId").asInt());
+        assertEquals(productA, codes.get(0).path("productId").asInt());
+        assertEquals(10, codes.get(0).path("stockQuantity").asInt());
+        assertEquals(money(200_000), money(codes.get(0).path("price")));
+        assertEquals(403, get(API + "/barcodes", login(account("CUSTOMER", "Khach", "khach@thors.test"))).getStatus());
+    }
 }

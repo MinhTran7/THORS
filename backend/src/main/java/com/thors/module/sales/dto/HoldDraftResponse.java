@@ -1,5 +1,6 @@
 package com.thors.module.sales.dto;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 // holdSeconds: còn bao nhiêu giây thì hết giữ hàng (giỏ rỗng thì 0)
@@ -13,6 +14,7 @@ public record HoldDraftResponse(
         this(orderNumber, lines, 0);
     }
 
-    public record Line(int detailId, int quantity, int max) {
+    // max: số tối đa hóa đơn này bán được; price / originalPrice: giá sau khuyến mãi và giá gốc lúc giữ hàng
+    public record Line(int detailId, int quantity, int max, BigDecimal price, BigDecimal originalPrice) {
     }
 }

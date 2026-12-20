@@ -8,10 +8,10 @@ import { money } from '../utils';
 export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemove }) {
   const [qtyDraft, setQtyDraft] = useState({});
 
-  // Gõ số lượng xong (rời ô / Enter) thì cập nhật; giữ số vừa gõ trên ô cho đến khi server giữ hàng xong
-  async function commitQuantity(line) {
+  // Gõ số lượng xong (rời ô / Enter) thì cập nhật; giỏ đổi ngay nên bỏ luôn số đang gõ
+  function commitQuantity(line) {
     const qty = parseInt(qtyDraft[line.key], 10);
-    if (!isNaN(qty) && qty !== line.quantity) await onSetQuantity(line, qty);
+    if (!isNaN(qty) && qty !== line.quantity) onSetQuantity(line, qty);
     setQtyDraft((prev) => {
       const next = { ...prev };
       delete next[line.key];

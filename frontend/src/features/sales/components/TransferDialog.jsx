@@ -4,8 +4,25 @@ import { generateVietQrUrl } from 'utils/vietqr';
 import { C, NO_EFFECTS, outlineButtonSx, primaryButtonSx } from '../theme';
 import { money, transferMemo } from '../utils';
 
-// Mã QR chuyển khoản; chưa tạo được thì hiện nút tạo lại
-function QrBox({ transfer, onRetry, working }) {
+// Mã QR chuyển khoản; đang tạo thì hiện vòng chờ, chưa tạo được thì hiện nút tạo lại
+function QrBox({ transfer, creating, onRetry, working }) {
+  if (creating)
+    return (
+      <Box
+        sx={{
+          height: 287,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 1.5,
+          color: C.muted
+        }}
+      >
+        <CircularProgress size={32} sx={{ color: C.cyan }} />
+        <Typography sx={{ fontSize: 13.5 }}>Đang tạo mã QR...</Typography>
+      </Box>
+    );
   if (!transfer.link)
     return (
       <Box sx={{ py: 4, textAlign: 'center' }}>
@@ -37,8 +54,9 @@ function QrBox({ transfer, onRetry, working }) {
   );
 }
 
-// Popup chờ khách chuyển khoản: nút - để thu nhỏ, nút hủy để hủy QR nhưng vẫn giữ hàng, nút giả lập để chạy thử
-export default function TransferDialog({ order, working, onRetry, onCancel, onSimulate, onClose }) {
+// Popup chờ khách chuyển khoản: nút - để thu nhỏ, nút hủy để hủy QR nhưng vẫn giữ hàng, nút giả lập để chạy thử.
+// creating = true: đang tạo đơn và mã QR, chỉ hiện số tiền và vòng chờ
+export default function TransferDialog({ order, creating = false, amount, working, onRetry, onCancel, onSimulate, onClose }) {
   const { transfer } = order;
 
   return (
@@ -52,19 +70,23 @@ export default function TransferDialog({ order, working, onRetry, onCancel, onSi
       <Box sx={{ p: 2.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', mb: 1.5 }}>
           <Typography sx={{ fontSize: 16.5, fontWeight: 800, color: C.text }}>{order.label} · Chuyển khoản</Typography>
-          <IconButton size="small" title="Thu nhỏ" onClick={onClose} sx={{ ml: 'auto', color: C.muted }}>
-            <MinusOutlined style={{ fontSize: 13 }} />
-          </IconButton>
+          {!creating && (
+            <IconButton size="small" title="Thu nhỏ" onClick={onClose} sx={{ ml: 'auto', color: C.muted }}>
+              <MinusOutlined style={{ fontSize: 13 }} />
+            </IconButton>
+          )}
         </Box>
 
-        <QrBox transfer={transfer} onRetry={onRetry} working={working} />
+        <QrBox transfer={transfer} creating={creating} onRetry={onRetry} working={working} />
 
         <Box sx={{ textAlign: 'center', my: 2 }}>
-          <Typography sx={{ fontSize: 24, fontWeight: 800, color: C.text }}>{money(transfer.amount)}</Typography>
-          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, mt: 0.5, color: C.muted, fontSize: 13 }}>
-            <CircularProgress size={12} sx={{ color: C.cyan }} />
-            Đang chờ khách chuyển khoản
-          </Box>
+          <Typography sx={{ fontSize: 24, fontWeight: 800, color: C.text }}>{money(creating ? amount : transfer.amount)}</Typography>
+          {!creating && (
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, mt: 0.5, color: C.muted, fontSize: 13 }}>
+              <CircularProgress size={12} sx={{ color: C.cyan }} />
+              Đang chờ khách chuyển khoản
+            </Box>
+          )}
         </Box>
 
         {onSimulate && (
@@ -78,9 +100,11 @@ export default function TransferDialog({ order, working, onRetry, onCancel, onSi
             Giả lập thanh toán thành công
           </Button>
         )}
-        <Button fullWidth disabled={working} onClick={onCancel} sx={{ ...outlineButtonSx, height: 38, borderRadius: 2.5 }}>
-          Hủy thanh toán chuyển khoản
-        </Button>
+        {!creating && (
+          <Button fullWidth disabled={working} onClick={onCancel} sx={{ ...outlineButtonSx, height: 38, borderRadius: 2.5 }}>
+            Hủy thanh toán chuyển khoản
+          </Button>
+        )}
       </Box>
     </Dialog>
   );

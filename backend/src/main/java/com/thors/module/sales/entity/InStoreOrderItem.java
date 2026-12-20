@@ -22,25 +22,25 @@ public class InStoreOrderItem {
     @Column(name = "detail_id", nullable = false, updatable = false)
     private Integer detailId;
 
-    @Column(name = "quantity", nullable = false, updatable = false)
+    @Column(name = "quantity", nullable = false)
     private Integer quantity;
 
-    @Column(name = "unit_price", nullable = false, updatable = false)
+    @Column(name = "unit_price", nullable = false)
     private BigDecimal unitPrice;
 
-    @Column(name = "original_price", updatable = false)
+    @Column(name = "original_price")
     private BigDecimal originalPrice;
 
-    @Column(name = "promotion_id", updatable = false)
+    @Column(name = "promotion_id")
     private Integer promotionId;
 
-    @Column(name = "product_name_snapshot", nullable = false, updatable = false)
+    @Column(name = "product_name_snapshot", nullable = false)
     private String productName;
 
-    @Column(name = "size_snapshot", nullable = false, updatable = false)
+    @Column(name = "size_snapshot", nullable = false)
     private String size;
 
-    @Column(name = "color_snapshot", nullable = false, updatable = false)
+    @Column(name = "color_snapshot", nullable = false)
     private String color;
 
     @Column(name = "reserved_quantity", nullable = false)
@@ -80,6 +80,14 @@ public class InStoreOrderItem {
         return reservedQuantity;
     }
 
+    public BigDecimal unitPrice() {
+        return unitPrice;
+    }
+
+    public BigDecimal originalPrice() {
+        return originalPrice;
+    }
+
     // Thành tiền của dòng
     public BigDecimal total() {
         return unitPrice.multiply(BigDecimal.valueOf(quantity));
@@ -88,6 +96,18 @@ public class InStoreOrderItem {
     // Gắn dòng vào đơn
     void attach(InStoreOrder order) {
         this.order = order;
+    }
+
+    // Chép số lượng, giá và tên từ dòng mới cùng biến thể (JPA chỉ ghi các cột thật sự đổi)
+    void copyFrom(InStoreOrderItem line) {
+        quantity = line.quantity;
+        unitPrice = line.unitPrice;
+        originalPrice = line.originalPrice;
+        promotionId = line.promotionId;
+        productName = line.productName;
+        size = line.size;
+        color = line.color;
+        reservedQuantity = line.reservedQuantity;
     }
 
     // Bỏ giữ hàng của dòng
