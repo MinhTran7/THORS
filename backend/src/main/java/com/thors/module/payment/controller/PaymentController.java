@@ -1,25 +1,31 @@
 package com.thors.module.payment.controller;
 
+import com.thors.config.PublicUrls;
+import com.thors.module.account.entity.Account;
 import com.thors.module.payment.dto.CreatePaymentLinkRequest;
 import com.thors.module.payment.dto.PayOSWebhookPayload;
 import com.thors.module.payment.dto.PaymentLinkResponse;
 import com.thors.module.payment.service.PayOSService;
 import com.thors.security.SessionAccess;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+// Controller mỏng: chỉ lấy người đang đăng nhập rồi chuyển hết nghiệp vụ sang PayOSService (xem tổng quan luồng ở đó)
 @RestController
 @RequestMapping("/api/payment/payos")
 public class PaymentController {
 
     private final PayOSService payOSService;
     private final SessionAccess sessions;
+    private final PublicUrls publicUrls;
 
-    public PaymentController(PayOSService payOSService, SessionAccess sessions) {
+    public PaymentController(PayOSService payOSService, SessionAccess sessions, PublicUrls publicUrls) {
         this.payOSService = payOSService;
         this.sessions = sessions;
+        this.publicUrls = publicUrls;
     }
 
     /**
@@ -27,8 +33,13 @@ public class PaymentController {
      * Tạo link thanh toán VietQR / PayOS cho đơn hàng trực tuyến.
      */
     @PostMapping("/create-link")
-    public PaymentLinkResponse createPaymentLink(@Valid @RequestBody CreatePaymentLinkRequest req) {
-        return payOSService.createPaymentLink(sessions.current(), req);
+    public PaymentLinkResponse createPaymentLink(@Valid @RequestBody CreatePaymentLinkRequest req,
+            HttpServletRequest request) {
+        Account actor = sessions.current();
+        // Khách tự thanh toán trên trình duyệt: trả xong quay về đúng web đang mở (localhost hoặc tên miền).
+        // Owner / Family tạo link gửi khách qua Messenger: khách trả trên điện thoại nên giữ thors.frontend-url.
+        String frontendBase = "CUSTOMER".equals(actor.role()) ? publicUrls.baseFor(request, null) : null;
+        return payOSService.createPaymentLink(actor, req, frontendBase);
     }
 
     /**
