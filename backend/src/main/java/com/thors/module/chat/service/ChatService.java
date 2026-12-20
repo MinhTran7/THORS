@@ -38,8 +38,10 @@ public class ChatService {
 
     public static final String CUSTOMER = "CUSTOMER";
     public static final String STORE = "STORE";
-    /** Tin cửa hàng gửi tự động (chào, ngoài giờ, trả lời câu hỏi thường gặp); khách thấy như tin cửa hàng. */
+    /** Tin cửa hàng gửi tự động (chào, ngoài giờ); không phải câu trả lời cho khách. Khách thấy như tin cửa hàng. */
     public static final String AUTO = "AUTO";
+    /** Câu trả lời tự động khi khách bấm câu hỏi thường gặp; luôn đứng ngay sau tin hỏi mà nó đã trả lời. */
+    public static final String FAQ = "FAQ";
     private static final Set<String> STORE_ROLES = Set.of("OWNER", "FAMILY_MEMBER");
 
     static final int MAX_BODY = 2000;
@@ -189,7 +191,7 @@ public class ChatService {
         Conversation c = chats.findOrCreate(actor.id());
         long q = chats.insertMessage(c.id(), actor.id(), CUSTOMER, faq.question(), null, null, null);
         String answer = ChatAutoReply.ORDER_STATUS_FAQ.equals(faq.id()) ? orderStatusAnswer(actor.id()) : faq.answer();
-        long a = chats.insertMessage(c.id(), sender, AUTO, answer, null, null, null);
+        long a = chats.insertMessage(c.id(), sender, FAQ, answer, null, null, null);
         return chats.messages(c.id(), q - 1, 0, PAGE).stream()
                 .filter(m -> m.id() == q || m.id() == a)
                 .map(ChatService::hideStaffName)

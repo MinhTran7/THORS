@@ -15,7 +15,9 @@ import com.thors.module.chat.ai.GeminiChat;
 import com.thors.module.chat.ai.GeminiEmbeddings;
 import com.thors.module.chat.service.ChatBot;
 import com.thors.module.chat.service.ChatBotAccess;
+import com.thors.module.chat.service.ChatImageSearch;
 import com.thors.module.chat.service.ChatKnowledge;
+import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.thors.module.order.client.GhnClient;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.embedding.Embedding;
@@ -39,6 +41,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -55,13 +58,13 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
 
 /**
- * Integration test tab "Chat" (IT-CHAT-01..21) của Report-5.2_Integration Test: ChatController ↔ ChatService ↔
+ * Integration test tab "Chat" (IT-CHAT-01..23) của Report-5.2_Integration Test: ChatController ↔ ChatService ↔
  * ChatAutoReply / ChatBot (AiServices thật của LangChain4j + ChatTools thật) ↔ ChatKnowledge / MySqlEmbeddingStore ↔
  * ChatRepository ↔ DB.
  *
  * <p>Đồ giả (theo cột Procedure / Pre-conditions của sheet): Gemini chat là {@link ScriptedGemini} (trả lời theo kịch
  * bản: gọi đúng công cụ của ChatTools rồi trả lời từ kết quả công cụ), Gemini embedding là {@link FakeEmbeddings}
- * (vector túi từ), GHN API là GhnClient giả, Cloudinary là uploader giả. Các bước chạy theo lịch (đồng bộ kho tri thức,
+ * (vector túi từ), kết quả tìm bằng ảnh là {@link FakeImageSearch}, GHN API là GhnClient giả, Cloudinary là uploader giả. Các bước chạy theo lịch (đồng bộ kho tri thức,
  * đỡ lời khi khách chờ lâu) được gọi trực tiếp.
  */
 @Import({IntegrationTestBase.Fakes.class, ChatIntegrationTest.GeminiFakes.class})
@@ -81,6 +84,28 @@ class ChatIntegrationTest extends IntegrationTestBase {
         @Primary
         FakeEmbeddings fakeEmbeddings() {
             return new FakeEmbeddings();
+        }
+
+        @Bean
+        @Primary
+        FakeImageSearch fakeImageSearch() {
+            return new FakeImageSearch();
+        }
+    }
+
+    /** Tìm bằng ảnh giả: không tải ảnh từ Cloudinary, không chạy mô hình; ghi lại link ảnh và trả kết quả đã đặt sẵn. */
+    static class FakeImageSearch extends ChatImageSearch {
+        final List<String> urls = new CopyOnWriteArrayList<>();
+        volatile ImageSearchResult result;
+
+        FakeImageSearch() {
+            super(null);
+        }
+
+        @Override
+        public ImageSearchResult search(String imageUrl) {
+            urls.add(imageUrl);
+            return result;
         }
     }
 
@@ -127,6 +152,7 @@ class ChatIntegrationTest extends IntegrationTestBase {
 
         try {
             if (result == null) {
+                if (text.contains("[Khách gửi một ảnh]")) return call("search_by_image", "{}");
                 if (folded.contains("nhan vien")) return call("handoff_to_staff", "{\"reason\":\"Khách muốn gặp nhân viên\"}");
                 Matcher m = ORDER_NUMBER.matcher(text);
                 if (m.find()) return call("track_order", "{\"orderNumber\":\"" + m.group() + "\"}");
@@ -153,6 +179,9 @@ class ChatIntegrationTest extends IntegrationTestBase {
                     }
                     return AiMessage.from("Dạ shop có " + r.path("name").asText() + " còn màu " + String.join(", ", colors)
                             + ", giá " + price + " ạ.");
+                }
+                case "search_by_image" -> {
+                    return AiMessage.from("Dạ, " + r.path("images").get(0).path("message").asText());
                 }
                 case "track_order" -> {
                     if (r.has("error")) return AiMessage.from("Dạ, " + r.path("error").asText());
@@ -241,6 +270,7 @@ class ChatIntegrationTest extends IntegrationTestBase {
 
     @Autowired ScriptedGemini gemini;
     @Autowired FakeEmbeddings embeddings;
+    @Autowired FakeImageSearch imageSearch;
     @Autowired ChatBot bot;
     @Autowired ChatKnowledge knowledge;
 
@@ -416,7 +446,7 @@ class ChatIntegrationTest extends IntegrationTestBase {
         JsonNode pair = body(r);
         assertEquals(2, pair.size());
         assertEquals("CUSTOMER", pair.get(0).path("side").asText());
-        assertEquals("AUTO", pair.get(1).path("side").asText());
+        assertEquals("FAQ", pair.get(1).path("side").asText());
         assertTrue(pair.get(1).path("body").asText().contains("ORD-IT-601: đang được giao đến bạn (Giao Hàng Nhanh, mã vận đơn GHN601)"),
                 pair.get(1).toString());
     }
@@ -664,5 +694,56 @@ class ChatIntegrationTest extends IntegrationTestBase {
         assertTrue(bodies(customer.id(), "AUTO").get(0).startsWith("Cảm ơn bạn đã nhắn tin cho THORS!"));
         String event = settings(login(owner)).path("botLastEvent").asText();
         assertTrue(event.contains("lỗi") && event.contains("HTTP 400"), event);
+    }
+
+    @Test
+    @DisplayName("IT-CHAT-22: Câu hỏi thường gặp đã trả lời thì trợ lý không trả lời lại; tin hỏi trước đó vẫn được trả lời thay")
+    void itChat22() throws Exception {
+        knowledge.sync();
+        setting("chatBotMode", "AWAY");
+        setting("chatBotWaitMinutes", "2");
+        setting("chatOpenTime", "00:00");
+        setting("chatCloseTime", "00:00"); // mở cả ngày: trợ lý không trả lời ngay
+        var s = login(customer);
+        var start = ChatBotAccess.nowVn();
+        assertEquals(200, post("/api/chat/me/faq", Map.of("id", "faq-0"), s).getStatus());
+        ChatBotAccess.answerWaiting(bot, start.plusMinutes(3));
+        ChatBotAccess.drain(bot);
+        assertEquals(List.of("CUSTOMER", "FAQ"), sides(customer.id()));
+
+        say(s, "Cho mình hỏi đổi trả hàng thế nào?");
+        assertEquals(200, post("/api/chat/me/faq", Map.of("id", "faq-0"), s).getStatus());
+        ChatBotAccess.answerWaiting(bot, start.plusMinutes(4));
+        ChatBotAccess.drain(bot);
+        List<String> answers = bodies(customer.id(), "BOT");
+        assertEquals(1, answers.size(), sides(customer.id()) + " / " + bot.lastEvent());
+        assertTrue(answers.get(0).contains("3 ngày"), answers.get(0));
+    }
+
+    @Test
+    @DisplayName("IT-CHAT-23: Khách gửi ảnh, shop chưa có mẫu này thì trợ lý gửi thẻ mẫu gần giống")
+    void itChat23() throws Exception {
+        setting("chatBotMode", "ALWAYS");
+        imageSearch.urls.clear();
+        imageSearch.result = new ImageSearchResult("NOT_FOUND", "Shop chưa có mẫu này. Bạn có thể xem các sản phẩm khác bên dưới.",
+                null, null, List.of(new ImageSearchResult.Product(whiteTee, "Áo thun trắng basic", "Áo", null, null, null, 0.7, null)), "Áo");
+        var s = login(customer);
+        var up = send(multipart("/api/chat/upload").file(new MockMultipartFile("file", "anh.png", "image/png", png(50))), s);
+        assertEquals(200, up.getStatus(), up.getContentAsString());
+        String url = body(up).path("url").asText();
+        assertEquals(200, say(s, Map.of("imageUrl", url)).getStatus());
+        ChatBotAccess.drain(bot);
+
+        assertEquals(List.of(url), imageSearch.urls, "Tìm đúng ảnh khách vừa gửi");
+        JsonNode messages = thread(s);
+        assertEquals(List.of("CUSTOMER", "BOT", "BOT"), sides(customer.id()), bot.lastEvent());
+        assertEquals("Dạ, Shop chưa có mẫu này.", messages.get(1).path("body").asText());
+        assertTrue(messages.get(2).path("body").isNull(), "Tin thứ hai chỉ có thẻ sản phẩm");
+        assertEquals(whiteTee, messages.get(2).path("product").path("id").asInt());
+        assertEquals(150_000, messages.get(2).path("product").path("minPrice").asLong());
+
+        say(s, "Vậy à shop");
+        ChatBotAccess.drain(bot);
+        assertEquals(List.of("CUSTOMER", "BOT", "BOT", "CUSTOMER", "BOT"), sides(customer.id()), "Hỏi tiếp không gửi lại thẻ");
     }
 }

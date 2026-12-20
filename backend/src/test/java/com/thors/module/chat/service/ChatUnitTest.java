@@ -28,6 +28,8 @@ import com.thors.module.chat.repository.ChatRepository.Conversation;
 import com.thors.module.chat.repository.ChatRepository.RecentOrder;
 import com.thors.module.chat.repository.ChatRepository.Waiting;
 import com.thors.module.chat.repository.MySqlEmbeddingStore;
+import com.thors.module.imagesearch.service.ImageSearchResult;
+import com.thors.module.imagesearch.service.ImageSearchService;
 import com.thors.module.order.client.GhnClient;
 import com.thors.module.shop.repository.ShopRepository;
 import com.thors.module.website.WebsiteSettingRepository;
@@ -47,6 +49,7 @@ import dev.langchain4j.model.output.Response;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
@@ -74,7 +77,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * Unit test cho chức năng "Chat" (ChatService, ChatAutoReply, ChatBot, ChatKnowledge, ChatTools), viết theo sheet
- * "Chat" của Report-5.1_Unit Test (UTC-CHAT-001..156). Mỗi test mang đúng mã Test Case ID trong sheet.
+ * "Chat" của Report-5.1_Unit Test (UTC-CHAT-001..181). Mỗi test mang đúng mã Test Case ID trong sheet.
  */
 @DisplayName("Chat - Unit Test")
 class ChatUnitTest {
@@ -543,7 +546,7 @@ class ChatUnitTest {
             when(chats.findOrCreate(20)).thenReturn(conv5());
             when(chats.insertMessage(anyInt(), anyInt(), anyString(), any(), any(), any(), any())).thenReturn(130L, 131L);
             when(chats.messages(5, 129, 0, 40)).thenReturn(List.of(
-                    msg(130, "CUSTOMER", 20, "Nguyễn Văn A", "hỏi"), msg(131, "AUTO", 2, "Chủ Shop", "đáp")));
+                    msg(130, "CUSTOMER", 20, "Nguyễn Văn A", "hỏi"), msg(131, "FAQ", 2, "Chủ Shop", "đáp")));
         }
 
         @Test
@@ -552,7 +555,7 @@ class ChatUnitTest {
             askSetup();
             List<Message> out = service.askFaq(customer(), "faq-0");
             verify(chats).insertMessage(5, 20, "CUSTOMER", "Phí giao hàng bao nhiêu?", null, null, null);
-            verify(chats).insertMessage(5, 2, "AUTO",
+            verify(chats).insertMessage(5, 2, "FAQ",
                     "Phí giao hàng được tính theo địa chỉ và hiện ngay ở bước đặt hàng trước khi bạn xác nhận.", null, null, null);
             assertEquals(List.of(130L, 131L), out.stream().map(Message::id).toList());
             assertEquals(0, out.get(1).senderId());
@@ -564,7 +567,7 @@ class ChatUnitTest {
             askSetup();
             when(chats.activeOrders(20, 5)).thenReturn(List.of());
             service.askFaq(customer(), "orders");
-            verify(chats).insertMessage(5, 2, "AUTO", NO_ACTIVE_ORDER, null, null, null);
+            verify(chats).insertMessage(5, 2, "FAQ", NO_ACTIVE_ORDER, null, null, null);
         }
 
         @Test
@@ -1111,6 +1114,7 @@ class ChatUnitTest {
         ShopRepository shop;
         ChatKnowledge knowledge;
         GhnClient ghn;
+        ChatImageSearch images = mock(ChatImageSearch.class);
         ChatBot bot;
 
         @BeforeEach
@@ -1125,7 +1129,7 @@ class ChatUnitTest {
             when(chats.ready()).thenReturn(true);
             when(settings.botDailyLimit()).thenReturn(200);
             when(settings.workingHoursText()).thenReturn("08:00 – 22:00");
-            bot = new ChatBot(chats, settings, gemini, shop, knowledge, ghn);
+            bot = new ChatBot(chats, settings, gemini, shop, knowledge, ghn, images, mock(ChatWeather.class));
         }
 
         LocalDateTime utc(ZonedDateTime vn) {
@@ -1288,7 +1292,7 @@ class ChatUnitTest {
         @BeforeEach
         void data() {
             when(chats.storeSenderId()).thenReturn(Optional.of(2));
-            when(chats.messages(5, 0, 0, 12)).thenReturn(List.of(msg(100, "CUSTOMER", 20, "Nguyễn Văn A", "Áo 55 còn không?")));
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(msg(100, "CUSTOMER", 20, "Nguyễn Văn A", "Áo 55 còn không?")));
         }
 
         @Test
@@ -1315,7 +1319,7 @@ class ChatUnitTest {
         @Test
         @DisplayName("UTC-CHAT-110: Không có tin khách nào cần trả lời")
         void utc110() {
-            when(chats.messages(5, 0, 0, 12)).thenReturn(List.of(msg(100, "STORE", 2, "Chủ Shop", "Chào bạn")));
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(msg(100, "STORE", 2, "Chủ Shop", "Chào bạn")));
             bot.reply(conv5());
             verify(gemini, never()).model();
             verify(chats, never()).insertMessage(anyInt(), anyInt(), anyString(), any(), any(), any(), any());
@@ -1341,7 +1345,7 @@ class ChatUnitTest {
         @Test
         @DisplayName("UTC-CHAT-113: Bỏ tin cửa hàng đứng đầu, gộp tin liền nhau")
         void utc113() {
-            when(chats.messages(5, 0, 0, 12)).thenReturn(List.of(
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(
                     msg(1, "STORE", 2, "Chủ Shop", "chào"), msg(2, "CUSTOMER", 20, "A", "hỏi 1"),
                     msg(3, "CUSTOMER", 20, "A", "hỏi 2"), msg(4, "STORE", 2, "Chủ Shop", "đáp"),
                     msg(5, "CUSTOMER", 20, "A", "hỏi 3")));
@@ -1352,7 +1356,7 @@ class ChatUnitTest {
         @Test
         @DisplayName("UTC-CHAT-114: Lượt cuối không phải của khách")
         void utc114() {
-            when(chats.messages(5, 0, 0, 12)).thenReturn(List.of(
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(
                     msg(1, "CUSTOMER", 20, "A", "hỏi"), msg(2, "STORE", 2, "Chủ Shop", "đáp")));
             assertEquals(List.of(), bot.history(conv5()));
         }
@@ -1416,6 +1420,210 @@ class ChatUnitTest {
             CountDownLatch next = new CountDownLatch(1);
             bot.replyAsync(conv5(), next::countDown);
             assertTrue(next.await(3, TimeUnit.SECONDS));
+        }
+
+        Message image(long id) {
+            return new Message(id, "CUSTOMER", 20, "A", null, url(id), null, null, AT);
+        }
+
+        String url(long id) {
+            return "https://res.cloudinary.com/" + id + ".jpg";
+        }
+
+        Message card(long id, int productId) {
+            return new Message(id, "BOT", 2, "Chủ Shop", null, null, null, new ProductCard(productId, "Áo " + productId, null, 180000L), AT);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-157: Câu hỏi thường gặp đã trả lời không còn là tin chờ; tin hỏi trước đó vẫn chờ")
+        void utc157() {
+            Message q = msg(2, "CUSTOMER", 20, "A", "Phí ship?"), a = msg(3, "FAQ", 2, "Chủ Shop", "Theo địa chỉ");
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(q, a));
+            assertEquals(List.of(), bot.history(conv5()));
+
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(msg(1, "CUSTOMER", 20, "A", "Còn size M?"), q, a));
+            assertEquals(List.of(new ChatBot.Turn(true, "Phí ship?"), new ChatBot.Turn(false, "Theo địa chỉ"),
+                    new ChatBot.Turn(true, "Còn size M?")), bot.history(conv5()));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-158: Tin chỉ có thẻ sản phẩm không tính vào 12 tin gần nhất")
+        void utc158() {
+            List<Message> m = new ArrayList<>();
+            for (int i = 1; i <= 7; i++) {
+                m.add(msg(i * 10, "CUSTOMER", 20, "A", "hỏi " + i));
+                m.add(msg(i * 10 + 1, "BOT", 2, "Chủ Shop", "đáp " + i));
+                for (int k = 2; k <= 4; k++) m.add(card(i * 10 + k, 50 + k));
+            }
+            m.add(msg(80, "CUSTOMER", 20, "A", "hỏi 8"));
+            when(chats.messages(5, 0, 0, 48)).thenReturn(m);
+
+            List<ChatBot.Turn> turns = bot.history(conv5());
+            // 12 tin có chữ gần nhất là "đáp 2" .. "hỏi 8"; "đáp 2" đứng đầu bị bỏ vì không phải lượt của khách
+            assertEquals(11, turns.size());
+            assertEquals(new ChatBot.Turn(true, "hỏi 3"), turns.get(0));
+            assertEquals(new ChatBot.Turn(false, "đáp 3"), turns.get(1));
+            assertEquals(new ChatBot.Turn(true, "hỏi 8"), turns.get(10));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-159: Ảnh khách gửi gần nhất, dừng ở câu trả lời trước đó")
+        void utc159() {
+            List<Message> m = new ArrayList<>(List.of(image(1), msg(2, "BOT", 2, "Chủ Shop", "đáp"), image(3)));
+            assertEquals(List.of(url(3)), ChatBot.customerImages(m));
+            m.add(msg(4, "BOT", 2, "Chủ Shop", "có mẫu này"));
+            m.add(msg(5, "CUSTOMER", 20, "A", "còn size M không"));
+            assertEquals(List.of(url(3)), ChatBot.customerImages(m));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-160: Gửi 4 ảnh liền nhau chỉ lấy 3 ảnh mới nhất; không có ảnh thì rỗng")
+        void utc160() {
+            assertEquals(List.of(url(7), url(8), url(9)), ChatBot.customerImages(List.of(image(6), image(7), image(8), image(9))));
+            assertEquals(List.of(), ChatBot.customerImages(List.of(msg(1, "CUSTOMER", 20, "A", "chào shop"))));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-161: Nói chuyển nhân viên mà không gọi công cụ thì vẫn chuyển thật")
+        void utc161() {
+            when(gemini.model()).thenReturn(new FakeModel(r -> FakeModel.text(
+                    "Rất tiếc vì sự cố này ạ. Mình xin chuyển bộ phận nhân viên hỗ trợ ngay để giải quyết giúp bạn nhé.")));
+            bot.reply(conv5());
+            verify(chats).insertMessage(5, 2, "HANDOFF",
+                    "Mình đã chuyển câu hỏi của bạn cho nhân viên cửa hàng. Nhân viên sẽ trả lời bạn sớm nhất có thể nhé!",
+                    null, null, null);
+            verify(chats, never()).insertMessage(anyInt(), anyInt(), eq("BOT"), any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-162: Câu khẳng định đã / đang chuyển nhân viên")
+        void utc162() {
+            assertTrue(ChatBot.claimsHandoff("Mình chuyển thông tin cho nhân viên hỗ trợ bạn ngay nhé"));
+            assertTrue(ChatBot.claimsHandoff("Mình đã chuyển cho nhân viên, họ sẽ trả lời sớm nhất có thể."));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-163: Câu hỏi lại, đề nghị hoặc nói về nhân viên giao hàng không phải là chuyển")
+        void utc163() {
+            assertFalse(ChatBot.claimsHandoff("Bạn có muốn mình chuyển cho nhân viên không ạ?"));
+            assertFalse(ChatBot.claimsHandoff("Nếu bạn muốn, mình sẽ chuyển cho nhân viên nhé."));
+            assertFalse(ChatBot.claimsHandoff("Mình có thể chuyển bạn cho nhân viên."));
+            assertFalse(ChatBot.claimsHandoff("Mình thấy đơn đã chuyển cho nhân viên GHN rồi ạ."));
+            assertFalse(ChatBot.claimsHandoff("Đơn đã chuyển cho nhân viên giao hàng."));
+            assertFalse(ChatBot.claimsHandoff(null));
+        }
+
+        void imageNotFound() {
+            var p = new ImageSearchResult.Product(56, "Áo 56", "Áo", null, null, null, 0.7, null);
+            when(images.search(any())).thenReturn(
+                    new ImageSearchResult("NOT_FOUND", "Shop chưa có mẫu này.", null, null, List.of(p), "Áo"));
+            when(gemini.model()).thenReturn(new FakeModel(r -> FakeModel.afterTool(r)
+                    ? FakeModel.text("Shop chưa có mẫu này ạ") : FakeModel.tool(r, "search_by_image", null)));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-164: Không có đúng mẫu trong ảnh thì gửi thẻ các mẫu gần giống sau câu trả lời")
+        void utc164() {
+            imageNotFound();
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(image(1)));
+            bot.reply(conv5());
+            var order = inOrder(chats);
+            order.verify(chats).insertMessage(5, 2, "BOT", "Shop chưa có mẫu này ạ", null, null, null);
+            order.verify(chats).insertMessage(5, 2, "BOT", null, null, null, 56);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-165: Hỏi tiếp về ảnh cũ thì không gửi lại thẻ")
+        void utc165() {
+            imageNotFound();
+            when(chats.messages(5, 0, 0, 48)).thenReturn(List.of(image(1), msg(2, "BOT", 2, "Chủ Shop", "chưa có"),
+                    card(3, 56), msg(4, "CUSTOMER", 20, "A", "thật à")));
+            bot.reply(conv5());
+            verify(chats).insertMessage(5, 2, "BOT", "Shop chưa có mẫu này ạ", null, null, null);
+            verify(chats, never()).insertMessage(anyInt(), anyInt(), anyString(), isNull(), any(), any(), any());
+        }
+    }
+
+    // ================================================================== ChatWeather, ChatImageSearch
+
+    @Nested
+    @DisplayName("ChatWeather")
+    class Weather {
+        final ChatWeather weather = new ChatWeather();
+
+        @Test
+        @DisplayName("UTC-CHAT-166: Nhiều nơi trùng tên thì chọn nơi đông dân nhất")
+        void utc166() {
+            assertEquals("Hà Nội", ChatWeather.biggest(json("{\"results\":[{\"name\":\"Làng\"},"
+                    + "{\"name\":\"Hà Nội\",\"population\":8000000},{\"name\":\"Nơi nhỏ\",\"population\":5000}]}")).get("name").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-167: Không có kết quả hoặc chỉ có nơi không ghi số dân")
+        void utc167() {
+            assertNull(ChatWeather.biggest(json("{\"results\":[{\"name\":\"Thạch Thất\"}]}")));
+            assertNull(ChatWeather.biggest(json("{}")));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-168: Không có tên thành phố thì báo lỗi, không gọi dịch vụ")
+        void utc168() {
+            String error = "Không tìm thấy thành phố này. Hãy dùng tên thành phố lớn gần nhất, ví dụ Hà Nội, Vinh.";
+            assertEquals(error, weather.weather(null).get("error").asText());
+            assertEquals(error, weather.weather("   ").get("error").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-169: Tóm tắt thời tiết hiện tại và dự báo từng ngày")
+        void utc169() {
+            JsonNode r = weather.summary("Hà Nội", json("""
+                    {"current":{"temperature_2m":24.6,"apparent_temperature":26.4,"relative_humidity_2m":80,"weather_code":3},
+                     "daily":{"time":["2026-12-20","2026-12-21"],"weather_code":[0,63],"temperature_2m_max":[27.5,22.2],
+                              "temperature_2m_min":[18.4,16.6],"precipitation_probability_max":[5,90]}}"""));
+            assertEquals("Hà Nội", r.get("city").asText());
+            assertEquals(json("{\"weather\":\"Nhiều mây\",\"temperature_c\":25,\"feels_like_c\":26,\"humidity_percent\":80}").toString(),
+                    r.get("now").toString());
+            assertEquals(2, r.get("forecast").size());
+            JsonNode rain = r.get("forecast").get(1);
+            assertEquals("Thứ Hai 21/12/2026", rain.get("date").asText());
+            assertEquals("Mưa vừa", rain.get("weather").asText());
+            assertEquals(17, rain.get("min_c").asInt());
+            assertEquals(22, rain.get("max_c").asInt());
+            assertEquals(90, rain.get("rain_chance_percent").asInt());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-170: Đổi mã thời tiết WMO thành chữ")
+        void utc170() {
+            Map<Integer, String> expected = new LinkedHashMap<>();
+            expected.put(0, "Trời quang");
+            expected.put(2, "Ít mây");
+            expected.put(3, "Nhiều mây");
+            expected.put(48, "Sương mù");
+            expected.put(51, "Mưa phùn");
+            expected.put(61, "Mưa nhỏ");
+            expected.put(81, "Mưa vừa");
+            expected.put(65, "Mưa to");
+            expected.put(71, "Tuyết");
+            expected.put(99, "Mưa dông");
+            expected.put(-1, "Không rõ");
+            expected.put(100, "Không rõ");
+            expected.forEach((code, text) -> assertEquals(text, ChatWeather.describe(code), "mã " + code));
+        }
+    }
+
+    @Nested
+    @DisplayName("ChatImageSearch.search")
+    class ImageDownload {
+        @Test
+        @DisplayName("UTC-CHAT-171: Link ảnh không phải Cloudinary thì từ chối, không tải")
+        void utc171() {
+            ImageSearchService search = mock(ImageSearchService.class);
+            ChatImageSearch images = new ChatImageSearch(search);
+            api(400, "IMAGE_URL", "Ảnh không hợp lệ.", () -> images.search("https://example.com/a.jpg"));
+            api(400, "IMAGE_URL", "Ảnh không hợp lệ.", () -> images.search("http://res.cloudinary.com/a.jpg"));
+            api(400, "IMAGE_URL", "Ảnh không hợp lệ.", () -> images.search(null));
+            verifyNoInteractions(search);
         }
     }
 
@@ -1619,6 +1827,8 @@ class ChatUnitTest {
         ShopRepository shop;
         ChatKnowledge knowledge;
         GhnClient ghn;
+        ChatImageSearch images = mock(ChatImageSearch.class);
+        ChatWeather weather = mock(ChatWeather.class);
         ChatTools tools;
 
         @BeforeEach
@@ -1627,7 +1837,12 @@ class ChatUnitTest {
             shop = mock(ShopRepository.class);
             knowledge = mock(ChatKnowledge.class);
             ghn = mock(GhnClient.class);
-            tools = new ChatTools(chats, new ChatAutoReply(settingsRepo(Map.of())), shop, knowledge, ghn, 20);
+            tools = tools("https://res.cloudinary.com/x.jpg");
+        }
+
+        ChatTools tools(String... imageUrls) {
+            return new ChatTools(chats, new ChatAutoReply(settingsRepo(Map.of())), shop, knowledge, ghn, 20,
+                    images, List.of(imageUrls), weather);
         }
 
         ChatKnowledge.Hit hit(String key) {
@@ -1878,6 +2093,123 @@ class ChatUnitTest {
         void utc156() {
             assertEquals("", ChatTools.ghnTime("abc"));
             assertEquals("", ChatTools.ghnTime(null));
+        }
+
+        ImageSearchResult.Product found(int id) {
+            return new ImageSearchResult.Product(id, "Sản phẩm " + id, "Áo", null, new BigDecimal("180000"), new BigDecimal("200000"),
+                    0.9, List.of(new ImageSearchResult.ColorStock("Trắng", 3, true)));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-172: Tìm bằng ảnh: shop chưa có mẫu này thì chỉ gợi ý, tối đa 3 sản phẩm")
+        void utc172() {
+            when(images.search("https://res.cloudinary.com/x.jpg")).thenReturn(new ImageSearchResult("NOT_FOUND",
+                    "Shop chưa có mẫu này. Bạn có thể xem các sản phẩm khác bên dưới.", null, null,
+                    List.of(found(56), found(57), found(58), found(59)), "Áo"));
+            JsonNode r = json(tools.searchByImage()).get("images").get(0);
+            assertEquals("NOT_FOUND", r.get("status").asText());
+            assertEquals("Shop chưa có mẫu này.", r.get("message").asText());
+            assertEquals(3, r.get("similar_products").size());
+            assertEquals(56, r.get("similar_products").get(0).get("product_id").asInt());
+            assertEquals("180.000 ₫", r.get("similar_products").get(0).get("price_from").asText());
+            assertNull(tools.productCard());
+            assertEquals(List.of(56, 57, 58), tools.similarCards());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-173: Tìm bằng ảnh: có mẫu này thì gắn thẻ sản phẩm và tồn kho theo màu")
+        void utc173() {
+            when(images.search("https://res.cloudinary.com/x.jpg")).thenReturn(new ImageSearchResult("AVAILABLE",
+                    "Shop có mẫu này, còn hàng màu Trắng.", found(55), null, List.of(found(56)), "Áo"));
+            JsonNode r = json(tools.searchByImage()).get("images").get(0);
+            assertEquals("Shop có mẫu này, còn hàng màu Trắng.", r.get("message").asText());
+            assertEquals(55, r.get("product").get("product_id").asInt());
+            assertEquals("Trắng", r.get("product").get("colors").get(0).get("color").asText());
+            assertEquals(3, r.get("product").get("colors").get(0).get("available").asInt());
+            assertEquals(55, tools.productCard());
+            assertEquals(List.of(), tools.similarCards());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-174: Tìm bằng ảnh: một ảnh lỗi thì chỉ ảnh đó báo error, ảnh kia vẫn có kết quả")
+        void utc174() {
+            tools = tools("https://res.cloudinary.com/1.jpg", "https://res.cloudinary.com/2.jpg");
+            when(images.search("https://res.cloudinary.com/1.jpg"))
+                    .thenThrow(new ApiException(502, "IMAGE_DOWNLOAD", "Không tải được ảnh khách gửi."));
+            when(images.search("https://res.cloudinary.com/2.jpg")).thenReturn(new ImageSearchResult("AVAILABLE",
+                    "Shop có mẫu này, còn hàng màu Trắng.", found(55), null, List.of(), "Áo"));
+            JsonNode r = json(tools.searchByImage()).get("images");
+            assertEquals(2, r.size());
+            assertEquals("Không tải được ảnh khách gửi.", r.get(0).get("error").asText());
+            assertFalse(r.get(1).has("error"));
+            assertEquals(55, tools.productCard());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-175: Tìm bằng ảnh khi khách chưa gửi ảnh")
+        void utc175() {
+            tools = tools();
+            assertEquals("Khách chưa gửi ảnh nào gần đây.", json(tools.searchByImage()).get("error").asText());
+            verifyNoInteractions(images);
+        }
+
+        void searched() {
+            when(knowledge.search(any(), any(), anyInt())).thenReturn(List.of(hit("55"), hit("56"), hit("57"), hit("58")));
+            for (int id = 55; id <= 58; id++) product(id, 180000);
+            tools.searchProducts("áo khoác", null);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-176: Gửi thẻ các sản phẩm được nêu tên trong câu trả lời")
+        void utc176() {
+            searched();
+            assertEquals(List.of(56), tools.foundCards("Bạn xem sản phẩm 56 nhé"));
+            assertEquals(List.of(55, 58), tools.foundCards("Shop có Sản phẩm 58 và Sản phẩm 55 ạ"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-177: Chỉ nói \"bên dưới\" mà không nêu tên thì gửi 3 sản phẩm đầu")
+        void utc177() {
+            searched();
+            assertEquals(List.of(55, 56, 57), tools.foundCards("Bạn có thể tham khảo các sản phẩm ở bên dưới nha."));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-178: Câu trả lời không giới thiệu sản phẩm nào thì không gửi thẻ")
+        void utc178() {
+            searched();
+            assertEquals(List.of(), tools.foundCards("Shop chưa có áo phao ạ."));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-179: Tên sản phẩm này nằm trong tên sản phẩm kia thì chỉ gửi đúng sản phẩm được nêu")
+        void utc179() {
+            when(shop.findProducts(eq("áo thun"), isNull(), isNull(), eq(0), eq(12))).thenReturn(List.of(
+                    named(1, "Áo Thun"), named(2, "Áo Thun Basic")));
+            tools.searchProducts("áo thun", null);
+            assertEquals(List.of(2), tools.foundCards("Bạn xem Áo Thun Basic nhé"));
+            assertEquals(List.of(1), tools.foundCards("Bạn xem Áo Thun nhé"));
+            assertEquals(List.of(1, 2), tools.foundCards("Shop có Áo Thun Basic và Áo Thun ạ"));
+        }
+
+        Map<String, Object> named(long id, String name) {
+            Map<String, Object> r = new HashMap<>(row(id, 100000));
+            r.put("productName", name);
+            return r;
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-180: Xem thời tiết một thành phố")
+        void utc180() {
+            when(weather.weather("Hà Nội")).thenReturn(JSON.createObjectNode().put("city", "Hà Nội"));
+            assertEquals("{\"city\":\"Hà Nội\"}", tools.getWeather("Hà Nội"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-181: Dịch vụ thời tiết lỗi thì báo error, không hỏng lượt trả lời")
+        void utc181() {
+            when(weather.weather("Hà Nội")).thenThrow(new IllegalStateException("Open-Meteo trả lỗi HTTP 500"));
+            assertEquals("{\"error\":\"Không lấy được dữ liệu\"}", tools.getWeather("Hà Nội"));
         }
     }
 }

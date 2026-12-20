@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Badge, Box, IconButton, Paper } from '@mui/material';
-import { CloseOutlined, MessageOutlined } from '@ant-design/icons';
+import { CloseOutlined, ExpandAltOutlined, MessageOutlined, ShrinkOutlined } from '@ant-design/icons';
 import useSWR, { useSWRConfig } from 'swr';
 import { C, SANS } from 'features/shop/storeTheme';
 import ChatThread from './ChatThread';
@@ -18,6 +18,42 @@ const STORE_PALETTE = {
   accent: C.primary
 };
 
+// Kích thước khung chat trên máy tính (điện thoại luôn chiếm gần hết màn hình); nhớ lại ở trình duyệt của khách
+const SIZE_KEY = 'thors-chat-size';
+const DEFAULT_SIZE = { width: 360, height: 520 };
+const MIN_SIZE = { width: 320, height: 380 };
+const MARGIN = 48; // chừa 24px mỗi bên màn hình
+
+const clampSize = ({ width, height }) => ({
+  width: Math.round(Math.max(MIN_SIZE.width, Math.min(width, window.innerWidth - MARGIN))),
+  height: Math.round(Math.max(MIN_SIZE.height, Math.min(height, window.innerHeight - MARGIN)))
+});
+
+const savedSize = () => {
+  try {
+    const s = JSON.parse(localStorage.getItem(SIZE_KEY));
+    if (Number.isFinite(s?.width) && Number.isFinite(s?.height)) return { width: s.width, height: s.height };
+  } catch {
+    // không đọc được thì dùng kích thước mặc định
+  }
+  return DEFAULT_SIZE;
+};
+
+const saveSize = (size) => {
+  try {
+    localStorage.setItem(SIZE_KEY, JSON.stringify(size));
+  } catch {
+    // trình duyệt chặn lưu thì chỉ giữ tới khi tải lại trang
+  }
+};
+
+// Khung neo ở góc phải dưới nên kéo từ cạnh trái, cạnh trên hoặc góc trái trên
+const HANDLES = [
+  { key: 'left', x: 1, y: 0, sx: { left: 0, top: 18, bottom: 0, width: 8, cursor: 'ew-resize' } },
+  { key: 'top', x: 0, y: 1, sx: { top: 0, left: 18, right: 0, height: 6, cursor: 'ns-resize' } },
+  { key: 'corner', x: 1, y: 1, sx: { top: 0, left: 0, width: 18, height: 18, cursor: 'nwse-resize' } }
+];
+
 /**
  * Khung chat "Liên hệ người bán" của khách: nút tròn ở góc phải dưới (kèm số tin cửa hàng gửi chưa đọc),
  * bấm vào mở khung chat. Nơi khác mở bằng openCustomerChat({ orderId, orderNumber } | { productId, productName })
@@ -28,6 +64,36 @@ export default function CustomerChatWidget() {
   const { mutate } = useSWRConfig();
   const [open, setOpen] = useState(false);
   const [context, setContext] = useState(null);
+  const [size, setSize] = useState(savedSize);
+  const dragRef = useRef(null);
+  const large = size.width > DEFAULT_SIZE.width || size.height > DEFAULT_SIZE.height;
+
+  const startResize = (handle) => (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { handle, x: e.clientX, y: e.clientY, from: clampSize(size) };
+  };
+  const onResize = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    setSize(
+      clampSize({
+        width: d.from.width + d.handle.x * (d.x - e.clientX),
+        height: d.from.height + d.handle.y * (d.y - e.clientY)
+      })
+    );
+  };
+  const endResize = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    saveSize(size);
+  };
+  const toggleSize = () => {
+    const next = large ? DEFAULT_SIZE : clampSize({ width: 560, height: 760 });
+    setSize(next);
+    saveSize(next);
+  };
 
   useOpenChatListener(
     useCallback((detail) => {
@@ -54,8 +120,9 @@ export default function CustomerChatWidget() {
           role="dialog"
           aria-label="Chat với cửa hàng"
           sx={{
-            width: { xs: 'calc(100vw - 24px)', sm: 360 },
-            height: { xs: 'min(560px, calc(100vh - 24px))', sm: 520 },
+            position: 'relative',
+            width: { xs: 'calc(100vw - 24px)', sm: `min(${size.width}px, calc(100vw - ${MARGIN}px))` },
+            height: { xs: 'min(560px, calc(100vh - 24px))', sm: `min(${size.height}px, calc(100vh - ${MARGIN}px))` },
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
@@ -63,12 +130,33 @@ export default function CustomerChatWidget() {
             border: `1px solid ${C.line}`
           }}
         >
+          {/* Kéo cạnh trái / cạnh trên / góc trái trên để đổi kích thước */}
+          {HANDLES.map((h) => (
+            <Box
+              key={h.key}
+              data-chat-resize={h.key}
+              onPointerDown={startResize(h)}
+              onPointerMove={onResize}
+              onPointerUp={endResize}
+              onPointerCancel={endResize}
+              sx={{ display: { xs: 'none', sm: 'block' }, position: 'absolute', zIndex: 2, touchAction: 'none', ...h.sx }}
+            />
+          ))}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1.25, bgcolor: C.primary, color: '#FFFFFF' }}>
             <MessageOutlined />
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <Box sx={{ fontSize: 15, fontWeight: 600 }}>Chat với cửa hàng</Box>
               <Box sx={{ fontSize: 11.5, opacity: 0.85 }}>Cửa hàng sẽ trả lời sớm nhất có thể</Box>
             </Box>
+            <IconButton
+              size="small"
+              aria-label={large ? 'Thu nhỏ khung chat' : 'Phóng to khung chat'}
+              title={large ? 'Thu nhỏ' : 'Phóng to'}
+              onClick={toggleSize}
+              sx={{ display: { xs: 'none', sm: 'inline-flex' }, color: '#FFFFFF' }}
+            >
+              {large ? <ShrinkOutlined /> : <ExpandAltOutlined />}
+            </IconButton>
             <IconButton size="small" aria-label="Đóng khung chat" onClick={() => setOpen(false)} sx={{ color: '#FFFFFF' }}>
               <CloseOutlined />
             </IconButton>

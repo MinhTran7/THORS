@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  *  - 0,808 (match-threshold) .. 0,85: "có sản phẩm khá giống" (SIMILAR), không khẳng định cùng mẫu.
  *    Lý do: dép xám trơn (shop không bán) được 0,834 với Dép Bánh Mì; nâng hẳn ngưỡng lên thì mất nhiều ảnh đúng.
  *  - < 0,808: chưa có mẫu này.
- *  - < 0,808 và loại hàng AI đoán trong ảnh (mũ, giày, balo...) không phải danh mục gốc nào của shop: NOT_SOLD
+ *  - < 0,808 và loại hàng AI đoán trong ảnh (mũ, giày, balo...) không phải danh mục nào của shop: NOT_SOLD
  *    "Shop chưa bán loại sản phẩm này", không gợi ý gì (trước đây lấy danh mục của sản phẩm hạng 1, nên ảnh mũ
  *    bị gợi ý toàn áo. Thử nghiệm 11/12/2026, accessory_test.py: 24/24 ảnh đồ không bán trên shop thors_v4).
  *  - Còn lại trả kèm các sản phẩm gần giống cùng danh mục gốc (Áo / Quần...) với loại hàng trong ảnh.
@@ -158,9 +158,12 @@ public class ImageSearchService {
         }
         // Gợi ý chỉ lấy sản phẩm cùng danh mục gốc (chụp dép thì gợi ý dép, không gợi ý áo).
         ProductRoot root = suggestionRoot(best, matched, roots, typeGuess);
+        // Loại hàng nằm dưới một danh mục gốc chung (thắt lưng trong "Phụ Kiện"): chỉ gợi ý đúng loại đó
+        boolean subType = !matched && typeGuess != null && root != null && isSubType(typeGuess.type(), roots);
         List<ProductScore> picked = visible.stream()
                 .skip(matched ? 1 : 0)
-                .filter(s -> roots.get(s.productId()).rootCategoryId() == root.rootCategoryId())
+                .filter(s -> subType ? isType(typeGuess.type(), roots.get(s.productId()))
+                        : roots.get(s.productId()).rootCategoryId() == root.rootCategoryId())
                 // Không khớp: giao diện đưa gợi ý đầu tiên lên khung "Gần giống nhất", nên lấy thêm 1 cho đủ số gợi ý bên dưới
                 .limit(props.getSuggestions() + (matched ? 0 : 1))
                 .toList();
@@ -172,7 +175,8 @@ public class ImageSearchService {
                 .filter(s -> cards.containsKey(s.productId()))
                 .map(s -> card(cards.get(s.productId()), s.score(), null))
                 .toList();
-        String category = root == null || root.rootCategoryName().isBlank() ? null : root.rootCategoryName();
+        String category = subType ? typeGuess.type()
+                : root == null || root.rootCategoryName().isBlank() ? null : root.rootCategoryName();
         if (!matched || !cards.containsKey(best.productId())) {
             return new ImageSearchResult("NOT_FOUND",
                     suggestions.isEmpty() ? "Shop chưa có mẫu này."
@@ -203,10 +207,28 @@ public class ImageSearchService {
         return new ImageSearchResult(d.status(), d.message(), card(bestCard, best.score(), colorStocks), detected, suggestions, category);
     }
 
-    /** Shop có danh mục gốc trùng tên loại hàng AI đoán (so không phân biệt hoa thường / dấu như ProductGroup.fold). */
+    /**
+     * Shop có sản phẩm thuộc loại hàng AI đoán: trùng tên danh mục gốc, hoặc một danh mục con bắt đầu bằng tên loại
+     * ("Thắt Lưng Nam" trong "Phụ Kiện" là Thắt Lưng). So không phân biệt hoa thường / dấu như ProductGroup.fold.
+     */
     private static boolean shopSells(String type, Map<Integer, ProductRoot> roots) {
+        return isRootType(type, roots) || isSubType(type, roots);
+    }
+
+    private static boolean isRootType(String type, Map<Integer, ProductRoot> roots) {
         String guessed = ProductGroup.fold(type);
         return roots.values().stream().anyMatch(r -> ProductGroup.fold(r.rootCategoryName()).equals(guessed));
+    }
+
+    /** Loại hàng không phải danh mục gốc nhưng có trong danh mục con. */
+    private static boolean isSubType(String type, Map<Integer, ProductRoot> roots) {
+        return !isRootType(type, roots) && roots.values().stream().anyMatch(r -> isType(type, r));
+    }
+
+    private static boolean isType(String type, ProductRoot product) {
+        String guessed = ProductGroup.fold(type);
+        return product.categoryNames().stream().map(ProductGroup::fold)
+                .anyMatch(n -> n.equals(guessed) || n.startsWith(guessed + " "));
     }
 
     /**

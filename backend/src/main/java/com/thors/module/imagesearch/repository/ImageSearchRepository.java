@@ -44,8 +44,15 @@ public class ImageSearchRepository {
                 (rs, i) -> new CatalogImage(rs.getLong("media_id"), rs.getInt("product_id"), rs.getString("url")));
     }
 
-    /** Danh mục gốc (cấp trên cùng, vd "Dép", "Balo") của một sản phẩm. */
-    public record ProductRoot(int productId, int rootCategoryId, String rootCategoryName) {}
+    /**
+     * Danh mục gốc (cấp trên cùng, vd "Dép", "Balo") của một sản phẩm. categoryNames: tên mọi cấp danh mục của sản phẩm,
+     * từ danh mục của nó lên đến gốc (vd "Thắt Lưng Nam", "Phụ Kiện").
+     */
+    public record ProductRoot(int productId, int rootCategoryId, String rootCategoryName, List<String> categoryNames) {
+        public ProductRoot(int productId, int rootCategoryId, String rootCategoryName) {
+            this(productId, rootCategoryId, rootCategoryName, List.of(rootCategoryName));
+        }
+    }
 
     /**
      * Danh mục gốc của mọi sản phẩm còn hiện trên web. Danh mục có thể lồng nhiều cấp
@@ -69,10 +76,12 @@ public class ImageSearchRepository {
         List<ProductRoot> out = new ArrayList<>();
         jdbcTemplate.query("SELECT p.product_id, p.category_id FROM product p WHERE " + VISIBLE, rs -> {
             int root = rs.getInt("category_id");
+            List<String> names = new ArrayList<>(List.of(name.getOrDefault(root, "")));
             for (int depth = 0; depth < 10 && parent.containsKey(root); depth++) {
                 root = parent.get(root);
+                names.add(name.getOrDefault(root, ""));
             }
-            out.add(new ProductRoot(rs.getInt("product_id"), root, name.getOrDefault(root, "")));
+            out.add(new ProductRoot(rs.getInt("product_id"), root, name.getOrDefault(root, ""), List.copyOf(names)));
         });
         return out;
     }
