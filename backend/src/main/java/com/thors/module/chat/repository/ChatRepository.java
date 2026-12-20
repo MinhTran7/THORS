@@ -6,6 +6,8 @@ import com.thors.module.chat.dto.ChatViews.ConversationSummary;
 import com.thors.module.chat.dto.ChatViews.Message;
 import com.thors.module.chat.dto.ChatViews.OrderCard;
 import com.thors.module.chat.dto.ChatViews.ProductCard;
+import com.thors.module.promotion.service.PricingService;
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -17,6 +19,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
@@ -33,9 +38,11 @@ public class ChatRepository {
     public record Conversation(int id, int customerId, long customerLastReadId, long storeLastReadId) {}
 
     private final JdbcTemplate db;
+    private final PricingService pricing;
 
-    public ChatRepository(JdbcTemplate db) {
+    public ChatRepository(JdbcTemplate db, PricingService pricing) {
         this.db = db;
+        this.pricing = pricing;
     }
 
     /** Bảng chat_message luôn có trong schema v4 (giữ hàm để ChatService / ChatBot và test không phải đổi). */
@@ -149,7 +156,9 @@ public class ChatRepository {
                         args.toArray());
         if (afterId <= 0) rows = reversed(rows);
 
-        Map<Integer, OrderCard> orders = orderCards(rows.stream().map(Row::orderId).filter(id -> id != null).toList());
+        Map<String, Integer> orderIds = orderIdsIn(conversationId, rows.stream().map(Row::body).toList());
+        Map<Integer, OrderCard> orders = orderCards(
+                Stream.concat(rows.stream().map(Row::orderId).filter(id -> id != null), orderIds.values().stream()).toList());
         Map<Integer, ProductCard> products =
                 productCards(rows.stream().map(Row::productId).filter(id -> id != null).toList());
         return rows.stream()
@@ -157,8 +166,37 @@ public class ChatRepository {
                         r.id(), r.side(), r.senderId(), r.senderName(), r.body(), r.imageUrl(),
                         r.orderId() == null ? null : orders.get(r.orderId()),
                         r.productId() == null ? null : products.get(r.productId()),
-                        r.createdAt()))
+                        r.createdAt(),
+                        orderNumbers(r.body()).stream()
+                                .filter(orderIds::containsKey)
+                                .map(n -> orders.get(orderIds.get(n)))
+                                .toList()))
                 .toList();
+    }
+
+    /** Mã đơn online viết trong tin nhắn, ví dụ ORD-20261220-CAB3B8. */
+    private static final Pattern ORDER_NUMBER = Pattern.compile("\\bORD-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*");
+
+    /** Các mã đơn trong một tin, theo thứ tự xuất hiện, không trùng. */
+    private static List<String> orderNumbers(String body) {
+        return body == null ? List.of() : ORDER_NUMBER.matcher(body).results().map(MatchResult::group).distinct().toList();
+    }
+
+    /** Mã đơn được nhắc trong các tin -> id đơn; chỉ gồm đơn online của chính khách trong cuộc trò chuyện. */
+    private Map<String, Integer> orderIdsIn(int customerId, List<String> bodies) {
+        Map<String, Integer> out = new HashMap<>();
+        List<String> numbers = bodies.stream().flatMap(b -> orderNumbers(b).stream()).distinct().toList();
+        if (numbers.isEmpty()) return out;
+        List<Object> args = new ArrayList<>(List.of(customerId));
+        args.addAll(numbers);
+        db.query(
+                "SELECT order_id, order_number FROM orders WHERE user_id = ? AND order_type = 'Online' AND order_number IN ("
+                        + String.join(",", Collections.nCopies(numbers.size(), "?")) + ")",
+                rs -> {
+                    out.put(rs.getString("order_number"), rs.getInt("order_id"));
+                },
+                args.toArray());
+        return out;
     }
 
     /** Còn tin cũ hơn messageId không. */
@@ -400,6 +438,14 @@ public class ChatRepository {
                 .findFirst();
     }
 
+    /** Mã các yêu cầu trả hàng thuộc đơn của khách, mới nhất trước. */
+    public List<Integer> returnRequestIds(int customerId, int limit) {
+        return db.queryForList(
+                "SELECT rr.return_request_id FROM return_request rr JOIN orders o ON o.order_id = rr.order_id"
+                        + " WHERE o.user_id = ? ORDER BY rr.requested_at DESC, rr.return_request_id DESC LIMIT ?",
+                Integer.class, customerId, limit);
+    }
+
     public List<ActiveOrder> activeOrders(int customerId, int limit) {
         return db.query(
                 "SELECT o.order_number, o.order_status, o.order_date, s.carrier, s.tracking_number FROM orders o" + SHIP_JOIN
@@ -465,25 +511,27 @@ public class ChatRepository {
         return out;
     }
 
+    /** Thẻ sản phẩm; minPrice đã trừ khuyến mãi đang chạy, để khớp với giá trợ lý AI nói. */
     private Map<Integer, ProductCard> productCards(Collection<Integer> ids) {
         Map<Integer, ProductCard> out = new HashMap<>();
         if (ids.isEmpty()) return out;
         List<Integer> distinct = ids.stream().distinct().toList();
         String in = String.join(",", Collections.nCopies(distinct.size(), "?"));
+        var prices = pricing.quoter();
         db.query(
                 "SELECT p.product_id, p.product_name,"
                         + " (SELECT MIN(pd.price) FROM product_detail pd WHERE pd.product_id = p.product_id) AS min_price, "
                         + productImage("p.product_id") + " AS image_url"
                         + " FROM product p WHERE p.product_id IN (" + in + ")",
                 rs -> {
-                    Object price = rs.getObject("min_price");
+                    BigDecimal price = rs.getBigDecimal("min_price");
                     out.put(
                             rs.getInt("product_id"),
                             new ProductCard(
                                     rs.getInt("product_id"),
                                     rs.getString("product_name"),
                                     rs.getString("image_url"),
-                                    price == null ? null : ((Number) price).longValue()));
+                                    price == null ? null : prices.apply(rs.getInt("product_id"), price).price().longValue()));
                 },
                 distinct.toArray());
         return out;

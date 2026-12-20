@@ -8,10 +8,12 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.thors.module.order.client.GhnClient;
 import com.thors.module.order.repository.OrderRepository;
+import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.shop.repository.ShopRepository;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -19,6 +21,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +56,8 @@ public class ChatTools {
     private final List<String> imageUrls;
 
     private final ChatWeather weather;
+    private final ChatSizeAdvice sizes;
+    private final ChatShopping shopping;
 
     private volatile Integer productCard;
     private volatile boolean handedOff;
@@ -63,7 +68,7 @@ public class ChatTools {
     private record Found(String name, boolean inStock) {}
 
     public ChatTools(ChatRepository chats, ChatAutoReply settings, ShopRepository shop, ChatKnowledge knowledge, GhnClient ghn, int customerId,
-            ChatImageSearch images, List<String> imageUrls, ChatWeather weather) {
+            ChatImageSearch images, List<String> imageUrls, ChatWeather weather, ChatSizeAdvice sizes, ChatShopping shopping) {
         this.chats = chats;
         this.settings = settings;
         this.shop = shop;
@@ -73,6 +78,8 @@ public class ChatTools {
         this.images = images;
         this.imageUrls = imageUrls;
         this.weather = weather;
+        this.sizes = sizes;
+        this.shopping = shopping;
     }
 
     /** Sản phẩm xem gần nhất bằng get_product, hoặc tìm được bằng ảnh khách gửi (gắn thẻ vào câu trả lời); null = không có. */
@@ -170,6 +177,53 @@ public class ChatTools {
         return run("get_weather", () -> weather.weather(city));
     }
 
+    @Tool(name = "get_my_measurements", value = "Xem số đo cơ thể chính khách đang chat đã lưu ở mục \"Số đo của tôi\": giới tính, chiều cao, cân nặng, vòng ngực / eo / hông, chiều dài bàn chân, kiểu mặc (ôm / vừa / rộng).")
+    public String getMyMeasurements() {
+        return run("get_my_measurements", () -> sizes.measurements(customerId));
+    }
+
+    @Tool(name = "suggest_size", value = "Gợi ý size của một sản phẩm và xem bảng size của sản phẩm đó. Tự dùng số đo khách đã lưu; chỉ truyền số đo khi khách nói trong chat (ví dụ \"cao 1m70 nặng 60kg\", hoặc hỏi mua cho người khác).")
+    public String suggestSize(
+            @P("Mã sản phẩm (product_id) lấy từ search_products hoặc thẻ sản phẩm khách gửi") Integer productId,
+            @P(value = "Chiều cao (cm) khách nói", required = false) Double heightCm,
+            @P(value = "Cân nặng (kg) khách nói", required = false) Double weightKg,
+            @P(value = "Vòng ngực (cm) khách nói", required = false) Double chestCm,
+            @P(value = "Vòng eo (cm) khách nói", required = false) Double waistCm,
+            @P(value = "Vòng hông (cm) khách nói", required = false) Double hipCm,
+            @P(value = "Chiều dài bàn chân (cm) khách nói", required = false) Double footCm) {
+        if (productId != null && productId > 0) productCard = productId;
+        return run("suggest_size", () -> sizes.suggest(customerId, productId == null ? 0 : productId,
+                new ChatSizeAdvice.Given(heightCm, weightKg, chestCm, waistCm, hipCm, footCm)));
+    }
+
+    @Tool(name = "get_promotions", value = "Xem khuyến mãi của cửa hàng: mã giảm giá khách đang chat còn dùng được (mức giảm, đơn tối thiểu, hạn) và các đợt giảm giá sản phẩm đang chạy kèm sản phẩm.")
+    public String getPromotions() {
+        return run("get_promotions", () -> {
+            ObjectNode r = shopping.promotions(customerId);
+            r.path("product_sales").forEach(s -> s.path("products").forEach(this::remember));
+            return r;
+        });
+    }
+
+    @Tool(name = "get_my_cart", value = "Xem giỏ hàng của chính khách đang chat: sản phẩm, màu / size, số lượng, giá đã trừ khuyến mãi, món hết hàng, tạm tính, và mã giảm giá dùng được với giỏ này (saves = số tiền giảm, need_more = còn thiếu bao nhiêu để dùng mã).")
+    public String getMyCart() {
+        return run("get_my_cart", () -> {
+            ObjectNode r = shopping.cart(customerId);
+            r.path("items").forEach(this::remember);
+            return r;
+        });
+    }
+
+    @Tool(name = "get_my_returns", value = "Xem các yêu cầu trả hàng của chính khách đang chat: trạng thái, sản phẩm, việc khách cần làm tiếp, lý do từ chối, số tiền đã hoàn.")
+    public String getMyReturns() {
+        return run("get_my_returns", () -> shopping.returns(customerId));
+    }
+
+    /** Ghi nhớ sản phẩm (product_id, name, in_stock) để gửi thẻ khi câu trả lời nêu tên. */
+    private void remember(com.fasterxml.jackson.databind.JsonNode p) {
+        found.putIfAbsent(p.path("product_id").asInt(), new Found(p.path("name").asText(), p.path("in_stock").asBoolean()));
+    }
+
     /** IMMEDIATE: chuyển xong thì dừng luôn, không gọi lại mô hình; ChatBot gửi tin HANDOFF cho khách. */
     @Tool(name = "handoff_to_staff", value = "Chuyển cuộc trò chuyện cho nhân viên cửa hàng (khách muốn gặp người thật, khiếu nại, xin giảm giá, hoặc câu hỏi bạn không trả lời được).", returnBehavior = ReturnBehavior.IMMEDIATE)
     public String handoffToStaff(@P(value = "Lý do chuyển, ngắn gọn", required = false) String reason) {
@@ -195,6 +249,7 @@ public class ChatTools {
      */
     ObjectNode searchProductsJson(String query, Long maxPrice) {
         ArrayNode out = JSON.createArrayNode();
+        var prices = shopping.prices();
         java.util.Set<Long> seen = new java.util.HashSet<>();
 
         List<ChatKnowledge.Hit> hits;
@@ -220,7 +275,7 @@ public class ChatTools {
             if (variants.isEmpty()) continue;
             long min = Long.MAX_VALUE, max = 0, stock = 0;
             for (Map<String, Object> v : variants) {
-                long price = number(v.get("price"));
+                long price = salePrice(prices, id, v.get("price"));
                 min = Math.min(min, price);
                 max = Math.max(max, price);
                 stock += number(v.get("stock"));
@@ -243,10 +298,10 @@ public class ChatTools {
         for (Map<String, Object> p : rows) {
             if (out.size() >= MAX_PRODUCTS) break;
             long id = number(p.get("productId"));
-            long min = number(p.get("minPrice"));
+            long min = salePrice(prices, (int) id, p.get("minPrice"));
             if (seen.contains(id) || (maxPrice != null && min > maxPrice)) continue;
             addProduct(out, id, String.valueOf(p.get("productName")), String.valueOf(p.get("categoryName")), min,
-                    number(p.get("maxPrice")), number(p.get("totalStock")));
+                    salePrice(prices, (int) id, p.get("maxPrice")), number(p.get("totalStock")));
             seen.add(id);
             byName = true;
         }
@@ -278,6 +333,7 @@ public class ChatTools {
         ObjectNode result = JSON.createObjectNode();
         if (imageUrls.isEmpty()) return result.put("error", "Khách chưa gửi ảnh nào gần đây.");
         ArrayNode out = result.putArray("images");
+        var prices = shopping.prices();
         java.util.Set<Integer> cards = new java.util.LinkedHashSet<>();
         for (String url : imageUrls) {
             ObjectNode n = out.addObject();
@@ -294,14 +350,14 @@ public class ChatTools {
             n.put("message", "NOT_FOUND".equals(r.status()) ? "Shop chưa có mẫu này." : r.message());
             if (r.product() != null) {
                 productCard = r.product().productId();
-                ArrayNode colors = imageProduct(n.putObject("product"), r.product()).putArray("colors");
+                ArrayNode colors = imageProduct(n.putObject("product"), r.product(), prices).putArray("colors");
                 if (r.product().colors() != null)
                     for (var c : r.product().colors()) colors.addObject().put("color", c.color()).put("available", c.stock());
             }
             ArrayNode similar = n.putArray("similar_products");
             // Mô hình chỉ thấy đúng các sản phẩm được gửi thẻ, để lời nói và thẻ khớp nhau
             r.suggestions().stream().limit(MAX_CARDS).forEach(p -> {
-                imageProduct(similar.addObject(), p);
+                imageProduct(similar.addObject(), p, prices);
                 if ("NOT_FOUND".equals(r.status()) || "SIMILAR".equals(r.status())) cards.add(p.productId());
             });
         }
@@ -309,10 +365,10 @@ public class ChatTools {
         return result;
     }
 
-    private static ObjectNode imageProduct(ObjectNode n, ImageSearchResult.Product p) {
+    private static ObjectNode imageProduct(ObjectNode n, ImageSearchResult.Product p, BiFunction<Integer, BigDecimal, SalePrice> prices) {
         n.put("product_id", p.productId()).put("name", p.productName()).put("category", p.categoryName());
-        if (p.minPrice() != null) n.put("price_from", vnd(p.minPrice().longValue()));
-        if (p.maxPrice() != null) n.put("price_to", vnd(p.maxPrice().longValue()));
+        if (p.minPrice() != null) n.put("price_from", vnd(salePrice(prices, p.productId(), p.minPrice())));
+        if (p.maxPrice() != null) n.put("price_to", vnd(salePrice(prices, p.productId(), p.maxPrice())));
         return n;
     }
 
@@ -352,12 +408,17 @@ public class ChatTools {
                 // Mô tả có thể là JSON {"v":1,...} của trang quản lý: đổi sang chữ, không đưa JSON / đường dẫn ảnh cho mô hình
                 .put("description", shorten(ChatKnowledge.descriptionText(p.get("description") == null ? null : String.valueOf(p.get("description"))), 600));
         ArrayNode variants = out.putArray("variants");
-        for (Map<String, Object> v : shop.findVariants(productId))
-            variants.addObject()
+        var prices = shopping.prices();
+        for (Map<String, Object> v : shop.findVariants(productId)) {
+            long original = number(v.get("price"));
+            long price = salePrice(prices, productId, original);
+            ObjectNode n = variants.addObject()
                     .put("size", String.valueOf(v.get("size")))
                     .put("color", String.valueOf(v.get("color")))
-                    .put("price", vnd(number(v.get("price"))))
+                    .put("price", vnd(price))
                     .put("available", number(v.get("stock")));
+            if (price < original) n.put("original_price", vnd(original));
+        }
         return out;
     }
 
@@ -527,7 +588,12 @@ public class ChatTools {
         return o instanceof Number n ? n.longValue() : 0;
     }
 
-    private static String vnd(long amount) {
+    /** Giá sau khuyến mãi đang chạy của sản phẩm (không có khuyến mãi thì là giá gốc). */
+    private static long salePrice(BiFunction<Integer, BigDecimal, SalePrice> prices, int productId, Object original) {
+        return prices.apply(productId, BigDecimal.valueOf(number(original))).price().longValue();
+    }
+
+    static String vnd(long amount) {
         return NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(amount) + " ₫";
     }
 

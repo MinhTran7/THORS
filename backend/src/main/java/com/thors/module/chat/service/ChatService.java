@@ -115,7 +115,8 @@ public class ChatService {
 
     static Message hideStaffName(Message m) {
         if (CUSTOMER.equals(m.side())) return m;
-        return new Message(m.id(), m.side(), 0, null, m.body(), m.imageUrl(), m.order(), m.product(), m.createdAt());
+        return new Message(m.id(), m.side(), 0, null, m.body(), m.imageUrl(), m.order(), m.product(), m.createdAt(),
+                m.mentionedOrders());
     }
 
     @Transactional

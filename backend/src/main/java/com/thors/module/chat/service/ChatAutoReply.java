@@ -24,14 +24,14 @@ public class ChatAutoReply {
     /** Id của câu hỏi có sẵn "Đơn của tôi tới đâu rồi?": trả lời bằng trạng thái các đơn đang xử lý của khách. */
     public static final String ORDER_STATUS_FAQ = "orders";
 
-    /** Trợ lý AI: tắt / chỉ ngoài giờ làm việc / luôn trả lời. */
+    /** Trợ lý AI: tắt / chỉ ngoài giờ làm việc / luôn trả lời (mặc định). */
     public static final String BOT_OFF = "OFF";
     public static final String BOT_AWAY = "AWAY";
     public static final String BOT_ALWAYS = "ALWAYS";
 
     static final Map<String, String> DEFAULTS =
             Map.ofEntries(
-                    Map.entry("chatBotMode", BOT_AWAY),
+                    Map.entry("chatBotMode", BOT_ALWAYS),
                     Map.entry("chatBotDailyLimit", "200"),
                     Map.entry("chatBotWaitMinutes", "10"),
                     Map.entry(

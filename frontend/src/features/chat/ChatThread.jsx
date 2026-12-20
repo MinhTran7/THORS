@@ -91,7 +91,52 @@ const senderLabel = (message, mine) => {
   return message.senderName ? `${message.senderName} · ` : '';
 };
 
+const ORDER_NUMBER_RE = /(\bORD-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/;
+
+// Câu trả lời nhắc nhiều đơn: chỉ hiện thẻ cho vài đơn đầu, các mã còn lại vẫn là link trong chữ
+const MAX_ORDER_CARDS = 5;
+
+function OrderAttachment({ order, palette }) {
+  return (
+    <AttachmentCard
+      palette={palette}
+      to={`/orders/${order.id}`}
+      image={order.imageUrl}
+      title={`Đơn ${order.orderNumber}`}
+      lines={[`${order.itemCount} sản phẩm · ${formatVnd(order.totalAmount)}`, orderStatusMeta(order.status).label]}
+    />
+  );
+}
+
+/** Nội dung tin: mã đơn của khách (có trong orders) thành link mở trang chi tiết đơn. */
+function MessageText({ body, orders = [], color }) {
+  const ids = new Map(orders.map((o) => [o.orderNumber, o.id]));
+  // split có nhóm bắt: vị trí lẻ là mã đơn, vị trí chẵn là chữ thường
+  return body.split(ORDER_NUMBER_RE).map((part, i) =>
+    i % 2 === 1 && ids.has(part) ? (
+      <Box key={i} component={RouterLink} to={`/orders/${ids.get(part)}`} sx={{ color, fontWeight: 600, textDecoration: 'underline' }}>
+        {part}
+      </Box>
+    ) : (
+      part
+    )
+  );
+}
+
+/**
+ * Câu trả lời sẵn "Đơn hàng của tôi tới đâu rồi?" (ChatService.orderStatusAnswer) liệt kê mỗi đơn một dòng "• Đơn ...":
+ * khi mọi đơn đều đã có thẻ bên dưới thì chỉ hiện câu mở đầu. Nội dung đầy đủ vẫn lưu trong DB cho trợ lý AI đọc.
+ */
+const visibleBody = (message, orderCards) => {
+  if (message.side !== 'FAQ' || !orderCards.length) return message.body;
+  const lines = message.body.split('\n');
+  return lines.filter((line) => line.startsWith('• Đơn ')).length === orderCards.length ? lines[0] : message.body;
+};
+
 function MessageBubble({ message, mine, seen, showName, palette, onPreview, storeView = false }) {
+  // Cửa hàng / trợ lý nhắc tới đơn nào thì hiện thẻ đơn đó dưới tin (tin của khách chỉ gắn link)
+  const orderCards =
+    message.side === 'CUSTOMER' ? [] : (message.mentionedOrders ?? []).filter((o) => o.id !== message.order?.id).slice(0, MAX_ORDER_CARDS);
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start', mb: 1 }}>
       {message.body && (
@@ -110,7 +155,7 @@ function MessageBubble({ message, mine, seen, showName, palette, onPreview, stor
             wordBreak: 'break-word'
           }}
         >
-          {message.body}
+          <MessageText body={visibleBody(message, orderCards)} orders={message.mentionedOrders} color={mine ? 'inherit' : palette.accent} />
         </Box>
       )}
       {message.imageUrl && (
@@ -130,15 +175,10 @@ function MessageBubble({ message, mine, seen, showName, palette, onPreview, stor
           />
         </Box>
       )}
-      {message.order && (
-        <AttachmentCard
-          palette={palette}
-          to={`/orders/${message.order.id}`}
-          image={message.order.imageUrl}
-          title={`Đơn ${message.order.orderNumber}`}
-          lines={[`${message.order.itemCount} sản phẩm · ${formatVnd(message.order.totalAmount)}`, orderStatusMeta(message.order.status).label]}
-        />
-      )}
+      {message.order && <OrderAttachment order={message.order} palette={palette} />}
+      {orderCards.map((o) => (
+        <OrderAttachment key={o.id} order={o} palette={palette} />
+      ))}
       {message.product && (
         <AttachmentCard
           palette={palette}

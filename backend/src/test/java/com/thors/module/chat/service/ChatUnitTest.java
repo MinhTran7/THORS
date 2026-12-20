@@ -28,9 +28,19 @@ import com.thors.module.chat.repository.ChatRepository.Conversation;
 import com.thors.module.chat.repository.ChatRepository.RecentOrder;
 import com.thors.module.chat.repository.ChatRepository.Waiting;
 import com.thors.module.chat.repository.MySqlEmbeddingStore;
+import com.thors.module.fitting.dto.BodyProfileRequest;
+import com.thors.module.fitting.dto.SizeGuide;
+import com.thors.module.fitting.dto.SizeRecommendation;
+import com.thors.module.fitting.entity.BodyProfile;
+import com.thors.module.fitting.entity.SizeChartRow;
+import com.thors.module.fitting.repository.BodyProfileRepository;
+import com.thors.module.fitting.service.SizeGuideService;
 import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.thors.module.imagesearch.service.ImageSearchService;
 import com.thors.module.order.client.GhnClient;
+import com.thors.module.promotion.entity.Promotion;
+import com.thors.module.promotion.repository.PromotionRepository;
+import com.thors.module.promotion.service.PricingService;
 import com.thors.module.shop.repository.ShopRepository;
 import com.thors.module.website.WebsiteSettingRepository;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -77,7 +87,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * Unit test cho chức năng "Chat" (ChatService, ChatAutoReply, ChatBot, ChatKnowledge, ChatTools), viết theo sheet
- * "Chat" của Report-5.1_Unit Test (UTC-CHAT-001..181). Mỗi test mang đúng mã Test Case ID trong sheet.
+ * "Chat" của Report-5.1_Unit Test (UTC-CHAT-001..187). Mỗi test mang đúng mã Test Case ID trong sheet.
  */
 @DisplayName("Chat - Unit Test")
 class ChatUnitTest {
@@ -991,7 +1001,7 @@ class ChatUnitTest {
         @DisplayName("UTC-CHAT-082: Không đọc được cài đặt thì dùng mặc định")
         void utc082() {
             when(repo.findAll()).thenThrow(new RuntimeException("DB down"));
-            assertEquals("AWAY", auto.botMode());
+            assertEquals("ALWAYS", auto.botMode());
             assertEquals(200, auto.botDailyLimit());
             assertEquals(10, auto.botWaitMinutes());
         }
@@ -1129,7 +1139,8 @@ class ChatUnitTest {
             when(chats.ready()).thenReturn(true);
             when(settings.botDailyLimit()).thenReturn(200);
             when(settings.workingHoursText()).thenReturn("08:00 – 22:00");
-            bot = new ChatBot(chats, settings, gemini, shop, knowledge, ghn, images, mock(ChatWeather.class));
+            bot = new ChatBot(chats, settings, gemini, shop, knowledge, ghn, images, mock(ChatWeather.class), mock(ChatSizeAdvice.class),
+                    new ChatShopping(chats, shop, null, null, new PricingService(mock(PromotionRepository.class)), null, null));
         }
 
         LocalDateTime utc(ZonedDateTime vn) {
@@ -1829,6 +1840,9 @@ class ChatUnitTest {
         GhnClient ghn;
         ChatImageSearch images = mock(ChatImageSearch.class);
         ChatWeather weather = mock(ChatWeather.class);
+        BodyProfileRepository profiles = mock(BodyProfileRepository.class);
+        SizeGuideService guides = mock(SizeGuideService.class);
+        PromotionRepository promotionRows = mock(PromotionRepository.class);
         ChatTools tools;
 
         @BeforeEach
@@ -1842,7 +1856,8 @@ class ChatUnitTest {
 
         ChatTools tools(String... imageUrls) {
             return new ChatTools(chats, new ChatAutoReply(settingsRepo(Map.of())), shop, knowledge, ghn, 20,
-                    images, List.of(imageUrls), weather);
+                    images, List.of(imageUrls), weather, new ChatSizeAdvice(profiles, guides),
+                    new ChatShopping(chats, shop, null, null, new PricingService(promotionRows), null, null));
         }
 
         ChatKnowledge.Hit hit(String key) {
@@ -2093,6 +2108,87 @@ class ChatUnitTest {
         void utc156() {
             assertEquals("", ChatTools.ghnTime("abc"));
             assertEquals("", ChatTools.ghnTime(null));
+        }
+
+        BigDecimal n(String v) {
+            return new BigDecimal(v);
+        }
+
+        void savedBody() {
+            when(profiles.findByUserId(20)).thenReturn(Optional.of(
+                    new BodyProfile(20, "MALE", n("170.0"), n("60.0"), null, null, null, null, "REGULAR", AT)));
+        }
+
+        SizeGuide guideM() {
+            var row = new SizeChartRow("M", n("165"), n("172"), n("55"), n("65"), null, null, null, null, null, null, null, null, 1);
+            var fit = new SizeRecommendation.SizeFit("M", 0, true, List.of(
+                    new SizeRecommendation.MeasureFit("height", "Chiều cao", n("170"), n("165"), n("172"), "FIT")));
+            return new SizeGuide(List.of(row), new SizeRecommendation("M", "HIGH", true, null, false, List.of(fit)), false, false, "TOP");
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-182: Xem số đo khách đã lưu, số đo chưa nhập thì không có")
+        void utc182() {
+            savedBody();
+            JsonNode r = json(tools.getMyMeasurements());
+            assertEquals("Nam", r.get("gender").asText());
+            assertEquals("170 cm", r.get("height").asText());
+            assertEquals("60 kg", r.get("weight").asText());
+            assertEquals("Vừa", r.get("fit_preference").asText());
+            assertFalse(r.has("chest"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-183: Khách chưa lưu số đo")
+        void utc183() {
+            when(profiles.findByUserId(20)).thenReturn(Optional.empty());
+            assertEquals("Khách chưa lưu số đo. Hỏi khách chiều cao và cân nặng, hoặc mời khách lưu ở mục Số đo của tôi trong tài khoản.",
+                    json(tools.getMyMeasurements()).get("note").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-184: Gợi ý size theo số đo đã lưu và gắn thẻ sản phẩm")
+        void utc184() {
+            savedBody();
+            when(guides.guide(55, null, new BodyProfileRequest("MALE", n("170.0"), n("60.0"), null, null, null, null, "REGULAR")))
+                    .thenReturn(guideM());
+            JsonNode r = json(tools.suggestSize(55, null, null, null, null, null, null));
+            assertEquals("M", r.get("recommended_size").asText());
+            assertTrue(r.get("in_stock").asBoolean());
+            assertEquals("số đo khách đã lưu", r.get("based_on").asText());
+            assertEquals("165 - 172 cm", r.get("size_chart").get(0).get("height").asText());
+            assertEquals("vừa", r.get("details").get("Chiều cao").asText());
+            assertEquals(55, tools.productCard());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-185: Khách nói chiều cao, cân nặng thì không trộn với số đo đã lưu")
+        void utc185() {
+            savedBody();
+            when(guides.guide(55, null, new BodyProfileRequest(null, n("160.0"), n("50.0"), null, null, null, null, null)))
+                    .thenReturn(guideM());
+            JsonNode r = json(tools.suggestSize(55, 160.0, 50.0, null, null, null, null));
+            assertEquals("số đo khách nói trong chat", r.get("based_on").asText());
+            verifyNoInteractions(profiles);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-186: Khách chỉ nói chiều cao thì yêu cầu thêm cân nặng")
+        void utc186() {
+            assertEquals("Cần cả chiều cao và cân nặng để gợi ý size. Hỏi khách phần còn thiếu.",
+                    json(tools.suggestSize(55, 160.0, null, null, null, null, null)).get("error").asText());
+            verifyNoInteractions(guides);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-187: Giá báo khách đã trừ khuyến mãi đang chạy, kèm giá gốc")
+        void utc187() {
+            when(promotionRows.findRunningProductPromotions(any())).thenReturn(List.of(new Promotion(9, "PRODUCT_DISCOUNT", "Sale", null,
+                    "PERCENT", n("10"), BigDecimal.ZERO, null, null, 0, List.of(55), AT, AT.plusYears(1), "ACTIVE")));
+            product(55, 200000);
+            JsonNode v = json(tools.getProduct(55)).get("variants").get(0);
+            assertEquals("180.000 ₫", v.get("price").asText());
+            assertEquals("200.000 ₫", v.get("original_price").asText());
         }
 
         ImageSearchResult.Product found(int id) {
