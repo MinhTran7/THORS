@@ -675,8 +675,8 @@ export default function CountsPage() {
               { key: 'code', label: 'Mã phiếu', render: (c) => countCode(c.count_id) },
               { key: 'counted_at', label: 'Ngày đếm', render: (c) => when(c.counted_at) },
               { key: 'creator_name', label: 'Người lập phiếu' },
-              { key: 'line_count', label: 'Số mặt hàng đã đếm', align: 'right', render: (c) => number(c.line_count) },
-              { key: 'diff_lines', label: 'Số mặt hàng bị lệch', align: 'right', render: (c) => number(c.diff_lines) },
+              { key: 'line_count', label: 'Số mặt hàng đã đếm', align: 'center', render: (c) => number(c.line_count) },
+              { key: 'diff_lines', label: 'Số mặt hàng bị lệch', align: 'center', render: (c) => number(c.diff_lines) },
               {
                 key: 'status',
                 label: 'Trạng thái',

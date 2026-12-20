@@ -36,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class WarehouseSettlements {
     private static final Set<String> FOR_RETURN = Set.of("REFUND", "DEBT_OFFSET", "CREDIT_HOLD", "EXCHANGE");
+    private static final java.time.format.DateTimeFormatter VN_DATE = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final WarehouseStore s;
     private final WarehousePolicy policy;
 
@@ -244,6 +245,10 @@ public class WarehouseSettlements {
         entry.amount = amount;
         entry.paymentMethod = money ? r.method() : null;
         entry.transactionDate = r.date() == null ? LocalDate.now() : r.date();
+        var earliest = earliestDate(returnId, target);
+        if (earliest != null && entry.transactionDate.isBefore(earliest))
+            throw invalid("Ngày giao dịch không được trước " + (returnId != null ? "ngày lập phiếu trả" : "ngày đặt hàng")
+                    + " (" + earliest.format(VN_DATE) + ").");
         entry.note = r.note() == null || r.note().isBlank() ? null : r.note().trim();
         entry.createdBy = a.id();
         entry.requestKey = r.requestKey();
@@ -251,6 +256,24 @@ public class WarehouseSettlements {
         for (var doc : new LinkedHashSet<>(Arrays.asList(returnId, target)))
             if (doc != null) s.audit(a.id(), "DOCUMENT_" + type, doc, amount.toPlainString());
         return entry(id);
+    }
+
+    /**
+     * Ngày sớm nhất được ghi giao dịch: khoản của phiếu trả thì từ ngày lập phiếu trả, khoản của phiếu nhập thì
+     * từ ngày lập đơn đặt hàng của phiếu nhập đó.
+     *
+     * @param returnId id phiếu trả (null nếu khoản thuộc phiếu nhập)
+     * @param target   id phiếu nhập
+     * @return ngày sớm nhất, null nếu không xác định được
+     */
+    private LocalDate earliestDate(Integer returnId, Integer target) {
+        Integer doc = returnId != null ? returnId : target;
+        if (doc == null) return null;
+        String sql = returnId != null
+                ? "SELECT receipt_date FROM stock_receipt WHERE receipt_id=?"
+                : "SELECT p.receipt_date FROM stock_receipt r JOIN stock_receipt p ON p.receipt_id=r.source_receipt_id WHERE r.receipt_id=?";
+        var dates = s.jdbc().queryForList(sql, java.sql.Timestamp.class, doc);
+        return dates.isEmpty() || dates.get(0) == null ? null : dates.get(0).toLocalDateTime().toLocalDate();
     }
 
     /** Đọc một khoản thanh toán kèm tên nhà cung cấp. */
