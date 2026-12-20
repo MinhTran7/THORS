@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.thors.common.ApiException;
 import com.thors.module.account.entity.Account;
+import com.thors.module.cart.service.CartService;
 import com.thors.module.chat.ai.GeminiChat;
 import com.thors.module.chat.ai.GeminiEmbeddings;
 import com.thors.module.chat.ai.GeminiException;
@@ -38,9 +39,14 @@ import com.thors.module.fitting.service.SizeGuideService;
 import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.thors.module.imagesearch.service.ImageSearchService;
 import com.thors.module.order.client.GhnClient;
+import com.thors.module.promotion.dto.VoucherView;
 import com.thors.module.promotion.entity.Promotion;
 import com.thors.module.promotion.repository.PromotionRepository;
 import com.thors.module.promotion.service.PricingService;
+import com.thors.module.promotion.service.PromotionService;
+import com.thors.module.promotion.service.ShopTime;
+import com.thors.module.returns.dto.ReturnRequestResponse;
+import com.thors.module.returns.repository.ReturnRepository;
 import com.thors.module.shop.repository.ShopRepository;
 import com.thors.module.website.WebsiteSettingRepository;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -64,6 +70,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -87,7 +94,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * Unit test cho chức năng "Chat" (ChatService, ChatAutoReply, ChatBot, ChatKnowledge, ChatTools), viết theo sheet
- * "Chat" của Report-5.1_Unit Test (UTC-CHAT-001..187). Mỗi test mang đúng mã Test Case ID trong sheet.
+ * "Chat" của Report-5.1_Unit Test (UTC-CHAT-001..206). Mỗi test mang đúng mã Test Case ID trong sheet.
  */
 @DisplayName("Chat - Unit Test")
 class ChatUnitTest {
@@ -1495,6 +1502,14 @@ class ChatUnitTest {
         }
 
         @Test
+        @DisplayName("UTC-CHAT-206: Chữ khách tự viết: không lấy lời trợ lý, nhân viên và tin chỉ có ảnh")
+        void utc206() {
+            assertEquals(List.of("mình ở Vinh", "còn size M không"), ChatBot.customerTexts(List.of(
+                    msg(1, "CUSTOMER", 20, "A", "mình ở Vinh"), msg(2, "BOT", 2, "Chủ Shop", "Hà Nội hôm nay mát"),
+                    msg(3, "STORE", 2, "Chủ Shop", "Shop ở Hà Nội"), image(4), msg(5, "CUSTOMER", 20, "A", "còn size M không"))));
+        }
+
+        @Test
         @DisplayName("UTC-CHAT-161: Nói chuyển nhân viên mà không gọi công cụ thì vẫn chuyển thật")
         void utc161() {
             when(gemini.model()).thenReturn(new FakeModel(r -> FakeModel.text(
@@ -1843,6 +1858,8 @@ class ChatUnitTest {
         BodyProfileRepository profiles = mock(BodyProfileRepository.class);
         SizeGuideService guides = mock(SizeGuideService.class);
         PromotionRepository promotionRows = mock(PromotionRepository.class);
+        /** Chữ khách đã viết trong chat; thêm vào trước khi gọi công cụ. */
+        List<String> customerTexts = new ArrayList<>();
         ChatTools tools;
 
         @BeforeEach
@@ -1856,7 +1873,7 @@ class ChatUnitTest {
 
         ChatTools tools(String... imageUrls) {
             return new ChatTools(chats, new ChatAutoReply(settingsRepo(Map.of())), shop, knowledge, ghn, 20,
-                    images, List.of(imageUrls), weather, new ChatSizeAdvice(profiles, guides),
+                    images, List.of(imageUrls), customerTexts, weather, new ChatSizeAdvice(profiles, guides),
                     new ChatShopping(chats, shop, null, null, new PricingService(promotionRows), null, null));
         }
 
@@ -2191,6 +2208,64 @@ class ChatUnitTest {
             assertEquals("200.000 ₫", v.get("original_price").asText());
         }
 
+        SizeGuide guide(List<SizeChartRow> chart, SizeRecommendation rec, boolean standard, String kind) {
+            return new SizeGuide(chart, rec, false, standard, kind);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-188: Khách chỉ nói vòng ngực thì ghép với số đo đã lưu")
+        void utc188() {
+            savedBody();
+            when(guides.guide(55, null, new BodyProfileRequest("MALE", n("170.0"), n("60.0"), n("95.0"), null, null, null, "REGULAR")))
+                    .thenReturn(guideM());
+            JsonNode r = json(tools.suggestSize(55, null, null, 95.0, null, null, null));
+            assertEquals("M", r.get("recommended_size").asText());
+            assertEquals("số đo khách đã lưu", r.get("based_on").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-189: Size gợi ý hết hàng, bảng size chuẩn: báo size gần nhất còn hàng và nói là ước lượng")
+        void utc189() {
+            savedBody();
+            SizeGuide m = guideM();
+            var rec = new SizeRecommendation("M", "MEDIUM", false, "L", false, m.recommendation().sizes());
+            when(guides.guide(eq(55), isNull(), any())).thenReturn(guide(m.chart(), rec, true, "TOP"));
+            JsonNode r = json(tools.suggestSize(55, null, null, null, null, null, null));
+            assertFalse(r.get("in_stock").asBoolean());
+            assertEquals("L", r.get("nearest_size_in_stock").asText());
+            assertEquals("lệch ít", r.get("match").asText());
+            assertEquals("Sản phẩm chưa có bảng size riêng, đang dùng bảng size chuẩn nên chỉ là ước lượng.", r.get("estimate").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-190: Không gợi ý được size: sản phẩm không có bảng size, giày thiếu chiều dài bàn chân, khách chưa lưu số đo")
+        void utc190() {
+            savedBody();
+            when(guides.guide(eq(1), isNull(), any())).thenReturn(guide(List.of(), null, false, "NONE"));
+            when(guides.guide(eq(2), isNull(), any())).thenReturn(guide(guideM().chart(), null, false, "SHOES"));
+            JsonNode none = json(tools.suggestSize(1, null, null, null, null, null, null));
+            assertEquals("Sản phẩm này chưa có bảng size nên không gợi ý được.", none.get("note").asText());
+            assertFalse(none.has("size_chart"));
+            JsonNode shoes = json(tools.suggestSize(2, null, null, null, null, null, null));
+            assertEquals("Cần chiều dài bàn chân (cm) để gợi ý size giày dép. Hỏi khách số đo này.", shoes.get("note").asText());
+            assertFalse(shoes.has("recommended_size"));
+
+            when(profiles.findByUserId(20)).thenReturn(Optional.empty());
+            when(guides.guide(3, null, null)).thenReturn(guide(guideM().chart(), null, false, "TOP"));
+            JsonNode noProfile = json(tools.suggestSize(3, null, null, null, null, null, null));
+            assertEquals(1, noProfile.get("size_chart").size(), "Vẫn cho xem bảng size");
+            assertEquals(ChatSizeAdvice.NO_PROFILE, noProfile.get("note").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-191: Gợi ý size cho sản phẩm không tồn tại thì trả đúng thông báo lỗi")
+        void utc191() {
+            when(guides.guide(eq(999), isNull(), any())).thenThrow(new ApiException(404, "PRODUCT_NOT_FOUND", "Không tìm thấy sản phẩm."));
+            JsonNode r = json(tools.suggestSize(999, 170.0, 60.0, null, null, null, null));
+            assertEquals("Không tìm thấy sản phẩm.", r.get("error").asText());
+            assertFalse(r.has("recommended_size"));
+        }
+
         ImageSearchResult.Product found(int id) {
             return new ImageSearchResult.Product(id, "Sản phẩm " + id, "Áo", null, new BigDecimal("180000"), new BigDecimal("200000"),
                     0.9, List.of(new ImageSearchResult.ColorStock("Trắng", 3, true)));
@@ -2298,14 +2373,270 @@ class ChatUnitTest {
         @DisplayName("UTC-CHAT-180: Xem thời tiết một thành phố")
         void utc180() {
             when(weather.weather("Hà Nội")).thenReturn(JSON.createObjectNode().put("city", "Hà Nội"));
-            assertEquals("{\"city\":\"Hà Nội\"}", tools.getWeather("Hà Nội"));
+            customerTexts.add("Thời tiết Hà Nội thế nào?");
+            assertEquals("{\"city\":\"Hà Nội\"}", tools.getWeather("Hà Nội", "Hà Nội"));
         }
 
         @Test
         @DisplayName("UTC-CHAT-181: Dịch vụ thời tiết lỗi thì báo error, không hỏng lượt trả lời")
         void utc181() {
             when(weather.weather("Hà Nội")).thenThrow(new IllegalStateException("Open-Meteo trả lỗi HTTP 500"));
-            assertEquals("{\"error\":\"Không lấy được dữ liệu\"}", tools.getWeather("Hà Nội"));
+            customerTexts.add("Thời tiết Hà Nội thế nào?");
+            assertEquals("{\"error\":\"Không lấy được dữ liệu\"}", tools.getWeather("Hà Nội", "Hà Nội"));
+        }
+
+        static final String ASK_PLACE = "Khách chưa nói ở đâu nên chưa xem được thời tiết. Không đoán thành phố; hãy hỏi lại: "
+                + "\"Bạn đang ở tỉnh / thành phố nào để mình xem thời tiết giúp bạn?\"";
+
+        String weatherError(String city, String customerPlace) {
+            return json(tools.getWeather(city, customerPlace)).path("error").asText();
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-203: Khách chưa nói ở đâu mà AI tự chọn thành phố thì không xem thời tiết, bảo hỏi lại")
+        void utc203() {
+            customerTexts.add("Thời tiết hôm nay thế nào?");
+            assertEquals(ASK_PLACE, weatherError("Hà Nội", "Hà Nội"));
+            verifyNoInteractions(weather);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-204: Địa danh rỗng, chỉ là từ hỏi thời tiết, hoặc chỉ khớp một phần của từ thì vẫn hỏi lại")
+        void utc204() {
+            customerTexts.add("Hôm nay chỗ mình trời thế nào, có hợp mặc áo vinhome không?");
+            for (String place : new String[] {null, "", "  ", "hôm nay", "chỗ mình", "Vinh"})
+                assertEquals(ASK_PLACE, weatherError("Vinh", place), "địa danh: " + place);
+            verifyNoInteractions(weather);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-205: Khách viết không dấu, viết thường, hoặc nói tỉnh thì vẫn xem được ở thành phố trung tâm")
+        void utc205() {
+            when(weather.weather(anyString())).thenAnswer(i -> JSON.createObjectNode().put("city", i.<String>getArgument(0)));
+            customerTexts.addAll(List.of("mình ở nghe an", "Còn TP. Đà Nẵng thì sao?"));
+            assertEquals("Vinh", json(tools.getWeather("Vinh", "Nghệ An")).path("city").asText());
+            assertEquals("Đà Nẵng", json(tools.getWeather("Đà Nẵng", "tp đà nẵng")).path("city").asText());
+        }
+    }
+
+    @Nested
+    @DisplayName("ChatShopping / ChatTools: khuyến mãi, giỏ hàng, trả hàng")
+    class Shopping {
+        final LocalDateTime now = ShopTime.now();
+        final DateTimeFormatter minute = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+        ChatRepository chats = mock(ChatRepository.class);
+        ShopRepository shop = mock(ShopRepository.class);
+        PromotionService promotions = mock(PromotionService.class);
+        PromotionRepository promotionRows = mock(PromotionRepository.class);
+        CartService carts = mock(CartService.class);
+        ReturnRepository returns = mock(ReturnRepository.class);
+        ChatTools tools = new ChatTools(chats, new ChatAutoReply(settingsRepo(Map.of())), shop, mock(ChatKnowledge.class),
+                mock(GhnClient.class), 20, mock(ChatImageSearch.class), List.of(), List.of(), mock(ChatWeather.class), mock(ChatSizeAdvice.class),
+                new ChatShopping(chats, shop, promotions, promotionRows, new PricingService(promotionRows), carts, returns));
+
+        BigDecimal vnd(long v) {
+            return BigDecimal.valueOf(v);
+        }
+
+        VoucherView voucher(String name, String type, long value, long min, Long max, LocalDateTime start, Integer remaining) {
+            return new VoucherView(1, name, null, type, vnd(value), vnd(min), max == null ? null : vnd(max), start, now.plusDays(5), remaining);
+        }
+
+        void sale(Integer... productIds) {
+            when(promotionRows.findRunningProductPromotions(any())).thenReturn(List.of(new Promotion(9, "PRODUCT_DISCOUNT", "Sale áo", null,
+                    "PERCENT", vnd(10), BigDecimal.ZERO, null, null, 0, List.of(productIds), now.minusDays(1), now.plusDays(3), "ACTIVE")));
+        }
+
+        void product(int id, long price, int stock) {
+            when(shop.findProduct(id)).thenReturn(Map.of("productName", "Áo " + id));
+            when(shop.findVariants(id)).thenReturn(List.of(Map.of("price", vnd(price), "stock", stock)));
+        }
+
+        Map<String, Object> item(int id, int quantity, long price, long salePrice, int stock, Object available) {
+            return Map.of("productId", id, "productName", "Áo " + id, "size", "M", "color", "Đen", "quantity", quantity,
+                    "price", vnd(price), "salePrice", vnd(salePrice), "stock", stock, "available", available);
+        }
+
+        ReturnRequestResponse request(int id, String status) {
+            var i = new ReturnRequestResponse.ItemDetail();
+            i.setProductName("Áo 55");
+            i.setSize("M");
+            i.setColor("Đen");
+            i.setQuantityReturned(2);
+            var r = new ReturnRequestResponse();
+            r.setOrderNumber("ORD-" + id);
+            r.setRequestType("RETURN");
+            r.setStatus(status);
+            r.setRequestedAt(AT);
+            r.setItems(List.of(i));
+            r.setCustomerPhone("0900000001");
+            r.setBankAccountNumber("123456789");
+            when(returns.findReturnRequestById(id)).thenReturn(Optional.of(r));
+            return r;
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-192: Khuyến mãi: mã giảm giá đang chạy và sản phẩm đang giảm")
+        void utc192() {
+            when(promotions.getVouchers(20)).thenReturn(List.of(voucher("GIAM10", "PERCENT", 10, 300000, 50000L, now.minusDays(1), 5)));
+            sale(55);
+            product(55, 200000, 3);
+            JsonNode r = json(tools.getPromotions());
+            JsonNode v = r.get("vouchers").get(0);
+            assertEquals("GIAM10", v.get("name").asText());
+            assertEquals("Giảm 10%, tối đa 50.000 ₫", v.get("discount").asText());
+            assertEquals("300.000 ₫", v.get("min_order").asText());
+            assertEquals(now.plusDays(5).format(minute), v.get("ends").asText());
+            assertEquals(5, v.get("remaining_uses").asInt());
+            assertFalse(v.has("not_started_until"));
+            JsonNode p = r.get("product_sales").get(0).get("products").get(0);
+            assertEquals(55, p.get("product_id").asInt());
+            assertEquals("180.000 ₫", p.get("price_from").asText());
+            assertEquals("200.000 ₫", p.get("original_price_from").asText());
+            assertTrue(p.get("in_stock").asBoolean());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-193: Mã giảm giá chưa bắt đầu, giảm số tiền cố định, không giới hạn lượt và đơn tối thiểu")
+        void utc193() {
+            when(promotions.getVouchers(20)).thenReturn(List.of(voucher("TET30", "FIXED", 30000, 0, null, now.plusDays(1), null)));
+            JsonNode v = json(tools.getPromotions()).get("vouchers").get(0);
+            assertEquals("Giảm 30.000 ₫", v.get("discount").asText());
+            assertEquals(now.plusDays(1).format(minute), v.get("not_started_until").asText());
+            assertFalse(v.has("min_order"));
+            assertFalse(v.has("remaining_uses"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-194: Đợt giảm giá có sản phẩm ngừng bán và hơn 6 sản phẩm: bỏ món ngừng bán, liệt kê tối đa 6")
+        void utc194() {
+            sale(1, 2, 3, 4, 5, 6, 7, 8);
+            for (int id = 2; id <= 8; id++) product(id, 100000, 1);
+            JsonNode s = json(tools.getPromotions()).get("product_sales").get(0);
+            assertEquals(6, s.get("products").size());
+            assertEquals(2, s.get("products").get(0).get("product_id").asInt(), "Sản phẩm 1 đã ngừng bán");
+            assertEquals("Còn sản phẩm khác trong đợt giảm giá này, đây chỉ là một phần.", s.get("note").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-195: Không có khuyến mãi, giỏ trống, chưa có yêu cầu trả hàng")
+        void utc195() {
+            assertEquals("Hiện không có khuyến mãi nào khách dùng được.", json(tools.getPromotions()).get("note").asText());
+            JsonNode cart = json(tools.getMyCart());
+            assertEquals("Giỏ hàng của khách đang trống.", cart.get("note").asText());
+            assertFalse(cart.has("subtotal"));
+            assertEquals("Khách chưa có yêu cầu trả hàng nào.", json(tools.getMyReturns()).get("note").asText());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-196: Giỏ hàng: giá sau khuyến mãi, tạm tính, mã dùng được và mã còn thiếu tiền")
+        void utc196() {
+            when(carts.getCart(20)).thenReturn(List.of(item(55, 2, 200000, 180000, 3, true), item(56, 1, 100000, 100000, 5, 1)));
+            when(promotions.getVouchers(20)).thenReturn(List.of(
+                    voucher("GIAM20", "PERCENT", 20, 300000, 50000L, now.minusDays(1), null),
+                    voucher("DONLON", "FIXED", 100000, 500000, null, now.minusDays(1), null),
+                    voucher("SAPCHAY", "FIXED", 10000, 0, null, now.plusDays(1), null)));
+            JsonNode r = json(tools.getMyCart());
+            assertEquals("180.000 ₫", r.get("items").get(0).get("price").asText());
+            assertEquals("200.000 ₫", r.get("items").get(0).get("original_price").asText());
+            assertFalse(r.get("items").get(1).has("original_price"));
+            assertEquals("460.000 ₫", r.get("subtotal").asText());
+            assertEquals(2, r.get("vouchers").size(), "Mã chưa bắt đầu không được tính");
+            assertEquals("50.000 ₫", r.get("vouchers").get(0).get("saves").asText(), "20% là 92.000, tối đa 50.000");
+            assertEquals("40.000 ₫", r.get("vouchers").get(1).get("need_more").asText());
+            assertFalse(r.get("vouchers").get(1).has("saves"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-197: Giỏ hàng có món không mua được: nêu lý do, không tính vào tạm tính")
+        void utc197() {
+            when(carts.getCart(20)).thenReturn(List.of(item(1, 1, 100000, 100000, 5, false), item(2, 1, 100000, 100000, 0, true),
+                    item(3, 3, 100000, 100000, 2, true)));
+            when(promotions.getVouchers(20)).thenReturn(List.of(voucher("GIAM10", "PERCENT", 10, 0, null, now.minusDays(1), null)));
+            JsonNode r = json(tools.getMyCart());
+            assertEquals("Sản phẩm đã ngừng bán online", r.get("items").get(0).get("problem").asText());
+            assertFalse(r.get("items").get(0).get("in_stock").asBoolean());
+            assertEquals("Đã hết hàng", r.get("items").get(1).get("problem").asText());
+            assertEquals("Chỉ còn 2 sản phẩm", r.get("items").get(2).get("problem").asText());
+            assertEquals("0 ₫", r.get("subtotal").asText());
+            assertEquals(0, r.get("vouchers").size());
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-198: Yêu cầu trả hàng: đã duyệt chờ gửi, đang gửi về, đã hoàn tiền kèm phí gửi trả; không lộ SĐT, tài khoản")
+        void utc198() {
+            when(chats.returnRequestIds(20, 5)).thenReturn(List.of(3, 2, 1));
+            request(3, "APPROVED");
+            request(2, "APPROVED").setReturnTrackingCode("GHN2");
+            var done = request(1, "COMPLETED");
+            done.setTotalRefundAmount(vnd(300000));
+            done.setReturnShippingFee(vnd(20000));
+            String text = tools.getMyReturns();
+            JsonNode r = json(text).get("returns");
+            assertEquals("ORD-3", r.get(0).get("order_number").asText());
+            assertEquals("Trả hàng", r.get(0).get("type").asText());
+            assertEquals("Cửa hàng đã duyệt", r.get(0).get("status").asText());
+            assertEquals("Áo 55 (M Đen) x2", r.get(0).get("items").get(0).asText());
+            assertEquals("Khách cần gửi hàng về cửa hàng rồi nhập mã vận đơn ở trang chi tiết đơn.", r.get(0).get("next_step").asText());
+            assertFalse(r.get(0).has("refunded"));
+            assertEquals("GHN2", r.get(1).get("return_tracking_number").asText());
+            assertEquals("Hàng trả đang trên đường về cửa hàng.", r.get(1).get("next_step").asText());
+            assertEquals("320.000 ₫", r.get(2).get("refunded").asText());
+            assertFalse(text.contains("0900000001") || text.contains("123456789"), text);
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-199: Yêu cầu trả hàng bị từ chối thì có lý do, không có số tiền hoàn; phiếu không đọc được thì bỏ qua")
+        void utc199() {
+            when(chats.returnRequestIds(20, 5)).thenReturn(List.of(4, 5));
+            var r4 = request(4, "REJECTED");
+            r4.setRejectReason("Hàng đã qua sử dụng");
+            r4.setTotalRefundAmount(vnd(300000));
+            when(returns.findReturnRequestById(5)).thenReturn(Optional.empty());
+            JsonNode r = json(tools.getMyReturns()).get("returns");
+            assertEquals(1, r.size());
+            assertEquals("Cửa hàng đã từ chối", r.get(0).get("status").asText());
+            assertEquals("Hàng đã qua sử dụng", r.get(0).get("reject_reason").asText());
+            assertFalse(r.get(0).has("refunded"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-200: Nêu tên sản phẩm trong giỏ / đang giảm giá thì gửi kèm thẻ")
+        void utc200() {
+            when(carts.getCart(20)).thenReturn(List.of(item(55, 1, 200000, 200000, 3, true)));
+            sale(56);
+            product(56, 100000, 1);
+            tools.getMyCart();
+            tools.getPromotions();
+            assertEquals(List.of(55), tools.foundCards("Giỏ của bạn có Áo 55 ạ"));
+            assertEquals(List.of(56), tools.foundCards("Áo 56 đang giảm 10% ạ"));
+        }
+
+        @Test
+        @DisplayName("UTC-CHAT-201: Không đọc được khuyến mãi, giỏ hàng, trả hàng thì báo error, không hỏng lượt trả lời")
+        void utc201() {
+            when(promotions.getVouchers(20)).thenThrow(new RuntimeException("DB down"));
+            when(carts.getCart(20)).thenThrow(new RuntimeException("DB down"));
+            when(chats.returnRequestIds(20, 5)).thenThrow(new RuntimeException("DB down"));
+            String error = "{\"error\":\"Không lấy được dữ liệu\"}";
+            assertEquals(error, tools.getPromotions());
+            assertEquals(error, tools.getMyCart());
+            assertEquals(error, tools.getMyReturns());
+        }
+    }
+
+    @Nested
+    @DisplayName("ChatService.hideStaffName: thẻ đơn được nhắc")
+    class MentionedOrders {
+        @Test
+        @DisplayName("UTC-CHAT-202: Ẩn tên nhân viên nhưng giữ các đơn được nhắc mã trong tin")
+        void utc202() {
+            var card = new OrderCard(7, "ORD-1", "SHIPPING", 300000, null, 2);
+            Message shown = ChatService.hideStaffName(
+                    new Message(9, "BOT", 2, "Chủ shop", "Đơn ORD-1 đang giao", null, null, null, AT, List.of(card)));
+            assertEquals(0, shown.senderId());
+            assertNull(shown.senderName());
+            assertEquals(List.of(card), shown.mentionedOrders());
         }
     }
 }
