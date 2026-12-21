@@ -207,8 +207,17 @@ export function usePosOrders(accountId, codes) {
         // Giỏ trống thì bỏ luôn giảm giá và tiền khách đưa
         const holdUntil = cart.length ? Date.now() + Number(holdSeconds || 0) * 1000 : 0;
         const patch = { cart, draftNumber: orderNumber, holdUntil, ...(cart.length ? {} : EMPTY_PAYMENT) };
-        ordersRef.current = ordersRef.current.map((o) => (o.id === tabId ? { ...o, ...patch } : o));
-        setOrders((prev) => prev.map((o) => (o.id === tabId ? { ...o, ...patch } : o)));
+        // Số còn trống (chưa ai giữ) của từng món: các tab khác cùng món bán được tối đa số đang có + số trống,
+        // để bấm + ở tab khác biết ngay là hết hàng thay vì hiện số mới rồi bị server trả về
+        const free = new Map(lines.map((l) => [l.detailId, Math.max(0, l.max - l.quantity)]));
+        const update = (o) =>
+          o.id === tabId
+            ? { ...o, ...patch }
+            : o.cart.some((line) => free.has(line.variantId))
+              ? { ...o, cart: o.cart.map((line) => (free.has(line.variantId) ? { ...line, stock: line.quantity + free.get(line.variantId) } : line)) }
+              : o;
+        ordersRef.current = ordersRef.current.map(update);
+        setOrders((prev) => prev.map(update));
         if (editId != null) dropPending(editId);
         return trimmed;
       });
@@ -376,7 +385,15 @@ export function usePosOrders(accountId, codes) {
       return '';
     }
     const max = Math.max(1, line.stock ?? qty);
-    if (qty > max) return `${lineLabel(line)} chỉ có ${max} sản phẩm có thể bán.`;
+    if (qty > max) {
+      // Số bán được đã nhớ có thể cũ (hóa đơn khác vừa trả bớt hàng): hỏi server, server còn đủ thì giữ thêm
+      try {
+        await holdCart(activeOrder.id, (current) => withQuantity(current, line.key, qty));
+        return '';
+      } catch (err) {
+        return err?.message || `${lineLabel(line)} chỉ có ${max} sản phẩm có thể bán.`;
+      }
+    }
     if (qty !== line.quantity) await editCart((current) => withQuantity(current, line.key, qty), line.key);
     return '';
   }
@@ -397,6 +414,12 @@ export function usePosOrders(accountId, codes) {
     const entry = codesRef.current.find((item) => item.code === normalizeCode(code));
     if (entry && entry.price != null && entry.stock > 0) {
       const line = lineOfCode(entry);
+      const inCart = activeOrder.cart.find((item) => item.key === line.key);
+      // Hóa đơn đã có đủ số bán được đã nhớ: hỏi server trước, không hiện số mới rồi bị trả về
+      if (inCart && inCart.quantity >= (inCart.stock ?? Infinity)) {
+        await holdCart(tabId, (current) => addOne(current, line));
+        return true;
+      }
       editCart((current) => addOne(current, line)).catch(onFailed);
       return false;
     }
