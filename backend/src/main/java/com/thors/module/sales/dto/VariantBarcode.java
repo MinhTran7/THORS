@@ -2,7 +2,8 @@ package com.thors.module.sales.dto;
 
 import java.math.BigDecimal;
 
-// Một mã vạch trong ô tìm kiếm ở quầy; stockQuantity là tồn kho thật (chưa trừ hàng đang giữ)
+// Một mã vạch trong ô tìm kiếm ở quầy; stockQuantity là tồn kho thật,
+// available là số còn bán được (tồn trừ hàng đang giữ và hàng lỗi, không âm)
 public record VariantBarcode(
         int detailId,
         int productId,
@@ -11,6 +12,7 @@ public record VariantBarcode(
         String color,
         String size,
         BigDecimal price,
-        int stockQuantity
+        int stockQuantity,
+        int available
 ) {
 }

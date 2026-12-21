@@ -867,10 +867,11 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-POS-46: Danh sách mã vạch: chỉ biến thể có mã và chưa xóa; khách không xem được")
+    @DisplayName("IT-POS-46: Danh sách mã vạch: chỉ biến thể có mã và chưa xóa, kèm số còn bán được; khách không xem được")
     void itPos46() throws Exception {
         db.update("UPDATE product_detail SET barcode = 'TH900001' WHERE detail_id = ?", variantA);
         db.update("UPDATE product_detail SET barcode = 'TH900002', status = 'DELETED' WHERE detail_id = ?", variantB);
+        assertEquals(200, hold("tab-codes-46", ownerSession, variantA, 3).getStatus());
 
         JsonNode codes = body(get(API + "/barcodes", familySession));
 
@@ -879,7 +880,24 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
         assertEquals(variantA, codes.get(0).path("detailId").asInt());
         assertEquals(productA, codes.get(0).path("productId").asInt());
         assertEquals(10, codes.get(0).path("stockQuantity").asInt());
+        assertEquals(7, codes.get(0).path("available").asInt());
         assertEquals(money(200_000), money(codes.get(0).path("price")));
         assertEquals(403, get(API + "/barcodes", login(account("CUSTOMER", "Khach", "khach@thors.test"))).getStatus());
+    }
+
+    @Test
+    @DisplayName("IT-POS-47: Số còn bán được của các món trong giỏ: trừ hàng đang giữ và hàng lỗi, bỏ mã không có; khách không xem được")
+    void itPos47() throws Exception {
+        db.update("INSERT INTO product_unit (detail_id, seq, serial_code, status, defect_status)"
+                + " VALUES (?, 1, 'SN-A-47', 'IN_STOCK', 'OPEN')", variantA);
+        assertEquals(200, hold("tab-avail-47", ownerSession, variantA, 3).getStatus());
+
+        JsonNode available = body(get(API + "/available?ids=" + variantA + "," + variantB + ",999999", familySession));
+
+        assertEquals(2, available.size());
+        assertEquals(6, available.path(String.valueOf(variantA)).asInt());
+        assertEquals(10, available.path(String.valueOf(variantB)).asInt());
+        assertEquals(0, body(get(API + "/available", familySession)).size());
+        assertEquals(403, get(API + "/available?ids=" + variantA, login(account("CUSTOMER", "Khach", "khach@thors.test"))).getStatus());
     }
 }

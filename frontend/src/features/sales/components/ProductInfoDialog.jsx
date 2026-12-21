@@ -48,7 +48,7 @@ function Operator({ children }) {
 }
 
 // Popup thông tin sản phẩm: biến thể, giá, tồn kho, vị trí kệ, hàng đang giữ
-export default function ProductInfoDialog({ line, draftNumber, onClose }) {
+export default function ProductInfoDialog({ line, draftNumber, cart = [], onClose }) {
   const { data, salePrices, error } = useProductInfo(line);
   const [detailId, setDetailId] = useState(null);
   const [imageIndex, setImageIndex] = useState(0);
@@ -85,11 +85,13 @@ export default function ProductInfoDialog({ line, draftNumber, onClose }) {
   const holds = stock?.holds || [];
   // Phần hàng đang giữ cho chính hóa đơn này
   const isOwnHold = (h) => Boolean(draftNumber) && h.order_number === draftNumber;
-  const ownHeld = holds.filter(isOwnHold).reduce((sum, h) => sum + Number(h.reserved_quantity || 0), 0);
-  const otherHeld = Math.max(0, (stock?.held_quantity ?? 0) - ownHeld);
+  const serverOwnHeld = holds.filter(isOwnHold).reduce((sum, h) => sum + Number(h.reserved_quantity || 0), 0);
+  const otherHeld = Math.max(0, (stock?.held_quantity ?? 0) - serverOwnHeld);
   const total = Number(stock?.stock_quantity ?? variant?.stockQuantity ?? 0);
-  // Hàng lỗi = phần tồn không bị giữ mà cũng không bán được; còn bán = tồn - các phần đang giữ - hàng lỗi
-  const defective = stock?.stock_quantity != null ? Math.max(0, total - ownHeld - otherHeld - sellableOf(variant ?? {})) : 0;
+  // Hàng lỗi = phần tồn không bị giữ mà cũng không bán được (tính theo số liệu server lúc mở popup)
+  const defective = stock?.stock_quantity != null ? Math.max(0, total - serverOwnHeld - otherHeld - sellableOf(variant ?? {})) : 0;
+  // Hóa đơn này giữ = số đang có trong giỏ (server có thể chưa giữ xong lần đổi số lượng vừa rồi)
+  const ownHeld = cart.filter((l) => l.variantId === detailId).reduce((sum, l) => sum + l.quantity, 0);
   const sellable = Math.max(0, total - ownHeld - otherHeld - defective);
 
   return (
@@ -197,7 +199,7 @@ export default function ProductInfoDialog({ line, draftNumber, onClose }) {
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                   {locations.map((l) => (
                     <Tag key={l.label} bg={l.pending ? C.yellow : '#E0F7FA'} color={l.pending ? C.yellowText : C.cyanText}>
-                      {l.label} · {num(l.quantity)}
+                      {l.label}
                     </Tag>
                   ))}
                 </Box>

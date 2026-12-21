@@ -7,6 +7,8 @@ export const KEEP_MS = 24 * 3600 * 1000;
 export const TRANSFER_POLL_MS = 3000;
 // Hạn giữ hàng 20 phút (giống server), nhắc trước 5 phút (tức phút thứ 15)
 export const HOLD_MS = 20 * 60 * 1000;
+// Hỏi lại số còn bán được của các món trong giỏ mỗi 5 giây (khi trang đang hiện và giỏ có hàng)
+export const STOCK_POLL_MS = 5 * 1000;
 export const HOLD_WARN_MS = 5 * 60 * 1000;
 export const FAMILY_DISCOUNT_PERCENT = 10;
 export const HISTORY_PAGE_SIZE = 8;
