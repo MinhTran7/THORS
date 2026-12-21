@@ -43,6 +43,9 @@ public class PaymentRepository {
             String deliveryAddress
     ) {}
 
+    /** Đơn Facebook chuyển khoản còn chờ khách trả tiền (để mở lại hộp mã QR, kể cả sau khi tải lại trang). */
+    public record PendingTransfer(int orderId, String orderNumber, long totalAmount) {}
+
     public record OrderItemSimple(
             String name,
             int quantity,
@@ -60,6 +63,29 @@ public class PaymentRepository {
                 (rs, i) -> rs.getLong("left_seconds"),
                 orderId);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    /**
+     * Chỉ xét ĐƠN MỚI NHẤT của khách Messenger: đơn đó là chuyển khoản, còn "Chờ xác nhận", chưa trả và còn hạn giữ đơn thì
+     * trả về; đơn mới nhất đã trả / đã hủy / là COD thì rỗng (không mở lại mã của các đơn cũ hơn còn treo).
+     */
+    public Optional<PendingTransfer> findPendingFacebookTransfer(String psid) {
+        List<PendingTransfer> rows = db.query(
+                """
+                SELECT order_id, order_number, total_amount, order_status, payment_method, payment_status,
+                       COALESCE(payment_expires_at >= NOW(), 0) AS still_open
+                FROM orders
+                WHERE order_type = 'Online' AND facebook_psid = ?
+                ORDER BY order_id DESC LIMIT 1
+                """,
+                (rs, i) -> "PENDING_CONFIRMATION".equals(rs.getString("order_status"))
+                                && "ONLINE".equalsIgnoreCase(rs.getString("payment_method"))
+                                && !"PAID".equalsIgnoreCase(rs.getString("payment_status"))
+                                && rs.getInt("still_open") == 1
+                        ? new PendingTransfer(rs.getInt("order_id"), rs.getString("order_number"), rs.getLong("total_amount"))
+                        : null,
+                psid);
+        return rows.isEmpty() || rows.get(0) == null ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     public Optional<OrderPayable> findOrderPayable(int orderId) {

@@ -52,6 +52,24 @@ public class PaymentController {
     }
 
     /**
+     * GET /api/payment/payos/pending-transfer?psid=
+     * Đơn mới nhất của khách Messenger nếu còn chờ chuyển khoản (để mở lại hộp mã QR); rỗng nếu không có.
+     */
+    @GetMapping("/pending-transfer")
+    public Map<String, Object> pendingTransfer(@RequestParam String psid) {
+        return payOSService.pendingFacebookTransfer(sessions.current(), psid);
+    }
+
+    /**
+     * POST /api/payment/payos/cancel/{orderId}
+     * Hủy link PayOS của đơn (khách không chuyển khoản được nữa). Trả paid = true nếu khách đã trả tiền rồi.
+     */
+    @PostMapping("/cancel/{orderId}")
+    public Map<String, Object> cancelLink(@PathVariable int orderId) {
+        return payOSService.cancelLink(sessions.current(), orderId);
+    }
+
+    /**
      * POST /api/payment/payos/webhook
      * Webhook công khai từ hệ thống PayOS để nhận thông báo thanh toán thành công tự động.
      */

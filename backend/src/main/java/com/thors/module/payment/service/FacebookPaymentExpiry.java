@@ -87,6 +87,34 @@ public class FacebookPaymentExpiry {
         }
     }
 
+    /** Sau bấy nhiêu phút kể từ lúc chốt đơn mà khách chưa chuyển khoản thì nhắc nhân viên (một lần mỗi đơn). */
+    static final int REMIND_AFTER_MINUTES = 30;
+    /** Tiêu đề thông báo nhắc; cũng dùng để biết đơn nào đã nhắc rồi (không gửi lại). */
+    static final String REMIND_TITLE = "Khách chưa chuyển khoản";
+
+    /**
+     * Mỗi phút: đơn Facebook chuyển khoản đã chốt quá 30 phút mà khách chưa trả tiền (đơn vẫn chờ, còn hạn) thì báo
+     * người tạo đơn để nhắc khách hoặc hủy đơn. Mỗi đơn chỉ nhắc một lần. Lỗi không làm hỏng các việc nền khác.
+     */
+    @Scheduled(fixedDelay = 60 * 1000L, initialDelay = 50 * 1000L)
+    public void remindUnpaid() {
+        try {
+            for (var r : facebookOrders.unpaidTransfersToRemind(REMIND_AFTER_MINUTES, REMIND_TITLE)) {
+                try {
+                    String amount = String.format("%,d", r.totalAmount()).replace(',', '.') + " ₫";
+                    notifications.toUser(r.actorId(), NotificationTypes.ORDER_STATUS, REMIND_TITLE,
+                            "Đơn Facebook " + r.orderNumber() + " (" + amount + ") đã " + REMIND_AFTER_MINUTES
+                                    + " phút mà khách chưa chuyển khoản. Hãy nhắc khách thanh toán hoặc hủy đơn.",
+                            NotificationTypes.ENTITY_ORDER, r.orderId());
+                } catch (RuntimeException e) {
+                    log.warn("Không nhắc được đơn Facebook chưa thanh toán #{}: {}", r.orderId(), e.getMessage());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Không lấy được đơn Facebook chưa thanh toán để nhắc: {}", e.getClass().getSimpleName());
+        }
+    }
+
     /**
      * Báo người tạo đơn (người được ghi là xác nhận) rằng khách đã chuyển khoản. Thông báo "đơn đã được xử lý" của
      * module Order bỏ qua chính người thao tác, nên trước đây người tạo đơn không biết khách đã trả tiền để soạn hàng.

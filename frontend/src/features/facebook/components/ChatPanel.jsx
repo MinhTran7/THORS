@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Avatar, Box, Button, Card, Chip, CircularProgress, Dialog, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
-import { CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, SendOutlined, UserOutlined } from '@ant-design/icons';
+import { CloseOutlined, EditOutlined, LeftOutlined, PictureOutlined, RightOutlined, SendOutlined, UserOutlined } from '@ant-design/icons';
 import { C } from '../constants';
 import { formatChatDivider, parseMsgTime } from '../messageUtils';
 
@@ -16,6 +16,8 @@ const viewerBtnSx = { bgcolor: 'rgba(15, 23, 42, 0.55)', color: '#fff', '&:hover
 const groupMessages = (list) => {
   const items = [];
   list.forEach((m) => {
+    // Bỏ tin rỗng (không chữ, không ảnh, vd. bản ghi đồng bộ của ảnh QR): nếu không sẽ hiện thành bong bóng nhỏ thừa
+    if (!m.imageUrl && !(m.text && m.text.trim())) return;
     const t = parseMsgTime(m);
     const imageOnly = m.imageUrl && !m.text;
     const last = items[items.length - 1];
@@ -42,6 +44,7 @@ export default function ChatPanel({
   scrollChatToBottom,
   unseenCount,
   quickReplies,
+  onSaveQuickReplies,
   handleSendMessage,
   imageInputRef,
   handleSendImages,
@@ -53,6 +56,22 @@ export default function ChatPanel({
   const items = useMemo(() => groupMessages(currentChatMessages), [currentChatMessages]);
   // Ảnh đang xem phóng to: { urls, index } hoặc null
   const [viewer, setViewer] = useState(null);
+  // Hộp sửa câu nhắn nhanh (chỉ chủ shop): null = đóng; đang mở thì giữ nội dung đang gõ (mỗi dòng một câu)
+  const [qrEdit, setQrEdit] = useState(null);
+  const [qrSaving, setQrSaving] = useState(false);
+  const [qrError, setQrError] = useState('');
+  const saveQuickReplyEdit = async () => {
+    setQrSaving(true);
+    setQrError('');
+    try {
+      await onSaveQuickReplies(qrEdit.split('\n').map((s) => s.trim()).filter(Boolean));
+      setQrEdit(null);
+    } catch (e) {
+      setQrError(e?.message || 'Không lưu được, vui lòng thử lại.');
+    } finally {
+      setQrSaving(false);
+    }
+  };
   const stepViewer = (d) =>
     setViewer((v) => (v && v.urls.length > 1 ? { ...v, index: (v.index + d + v.urls.length) % v.urls.length } : v));
 
@@ -96,7 +115,7 @@ export default function ChatPanel({
             <Box sx={{ textAlign: 'center', py: 10 }}>
               <Typography sx={{ color: C.muted, fontSize: 13 }}>Vui lòng chọn một cuộc trò chuyện ở cột bên trái</Typography>
             </Box>
-          ) : currentChatMessages.length === 0 ? (
+          ) : items.length === 0 ? (
             <Box sx={{ textAlign: 'center', py: 10 }}>
               <Typography sx={{ color: C.muted, fontSize: 13 }}>Chưa có lịch sử tin nhắn với khách hàng này</Typography>
             </Box>
@@ -320,7 +339,57 @@ export default function ChatPanel({
             }}
           />
         ))}
+        {/* Chủ shop: sửa danh sách câu nhắn nhanh */}
+        {onSaveQuickReplies && (
+          <Tooltip title="Sửa câu nhắn nhanh">
+            <IconButton
+              size="small"
+              aria-label="Sửa câu nhắn nhanh"
+              onClick={() => {
+                setQrError('');
+                setQrEdit(quickReplies.join('\n'));
+              }}
+              sx={{ flexShrink: 0, width: 24, height: 24, color: C.muted }}
+            >
+              <EditOutlined style={{ fontSize: 13 }} />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
+
+      <Dialog open={qrEdit !== null} onClose={() => !qrSaving && setQrEdit(null)} fullWidth maxWidth="sm">
+        <Box sx={{ p: 2.5 }}>
+          <Typography sx={{ fontSize: 16, fontWeight: 800, color: C.text }}>Câu nhắn nhanh</Typography>
+          <Typography sx={{ fontSize: 13, color: C.muted, mt: 0.5, mb: 1.5 }}>
+            Mỗi dòng một câu (tối đa 20 câu). Nhân viên bấm vào câu là gửi ngay cho khách trên Messenger.
+          </Typography>
+          <TextField
+            fullWidth
+            multiline
+            minRows={5}
+            maxRows={12}
+            value={qrEdit ?? ''}
+            onChange={(e) => setQrEdit(e.target.value)}
+            placeholder={'Dạ chào bạn! THORS có thể hỗ trợ gì cho bạn ạ?\nDạ bạn cho shop xin Số điện thoại và Địa chỉ nhận hàng nhé!'}
+            disabled={qrSaving}
+          />
+          {qrError && <Typography sx={{ fontSize: 12.5, color: C.danger, mt: 1 }}>{qrError}</Typography>}
+          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', mt: 2 }}>
+            <Button disabled={qrSaving} onClick={() => setQrEdit(null)} sx={{ textTransform: 'none', color: C.muted }}>
+              Hủy
+            </Button>
+            <Button
+              variant="contained"
+              disabled={qrSaving}
+              onClick={saveQuickReplyEdit}
+              startIcon={qrSaving ? <CircularProgress size={14} color="inherit" /> : null}
+              sx={{ textTransform: 'none', fontWeight: 700, bgcolor: '#8EECF5', color: '#0F172A', boxShadow: 'none', '&:hover': { bgcolor: '#76E5EF', boxShadow: 'none' } }}
+            >
+              Lưu
+            </Button>
+          </Stack>
+        </Box>
+      </Dialog>
 
       {/* Ô nhập tin nhắn */}
       <Box sx={{ px: 1.25, py: 1, flexShrink: 0, bgcolor: '#fff' }}>

@@ -385,6 +385,40 @@ public class PayOSService {
     }
 
     /**
+     * Đơn mới nhất của khách Messenger này nếu còn chờ chuyển khoản (chỉ chủ shop / người nhà): trả orderId, orderNumber,
+     * totalAmount; map rỗng nếu không có. Facebook POS dùng để hiện nút "Mở mã QR", rồi gọi create-link để lấy lại đúng
+     * mã cũ (create-link tự chặn đơn đã trả / đã hủy / hết hạn).
+     */
+    public Map<String, Object> pendingFacebookTransfer(Account actor, String psid) {
+        if (!STORE_ROLES.contains(actor.role())) {
+            throw new ApiException(403, "FORBIDDEN", "Vai trò này không được thực hiện thanh toán.");
+        }
+        if (psid == null || psid.isBlank()) {
+            return Map.of();
+        }
+        return paymentRepository.findPendingFacebookTransfer(psid.trim())
+                .<Map<String, Object>>map(p -> Map.of(
+                        "orderId", p.orderId(), "orderNumber", p.orderNumber(), "totalAmount", p.totalAmount()))
+                .orElse(Map.of());
+    }
+
+    /**
+     * Hủy link PayOS của một đơn theo yêu cầu của người dùng đang đăng nhập (chủ shop bấm "Hủy" trong hộp QR Facebook):
+     * kiểm tra quyền với đơn rồi hủy mã để khách không chuyển khoản được nữa. paid = true nghĩa là khách đã trả tiền
+     * (mã không hủy, đơn đã được đồng bộ PAID) -> bên gọi không được từ chối đơn.
+     */
+    @Transactional
+    public Map<String, Object> cancelLink(Account actor, int orderId) {
+        var order = paymentRepository.findOrderPayable(orderId)
+                .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+        checkOrderAccess(actor, order);
+        if ("PAID".equalsIgnoreCase(order.paymentStatus())) {
+            return Map.of("paid", true, "orderId", orderId);
+        }
+        return Map.of("paid", cancelPaymentLink(actor, orderId), "orderId", orderId);
+    }
+
+    /**
      * Mã QR đã tạo trước đó cho đơn nếu vẫn dùng được; null nếu cần tạo mã mới.
      * Hỏi PayOS trước khi dùng lại, vì khách có thể đã hủy mã trên trang PayOS.
      */

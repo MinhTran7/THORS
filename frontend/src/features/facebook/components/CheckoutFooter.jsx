@@ -1,14 +1,78 @@
 import { useState } from 'react';
-import { Alert, Box, Button, CircularProgress, FormControlLabel, IconButton, Radio, RadioGroup, Stack, Typography } from '@mui/material';
-import { CheckCircleOutlined, EditOutlined, QrcodeOutlined } from '@ant-design/icons';
+import { Box, Button, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
+import { EditOutlined, RightOutlined } from '@ant-design/icons';
 // Hộp thoại nhập giảm giá dùng chung với Bán hàng tại quầy
 import DiscountDialog from '../../sales/components/DiscountDialog';
+import { C, primaryButtonSx } from '../../sales/theme';
 import { percentText } from '../../sales/utils';
-import { C, money } from '../constants';
+import { money } from '../constants';
 
-/** Cột 3 - chân: tổng tiền, phí ship, phương thức thanh toán, nút chốt đơn. */
+const barSx = { px: 2, py: 1.5, flexShrink: 0, borderTop: `1px solid ${C.border}`, bgcolor: C.surface };
+const mainButtonSx = { ...primaryButtonSx, height: 46, borderRadius: '12px', fontSize: 14, fontWeight: 800, '&.Mui-disabled': { bgcolor: C.border, color: C.muted } };
+
+// Chỉ ghi số sản phẩm khác nhau (nhiều màu/size của cùng sản phẩm tính là 1); chi tiết màu/size, số lượng xem ở hóa đơn
+const countText = (products) => `${products} sản phẩm`;
+
+/** Nút mở lại hộp mã QR của đơn chuyển khoản còn chờ (server kiểm tra lại trước khi mở). */
+function OpenQrButton({ orderNumber, onClick }) {
+  return (
+    <Tooltip title={`Mở lại mã QR của đơn ${orderNumber} (chưa thanh toán)`}>
+      <Button
+        variant="outlined"
+        onClick={onClick}
+        sx={{
+          flexShrink: 0,
+          height: 46,
+          px: 1.75,
+          borderRadius: '12px',
+          border: `1px solid ${C.border}`,
+          bgcolor: C.surface,
+          color: '#0E7490',
+          fontWeight: 700,
+          fontSize: 14,
+          textTransform: 'none',
+          '&:hover': { bgcolor: '#F8FAFC', borderColor: '#CBD5E1' }
+        }}
+      >
+        Mở mã QR
+      </Button>
+    </Tooltip>
+  );
+}
+
+/** Chân bước 1: tổng tiền hàng và nút sang bước Hóa đơn (nút "Chốt đơn" thật nằm ở bước 2). */
+export function CartBar({ cartQty, productCount, cartTotal, onNext, pendingOrderNumber, onOpenQr }) {
+  return (
+    <Box sx={{ ...barSx, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+      <Box>
+        <Typography sx={{ fontSize: 11.5, color: C.muted }}>{cartQty > 0 ? countText(productCount) : 'Chưa có sản phẩm nào'}</Typography>
+        <Typography sx={{ fontSize: 19, fontWeight: 800, lineHeight: 1.3, color: C.text }}>{money(cartTotal)}</Typography>
+      </Box>
+      <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
+        {/* Sau khi chốt đơn chuyển khoản trang quay về bước 1: vẫn mở lại được mã QR của đơn đó */}
+        {pendingOrderNumber && <OpenQrButton orderNumber={pendingOrderNumber} onClick={onOpenQr} />}
+        <Button variant="contained" disabled={!cartQty} onClick={onNext} endIcon={<RightOutlined style={{ fontSize: 12 }} />} sx={{ ...mainButtonSx, px: 2.5 }}>
+          Xem hóa đơn
+        </Button>
+      </Box>
+    </Box>
+  );
+}
+
+/** Một dòng tiền: nhãn bên trái, số bên phải. */
+function Row({ label, children, color = C.text }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: 25 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontSize: 13, color: C.muted }}>{label}</Box>
+      <Typography sx={{ fontSize: 13, fontWeight: 700, color }}>{children}</Typography>
+    </Box>
+  );
+}
+
+/** Chân bước 2: tiền hàng, ship, giảm giá, số khách cần trả và nút chốt đơn. */
 export default function CheckoutFooter({
   cartQty,
+  productCount,
   voucherDiscount,
   cartTotal,
   discount,
@@ -20,51 +84,44 @@ export default function CheckoutFooter({
   shippingPayer,
   shipQuote,
   finalTotal,
-  setShippingPayer,
-  paymentMethod,
-  setPaymentMethod,
-  errorMsg,
-  setErrorMsg,
   creatingOrder,
   selectedPsid,
-  handleCreateOrderAndSendPayOS
+  handleCreateOrderAndSendPayOS,
+  pendingOrderNumber,
+  onOpenQr
 }) {
   const [discountOpen, setDiscountOpen] = useState(false);
-  const distance = shipQuote?.distanceKm != null ? ` (~${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
-  // Phí ước tính shop sẽ chịu (tính theo địa chỉ, giống lúc khách trả)
-  const estimate = shipQuote?.status === 'ready' && shipQuote.fee > 0 ? ` (~${money(shipQuote.fee)})` : '';
-  let shipNote = `shop chịu ship${estimate}${distance}`;
-  if (shippingPayer === 'CUSTOMER') {
-    if (!shipQuote) shipNote = 'nhập địa chỉ để tính ship';
-    else if (shipQuote.status === 'loading') shipNote = 'đang tính ship…';
-    else if (shipQuote.status === 'error') shipNote = 'chưa tính được ship';
-    else shipNote = shippingFee > 0 ? `ship ${money(shippingFee)}${distance}` : `miễn ship${distance}`;
-  }
+  const shipPending = shippingPayer === 'CUSTOMER' && shipQuote?.status !== 'ready';
+  // Bấm chốt là hệ thống tự gửi xác nhận (+ link / mã QR nếu chuyển khoản) cho khách nên chỉ ghi "Chốt đơn"
+  let buttonText = 'Chốt đơn';
+  if (creatingOrder) buttonText = 'Đang chốt đơn...';
+  else if (!cartQty) buttonText = 'Chọn sản phẩm để chốt đơn';
+  // Phí ship tính ra 0 ₫ (gần shop) thì ghi "Miễn phí" dù đang là "Shop chịu" (hệ thống tự chọn khi miễn ship)
+  const freeShip = shipQuote?.status === 'ready' && shipQuote.fee === 0;
 
   return (
-    <Box sx={{ p: 1.75, flexShrink: 0, borderTop: `1px solid ${C.border}`, bgcolor: '#fff' }}>
-      {/* Tổng tiền luôn thấy (đã trừ mã giảm giá, đã cộng phí ship khách trả) */}
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
-        <Typography sx={{ fontSize: 12.5, color: C.muted }}>
-          Tổng {cartQty} món{voucherDiscount > 0 ? ` · giảm ${money(voucherDiscount)}` : ''} ·{' '}
-          {shipNote}
-        </Typography>
-        <Typography sx={{ fontSize: 17, fontWeight: 800, color: '#087F8C', whiteSpace: 'nowrap', ml: 1 }}>{money(finalTotal)}</Typography>
-      </Stack>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 0.75 }}>
-        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-          <Typography sx={{ fontSize: 12.5, color: C.muted }}>
+    <Box sx={barSx}>
+      <Row label={`Tiền hàng (${countText(productCount)})`}>{money(cartTotal)}</Row>
+      <Row label="Phí ship">{freeShip ? 'Miễn phí' : shippingPayer === 'SHOP' ? 'Shop chịu' : shipPending ? 'Chưa tính' : money(shippingFee)}</Row>
+      {voucherDiscount > 0 && (
+        <Row label="Mã giảm giá" color={C.greenText}>
+          -{money(voucherDiscount)}
+        </Row>
+      )}
+      <Row
+        color={discountProblem ? C.errorText : manualDiscount > 0 ? C.greenText : C.text}
+        label={
+          <>
             Giảm giá{discount.type === 'percent' && Number(discount.value) > 0 ? ` (${percentText(discount.value)}%)` : ''}
-          </Typography>
-          <IconButton size="small" aria-label="Sửa giảm giá" disabled={!cartQty} onClick={() => setDiscountOpen(true)} sx={{ p: 0.25, color: C.muted }}>
-            <EditOutlined style={{ fontSize: 12 }} />
-          </IconButton>
-        </Stack>
-        <Typography sx={{ fontSize: 13, fontWeight: 700, color: discountProblem ? C.danger : manualDiscount > 0 ? C.success : C.text }}>
-          {manualDiscount > 0 ? `-${money(manualDiscount)}` : '-0 ₫'}
-        </Typography>
-      </Stack>
-      {discountProblem && <Typography sx={{ fontSize: 12, color: C.danger, mt: -0.5, mb: 0.75 }}>{discountProblem}</Typography>}
+            <IconButton size="small" aria-label="Sửa giảm giá" disabled={!cartQty} onClick={() => setDiscountOpen(true)} sx={{ p: 0.5, color: C.muted }}>
+              <EditOutlined style={{ fontSize: 13 }} />
+            </IconButton>
+          </>
+        }
+      >
+        {manualDiscount > 0 ? `-${money(manualDiscount)}` : money(0)}
+      </Row>
+      {discountProblem && <Typography sx={{ fontSize: 12, color: C.errorText }}>{discountProblem}</Typography>}
       <DiscountDialog
         open={discountOpen}
         type={discount.type}
@@ -77,95 +134,25 @@ export default function CheckoutFooter({
         }}
         onClose={() => setDiscountOpen(false)}
       />
-      {/* Ai trả ship (lưu shipment.fee_payer): khách trả thì phí tính theo địa chỉ và cộng vào tổng hóa đơn */}
-      <Box sx={{ mb: 0.5 }}>
-        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
-          Phí ship
-        </Typography>
-        <RadioGroup
-          row
-          value={shippingPayer}
-          onChange={(e) => setShippingPayer(e.target.value)}
-          sx={{ gap: 1 }}
-        >
-          <FormControlLabel
-            value="CUSTOMER"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Khách trả ship</Typography>}
-            sx={{ mr: 1 }}
-          />
-          <FormControlLabel
-            value="SHOP"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Shop chịu ship</Typography>}
-            sx={{ mr: 0 }}
-          />
-        </RadioGroup>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 0.75, pt: 0.75, mb: 1, borderTop: `1px dashed ${C.faint}` }}>
+        <Typography sx={{ fontSize: 14.5, fontWeight: 800, color: C.text }}>Khách cần trả</Typography>
+        {/* Chưa có món thì không hiện tổng (nếu không sẽ thành "tổng" chỉ có tiền ship) */}
+        <Typography sx={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, color: C.text }}>{cartQty ? money(finalTotal) : '—'}</Typography>
       </Box>
-      <Box sx={{ mb: 1.25 }}>
-        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
-          Hình thức thanh toán
-        </Typography>
-        <RadioGroup
-          row
-          value={paymentMethod}
-          onChange={(e) => setPaymentMethod(e.target.value)}
-          sx={{ gap: 1 }}
+      <Box sx={{ display: 'flex', gap: 1 }}>
+        {/* Đơn mới nhất của khách đang xem còn chờ chuyển khoản: mở lại hộp mã QR (server kiểm tra lại trước khi mở) */}
+        {pendingOrderNumber && <OpenQrButton orderNumber={pendingOrderNumber} onClick={onOpenQr} />}
+        <Button
+          fullWidth
+          variant="contained"
+          disabled={creatingOrder || !selectedPsid || !cartQty}
+          onClick={handleCreateOrderAndSendPayOS}
+          startIcon={creatingOrder ? <CircularProgress size={16} color="inherit" /> : null}
+          sx={mainButtonSx}
         >
-          <FormControlLabel
-            value="ONLINE"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Chuyển khoản PayOS</Typography>}
-            sx={{ mr: 1 }}
-          />
-          <FormControlLabel
-            value="COD"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Thu hộ (COD)</Typography>}
-            sx={{ mr: 0 }}
-          />
-        </RadioGroup>
+          {buttonText}
+        </Button>
       </Box>
-      {errorMsg && (
-        <Alert severity="warning" onClose={() => setErrorMsg('')} sx={{ mb: 1.5, fontSize: 11.5, py: 0.5, borderRadius: '8px' }}>
-          {errorMsg}
-        </Alert>
-      )}
-      <Button
-        fullWidth
-        variant="contained"
-        disabled={creatingOrder || !selectedPsid}
-        onClick={handleCreateOrderAndSendPayOS}
-        startIcon={
-          creatingOrder ? (
-            <CircularProgress size={16} sx={{ color: '#0F172A' }} />
-          ) : paymentMethod === 'ONLINE' ? (
-            <QrcodeOutlined />
-          ) : (
-            <CheckCircleOutlined />
-          )
-        }
-        sx={{
-          bgcolor: '#8EECF5',
-          color: '#0F172A',
-          py: 1.2,
-          borderRadius: '12px',
-          fontWeight: 700,
-          fontSize: 14,
-          textTransform: 'none',
-          boxShadow: 'none',
-          '&:hover': { bgcolor: '#76E5EF', boxShadow: 'none' },
-          '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
-        }}
-      >
-        {creatingOrder
-          ? paymentMethod === 'ONLINE'
-            ? 'Đang tạo đơn & PayOS...'
-            : 'Đang tạo đơn COD...'
-          : paymentMethod === 'ONLINE'
-            ? 'Chốt đơn & Gửi Link PayOS'
-            : 'Chốt đơn COD & Nhắn khách'}
-      </Button>
     </Box>
   );
 }

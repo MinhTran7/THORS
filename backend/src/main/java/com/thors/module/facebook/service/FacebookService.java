@@ -125,6 +125,16 @@ public class FacebookService {
     // ==========================================
 
     /**
+     * Họ tên người nhận hợp lệ: chỉ chữ cái (kể cả tiếng Việt có dấu), khoảng trắng, dấu chấm, nháy đơn, gạch nối;
+     * có ít nhất 2 chữ cái. Giống kiểm tra ở màn hình POS (addressParser.isValidReceiverName).
+     */
+    public static boolean isValidReceiverName(String value) {
+        if (value == null) return false;
+        String name = value.trim();
+        return name.matches("[\\p{L}\\p{M}\\s.'-]+") && name.codePoints().filter(Character::isLetter).count() >= 2;
+    }
+
+    /**
      * Chuẩn hóa SĐT di động Việt Nam về dạng 10 số bắt đầu bằng 0: chấp nhận "+84 566 238 971",
      * "84566238971", "0566.238.971"... Trả về null nếu không phải SĐT di động hợp lệ (đầu 03/05/07/08/09).
      */
@@ -177,6 +187,11 @@ public class FacebookService {
     // updated_time (bản gốc Facebook) của mỗi hội thoại ở lượt đồng bộ trước: không đổi = không có tin mới
     // -> bỏ qua gọi API tải tin của hội thoại đó. Nhờ vậy lượt đồng bộ thường chỉ tốn 1 lệnh gọi, chạy dày được.
     private final Map<String, String> convUpdatedSeen = new ConcurrentHashMap<>();
+
+    // Số lượt đồng bộ liên tiếp mà hội thoại của khách (PSID) không còn trong danh sách Facebook trả về.
+    // Chỉ bỏ hội thoại khi vắng đủ MISSING_SYNCS_TO_REMOVE lượt liền, để một lần Graph trả thiếu / rỗng không xóa nhầm.
+    private final Map<String, Integer> missingSyncs = new ConcurrentHashMap<>();
+    static final int MISSING_SYNCS_TO_REMOVE = 3;
 
     // Cache profile khách hàng để không phải gọi Graph API nhiều lần
     private final Map<String, Map<String, String>> profileCache = new ConcurrentHashMap<>();
@@ -321,6 +336,8 @@ public class FacebookService {
                         conv.put("lastTimestamp",
                                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy")));
                         conv.put("unreadCount", ((Integer) conv.getOrDefault("unreadCount", 0)) + 1);
+                        // Lúc nhận tin qua webhook: lượt đồng bộ không bỏ hội thoại mới này dù danh sách Graph chưa kịp có
+                        conv.put("webhookAt", System.currentTimeMillis());
                         return conv;
                     });
 
@@ -416,6 +433,10 @@ public class FacebookService {
                 if (respBody.contains("2018278") || respBody.contains("ngoài khoảng thời gian cho phép")
                         || respBody.contains("outside the allowed window")) {
                     errMsg = "Khách hàng đã quá 24h chưa gửi tin nhắn mới cho Fanpage (chính sách bảo vệ 24h của Meta). Hãy nhờ khách gửi 1 tin bất kỳ (như 'alo' hoặc '.') vào Fanpage để mở lại cửa sổ gửi tin nhắn!";
+                } else if (respBody.contains("\"code\":551") || respBody.contains("1545041")) {
+                    // (#551) "Người này hiện không có mặt": Fanpage đang chặn khách (hoặc khách chặn / không còn dùng Messenger)
+                    errMsg = "Không gửi được tin cho khách này: Fanpage đang chặn khách (hoặc khách đã chặn Fanpage). "
+                            + "Hãy bỏ chặn khách trong phần quản lý Fanpage trên Facebook rồi gửi lại.";
                 } else {
                     errMsg = "Meta Graph API lỗi: " + se.getStatusCode();
                 }
@@ -522,7 +543,7 @@ public class FacebookService {
 
         try {
             log.debug("==> Đang đồng bộ hội thoại và tin nhắn từ Facebook Graph API...");
-            String convUrl = "https://graph.facebook.com/v21.0/me/conversations?fields=id,updated_time,snippet,unread_count,participants&access_token="
+            String convUrl = "https://graph.facebook.com/v21.0/me/conversations?fields=id,updated_time,snippet,unread_count,participants&limit=100&access_token="
                     + pageToken;
             Map<String, Object> resp = restTemplate.getForObject(convUrl, Map.class);
             if (resp == null || !resp.containsKey("data")) {
@@ -537,6 +558,8 @@ public class FacebookService {
                     .map(m -> String.valueOf(m.get("mid")))
                     .collect(Collectors.toSet());
 
+            // PSID các khách còn hội thoại trên Fanpage ở lượt này (để bỏ những hội thoại Fanpage đã xóa)
+            Set<String> seenPsids = new HashSet<>();
             for (Map<String, Object> convData : convList) {
                 String convId = String.valueOf(convData.get("id"));
                 Map<String, Object> participantsWrapper = (Map<String, Object>) convData.get("participants");
@@ -559,6 +582,7 @@ public class FacebookService {
                     continue;
 
                 String customerPsid = String.valueOf(customerParticipant.get("id"));
+                seenPsids.add(customerPsid);
                 String customerName = customerParticipant.get("name") != null
                         ? String.valueOf(customerParticipant.get("name"))
                         : "Khách Facebook";
@@ -583,6 +607,8 @@ public class FacebookService {
                     conv.put("avatar", finalCustomerAvatar);
                     conv.put("lastMessage", snippet);
                     conv.put("lastTimestamp", updatedTime);
+                    // Mã hội thoại Facebook: để khi bỏ hội thoại thì xóa luôn mốc updated_time đã thấy
+                    conv.put("convId", convId);
                     conv.put("unreadCount", unreadCount);
                     return conv;
                 });
@@ -663,6 +689,30 @@ public class FacebookService {
                     }
                 } catch (Exception ex) {
                     log.warn("Không lấy được tin nhắn cho hội thoại {}: {}", convId, ex.getMessage());
+                }
+            }
+
+            // Hội thoại Fanpage đã xóa (Graph API không còn trả về): bỏ khỏi danh sách và tin nhắn trong bộ nhớ, nếu không
+            // nó cứ hiện mãi tới khi khởi động lại server. Chỉ làm khi lấy được trọn danh sách (không còn trang sau), và
+            // bỏ qua hội thoại vừa có tin qua webhook (< 60 giây) vì danh sách Graph có thể chưa kịp có hội thoại mới.
+            // Danh sách rỗng (Graph lỗi tạm / thiếu quyền) thì không bỏ gì. Hội thoại phải vắng MISSING_SYNCS_TO_REMOVE
+            // lượt liền mới bỏ.
+            boolean fullList = !convList.isEmpty()
+                    && !(resp.get("paging") instanceof Map<?, ?> paging && paging.get("next") != null);
+            seenPsids.forEach(missingSyncs::remove);
+            if (fullList) {
+                long now = System.currentTimeMillis();
+                for (String psid : List.copyOf(conversations.keySet())) {
+                    if (seenPsids.contains(psid)) continue;
+                    Map<String, Object> conv = conversations.get(psid);
+                    if (conv != null && conv.get("webhookAt") instanceof Long at && now - at < 60_000) continue;
+                    if (missingSyncs.merge(psid, 1, Integer::sum) < MISSING_SYNCS_TO_REMOVE) continue;
+                    missingSyncs.remove(psid);
+                    conversations.remove(psid);
+                    recentMessages.removeIf(m -> psid.equals(String.valueOf(m.get("senderPsid"))));
+                    // Hội thoại quay lại sau này (cùng updated_time) vẫn tải lại tin nhắn
+                    if (conv != null && conv.get("convId") != null) convUpdatedSeen.remove(String.valueOf(conv.get("convId")));
+                    log.info("==> Hội thoại PSID {} không còn trên Fanpage (đã bị xóa), bỏ khỏi danh sách", psid);
                 }
             }
 
@@ -825,6 +875,12 @@ public class FacebookService {
             orders.lockDraft(FacebookOrderRepository.DRAFT_KEY + psid.trim()).ifPresent(orders::deleteDraft);
         }
 
+        // Tên nhập vào phải là tên người: chỉ chữ cái (có dấu), khoảng trắng, dấu chấm / nháy / gạch nối, ít nhất 2 chữ.
+        // Bỏ trống thì vẫn tự đặt "Khách Facebook (#…)" như cũ (màn hình POS không cho bỏ trống).
+        if (!customerName.isBlank() && !isValidReceiverName(customerName)) {
+            throw new ApiException(400, "CUSTOMER_NAME",
+                    "Họ tên người nhận chỉ gồm chữ cái (ít nhất 2 chữ), không có số hay ký hiệu.");
+        }
         if (customerName.isBlank()) {
             customerName = "Khách Facebook"
                     + (psid.length() > 6 ? " (#" + psid.substring(psid.length() - 6) + ")" : "");
@@ -843,6 +899,11 @@ public class FacebookService {
 
         if (customerAddress.isBlank()) {
             throw new ApiException(400, "CUSTOMER_ADDRESS", "Vui lòng nhập địa chỉ giao hàng.");
+        }
+        // Toàn số / ký hiệu (vd "12", "...") thì không giao được: phải có chữ (tên đường, thôn/xóm, phường, tỉnh)
+        if (customerAddress.codePoints().noneMatch(Character::isLetter)) {
+            throw new ApiException(400, "CUSTOMER_ADDRESS",
+                    "Địa chỉ giao hàng phải có số nhà, tên đường hoặc thôn/xóm.");
         }
         if (customerAddress.length() > 255) {
             throw new ApiException(400, "CUSTOMER_ADDRESS", "Địa chỉ giao hàng tối đa 255 ký tự.");
