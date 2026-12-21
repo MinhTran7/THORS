@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -110,7 +111,11 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, Integer> {
   @Query("update UserEntity u set u.mustChangePassword = :required where u.userId = :id")
   int setMustChangePassword(@Param("id") int id, @Param("required") int required);
 
-  /** Đếm 1 nếu tài khoản đang bị bắt đổi mật khẩu, 0 nếu không. */
+  /**
+   * Đếm 1 nếu tài khoản đang bị bắt đổi mật khẩu, 0 nếu không. Chỉ đọc nên không tự mở transaction
+   * (chạy chung nếu đã có): gọi ở mọi lần đăng nhập / tải trang, mỗi transaction riêng tốn thêm 3 lượt tới DB cloud.
+   */
+  @Transactional(propagation = Propagation.SUPPORTS)
   @Query("select count(u) from UserEntity u where u.userId = :id and u.mustChangePassword = 1")
   long countMustChangePassword(@Param("id") int id);
 

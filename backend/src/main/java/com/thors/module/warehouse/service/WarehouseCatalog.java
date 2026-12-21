@@ -13,7 +13,6 @@ import static com.thors.module.warehouse.repository.WarehouseStore.copy;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -59,8 +58,8 @@ public class WarehouseCatalog {
     }
 
     /** Products whose normalised name equals or contains the given name. Same name is a hint only. */
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<Map<String, Object>> similar(Account a, String name) {
         policy.view(a);
         String wanted = key(name);
