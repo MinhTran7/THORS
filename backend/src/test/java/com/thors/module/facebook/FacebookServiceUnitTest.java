@@ -443,6 +443,44 @@ class FacebookServiceUnitTest {
         assertEquals("Họ tên người nhận tối đa 100 ký tự.", ex.getMessage());
     }
 
+    @Test
+    @DisplayName("UTC-FB-051: Customer name with digits (CUSTOMER_NAME)")
+    void createOrder_customerNameWithDigits_rejected() {
+        Map<String, Object> req = request(List.of(line(10, 1)));
+        req.put("customerName", "Nguyen 123");
+
+        ApiException ex = createFails(req);
+
+        assertEquals(400, ex.status);
+        assertEquals("CUSTOMER_NAME", ex.code);
+        assertEquals("Họ tên người nhận chỉ gồm chữ cái (ít nhất 2 chữ), không có số hay ký hiệu.", ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("UTC-FB-052: Vietnamese name with dot and hyphen is accepted")
+    void createOrder_vietnameseNameWithPunctuation_accepted() {
+        stubVariant(variantRow(200_000L, 10));
+        Map<String, Object> req = request(List.of(line(10, 1)));
+        req.put("customerName", "Lê Thị-Ánh N.");
+
+        FacebookOrderResponse res = service.createOrderFromFacebook(toReq(req));
+
+        assertEquals("Lê Thị-Ánh N.", res.deliveryName());
+    }
+
+    @Test
+    @DisplayName("UTC-FB-053: Address without any letter (CUSTOMER_ADDRESS)")
+    void createOrder_addressWithoutLetters_rejected() {
+        Map<String, Object> req = request(List.of(line(10, 1)));
+        req.put("customerAddress", "12/3, 45");
+
+        ApiException ex = createFails(req);
+
+        assertEquals(400, ex.status);
+        assertEquals("CUSTOMER_ADDRESS", ex.code);
+        assertEquals("Địa chỉ giao hàng phải có số nhà, tên đường hoặc thôn/xóm.", ex.getMessage());
+    }
+
     // ===== checkAddress =====
 
     @Test

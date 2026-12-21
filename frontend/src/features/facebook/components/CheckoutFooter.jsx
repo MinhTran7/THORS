@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { Alert, Box, Button, CircularProgress, FormControlLabel, IconButton, Radio, RadioGroup, Stack, Typography } from '@mui/material';
-import { CheckCircleOutlined, EditOutlined, QrcodeOutlined } from '@ant-design/icons';
+import { Box, Button, ButtonBase, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { DollarOutlined, EditOutlined, QrcodeOutlined } from '@ant-design/icons';
+// Kiểu nút chọn dùng chung với Bán hàng tại quầy
+import { choiceSx } from '../../sales/theme';
 // Hộp thoại nhập giảm giá dùng chung với Bán hàng tại quầy
 import DiscountDialog from '../../sales/components/DiscountDialog';
 import { percentText } from '../../sales/utils';
@@ -23,17 +25,19 @@ export default function CheckoutFooter({
   setShippingPayer,
   paymentMethod,
   setPaymentMethod,
-  errorMsg,
-  setErrorMsg,
   creatingOrder,
   selectedPsid,
-  handleCreateOrderAndSendPayOS
+  handleCreateOrderAndSendPayOS,
+  pendingOrderNumber,
+  onOpenQr
 }) {
   const [discountOpen, setDiscountOpen] = useState(false);
   const distance = shipQuote?.distanceKm != null ? ` (~${shipQuote.distanceKm.toLocaleString('vi-VN')} km)` : '';
   // Phí ước tính shop sẽ chịu (tính theo địa chỉ, giống lúc khách trả)
   const estimate = shipQuote?.status === 'ready' && shipQuote.fee > 0 ? ` (~${money(shipQuote.fee)})` : '';
-  let shipNote = `shop chịu ship${estimate}${distance}`;
+  // Phí ship tính ra 0 ₫ (gần shop) thì vẫn ghi "miễn ship" dù đang chọn "Shop chịu ship" (hệ thống tự chọn khi miễn ship)
+  const freeShip = shipQuote?.status === 'ready' && shipQuote.fee === 0;
+  let shipNote = freeShip ? `miễn ship${distance}` : `shop chịu ship${estimate}${distance}`;
   if (shippingPayer === 'CUSTOMER') {
     if (!shipQuote) shipNote = 'nhập địa chỉ để tính ship';
     else if (shipQuote.status === 'loading') shipNote = 'đang tính ship…';
@@ -77,74 +81,84 @@ export default function CheckoutFooter({
         }}
         onClose={() => setDiscountOpen(false)}
       />
-      {/* Ai trả ship (lưu shipment.fee_payer): khách trả thì phí tính theo địa chỉ và cộng vào tổng hóa đơn */}
-      <Box sx={{ mb: 0.5 }}>
-        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
-          Phí ship
-        </Typography>
-        <RadioGroup
-          row
-          value={shippingPayer}
-          onChange={(e) => setShippingPayer(e.target.value)}
-          sx={{ gap: 1 }}
-        >
-          <FormControlLabel
-            value="CUSTOMER"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Khách trả ship</Typography>}
-            sx={{ mr: 1 }}
-          />
-          <FormControlLabel
-            value="SHOP"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Shop chịu ship</Typography>}
-            sx={{ mr: 0 }}
-          />
-        </RadioGroup>
+      {/* Ai trả ship (lưu shipment.fee_payer): khách trả thì phí tính theo địa chỉ và cộng vào tổng hóa đơn.
+          Nút chọn giống Bán hàng tại quầy (đang chọn = nền vàng) thay cho nút radio */}
+      <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.5 }}>
+        Phí ship{shipQuote?.status === 'ready' && shipQuote.fee > 0 ? ` ${money(shipQuote.fee)}` : ''}
+      </Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 1.25 }}>
+        {[
+          ['CUSTOMER', 'Khách trả'],
+          ['SHOP', 'Shop chịu']
+        ].map(([value, label]) => (
+          <ButtonBase
+            key={value}
+            aria-pressed={shippingPayer === value}
+            onClick={() => setShippingPayer(value)}
+            sx={{ ...choiceSx(shippingPayer === value), height: 36 }}
+          >
+            {label}
+          </ButtonBase>
+        ))}
       </Box>
-      <Box sx={{ mb: 1.25 }}>
-        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.25 }}>
-          Hình thức thanh toán
-        </Typography>
-        <RadioGroup
-          row
-          value={paymentMethod}
-          onChange={(e) => setPaymentMethod(e.target.value)}
-          sx={{ gap: 1 }}
-        >
-          <FormControlLabel
-            value="ONLINE"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Chuyển khoản PayOS</Typography>}
-            sx={{ mr: 1 }}
-          />
-          <FormControlLabel
-            value="COD"
-            control={<Radio size="small" />}
-            label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Thu hộ (COD)</Typography>}
-            sx={{ mr: 0 }}
-          />
-        </RadioGroup>
+      <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: C.muted, mb: 0.5 }}>Thanh toán</Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 1.5 }}>
+        {[
+          ['ONLINE', 'Chuyển khoản', 'Gửi link PayOS', <QrcodeOutlined key="i" />],
+          ['COD', 'COD', 'Thu khi giao', <DollarOutlined key="i" />]
+        ].map(([value, label, sub, icon]) => (
+          <ButtonBase
+            key={value}
+            aria-pressed={paymentMethod === value}
+            onClick={() => setPaymentMethod(value)}
+            sx={{ ...choiceSx(paymentMethod === value), height: 46, justifyContent: 'flex-start', px: 1.5, gap: 1.25 }}
+          >
+            <Box component="span" sx={{ fontSize: 16, display: 'inline-flex' }}>
+              {icon}
+            </Box>
+            <Box component="span" sx={{ textAlign: 'left', lineHeight: 1.25 }}>
+              <Box component="span" sx={{ display: 'block', fontSize: 13, fontWeight: 700 }}>
+                {label}
+              </Box>
+              <Box component="span" sx={{ display: 'block', fontSize: 11, fontWeight: 500, opacity: 0.8 }}>
+                {sub}
+              </Box>
+            </Box>
+          </ButtonBase>
+        ))}
       </Box>
-      {errorMsg && (
-        <Alert severity="warning" onClose={() => setErrorMsg('')} sx={{ mb: 1.5, fontSize: 11.5, py: 0.5, borderRadius: '8px' }}>
-          {errorMsg}
-        </Alert>
-      )}
-      <Button
+      {/* Đơn mới nhất của khách đang xem còn chờ chuyển khoản: nút mở lại hộp mã QR (giống "Mở mã QR" của Bán hàng tại quầy) */}
+      <Stack direction="row" spacing={1}>
+        {pendingOrderNumber && (
+          <Tooltip title={`Mở lại mã QR của đơn ${pendingOrderNumber} (chưa thanh toán)`}>
+            <Button
+              variant="outlined"
+              onClick={onOpenQr}
+              sx={{
+                flexShrink: 0,
+                py: 1.2,
+                px: 1.75,
+                borderRadius: '12px',
+                border: '1px solid #E2E8F0',
+                bgcolor: '#fff',
+                color: '#0E7490',
+                fontWeight: 700,
+                fontSize: 14,
+                textTransform: 'none',
+                '&:hover': { bgcolor: '#F8FAFC', borderColor: '#CBD5E1' }
+              }}
+            >
+              Mở mã QR
+            </Button>
+          </Tooltip>
+        )}
+        <Button
         fullWidth
         variant="contained"
         disabled={creatingOrder || !selectedPsid}
         onClick={handleCreateOrderAndSendPayOS}
-        startIcon={
-          creatingOrder ? (
-            <CircularProgress size={16} sx={{ color: '#0F172A' }} />
-          ) : paymentMethod === 'ONLINE' ? (
-            <QrcodeOutlined />
-          ) : (
-            <CheckCircleOutlined />
-          )
-        }
+        // Chỉ hiện vòng xoay khi đang chốt; bấm chốt là hệ thống tự gửi xác nhận + link / mã QR cho khách nên chỉ ghi "Chốt đơn"
+        startIcon={creatingOrder ? <CircularProgress size={16} sx={{ color: '#0F172A' }} /> : null}
         sx={{
           bgcolor: '#8EECF5',
           color: '#0F172A',
@@ -158,14 +172,9 @@ export default function CheckoutFooter({
           '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
         }}
       >
-        {creatingOrder
-          ? paymentMethod === 'ONLINE'
-            ? 'Đang tạo đơn & PayOS...'
-            : 'Đang tạo đơn COD...'
-          : paymentMethod === 'ONLINE'
-            ? 'Chốt đơn & Gửi Link PayOS'
-            : 'Chốt đơn COD & Nhắn khách'}
+        {creatingOrder ? 'Đang chốt đơn...' : 'Chốt đơn'}
       </Button>
+      </Stack>
     </Box>
   );
 }

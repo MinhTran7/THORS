@@ -82,6 +82,38 @@ public class FacebookOrderRepository {
     /** Đơn Facebook chuyển khoản đang chờ xác nhận và người đứng tên xác nhận khi khách đã trả tiền. */
     public record PendingTransfer(int orderId, int actorId) {}
 
+    /** Đơn Facebook chuyển khoản đã quá số phút chờ mà khách chưa trả, cần nhắc người tạo đơn. */
+    public record UnpaidReminder(int orderId, String orderNumber, long totalAmount, int actorId) {}
+
+    /**
+     * Đơn Facebook chuyển khoản tạo từ {@code minutes} phút trước trở lên mà khách vẫn chưa trả, đơn còn "Chờ xác nhận"
+     * và còn hạn giữ đơn; bỏ các đơn đã có thông báo nhắc (cùng tiêu đề {@code title}) để mỗi đơn chỉ nhắc một lần,
+     * kể cả sau khi khởi động lại server. Người nhận chọn như {@link #pendingFacebookTransfers()}.
+     */
+    public List<UnpaidReminder> unpaidTransfersToRemind(int minutes, String title) {
+        return jdbc.query(
+                """
+                SELECT o.order_id, o.order_number, o.total_amount,
+                       COALESCE(
+                         CASE WHEN u.account_status = 'ACTIVE' AND u.role IN ('OWNER','FAMILY_MEMBER') THEN u.user_id END,
+                         (SELECT w.user_id FROM `user` w WHERE w.role = 'OWNER' AND w.account_status = 'ACTIVE'
+                           ORDER BY w.user_id LIMIT 1)) AS actor_id
+                FROM orders o LEFT JOIN `user` u ON u.user_id = o.user_id
+                WHERE o.order_type = 'Online' AND o.facebook_psid IS NOT NULL
+                  AND o.order_status = 'PENDING_CONFIRMATION' AND o.payment_method = 'ONLINE'
+                  AND o.payment_status <> 'PAID'
+                  AND o.order_date <= NOW() - INTERVAL ? MINUTE
+                  AND o.payment_expires_at >= NOW()
+                  AND NOT EXISTS (SELECT 1 FROM notification n
+                                  WHERE n.related_entity_type = 'ORDER' AND n.related_entity_id = o.order_id
+                                    AND n.title = ?)
+                """,
+                (rs, i) -> new UnpaidReminder(rs.getInt("order_id"), rs.getString("order_number"),
+                        rs.getLong("total_amount"), rs.getInt("actor_id")),
+                minutes, title)
+                .stream().filter(r -> r.actorId() > 0).toList();
+    }
+
     /**
      * Đơn Facebook chuyển khoản còn "Chờ xác nhận": đã trả tiền (PAID) hoặc còn hạn thanh toán (chỉ đơn có hạn
      * payment_expires_at, đơn cũ trước quy tắc này không hỏi PayOS mãi). Người xác nhận là người đã chốt đơn nếu

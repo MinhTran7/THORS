@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { normalizePhone } from '../addressParser';
 import { Box, Button, Chip, TextField, Tooltip, Typography } from '@mui/material';
 import { UserOutlined } from '@ant-design/icons';
@@ -29,8 +30,16 @@ export default function ReceiverSection({
   newAddressInChat,
   applyAddressText,
   editAddressManually,
-  addressCheck
+  addressCheck,
+  formKey
 }) {
+  // Ô đã rời khỏi (blur): báo lỗi ngay dưới ô đó, không đợi bấm chốt đơn. Đổi khách (formKey) thì xóa.
+  const [touched, setTouched] = useState({});
+  useEffect(() => setTouched({}), [formKey]);
+  const touch = (field) => setTouched((t) => (t[field] ? t : { ...t, [field]: true }));
+  const showNameError = (submitAttempted || touched.name) && !nameValid;
+  const showPhoneError = (submitAttempted || touched.phone || customerPhone.replace(/\D/g, '').length >= 10) && !phoneValid;
+
   return (
     <>
       {customerSummary ? (
@@ -68,8 +77,15 @@ export default function ReceiverSection({
             placeholder="VD: Nguyễn Văn A"
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
-            error={submitAttempted && !nameValid}
-            helperText={submitAttempted && !nameValid ? 'Nhập họ tên (tối thiểu 2 ký tự)' : ''}
+            onBlur={() => touch('name')}
+            error={showNameError}
+            helperText={
+              showNameError
+                ? customerName.trim()
+                  ? 'Họ tên chỉ gồm chữ cái (ít nhất 2 chữ), không có số hay ký hiệu'
+                  : 'Nhập họ tên người nhận'
+                : ''
+            }
             slotProps={{ htmlInput: { maxLength: 100 } }}
             sx={formInputSx}
           />
@@ -90,13 +106,16 @@ export default function ReceiverSection({
             value={customerPhone}
             onChange={(e) => editPhoneManually(e.target.value)}
             onBlur={() => {
+              touch('phone');
               const phone = normalizePhone(customerPhone);
               if (phone) setCustomerPhone(phone);
             }}
-            error={(submitAttempted || customerPhone.replace(/\D/g, '').length >= 10) && !phoneValid}
+            error={showPhoneError}
             helperText={
-              (submitAttempted || customerPhone.replace(/\D/g, '').length >= 10) && !phoneValid
-                ? 'SĐT di động 10 số, đầu 03/05/07/08/09 (VD: 0912345678)'
+              showPhoneError
+                ? customerPhone.trim()
+                  ? 'SĐT di động 10 số, đầu 03/05/07/08/09 (VD: 0912345678)'
+                  : 'Nhập số điện thoại người nhận'
                 : ''
             }
             slotProps={{ htmlInput: { inputMode: 'tel', maxLength: 20 } }}
@@ -119,11 +138,12 @@ export default function ReceiverSection({
         <Box>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.75 }}>
             <Typography sx={{ ...formLabelSx, mb: 0 }}>Địa chỉ giao hàng</Typography>
-            {detectedAddress && (addressManual || addressSourceRef.current !== detectedAddress) && (
+            {/* Đã bỏ nút "Điền lại từ tin nhắn" (luôn hiện khi sửa tay); chỉ còn gợi ý khi khách nhắn địa chỉ MỚI */}
+            {detectedAddress && newAddressInChat && (addressManual || addressSourceRef.current !== detectedAddress) && (
               <Tooltip title={`Tách địa chỉ khách nhắn: "${detectedAddress}"`}>
                 <Chip
                   size="small"
-                  label={newAddressInChat ? 'Có địa chỉ mới trong tin nhắn — điền' : 'Điền lại từ tin nhắn'}
+                  label="Có địa chỉ mới trong tin nhắn — điền"
                   onClick={() => applyAddressText(detectedAddress)}
                   sx={{
                     fontSize: 12,
@@ -142,6 +162,7 @@ export default function ReceiverSection({
             onChange={editAddressManually}
             showErrors={submitAttempted}
             check={addressCheck}
+            formKey={formKey}
           />
         </Box>
 

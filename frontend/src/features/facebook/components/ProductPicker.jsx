@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Avatar, Box, Button, Chip, CircularProgress, IconButton, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { BulbOutlined, CheckOutlined, CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, ScanOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
+import { BulbOutlined, CheckOutlined, CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, ScanOutlined, SearchOutlined } from '@ant-design/icons';
 import { C, getId, getPrice, getStock, money, variantArrowSx } from '../constants';
 
 /** Cột 3 - mục 2: gợi ý sản phẩm từ chat, tìm / quét sản phẩm, chọn biến thể. */
@@ -91,7 +91,8 @@ export default function ProductPicker({
             )}
           </Stack>
           {pageSuggestions.map(({ product }) => (
-          <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
+          // Mỗi dòng cao cố định, cách nhau rõ: trước đây nút vàng các dòng gần như chạm nhau, lướt qua trông như va vào nhau
+          <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, minHeight: 34, py: 0.5 }}>
             <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0, flex: 1 }} noWrap>
               {product.productName}
             </Typography>
@@ -99,7 +100,7 @@ export default function ProductPicker({
               size="small"
               disabled={!selectedPsid || Boolean(sendingSampleId)}
               onClick={() => sendProductSample(product)}
-              sx={{ fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#854D0E', px: 0.75, py: 0.3, minWidth: 'auto', whiteSpace: 'nowrap' }}
+              sx={{ fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#854D0E', px: 0.75, py: 0, height: 26, minWidth: 'auto', whiteSpace: 'nowrap' }}
             >
               {sendingSampleId === getId(product) ? <CircularProgress size={12} color="inherit" /> : 'Gửi mẫu'}
             </Button>
@@ -114,14 +115,16 @@ export default function ProductPicker({
               fontWeight: 700,
               textTransform: 'none',
               px: 1,
-              py: 0.3,
+              py: 0,
+              height: 26,
               minWidth: 'auto',
               boxShadow: 'none',
               whiteSpace: 'nowrap',
-              '&:hover': { bgcolor: '#CA8A04', color: '#fff' }
+              // Rê chuột chỉ đậm màu nền nhẹ, không đổi màu chữ: lướt chuột qua danh sách không bị chớp từng nút
+              '&:hover': { bgcolor: '#DCA907', boxShadow: 'none' }
             }}
           >
-            + Chọn
+            Chọn
           </Button>
           </Box>
           ))}
@@ -311,11 +314,13 @@ export default function ProductPicker({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 1,
+              gap: 0.75,
               mb: 1
             }}
           >
-            <Box sx={{ minWidth: 0 }}>
+            {/* flex: 1 để phần chữ chiếm chỗ trống, 2 nút "Gửi mẫu" + "Thêm mới" đứng sát nhau bên phải
+                (trước đây space-between chia chỗ trống cả vào giữa 2 nút nên chúng cách xa nhau) */}
+            <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography sx={{ fontSize: 11.5, color: '#0369A1', fontWeight: 700, textTransform: 'uppercase' }}>
                 Sản phẩm đang chọn
               </Typography>
@@ -350,7 +355,6 @@ export default function ProductPicker({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<SwapOutlined />}
               onClick={() => {
                 setSelectedProduct(null);
                 setSelectedVariant(null);
@@ -367,7 +371,7 @@ export default function ProductPicker({
                 '&:hover': { bgcolor: '#E0F2FE', borderColor: '#0284C7' }
               }}
             >
-              Đổi món
+              Thêm mới
             </Button>
           </Box>
 

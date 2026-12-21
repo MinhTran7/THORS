@@ -35,6 +35,10 @@ public class FacebookWebhookController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.thors.module.order.service.ShippingFeeService shippingFees;
 
+    // Câu nhắn nhanh của trang Facebook (chủ shop tự sửa); không có bean thì dùng câu mặc định
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.thors.module.facebook.service.FacebookQuickReplies quickReplies;
+
     private static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
 
     public FacebookWebhookController(FacebookService facebookService) {
@@ -201,6 +205,25 @@ public class FacebookWebhookController {
     }
 
     /** Hóa đơn đang soạn của khách (mở lại sau khi tải trang) + số tối đa được có của các món ids. */
+    /** GET /api/facebook/webhook/quick-replies → ["..."]: câu nhắn nhanh của trang Facebook (chủ shop + người nhà). */
+    @GetMapping("/quick-replies")
+    public List<String> getQuickReplies() {
+        return quickReplies != null ? quickReplies.list() : com.thors.module.facebook.service.FacebookQuickReplies.DEFAULTS;
+    }
+
+    /** PUT /api/facebook/webhook/quick-replies {"replies": ["..."]}: lưu lại cả danh sách (chỉ chủ shop). */
+    @PutMapping("/quick-replies")
+    public List<String> saveQuickReplies(@RequestBody Map<String, Object> body) {
+        if (quickReplies == null) {
+            throw new com.thors.common.ApiException(503, "UNAVAILABLE", "Chưa lưu được câu nhắn nhanh.");
+        }
+        Object raw = body == null ? null : body.get("replies");
+        if (!(raw instanceof List<?> list)) {
+            throw new com.thors.common.ApiException(400, "VALIDATION", "Thiếu danh sách câu nhắn nhanh.");
+        }
+        return quickReplies.save(list.stream().map(o -> o == null ? null : String.valueOf(o)).toList());
+    }
+
     @GetMapping("/draft")
     public ResponseEntity<Map<String, Object>> getDraft(
             @RequestParam("psid") String psid,

@@ -17,7 +17,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { useCrumbs } from '../../layouts/crumbs';
 import { refreshAllOrders } from '../order/api';
 import { pageTitleSx } from 'themes/pageType';
-import { composeAddress, findPhoneInText, normalizePhone, parseAddressText, stripPhones } from './addressParser';
+import { composeAddress, findPhoneInText, isValidReceiverName, isValidStreet, normalizePhone, parseAddressText, stripPhones } from './addressParser';
 
 // Hằng số / style dùng chung và các phần giao diện đã tách ra (constants.js, components/)
 import { C, EMPTY_ADDRESS, getId, getPrice, getStock, money } from './constants';
@@ -39,6 +39,28 @@ import { readSeenMap, unreadPsidSet, writeSeenMap } from './unread';
 // Lưu trên trình duyệt (không thêm gì vào DB): đổi khách / tải lại trang vẫn giữ, kể cả khi hóa đơn chưa có món
 // (hóa đơn có món thì thông tin còn được lưu kèm nháp trên server). Chốt đơn xong thì xóa; quá 30 ngày tự bỏ.
 const FB_RECEIVER_KEY = 'thors.fb.receiver';
+
+// Độ rộng cột hội thoại (trái) và cột tạo đơn (phải) do nhân viên kéo chỉnh: chỉ nhớ trong tab đang mở (sessionStorage),
+// F5 vẫn giữ; đóng tab / mở tab mới thì về mặc định (máy dùng chung, mỗi người một kiểu)
+const FB_COLS_KEY = 'thors.fb.cols';
+const COL_LIMITS = { left: [180, 480], right: [300, 640], middleMin: 320 };
+const defaultCols = () => (window.innerWidth >= 1536 ? { left: 250, right: 400 } : { left: 220, right: 360 });
+function readSavedCols() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(FB_COLS_KEY));
+    if (Number(saved?.left) > 0 && Number(saved?.right) > 0) return { left: Number(saved.left), right: Number(saved.right) };
+  } catch {
+    // localStorage hỏng / bị chặn: dùng mặc định
+  }
+  return defaultCols();
+}
+
+// Câu nhắn nhanh mặc định (giống server) để hiện ngay khi trang vừa mở, trước khi tải xong câu chủ shop đã sửa
+const DEFAULT_QUICK_REPLIES = [
+  'Dạ chào bạn! THORS có thể hỗ trợ gì cho bạn ạ?',
+  'Mẫu này bên shop đang có sẵn đủ Size và Màu nha bạn!',
+  'Dạ bạn cho shop xin Số điện thoại và Địa chỉ nhận hàng nhé!'
+];
 const RECEIVER_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
 function readSavedReceivers() {
@@ -134,24 +156,93 @@ export default function FacebookPOSPage() {
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   // Thông báo dùng chung toast của hệ thống (useToast) – nổi giữa đáy, tự ẩn.
-  // Lỗi vẫn giữ thêm dòng cảnh báo cạnh nút chốt đơn (CheckoutFooter) để nhân viên sửa xong mới tắt.
+  // Chỉ báo lỗi bằng toast đỏ này (đã bỏ dòng cảnh báo vàng cạnh nút chốt đơn để khỏi báo trùng 2 kiểu).
   const [toast, showToast] = useToast();
-  const [errorMsg, setErrorMsgState] = useState('');
   const setErrorMsg = useCallback(
     (msg) => {
-      setErrorMsgState(msg);
       if (msg) showToast(msg, 'error');
     },
     [showToast]
   );
 
   // Dialog hiển thị Mã QR VietQR PayOS, tự kiểm tra thanh toán mỗi 4 giây (hooks/usePayosQrModal)
-  const { qrModal, setQrModal, handleManualPayCheck, handleConfirmPaid } = usePayosQrModal(globalMutate);
+  const { qrModal, setQrModal, handleConfirmPaid, askCancel, abortCancel, handleCancelOrder } = usePayosQrModal(globalMutate);
+
+  // Đơn MỚI NHẤT của khách đang xem nếu còn chờ chuyển khoản (server trả): { psid, orderId, orderNumber, totalAmount } / null.
+  // Hỏi lại mỗi 10 giây để nút "Mở mã QR" tự ẩn khi khách đã trả / đơn bị hủy / hết hạn (kể cả xử lý ở nơi khác).
+  const [pendingTransfer, setPendingTransfer] = useState(null);
+  // Tăng lên để hỏi lại server ngay (vd. bấm mở QR mà server báo đơn đã đóng)
+  const [pendingTick, setPendingTick] = useState(0);
+  useEffect(() => {
+    if (!selectedPsid) {
+      setPendingTransfer(null);
+      return undefined;
+    }
+    let alive = true;
+    const load = () =>
+      api(`/payment/payos/pending-transfer?psid=${encodeURIComponent(selectedPsid)}`)
+        .then((res) => {
+          if (alive) setPendingTransfer(res?.orderId ? { ...res, psid: selectedPsid } : null);
+        })
+        .catch(() => {
+          if (alive) setPendingTransfer(null);
+        });
+    load();
+    const timer = setInterval(load, 10000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [selectedPsid, qrModal.orderId, qrModal.paid, qrModal.cancelState, creatingOrder, pendingTick]);
 
   const chatBoxRef = useRef(null);
 
   // Vừa khít màn hình (desktop): trang không cuộn, từng cột tự cuộn bên trong (hooks/useFitHeight)
   const { rootRef, fitHeight } = useFitHeight();
+
+  // Kéo vạch ngăn giữa các cột để đổi độ rộng (màn hình rộng). Bấm đúp vạch ngăn = trả về mặc định.
+  const [cols, setCols] = useState(readSavedCols);
+  const colsRef = useRef(cols);
+  colsRef.current = cols;
+  const gridRef = useRef(null);
+  const startResize = (side) => (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = colsRef.current;
+    const total = gridRef.current?.getBoundingClientRect().width || 0;
+    const clamp = (v, [min, max], room) => Math.max(min, Math.min(max, room, v));
+    const move = (ev) => {
+      const dx = ev.clientX - startX;
+      setCols(
+        side === 'left'
+          ? { ...start, left: clamp(start.left + dx, COL_LIMITS.left, total - start.right - COL_LIMITS.middleMin) }
+          : { ...start, right: clamp(start.right - dx, COL_LIMITS.right, total - start.left - COL_LIMITS.middleMin) }
+      );
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      try {
+        sessionStorage.setItem(FB_COLS_KEY, JSON.stringify(colsRef.current));
+      } catch {
+        // không lưu được thì thôi, lần sau dùng mặc định
+      }
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const resetCols = () => {
+    setCols(defaultCols());
+    try {
+      sessionStorage.removeItem(FB_COLS_KEY);
+    } catch {
+      // bỏ qua
+    }
+  };
 
   // 1. Tải danh sách hội thoại & tin nhắn từ Backend Webhook
   const fetchConversationsAndMessages = async () => {
@@ -162,13 +253,33 @@ export default function FacebookPOSPage() {
       const convList = Array.isArray(resConvs) ? resConvs : [];
 
       setMessages(msgList);
-      setConversations(convList);
+      // Backend trả hội thoại theo thứ tự bảng băm (không theo thời gian) -> sắp tin nhắn mới nhất lên đầu như Messenger.
+      // Cùng giờ thì xếp theo psid để danh sách không nhảy qua lại mỗi lần thăm dò 2 giây.
+      // Facebook ghi tin cuối là ảnh / tệp (vd. ảnh mã QR shop vừa gửi) thành "Tin nhắn không hiển thị": thay bằng câu dễ
+      // hiểu theo tin cuối thật của hội thoại. Tin của shop ghi "Bạn ..." để không bị tính là khách đang chờ trả lời.
+      const describeLast = (conv) => {
+        if (!/không hiển thị|not displayed|unavailable/i.test(conv.lastMessage || '')) return conv;
+        let last = null;
+        for (const m of msgList) {
+          if (m.senderPsid === conv.psid && (!last || parseMsgTime(m) >= parseMsgTime(last))) last = m;
+        }
+        const shop = last?.from === 'SHOP';
+        let text = 'Đã gửi một tệp đính kèm';
+        if (last?.imageUrl) text = shop ? 'Bạn đã gửi 1 hình ảnh' : 'Đã gửi 1 hình ảnh';
+        else if (last?.text?.trim()) text = shop ? `Bạn: ${last.text.trim()}` : last.text.trim();
+        else if (shop) text = 'Bạn đã gửi một tệp đính kèm';
+        return { ...conv, lastMessage: text };
+      };
+      const sortedConvs = [...convList].map(describeLast).sort(
+        (a, b) => parseMsgTime({ timestamp: b.lastTimestamp }) - parseMsgTime({ timestamp: a.lastTimestamp }) || String(a.psid).localeCompare(String(b.psid))
+      );
+      setConversations(sortedConvs);
       setConvLoadError('');
 
       // Nếu chưa chọn khách hàng nào và có khách gửi tin nhắn, tự động chọn khách đầu tiên (dùng functional update để không ghi đè khi đang chọn khách khác)
       setSelectedPsid((current) => {
-        if (!current && convList.length > 0) {
-          return convList[0].psid;
+        if (!current && sortedConvs.length > 0) {
+          return sortedConvs[0].psid;
         }
         return current;
       });
@@ -486,9 +597,9 @@ export default function FacebookPOSPage() {
   }, [products, searchProd]);
 
   // Kiểm tra tính hợp lệ dữ liệu (Validation)
-  const nameValid = Boolean(customerName && customerName.trim().length >= 2);
+  const nameValid = isValidReceiverName(customerName);
   const phoneValid = normalizePhone(customerPhone) !== null;
-  const addressValid = Boolean(addressParts.province && addressParts.ward && addressParts.street.trim().length >= 2);
+  const addressValid = Boolean(addressParts.province && addressParts.ward && isValidStreet(addressParts.street));
   const provinceName = addressParts.province?.name;
   const wardName = addressParts.ward?.name;
   const street = addressParts.street.trim();
@@ -518,6 +629,24 @@ export default function FacebookPOSPage() {
       clearTimeout(timer);
     };
   }, [shippingPayer, addressValid, customerAddress, provinceName, wardName, street]);
+
+  // Miễn ship (phí 0 ₫, gần shop): tự chọn sẵn "Shop chịu ship". Mỗi địa chỉ chỉ tự chọn 1 lần, sau đó nhân viên đổi
+  // tay thì giữ nguyên. Sang địa chỉ phải trả ship mà trước đó là do hệ thống tự chọn thì trả lại "Khách trả ship".
+  const autoShipRef = useRef({ address: null, switched: false });
+  useEffect(() => {
+    if (!shipQuoteReady) return;
+    const prev = autoShipRef.current;
+    if (prev.address === shipQuote.address) return;
+    autoShipRef.current = { address: shipQuote.address, switched: false };
+    if (shipQuote.fee === 0) {
+      if (shippingPayer === 'CUSTOMER') {
+        autoShipRef.current.switched = true;
+        setShippingPayer('SHOP');
+      }
+    } else if (prev.switched && shippingPayer === 'SHOP') {
+      setShippingPayer('CUSTOMER');
+    }
+  }, [shipQuoteReady, shipQuote?.address, shipQuote?.fee, shippingPayer]);
   const cartValid = cart.length > 0;
   const customerComplete = nameValid && phoneValid && addressValid;
   const customerSummary = customerComplete && !editCustomer;
@@ -748,13 +877,18 @@ export default function FacebookPOSPage() {
       return;
     }
 
+    // Báo lỗi NGOÀI hàm cập nhật của setCart: hàm đó chạy lúc React render (có khi chạy 2 lần / bị bỏ qua khi kết quả không đổi)
+    // nên gọi setErrorMsg bên trong làm thông báo chớp rồi mất, bấm tiếp không báo nữa
+    if (inCart && inCart.quantity >= (inCart.stock ?? stock)) {
+      setErrorMsg('Số lượng vượt quá tồn kho thực tế!');
+      return;
+    }
+
     setCart((prev) => {
       const idx = prev.findIndex((item) => item.variantId === vId);
       if (idx >= 0) {
-        if (prev[idx].quantity >= (prev[idx].stock ?? stock)) {
-          setErrorMsg('Số lượng vượt quá tồn kho thực tế!');
-          return prev;
-        }
+        // Bấm dồn nhiều lần trước khi vẽ lại: giữ nguyên số lượng (không vượt tồn), lần bấm sau đã có thông báo ở trên
+        if (prev[idx].quantity >= (prev[idx].stock ?? stock)) return prev;
         const updated = [...prev];
         updated[idx] = { ...updated[idx], quantity: updated[idx].quantity + 1 };
         return updated;
@@ -820,16 +954,19 @@ export default function FacebookPOSPage() {
   useBarcodeScanner(addScannedCode, !cameraOpen);
 
   const updateQuantity = (variantId, delta) => {
+    // Báo lỗi ngoài hàm cập nhật của setCart (xem ghi chú ở addToCart)
+    const current = cart.find((item) => item.variantId === variantId);
+    if (current && delta > 0 && current.quantity + delta > current.stock) {
+      setErrorMsg('Không thể tăng thêm do vượt quá tồn kho!');
+      return;
+    }
     setCart((prev) =>
       prev
         .map((item) => {
           if (item.variantId === variantId) {
             const nextQty = item.quantity + delta;
             if (nextQty <= 0) return null;
-            if (nextQty > item.stock) {
-              setErrorMsg('Không thể tăng thêm do vượt quá tồn kho!');
-              return item;
-            }
+            if (nextQty > item.stock) return item;
             return { ...item, quantity: nextQty };
           }
           return item;
@@ -983,6 +1120,16 @@ export default function FacebookPOSPage() {
   // hóa đơn được có của các món (đã cộng phần chính hóa đơn này đang giữ) để báo đỏ ngay, kịp báo khách trước khi chốt.
   const cartProductKey = useMemo(() => [...new Set(cart.map((c) => c.productId))].sort().join(','), [cart]);
   const cartVariantKey = useMemo(() => [...new Set(cart.map((c) => c.variantId))].sort().join(','), [cart]);
+
+  // Món mở lại từ bản nháp trên server (tải lại trang / đổi khách) không kèm ảnh -> lấy ảnh chính từ danh sách sản phẩm theo productId
+  const productImageById = useMemo(
+    () => new Map(products.map((p) => [Number(getId(p)), p.primaryImageUrl || p.imageUrl || p.images?.[0]?.imageUrl || ''])),
+    [products]
+  );
+  const cartWithImages = useMemo(
+    () => cart.map((item) => (item.image ? item : { ...item, image: productImageById.get(Number(item.productId)) || '' })),
+    [cart, productImageById]
+  );
   const refreshCartStock = useCallback(async () => {
     const psid = draftPsidRef.current;
     if (psid && cartVariantKey) {
@@ -1232,6 +1379,47 @@ export default function FacebookPOSPage() {
   };
 
   // 4. Chốt đơn & Tự động tạo link PayOS + Mã VietQR gửi vào Messenger cho khách
+  // Mở lại hộp mã QR của đơn đang chờ. Luôn hỏi server (create-link) chứ không mở từ dữ liệu cũ trong trang: đơn còn hạn
+  // và chưa trả thì server trả lại đúng mã cũ (không tạo mã mới); đã trả / đã hủy / hết hạn thì server báo lỗi, không mở.
+  const openPendingQr = async () => {
+    if (!pendingTransfer) return;
+    try {
+      const payRes = await api('/payment/payos/create-link', { method: 'POST', body: { orderId: pendingTransfer.orderId } });
+      const orderNumber = payRes.orderNumber || pendingTransfer.orderNumber;
+      const amount = payRes.amount || pendingTransfer.totalAmount;
+      const desc = `DH ${String(orderNumber).replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)}`;
+      // Cùng đơn với hộp vừa đóng thì giữ lại dòng "đã gửi Messenger" của lần chốt đơn
+      const sameOrder = qrModal.orderId === pendingTransfer.orderId;
+      setQrModal({
+        open: true,
+        orderId: pendingTransfer.orderId,
+        orderNumber,
+        totalAmount: amount,
+        qrImageUrl:
+          payRes.bin && payRes.accountNumber
+            ? `https://img.vietqr.io/image/${payRes.bin}-${payRes.accountNumber}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(desc)}&accountName=${encodeURIComponent(payRes.accountName || 'THORS')}`
+            : '',
+        payUrl: payRes.checkoutUrl || '',
+        bankName: payRes.bin ? `Ngân hàng (BIN: ${payRes.bin})` : 'VietQR / PayOS',
+        accountNumber: payRes.accountNumber || '',
+        accountName: payRes.accountName || 'THORS',
+        // Mở lại sau khi tải trang: không biết lần gửi trước có tới Messenger không -> không báo gì
+        messengerSent: sameOrder ? qrModal.messengerSent : null,
+        copied: false,
+        paid: false,
+        checking: false,
+        checkNotice: '',
+        cancelState: null,
+        cancelError: ''
+      });
+    } catch (e) {
+      setErrorMsg(e?.message || 'Không mở lại được mã QR của đơn này.');
+      // Đơn không còn chờ thanh toán: ẩn nút ngay rồi hỏi lại server
+      setPendingTransfer(null);
+      setPendingTick((n) => n + 1);
+    }
+  };
+
   const handleCreateOrderAndSendPayOS = async () => {
     setSubmitAttempted(true);
 
@@ -1240,7 +1428,7 @@ export default function FacebookPOSPage() {
       return;
     }
     if (!nameValid) {
-      setErrorMsg('Vui lòng nhập họ tên người nhận (tối thiểu 2 ký tự)!');
+      setErrorMsg('Họ tên người nhận không hợp lệ: cần ít nhất 2 chữ cái, không có số hay ký hiệu!');
       return;
     }
     if (!phoneValid) {
@@ -1248,7 +1436,7 @@ export default function FacebookPOSPage() {
       return;
     }
     if (!addressValid) {
-      setErrorMsg('Vui lòng chọn Tỉnh/Thành phố, Phường/Xã và nhập số nhà, tên đường!');
+      setErrorMsg('Vui lòng chọn Tỉnh/Thành phố, Phường/Xã và nhập số nhà, tên đường (phải có chữ)!');
       return;
     }
     if (discountProblem) {
@@ -1379,10 +1567,8 @@ export default function FacebookPOSPage() {
           : '') +
         (shippingApplied > 0
           ? `\n🚛 Phí vận chuyển: ${money(shippingApplied)} (đã cộng vào tổng)`
-          : // Đơn 0 ₫ ship: ghi rõ lý do để khách không bất ngờ khi nhận hàng
-            shippingPayer === 'SHOP'
-            ? '\n🚛 Miễn phí vận chuyển (shop chịu phí ship)'
-            : '\n🚛 Miễn phí vận chuyển (gần shop, shop tự giao)');
+          : // Đơn 0 ₫ ship: chỉ báo loại ship cho khách, không ghi ai chịu phí
+            '\n🚛 Miễn phí vận chuyển');
 
       const paymentMsg =
         `🎉 Cảm ơn bạn đã đặt hàng tại THORS!\n\n` +
@@ -1465,19 +1651,18 @@ export default function FacebookPOSPage() {
       const stateNote =
         orderResult?.status === 'AWAITING_PICKUP'
           ? 'Đơn đã được xác nhận và trừ kho, đang chờ lấy hàng ở mục "Đơn hàng Facebook".'
-          : 'Đơn sẽ tự xác nhận (trừ kho) khi khách thanh toán xong; nếu khách trả mà đơn chưa tự đóng thì bấm "Đã nhận tiền".';
+          : 'Đơn sẽ tự xác nhận (trừ kho) khi khách thanh toán xong; nếu khách trả mà đơn chưa tự đóng thì bấm "Xác nhận đã nhận tiền".';
       const successText = sendSuccess
         ? `Tạo đơn ${orderNumber} thành công và ${channelNote}. ${stateNote}`
         : `Tạo đơn ${orderNumber} thành công. ${stateNote}`;
       // Tạo đơn được nhưng còn trục trặc (PayOS / Messenger): toast chỉ hiện được 1 thông báo,
-      // nên gộp cả hai vào một toast màu cảnh báo; dòng cảnh báo cạnh nút chốt đơn vẫn giữ lại
+      // nên gộp cả hai vào một toast màu cảnh báo
       let warning = '';
       if (sendSuccess && payosFailed) {
         warning = `Không tạo được link thanh toán PayOS cho đơn ${orderNumber}. Hãy nhắn số tài khoản cho khách thủ công, hoặc hủy đơn rồi chốt lại bằng COD.`;
       } else if (!sendSuccess) {
         warning = `Chưa gửi được tin nhắn Messenger: ${sendWarningMsg || 'Khách đã quá 24h chưa nhắn tin cho Page, vui lòng bảo khách gửi 1 tin vào Page để nhận tin nhắn!'}`;
       }
-      setErrorMsgState(warning);
       showToast(
         <>
           {successText}{' '}
@@ -1511,12 +1696,20 @@ export default function FacebookPOSPage() {
     }
   };
 
-  // Mẫu câu trả lời nhanh tiện lợi
-  const quickReplies = [
-    'Dạ chào bạn! THORS có thể hỗ trợ gì cho bạn ạ?',
-    'Mẫu này bên shop đang có sẵn đủ Size và Màu nha bạn!',
-    'Dạ bạn cho shop xin Số điện thoại và Địa chỉ nhận hàng nhé!'
-  ];
+  // Câu nhắn nhanh: chủ shop tự sửa (lưu trên server, riêng với mẫu câu của chat web). Tải lỗi thì giữ câu mặc định.
+  const [quickReplies, setQuickReplies] = useState(DEFAULT_QUICK_REPLIES);
+  useEffect(() => {
+    api('/facebook/webhook/quick-replies')
+      .then((res) => {
+        if (Array.isArray(res)) setQuickReplies(res);
+      })
+      .catch(() => {});
+  }, []);
+  // Lưu cả danh sách (chỉ chủ shop); lỗi thì ném ra để hộp sửa hiện câu báo
+  const saveQuickReplies = async (replies) => {
+    const res = await api('/facebook/webhook/quick-replies', { method: 'PUT', body: { replies } });
+    setQuickReplies(Array.isArray(res) ? res : replies);
+  };
 
   return (
     <Box
@@ -1561,10 +1754,12 @@ export default function FacebookPOSPage() {
 
       {/* Bố cục 3 Cột chuẩn Sapo / Pancake POS — chiếm hết phần còn lại, mỗi cột tự cuộn */}
       <Box
+        ref={gridRef}
         sx={{
           display: 'grid',
-          // Cột hội thoại hẹp lại để khung chat ở giữa rộng hơn
-          gridTemplateColumns: { xs: '1fr', md: '220px minmax(0, 1fr) 360px', xl: '250px minmax(0, 1fr) 400px' },
+          position: 'relative',
+          // Cột trái / phải theo độ rộng nhân viên kéo chỉnh (mặc định 220 / 360, màn hình rất rộng 250 / 400)
+          gridTemplateColumns: { xs: '1fr', md: `${cols.left}px minmax(0, 1fr) ${cols.right}px` },
           gridTemplateRows: { md: 'minmax(0, 1fr)' },
           // Màn hình rộng: 3 cột khép sát thành một khung liền (kiểu hộp thư Meta), ngăn nhau bằng một đường viền
           gap: { xs: 2, md: 0 },
@@ -1586,6 +1781,32 @@ export default function FacebookPOSPage() {
           }
         }}
       >
+        {/* Vạch ngăn kéo được giữa các cột (đặt trước các cột: nằm đè, không chiếm ô lưới) */}
+        {['left', 'right'].map((side) => (
+          <Box
+            key={side}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={side === 'left' ? 'Kéo để đổi độ rộng cột hội thoại' : 'Kéo để đổi độ rộng cột tạo đơn'}
+            title="Kéo để đổi độ rộng cột · bấm đúp để trả về mặc định"
+            onPointerDown={startResize(side)}
+            onDoubleClick={resetCols}
+            sx={{
+              display: { xs: 'none', md: 'block' },
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              zIndex: 3,
+              width: 10,
+              cursor: 'col-resize',
+              touchAction: 'none',
+              ...(side === 'left' ? { left: cols.left - 5 } : { right: cols.right - 5 }),
+              '&::after': { content: '""', position: 'absolute', top: 0, bottom: 0, left: 4, width: 2, bgcolor: 'transparent' },
+              '&:hover::after': { bgcolor: '#8EECF5' }
+            }}
+          />
+        ))}
+
         {/* ==================== CỘT 1: DANH SÁCH KHÁCH HÀNG / HỘI THOẠI ==================== */}
         <ConversationList
           conversations={conversations}
@@ -1610,6 +1831,7 @@ export default function FacebookPOSPage() {
           scrollChatToBottom={scrollChatToBottom}
           unseenCount={unseenCount}
           quickReplies={quickReplies}
+          onSaveQuickReplies={account?.role === 'OWNER' ? saveQuickReplies : undefined}
           handleSendMessage={handleSendMessage}
           imageInputRef={imageInputRef}
           handleSendImages={handleSendImages}
@@ -1637,7 +1859,10 @@ export default function FacebookPOSPage() {
             </Stack>
           </Box>
 
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', p: 2 }}>
+          {/* Nền trắng đặc (trùng màu Card, không đổi giao diện): khung cuộn trong suốt thì Chrome không cuộn được bằng GPU
+              (màn hình DPR thấp cần chữ LCD), phải vẽ lại mỗi khung hình; trong khi danh sách sản phẩm lồng bên trong có nền
+              đặc nên được cuộn bằng GPU thành lớp riêng -> hai bên lệch nhau 1 khung hình khi cuộn (nút trễ so với chữ). */}
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', p: 2, bgcolor: '#fff' }}>
             {/* 1. Người nhận: đủ họ tên + SĐT + địa chỉ thì gọn thành 1 dòng (Sửa để mở lại); thiếu / bấm chốt bị lỗi thì mở form */}
             <ReceiverSection
               customerSummary={customerSummary}
@@ -1652,6 +1877,7 @@ export default function FacebookPOSPage() {
               setCustomerName={setCustomerName}
               submitAttempted={submitAttempted}
               nameValid={nameValid}
+              formKey={selectedPsid}
               editPhoneManually={editPhoneManually}
               setCustomerPhone={setCustomerPhone}
               phoneValid={phoneValid}
@@ -1701,7 +1927,7 @@ export default function FacebookPOSPage() {
               cartQty={cartQty}
               submitAttempted={submitAttempted}
               cartValid={cartValid}
-              cart={cart}
+              cart={cartWithImages}
               removeFromCart={removeFromCart}
               updateQuantity={updateQuantity}
               shortageText={shortageText}
@@ -1726,11 +1952,17 @@ export default function FacebookPOSPage() {
             setShippingPayer={setShippingPayer}
             paymentMethod={paymentMethod}
             setPaymentMethod={setPaymentMethod}
-            errorMsg={errorMsg}
-            setErrorMsg={setErrorMsg}
             creatingOrder={creatingOrder}
             selectedPsid={selectedPsid}
             handleCreateOrderAndSendPayOS={handleCreateOrderAndSendPayOS}
+            pendingOrderNumber={
+              pendingTransfer &&
+              pendingTransfer.psid === selectedPsid &&
+              !(qrModal.orderId === pendingTransfer.orderId && (qrModal.paid || qrModal.cancelState === 'done'))
+                ? pendingTransfer.orderNumber
+                : null
+            }
+            onOpenQr={openPendingQr}
           />
         </Card>
       </Box>
@@ -1739,8 +1971,10 @@ export default function FacebookPOSPage() {
       <PayosQrDialog
         qrModal={qrModal}
         setQrModal={setQrModal}
-        handleManualPayCheck={handleManualPayCheck}
         handleConfirmPaid={account?.role === 'OWNER' ? handleConfirmPaid : undefined}
+        askCancel={askCancel}
+        abortCancel={abortCancel}
+        handleCancelOrder={handleCancelOrder}
       />
 
       {/* Quét mã bằng camera (không có máy quét): mỗi mã quét được thêm vào giỏ, camera vẫn bật cho món tiếp theo */}

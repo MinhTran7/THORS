@@ -9,6 +9,18 @@ import { fetchProvinces, fetchWards } from '../cart/vnAddress';
 // ==========================================
 
 /** "+84 566 238 971", "84566238971", "0566.238.971" => "0566238971"; không hợp lệ => null. */
+/** Họ tên người nhận: chỉ chữ cái (có dấu), khoảng trắng, dấu chấm / nháy / gạch nối, ít nhất 2 chữ cái. */
+export function isValidReceiverName(value) {
+  const name = String(value ?? '').trim();
+  return /^[\p{L}\p{M}\s.'-]+$/u.test(name) && (name.match(/\p{L}/gu) || []).length >= 2;
+}
+
+/** Số nhà, tên đường / thôn xóm: ít nhất 2 ký tự và phải có chữ (không được toàn số / ký hiệu). */
+export function isValidStreet(value) {
+  const street = String(value ?? '').trim();
+  return street.length >= 2 && /\p{L}/u.test(street);
+}
+
 export function normalizePhone(value) {
   let digits = String(value ?? '').replace(/\D/g, '');
   if (digits.startsWith('84') && digits.length === 11) digits = `0${digits.slice(2)}`;
