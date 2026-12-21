@@ -141,9 +141,9 @@ public class AuthController {
    * @throws ApiException 400 dữ liệu sai, 409 EMAIL_IN_USE email đã có tài khoản, 503 chưa cấu hình gửi email
    */
   @PostMapping("/register")
-  Object register(@Valid @RequestBody Register r, HttpServletRequest req) {
+  Object register(@Valid @RequestBody Register r, HttpServletRequest req) { // @Valid kiểm tra các ô không trống.
     // Chưa ghi DB: giữ thông tin đăng ký trong session, gửi OTP. Nhập đúng OTP (otp/verify) mới tạo tài khoản.
-    var p = auth.startRegistration(r);
+    var p = auth.startRegistration(r); //tức là sang Service
     var c = otp.issueRegistration(p);
     req.getSession().removeAttribute("RESET_GRANT");
     req.getSession().setAttribute("PENDING_REGISTRATION", p);

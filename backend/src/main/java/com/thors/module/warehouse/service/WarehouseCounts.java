@@ -11,7 +11,6 @@ import java.util.*;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -94,7 +93,7 @@ public class WarehouseCounts {
     }
 
     /** Cho form kiểm kê: màu/size nào còn hàng đã báo mất chưa tìm lại, bao nhiêu cái. */
-    @Transactional(propagation = Propagation.SUPPORTS)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<Integer, Long> recoverable(Account a) {
         policy.view(a);
         return s.migrated(() -> recoverable(null, null));
@@ -399,8 +398,8 @@ public class WarehouseCounts {
         return detail(a, id);
     }
 
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<Map<String, Object>> list(Account a, Integer detail) {
         policy.view(a);
         var offset = s.clockOffset();
@@ -507,8 +506,8 @@ public class WarehouseCounts {
         return Long.MIN_VALUE;
     }
 
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> detail(Account a, int id) {
         policy.view(a);
         var doc = copy(s.migrated(() -> s.one(
