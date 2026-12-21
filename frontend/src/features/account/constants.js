@@ -4,7 +4,6 @@ export const PROFILE_TAGLINE = 'THOUGHTFUL RETAIL, EVERY DAY.';
 export const ROLE_LABEL = {
   ADMIN: 'Quản trị viên',
   OWNER: 'Chủ cửa hàng',
-  STAFF: 'Nhân viên',
   FAMILY_MEMBER: 'Thành viên gia đình',
   CUSTOMER: 'Khách hàng'
 };

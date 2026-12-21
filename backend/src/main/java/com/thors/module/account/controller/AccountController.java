@@ -18,7 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
  * API QUẢN LÝ TÀI KHOẢN /api/accounts/** (frontend: features/account/api.js).
  *   - /profile/**: hồ sơ của chính người đang đăng nhập (mọi vai trò).
  *   - Còn lại: Admin / Owner quản lý tài khoản (SecurityConfig chặn vai trò; AccountService kiểm tra thêm
- *     Owner chỉ được đụng tới STAFF / FAMILY_MEMBER do chính mình tạo).
+ *     Owner chỉ được đụng tới FAMILY_MEMBER do chính mình tạo).
  * Controller chỉ lấy người đang đăng nhập (SessionAccess.current) rồi chuyển việc cho service.
  */
 @RestController
@@ -107,7 +107,7 @@ public class AccountController {
 
   /**
    * GET /api/accounts?q=&role=&status=&page=0&size=20 — danh sách tài khoản (AccountListPage, FamilyListPage).
-   * Admin thấy mọi tài khoản; Owner chỉ thấy STAFF / FAMILY_MEMBER do mình tạo.
+   * Admin thấy mọi tài khoản; Owner chỉ thấy FAMILY_MEMBER do mình tạo.
    *
    * @param q      từ khóa tìm theo tên / email / số điện thoại
    * @param role   lọc vai trò
@@ -159,7 +159,7 @@ public class AccountController {
   }
 
   /**
-   * POST /api/accounts — tạo tài khoản (Admin tạo OWNER; Owner tạo FAMILY_MEMBER / STAFF).
+   * POST /api/accounts — tạo tài khoản (Admin tạo OWNER; Owner tạo FAMILY_MEMBER).
    * Tạo xong mới gửi email báo: service.create() có @Transactional nên khi trả về thì tài khoản đã lưu.
    * Gửi mail lỗi không làm mất tài khoản; mailSent = false để giao diện nhắc người tạo tự báo.
    *

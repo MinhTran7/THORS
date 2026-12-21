@@ -103,7 +103,6 @@ class OrderUnitTest {
     static final Account FAMILY = acc(3, "FAMILY_MEMBER", null);
     static final Account CUSTOMER = acc(20, "CUSTOMER", "Nguyễn Văn A");
     static final Account OTHER_CUSTOMER = acc(21, "CUSTOMER", "Trần Thị B");
-    static final Account STAFF = acc(7, "STAFF", "Nhân viên");
     static final Account ADMIN = acc(1, "ADMIN", "Quản trị");
 
     static final BankAccount PAYER = new BankAccount("970436", null, "0123456789", "NGUYEN VAN A");
@@ -312,9 +311,9 @@ class OrderUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ORD-008: Staff không được xem đơn online")
+        @DisplayName("UTC-ORD-008: Admin không được xem đơn online")
         void utcOrd008() {
-            api(403, "ROLE", NO_ACCESS, () -> simple(STAFF, 0, 20));
+            api(403, "ROLE", NO_ACCESS, () -> simple(ADMIN, 0, 20));
             noSearch();
         }
 
@@ -523,9 +522,9 @@ class OrderUnitTest {
     class ChangeChecks extends ServiceBase {
 
         @Test
-        @DisplayName("UTC-ORD-033: Staff không được đổi trạng thái")
+        @DisplayName("UTC-ORD-033: Admin không được đổi trạng thái")
         void utcOrd033() {
-            api(403, "ROLE", NO_ACCESS, () -> change(STAFF, "AWAITING_PICKUP", null, null));
+            api(403, "ROLE", NO_ACCESS, () -> change(ADMIN, "AWAITING_PICKUP", null, null));
         }
 
         @Test
@@ -615,6 +614,17 @@ class OrderUnitTest {
             when(orders.transition(anyInt(), any(), any(), any(), any(), any())).thenReturn(false);
             api(409, "ORDER_STATE", "Trạng thái đơn vừa thay đổi, vui lòng tải lại trang.",
                     () -> change(OWNER, "REJECTED", null, null));
+            verifyNoInteractions(notices);
+        }
+
+        @Test
+        @DisplayName("UTC-ORD-194: Xác nhận đơn chuyển khoản chưa thanh toán")
+        void utcOrd194() {
+            given(det(15, "PENDING_CONFIRMATION", "ONLINE", "UNPAID", 250_000, null, null));
+            api(409, "PAYMENT_REQUIRED",
+                    "Khách chưa thanh toán đơn chuyển khoản này nên chưa xác nhận / giao hàng được.",
+                    () -> change(OWNER, "AWAITING_PICKUP", null, null));
+            verify(orders, never()).transition(anyInt(), any(), any(), any(), any(), any());
             verifyNoInteractions(notices);
         }
     }

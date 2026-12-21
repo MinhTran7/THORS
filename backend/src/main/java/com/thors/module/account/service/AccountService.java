@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * NGHIỆP VỤ QUẢN LÝ TÀI KHOẢN (gọi từ AccountController, PasswordResetRequestController).
  *   - Hồ sơ của chính mình: xem, sửa tên / số điện thoại, ảnh đại diện.
  *   - Quản lý tài khoản: Admin quản lý mọi tài khoản, chỉ tạo được OWNER;
- *     Owner chỉ xem / quản lý STAFF và FAMILY_MEMBER do chính mình tạo.
+ *     Owner chỉ xem / quản lý FAMILY_MEMBER do chính mình tạo.
  *   - Trạng thái: ACTIVE / DISABLED (Owner, Admin), LOCKED (chỉ Admin).
  *   - Đặt lại mật khẩu thay người dùng và yêu cầu đặt lại của chủ cửa hàng.
  * Mọi thay đổi đều ghi audit_log.
@@ -31,9 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AccountService {
   /** Các vai trò Owner được tạo và quản lý. */
-  private static final List<String> MANAGED_ROLES = List.of("STAFF", "FAMILY_MEMBER");
+  private static final List<String> MANAGED_ROLES = List.of("FAMILY_MEMBER");
   private static final List<String> ROLES =
-          List.of("ADMIN", "OWNER", "FAMILY_MEMBER", "STAFF", "CUSTOMER");
+          List.of("ADMIN", "OWNER", "FAMILY_MEMBER", "CUSTOMER");
   private static final List<String> STATUSES =
           List.of("PENDING_VERIFICATION", "ACTIVE", "LOCKED", "DISABLED");
   private static final int MAX_PAGE_SIZE = 100;
@@ -109,8 +109,8 @@ public class AccountService {
   // ---------------------------------------------------------------- Lists and details
 
   /**
-   * View Staff List (Owner) và View Account List (Admin). Admin thấy mọi tài khoản; Owner chỉ thấy
-   * STAFF và FAMILY_MEMBER do mình tạo. Có tìm kiếm (q), lọc role/status và phân trang.
+   * View Family Member List (Owner) và View Account List (Admin). Admin thấy mọi tài khoản; Owner
+   * chỉ thấy FAMILY_MEMBER do mình tạo. Có tìm kiếm (q), lọc role/status và phân trang.
    */
   public AccountPage list(
           Account actor, String q, String role, String status, int page, int size) {
@@ -143,7 +143,7 @@ public class AccountService {
     return users.summary(actor);
   }
 
-  /** View Staff Details. */
+  /** View Family Member Detail (Owner) / View Account Detail (Admin). */
   public AccountDetail detail(Account actor, int id) {
     manager(actor);
     var a =
@@ -158,7 +158,7 @@ public class AccountService {
   // ---------------------------------------------------------------- Create
 
   /**
-   * Create Staff Account: Owner tạo STAFF/FAMILY_MEMBER; Admin chỉ tạo OWNER. Tài khoản mới ở trạng
+   * Create Account: Owner tạo FAMILY_MEMBER; Admin chỉ tạo OWNER. Tài khoản mới ở trạng
    * thái PENDING_VERIFICATION, phải xác minh email/OTP mới thành ACTIVE (giống main).
    */
   @Transactional
@@ -197,7 +197,7 @@ public class AccountService {
    */
   @Transactional
   public Account edit(Account actor, int id, Edit r) {
-    // Chủ cửa hàng chỉ xem chi tiết thành viên gia đình / nhân viên, không sửa thông tin của họ
+    // Chủ cửa hàng chỉ xem chi tiết thành viên gia đình, không sửa thông tin của họ
     if ("OWNER".equals(actor.role()))
       throw new ApiException(403, "ROLE", "Chủ cửa hàng chỉ được xem thông tin thành viên, không được sửa.");
     var target = target(actor, id);
@@ -212,7 +212,7 @@ public class AccountService {
   // ---------------------------------------------------------------- Status, lock / unlock
 
   /**
-   * Change Staff Account Status. Owner chỉ kích hoạt (ACTIVE) hoặc vô hiệu hóa (DISABLED) tài khoản
+   * Change Account Status. Owner chỉ kích hoạt (ACTIVE) hoặc vô hiệu hóa (DISABLED) tài khoản
    * mình tạo; khóa (LOCKED) chỉ Admin được làm. Không thể ép ACTIVE khi tài khoản chưa xác minh.
    */
   @Transactional
@@ -293,7 +293,7 @@ public class AccountService {
 
   /**
    * Reset Shop Owner Password (Admin): chỉ khi Owner đã gửi yêu cầu. Owner cũng đặt lại được mật
-   * khẩu cho STAFF/FAMILY_MEMBER do mình tạo (không cần yêu cầu). Sau khi đặt lại, tài khoản đang
+   * khẩu cho FAMILY_MEMBER do mình tạo (không cần yêu cầu). Sau khi đặt lại, tài khoản đang
    * ACTIVE quay về PENDING_VERIFICATION và phải kích hoạt lại bằng OTP với mật khẩu mới.
    */
   @Transactional
@@ -399,7 +399,7 @@ public class AccountService {
     return a;
   }
 
-  /** OWNER chỉ được xem/quản lý STAFF và FAMILY_MEMBER do chính mình tạo; ADMIN không bị giới hạn. */
+  /** OWNER chỉ được xem/quản lý FAMILY_MEMBER do chính mình tạo; ADMIN không bị giới hạn. */
   private void ownership(Account actor, Account a) {
     if ("OWNER".equals(actor.role())
             && (!Objects.equals(a.createdBy(), actor.id()) || !MANAGED_ROLES.contains(a.role())))

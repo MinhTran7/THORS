@@ -579,7 +579,7 @@ class AccountUnitTest {
         final Account admin = acc(1, "ADMIN");
 
         List<Account> accounts(int n) {
-            return IntStream.rangeClosed(1, n).mapToObj(i -> acc(100 + i, "STAFF", "ACTIVE", 2)).toList();
+            return IntStream.rangeClosed(1, n).mapToObj(i -> acc(100 + i, "FAMILY_MEMBER", "ACTIVE", 2)).toList();
         }
 
         @Test
@@ -621,9 +621,9 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-048: Nhân viên không quản lý tài khoản")
+        @DisplayName("UTC-ACC-048: Người nhà không quản lý tài khoản")
         void acc048() {
-            api(403, "ROLE", NO_MANAGE, () -> service.list(acc(20, "STAFF"), null, null, null, 0, 20));
+            api(403, "ROLE", NO_MANAGE, () -> service.list(acc(20, "FAMILY_MEMBER"), null, null, null, 0, 20));
             verify(users, never()).search(any(), any(), any(), any(), anyInt(), anyInt());
         }
 
@@ -727,9 +727,9 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-063: Nhân viên của Owner khác")
+        @DisplayName("UTC-ACC-063: Người nhà của Owner khác")
         void acc063() {
-            given(acc(11, "STAFF", "ACTIVE", 3));
+            given(acc(11, "FAMILY_MEMBER", "ACTIVE", 3));
             api(403, "OWNERSHIP", OWNERSHIP, () -> service.detail(owner, 11));
         }
 
@@ -741,9 +741,9 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-065: Nhân viên xem chi tiết tài khoản")
+        @DisplayName("UTC-ACC-065: Người nhà xem chi tiết tài khoản")
         void acc065() {
-            api(403, "ROLE", NO_MANAGE, () -> service.detail(acc(20, "STAFF"), 10));
+            api(403, "ROLE", NO_MANAGE, () -> service.detail(acc(20, "FAMILY_MEMBER"), 10));
         }
     }
 
@@ -755,14 +755,14 @@ class AccountUnitTest {
         final Account owner = acc(2, "OWNER");
         final Account admin = acc(1, "ADMIN");
 
-        Create staff(String password, String confirm) {
-            return new Create("STAFF", "Trần Văn C", "staff@shop.com", "0911222333", password, confirm);
+        Create family(String password, String confirm) {
+            return new Create("FAMILY_MEMBER", "Trần Văn C", "family@shop.com", "0911222333", password, confirm);
         }
 
         @BeforeEach
         void created() {
             when(users.create(anyString(), anyString(), anyString(), anyString(), any(), anyString(), any(), any(), anyBoolean()))
-                    .thenReturn(acc(30, "STAFF", "PENDING_VERIFICATION", 2));
+                    .thenReturn(acc(30, "FAMILY_MEMBER", "PENDING_VERIFICATION", 2));
         }
 
         void neverCreate() {
@@ -770,26 +770,26 @@ class AccountUnitTest {
         }
 
         void badPassword(String message, String password) {
-            api(400, "PASSWORD", message, () -> service.create(owner, staff(password, password)));
+            api(400, "PASSWORD", message, () -> service.create(owner, family(password, password)));
             neverCreate();
         }
 
         @Test
-        @DisplayName("UTC-ACC-066: Owner tạo nhân viên")
+        @DisplayName("UTC-ACC-066: Owner tạo người nhà, chuẩn hóa dữ liệu nhập")
         void acc066() {
-            Account a = service.create(owner, new Create("STAFF", " Trần Văn C ", "Staff@Shop.com", "0911 222 333", "Matkhau123", "Matkhau123"));
-            verify(users).create("STAFF", "Trần Văn C", "enc:Matkhau123", "staff@shop.com", "0911222333", "PENDING_VERIFICATION", 2, null, false);
+            Account a = service.create(owner, new Create("FAMILY_MEMBER", " Trần Văn C ", "Family@Shop.com", "0911 222 333", "Matkhau123", "Matkhau123"));
+            verify(users).create("FAMILY_MEMBER", "Trần Văn C", "enc:Matkhau123", "family@shop.com", "0911222333", "PENDING_VERIFICATION", 2, null, false);
             verify(passwordChanges).require(30);
             assertEquals(30, a.id());
         }
 
         @Test
-        @DisplayName("UTC-ACC-067: Owner tạo người nhà")
+        @DisplayName("UTC-ACC-067: Owner tạo người nhà, số điện thoại có dấu chấm và gạch ngang")
         void acc067() {
             when(users.create(eq("FAMILY_MEMBER"), anyString(), anyString(), anyString(), any(), anyString(), any(), any(), anyBoolean()))
                     .thenReturn(acc(31, "FAMILY_MEMBER", "PENDING_VERIFICATION", 2));
-            service.create(owner, new Create("FAMILY_MEMBER", "Lê Thị D", "d@shop.com", null, "Matkhau123", "Matkhau123"));
-            verify(users).create(eq("FAMILY_MEMBER"), anyString(), anyString(), anyString(), any(), eq("PENDING_VERIFICATION"), eq(2), isNull(), eq(false));
+            service.create(owner, new Create("FAMILY_MEMBER", "Lê Thị D", "d@shop.com", "0911.222-333", "Matkhau123", "Matkhau123"));
+            verify(users).create("FAMILY_MEMBER", "Lê Thị D", "enc:Matkhau123", "d@shop.com", "0911222333", "PENDING_VERIFICATION", 2, null, false);
             verify(passwordChanges).require(31);
         }
 
@@ -804,9 +804,9 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-069: Admin không tạo nhân viên")
+        @DisplayName("UTC-ACC-069: Admin không tạo người nhà")
         void acc069() {
-            api(403, "ROLE", "Không được tạo vai trò này.", () -> service.create(admin, staff("Matkhau123", "Matkhau123")));
+            api(403, "ROLE", "Không được tạo vai trò này.", () -> service.create(admin, family("Matkhau123", "Matkhau123")));
         }
 
         @Test
@@ -824,15 +824,15 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-072: Nhân viên không tạo tài khoản")
+        @DisplayName("UTC-ACC-072: Người nhà không tạo tài khoản")
         void acc072() {
-            api(403, "ROLE", NO_MANAGE, () -> service.create(acc(20, "STAFF"), staff("Matkhau123", "Matkhau123")));
+            api(403, "ROLE", NO_MANAGE, () -> service.create(acc(20, "FAMILY_MEMBER"), family("Matkhau123", "Matkhau123")));
         }
 
         @Test
         @DisplayName("UTC-ACC-073: Mật khẩu xác nhận không khớp")
         void acc073() {
-            api(400, "PASSWORD_CONFIRM", "Mật khẩu xác nhận không khớp.", () -> service.create(owner, staff("Matkhau123", "Matkhau124")));
+            api(400, "PASSWORD_CONFIRM", "Mật khẩu xác nhận không khớp.", () -> service.create(owner, family("Matkhau123", "Matkhau124")));
             neverCreate();
         }
 
@@ -845,14 +845,14 @@ class AccountUnitTest {
         @Test
         @DisplayName("UTC-ACC-075: Mật khẩu 8 ký tự")
         void acc075() {
-            assertEquals(30, service.create(owner, staff("Abcd1234", "Abcd1234")).id());
+            assertEquals(30, service.create(owner, family("Abcd1234", "Abcd1234")).id());
         }
 
         @Test
         @DisplayName("UTC-ACC-076: Mật khẩu 64 ký tự")
         void acc076() {
             String p = "a".repeat(63) + "1";
-            assertEquals(30, service.create(owner, staff(p, p)).id());
+            assertEquals(30, service.create(owner, family(p, p)).id());
         }
 
         @Test
@@ -897,7 +897,7 @@ class AccountUnitTest {
         @DisplayName("UTC-ACC-083: Email sai định dạng")
         void acc083() {
             api(400, "EMAIL", "Email không hợp lệ.",
-                    () -> service.create(owner, new Create("STAFF", "Trần Văn C", "staff-at-shop", null, "Matkhau123", "Matkhau123")));
+                    () -> service.create(owner, new Create("FAMILY_MEMBER", "Trần Văn C", "family-at-shop", null, "Matkhau123", "Matkhau123")));
             neverCreate();
         }
 
@@ -907,13 +907,13 @@ class AccountUnitTest {
             String email = "a".repeat(96) + "@a.vn";
             assertEquals(101, email.length());
             api(400, "EMAIL", "Email quá dài.",
-                    () -> service.create(owner, new Create("STAFF", "Trần Văn C", email, null, "Matkhau123", "Matkhau123")));
+                    () -> service.create(owner, new Create("FAMILY_MEMBER", "Trần Văn C", email, null, "Matkhau123", "Matkhau123")));
         }
 
         @Test
         @DisplayName("UTC-ACC-085: Không có số điện thoại")
         void acc085() {
-            service.create(owner, new Create("STAFF", "Trần Văn C", "staff@shop.com", null, "Matkhau123", "Matkhau123"));
+            service.create(owner, new Create("FAMILY_MEMBER", "Trần Văn C", "family@shop.com", null, "Matkhau123", "Matkhau123"));
             verify(users).create(anyString(), anyString(), anyString(), anyString(), isNull(), anyString(), any(), any(), anyBoolean());
         }
 
@@ -921,14 +921,14 @@ class AccountUnitTest {
         @DisplayName("UTC-ACC-086: Số điện thoại sai")
         void acc086() {
             api(400, "PHONE", PHONE_RULE,
-                    () -> service.create(owner, new Create("STAFF", "Trần Văn C", "staff@shop.com", "12345", "Matkhau123", "Matkhau123")));
+                    () -> service.create(owner, new Create("FAMILY_MEMBER", "Trần Văn C", "family@shop.com", "12345", "Matkhau123", "Matkhau123")));
         }
 
         @Test
         @DisplayName("UTC-ACC-087: Họ tên trống")
         void acc087() {
             api(400, "NAME", NAME_RULE,
-                    () -> service.create(owner, new Create("STAFF", "  ", "staff@shop.com", null, "Matkhau123", "Matkhau123")));
+                    () -> service.create(owner, new Create("FAMILY_MEMBER", "  ", "family@shop.com", null, "Matkhau123", "Matkhau123")));
         }
 
         @Test
@@ -936,7 +936,7 @@ class AccountUnitTest {
         void acc088() {
             when(users.create(anyString(), anyString(), anyString(), anyString(), any(), anyString(), any(), any(), anyBoolean()))
                     .thenThrow(new ApiException(409, "EMAIL_IN_USE", "Email đã được sử dụng."));
-            api(409, "EMAIL_IN_USE", "Email đã được sử dụng.", () -> service.create(owner, staff("Matkhau123", "Matkhau123")));
+            api(409, "EMAIL_IN_USE", "Email đã được sử dụng.", () -> service.create(owner, family("Matkhau123", "Matkhau123")));
             verify(passwordChanges, never()).require(anyInt());
         }
 
@@ -945,7 +945,7 @@ class AccountUnitTest {
         void acc089() {
             when(users.create(anyString(), anyString(), anyString(), anyString(), any(), anyString(), any(), any(), anyBoolean()))
                     .thenThrow(new ApiException(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng."));
-            api(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng.", () -> service.create(owner, staff("Matkhau123", "Matkhau123")));
+            api(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng.", () -> service.create(owner, family("Matkhau123", "Matkhau123")));
             verify(passwordChanges, never()).require(anyInt());
         }
     }
@@ -957,7 +957,7 @@ class AccountUnitTest {
     class Mail {
         JavaMailSender sender;
         ObjectProvider<JavaMailSender> provider;
-        final Account staff = new Account(30, "STAFF", "Trần Văn C", "enc:x", "staff@shop.com", null, null,
+        final Account family = new Account(30, "FAMILY_MEMBER", "Trần Văn C", "enc:x", "family@shop.com", null, null,
                 "PENDING_VERIFICATION", AT, null, null, 0, 2);
 
         @BeforeEach
@@ -977,22 +977,22 @@ class AccountUnitTest {
         @Test
         @DisplayName("UTC-ACC-090: Gửi email tài khoản mới")
         void acc090() {
-            assertTrue(mail(true, "no-reply@thors.vn").sendAccountCreated(staff, "Matkhau123"));
+            assertTrue(mail(true, "no-reply@thors.vn").sendAccountCreated(family, "Matkhau123"));
             ArgumentCaptor<SimpleMailMessage> m = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(sender, times(1)).send(m.capture());
             assertEquals("no-reply@thors.vn", m.getValue().getFrom());
-            assertArrayEquals(new String[] {"staff@shop.com"}, m.getValue().getTo());
+            assertArrayEquals(new String[] {"family@shop.com"}, m.getValue().getTo());
             assertEquals("THORS - Tài khoản của bạn đã được tạo", m.getValue().getSubject());
             String text = m.getValue().getText();
-            assertTrue(text.contains("staff@shop.com"));
+            assertTrue(text.contains("family@shop.com"));
             assertTrue(text.contains("Matkhau123"));
-            assertTrue(text.contains("Nhân viên"));
+            assertTrue(text.contains("Thành viên gia đình"));
         }
 
         @Test
         @DisplayName("UTC-ACC-091: Tắt gửi email")
         void acc091() {
-            assertFalse(mail(false, "no-reply@thors.vn").sendAccountCreated(staff, "Matkhau123"));
+            assertFalse(mail(false, "no-reply@thors.vn").sendAccountCreated(family, "Matkhau123"));
             verify(sender, never()).send(any(SimpleMailMessage.class));
         }
 
@@ -1000,13 +1000,13 @@ class AccountUnitTest {
         @DisplayName("UTC-ACC-092: Không có JavaMailSender")
         void acc092() {
             when(provider.getIfAvailable()).thenReturn(null);
-            assertFalse(mail(true, "no-reply@thors.vn").sendAccountCreated(staff, "Matkhau123"));
+            assertFalse(mail(true, "no-reply@thors.vn").sendAccountCreated(family, "Matkhau123"));
         }
 
         @Test
         @DisplayName("UTC-ACC-093: Địa chỉ gửi trống")
         void acc093() {
-            assertFalse(mail(true, "  ").sendAccountCreated(staff, "Matkhau123"));
+            assertFalse(mail(true, "  ").sendAccountCreated(family, "Matkhau123"));
             verify(sender, never()).send(any(SimpleMailMessage.class));
         }
 
@@ -1014,7 +1014,7 @@ class AccountUnitTest {
         @DisplayName("UTC-ACC-094: Gửi lỗi chỉ ghi log")
         void acc094() {
             doThrow(new MailSendException("smtp down")).when(sender).send(any(SimpleMailMessage.class));
-            assertFalse(assertDoesNotThrow(() -> mail(true, "no-reply@thors.vn").sendAccountCreated(staff, "Matkhau123")));
+            assertFalse(assertDoesNotThrow(() -> mail(true, "no-reply@thors.vn").sendAccountCreated(family, "Matkhau123")));
         }
 
         @Test
@@ -1178,6 +1178,17 @@ class AccountUnitTest {
         void acc111() {
             when(users.lock(99)).thenThrow(new ApiException(404, "ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản."));
             api(404, "ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản.", () -> service.changeStatus(admin, 99, "DISABLED"));
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-158: Owner tự chuyển tài khoản sang LOCKED")
+        void acc158() {
+            given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
+            api(403, "LOCK_ADMIN_ONLY", "Chỉ quản trị viên được khóa tài khoản.",
+                    () -> service.changeStatus(owner, 10, "LOCKED"));
+            verify(users, never()).status(anyInt(), anyString());
+            verify(codes, never()).invalidateAll(anyInt());
+            neverAudit();
         }
 
         @Test
@@ -1395,9 +1406,9 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-134: Admin không đặt lại mật khẩu nhân viên")
+        @DisplayName("UTC-ACC-134: Admin không đặt lại mật khẩu người nhà")
         void acc134() {
-            given(acc(11, "STAFF", "ACTIVE", 2));
+            given(acc(11, "FAMILY_MEMBER", "ACTIVE", 2));
             api(403, "RESET_ROLE", "Vai trò này cần khôi phục mật khẩu theo luồng riêng.",
                     () -> service.resetByManager(admin, 11, new Password("Moi12345", "Moi12345")));
         }
@@ -1412,9 +1423,9 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-136: Nhân viên của Owner khác")
+        @DisplayName("UTC-ACC-136: Người nhà của Owner khác")
         void acc136() {
-            given(acc(11, "STAFF", "ACTIVE", 3));
+            given(acc(11, "FAMILY_MEMBER", "ACTIVE", 3));
             api(403, "OWNERSHIP", OWNERSHIP, () -> service.resetByManager(owner, 11, new Password("Moi12345", "Moi12345")));
         }
     }

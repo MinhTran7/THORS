@@ -395,7 +395,7 @@ class AuthIntegrationTest {
                     .getStatus());
     assertEquals(
             200,
-            request("/api/accounts", createBody("STAFF", "staff@gmail.com"), s)
+            request("/api/accounts", createBody("FAMILY_MEMBER", "staff@gmail.com"), s)
                     .getResponse()
                     .getStatus());
     var staff = users.byIdentifier("staff@gmail.com").orElseThrow();
@@ -662,7 +662,7 @@ class AuthIntegrationTest {
   @Test
   void googleLinkAndCreatorPersistInAuditWithoutAddingUserColumns() {
     var owner = fixture("OWNER", "owner@gmail.com", null, null);
-    var staff = fixture("STAFF", "staff@gmail.com", null, owner.id());
+    var staff = fixture("FAMILY_MEMBER", "staff@gmail.com", null, owner.id());
     google.resolve("GoogleCaseSubject", staff.email(), staff.fullName(), true, staff.id(), staff.authVersion());
     var reloaded = new AccountRepository(db);
     assertEquals(owner.id(), reloaded.byId(staff.id()).orElseThrow().createdBy());
