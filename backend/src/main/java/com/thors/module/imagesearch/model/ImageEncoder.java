@@ -28,6 +28,7 @@ public interface ImageEncoder {
         return s;
     }
 
+    /** Chia vector cho độ dài của nó để độ dài = 1; vector 0 thì giữ nguyên 0. */
     static float[] normalize(float[] v) {
         double n = Math.sqrt(dot(v, v));
         float[] out = new float[v.length];

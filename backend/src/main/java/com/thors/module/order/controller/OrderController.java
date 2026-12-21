@@ -9,6 +9,10 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+/**
+ * API đơn hàng online (/api/orders), dùng chung cho khách và cửa hàng. Controller chỉ nhận tham số và lấy người đang
+ * đăng nhập từ session; phân quyền và nghiệp vụ nằm ở OrderService / DeliveryProofService.
+ */
 @RestController
 @RequestMapping("/api/orders")
 public class OrderController {
@@ -62,9 +66,16 @@ public class OrderController {
         return service.confirmOnlinePaid(sessions.current(), id);
     }
 
+    /** GET /api/orders/{id}: chi tiết một đơn (khách chỉ xem được đơn của mình) */
     @GetMapping("/{id}")
     Object detail(@PathVariable int id) {
         return service.detail(sessions.current(), id);
+    }
+
+    /** POST /api/orders/{id}/refunded: Owner xác nhận đã hoàn tiền cho đơn đang "Chờ hoàn tiền" */
+    @PostMapping("/{id}/refunded")
+    Object markRefunded(@PathVariable int id) {
+        return service.markRefunded(sessions.current(), id);
     }
 
     /**
@@ -72,12 +83,6 @@ public class OrderController {
      *     &ghnProvinceId=&ghnWardId=
      * (khi gửi GHN: cân nặng gram, bỏ trống = mặc định; Tỉnh / Phường-Xã theo danh mục mới của GHN)
      */
-    /** POST /api/orders/{id}/refunded: Owner xác nhận đã hoàn tiền cho đơn đang "Chờ hoàn tiền" */
-    @PostMapping("/{id}/refunded")
-    Object markRefunded(@PathVariable int id) {
-        return service.markRefunded(sessions.current(), id);
-    }
-
     @PostMapping("/{id}/status")
     Object changeStatus(
             @PathVariable int id,

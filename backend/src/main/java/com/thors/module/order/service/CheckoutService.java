@@ -27,6 +27,19 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * ĐẶT HÀNG ONLINE: từ giỏ hàng hoặc nút "Mua ngay" tạo ra một đơn hàng.
+ *
+ * <p>Nguyên tắc: không tin số tiền trình duyệt gửi lên. Giá sản phẩm, khuyến mãi và phí ship đều được tính lại ở đây từ
+ * dữ liệu trong DB / GHN.
+ *
+ * <p>Ba vấn đề chạy đồng thời đã được xử lý:
+ * <ul>
+ *   <li>Khách bấm đặt hai lần: khóa theo khách (lockCustomer) + mã chống gửi trùng (requestId) nên chỉ ra một đơn.
+ *   <li>Hai khách cùng mua món cuối cùng: khóa dòng biến thể khi đọc tồn kho (findDetailForOrder, FOR UPDATE).
+ *   <li>Mã giảm giá còn một lượt mà nhiều người dùng: khóa dòng khuyến mãi (lockById) trước khi đếm lượt.
+ * </ul>
+ */
 @Service
 public class CheckoutService {
 
@@ -42,6 +55,7 @@ public class CheckoutService {
      */
     private final Map<String, PlacedOrder> placedRequests = new ConcurrentHashMap<>();
 
+    /** Kết quả một lần đặt đã thành công và thời điểm đặt (để xóa khi quá hạn giữ). */
     private record PlacedOrder(Map<String, Object> result, long at) {
     }
 
@@ -74,17 +88,27 @@ public class CheckoutService {
         return shippingFees.quote(provinceName, wardName, addressDetail);
     }
 
+    /** Người nhận: address là địa chỉ đầy đủ ghi vào đơn; province / ward / detail để tính phí ship. */
     private record Receiver(String name, String phone, String address, String province, String ward, String detail) {
     }
 
+    /** Một dòng hàng sắp đặt: biến thể, số lượng, giá đã áp khuyến mãi và thông tin đọc từ DB. */
     private record Line(int detailId, int quantity, SalePrice price, Map<String, Object> detail) {
     }
 
+    /**
+     * Tạo đơn hàng. Cả hàm là một transaction: lỗi ở bất kỳ bước nào thì không có gì được ghi.
+     *
+     * @param userId khách đang đăng nhập (lấy từ session, không lấy từ request)
+     * @return mã đơn, tổng tiền, phí ship... cho trang Đặt hàng
+     * @throws IllegalArgumentException dữ liệu không hợp lệ; CheckoutController trả 400 kèm câu báo
+     */
     @Transactional
     public Map<String, Object> placeOrder(int userId, CreateOrderRequest request) {
         // Câu lệnh đầu tiên: khóa theo khách, các lần đặt của cùng một khách chạy lần lượt (xem lockCustomer)
         checkoutRepository.lockCustomer(userId);
 
+        // Bước 1: chống tạo trùng đơn
         String requestKey = requestKey(userId, request.requestId());
         if (requestKey != null) {
             long now = System.currentTimeMillis();
@@ -97,6 +121,7 @@ public class CheckoutService {
 
         String paymentMethod = "ONLINE".equalsIgnoreCase(request.paymentMethod()) ? "ONLINE" : "COD";
 
+        // Bước 2: người nhận và danh sách hàng (chỉ nhận một trong hai nguồn: giỏ hàng hoặc "Mua ngay")
         Receiver receiver = resolveReceiver(userId, request);
 
         List<Integer> cartItemIds = new ArrayList<>();
@@ -133,11 +158,13 @@ public class CheckoutService {
             }
         }
 
+        // Bước 3: tiền hàng = tổng (giá sau khuyến mãi x số lượng). Dùng BigDecimal để không sai số khi tính tiền
         BigDecimal itemsAmount = BigDecimal.ZERO;
         for (Line line : lines) {
             itemsAmount = itemsAmount.add(line.price().price().multiply(BigDecimal.valueOf(line.quantity())));
         }
 
+        // Bước 4: mã giảm giá (nếu có): đúng loại, đang chạy, còn lượt, khách chưa dùng, đủ giá trị tối thiểu
         Integer promotionId = null;
         String promotionName = null;
         BigDecimal promotionDiscount = BigDecimal.ZERO;
@@ -167,6 +194,7 @@ public class CheckoutService {
             promotionName = promo.name();
         }
 
+        // Bước 5: phí ship
         // Phí ship tính lại ở đây, không lấy số trang gửi lên; trang chỉ gửi phí khách đang thấy để so
         BigDecimal shippingFee = shippingFees.quote(receiver.province(), receiver.ward(), receiver.detail()).fee();
         if (request.shippingFee() != null && request.shippingFee().compareTo(shippingFee) != 0) {
@@ -175,8 +203,10 @@ public class CheckoutService {
                     + "đ, vui lòng kiểm tra lại tổng tiền rồi đặt hàng.");
         }
 
+        // Tổng tiền = tiền hàng - giảm giá + phí ship
         BigDecimal total = itemsAmount.subtract(promotionDiscount).add(shippingFee);
 
+        // Bước 6: ghi đơn và các dòng hàng. Mã đơn có phần ngẫu nhiên, nếu trùng mã đã có thì thử mã khác (tối đa 3 lần)
         int orderId = 0;
         String orderNumber = null;
         for (int attempt = 0; attempt < 3 && orderId == 0; attempt++) {
@@ -202,6 +232,7 @@ public class CheckoutService {
             checkoutRepository.setPaymentDeadline(orderId, ONLINE_PAYMENT_HOLD_MINUTES);
         }
 
+        // Bước 7: xóa các món đã đặt khỏi giỏ, gửi thông báo rồi trả kết quả
         for (Integer cartItemId : cartItemIds) {
             cartRepository.deleteItem(userId, cartItemId);
         }
@@ -229,6 +260,7 @@ public class CheckoutService {
         return result;
     }
 
+    /** Khóa chống gửi trùng "userId:requestId"; null khi trang không gửi requestId hợp lệ (không chống trùng theo mã). */
     private static String requestKey(int userId, String requestId) {
         if (requestId == null || requestId.isBlank() || requestId.length() > 100) {
             return null;
@@ -257,6 +289,7 @@ public class CheckoutService {
         }
     }
 
+    /** Đọc một biến thể (kèm khóa dòng), kiểm tra còn bán online và đủ tồn kho, rồi tính giá sau khuyến mãi. */
     private Line loadLine(int detailId, int quantity) {
         Map<String, Object> detail = checkoutRepository.findDetailForOrder(detailId);
         if (detail == null) {
@@ -274,6 +307,7 @@ public class CheckoutService {
         return new Line(detailId, quantity, price, detail);
     }
 
+    /** Người nhận lấy từ địa chỉ đã lưu của chính khách, hoặc từ địa chỉ mới nhập (phải kiểm tra tên, SĐT, địa chỉ). */
     private Receiver resolveReceiver(int userId, CreateOrderRequest request) {
         if (request.shippingAddressId() != null) {
             Map<String, Object> a = addressRepository.findOne(userId, request.shippingAddressId());
@@ -308,12 +342,14 @@ public class CheckoutService {
                 province, ward, detail);
     }
 
+    /** Mã đơn dạng ORD-yyyyMMdd-XXXXXX: ngày theo giờ Việt Nam và 6 ký tự ngẫu nhiên (không đoán được mã đơn người khác). */
     private String newOrderNumber() {
         String date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.BASIC_ISO_DATE);
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
         return "ORD-" + date + "-" + suffix;
     }
 
+    /** Ghép địa chỉ "chi tiết, Phường/Xã, Tỉnh"; GhnClient.suggest và GeoClient tách lại theo đúng thứ tự này. */
     private String joinAddress(String detail, String ward, String province) {
         List<String> parts = new ArrayList<>();
         for (String p : new String[] {detail, ward, province}) {
@@ -333,6 +369,7 @@ public class CheckoutService {
         return value == null ? "" : value.toString();
     }
 
+    /** Cắt chuỗi cho vừa độ dài cột trong DB. */
     private String limit(String value, int max) {
         return value.length() <= max ? value : value.substring(0, max);
     }
@@ -341,6 +378,7 @@ public class CheckoutService {
         return value instanceof BigDecimal b ? b : new BigDecimal(String.valueOf(value));
     }
 
+    /** MySQL có thể trả kết quả điều kiện là Boolean hoặc số 0 / 1. */
     private boolean isTrue(Object value) {
         if (value instanceof Boolean b) return b;
         return value instanceof Number n && n.intValue() == 1;

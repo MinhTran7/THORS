@@ -51,6 +51,7 @@ function SectionHeader({ icon, title, subtitle }) {
   );
 }
 
+// Một ô thông tin trong giao diện quản trị
 function InfoItem({ label, value, icon }) {
   return (
     <Box
@@ -92,6 +93,7 @@ function InfoItem({ label, value, icon }) {
 
 /* ------------------------------------------------------------------ Khách hàng (giao diện cửa hàng) */
 
+// Một dòng thông tin trong giao diện cửa hàng
 function StoreInfoRow({ label, children }) {
   return (
     <Box
@@ -115,6 +117,7 @@ function StoreInfoRow({ label, children }) {
   );
 }
 
+// Hồ sơ theo giao diện cửa hàng, dành cho khách
 function CustomerProfile({ data, loading, fullName, passwordEnabled, errorText }) {
   return (
     <StoreAccountShell title="Hồ sơ của tôi" subtitle="Thông tin cá nhân và bảo mật tài khoản của bạn.">
@@ -170,6 +173,7 @@ function CustomerProfile({ data, loading, fullName, passwordEnabled, errorText }
   );
 }
 
+// Trang Hồ sơ: khách thấy giao diện cửa hàng, các vai trò khác thấy giao diện quản trị; dữ liệu như nhau
 export default function ProfilePage() {
   useCrumbs(CRUMBS);
   const { account } = useAuth();

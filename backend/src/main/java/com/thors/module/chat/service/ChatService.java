@@ -44,6 +44,7 @@ public class ChatService {
     public static final String FAQ = "FAQ";
     private static final Set<String> STORE_ROLES = Set.of("OWNER", "FAMILY_MEMBER");
 
+    // Giới hạn: ký tự mỗi tin, số tin mỗi lần tải, dung lượng ảnh
     static final int MAX_BODY = 2000;
     static final int PAGE = 40;
     static final long MAX_IMAGE_BYTES = 5L * 1024 * 1024;
@@ -66,6 +67,7 @@ public class ChatService {
         this.bot = bot;
     }
 
+    // ------------------------------------------------------------------ Phân quyền: khách chỉ vào khung chat của mình, chủ shop và người nhà vào mọi cuộc
     private static boolean isCustomer(Account a) {
         return CUSTOMER.equals(a.role());
     }
@@ -113,11 +115,17 @@ public class ChatService {
                 t.otherLastReadId(), t.hasMore());
     }
 
+    /** Bỏ mã và tên người gửi khỏi một tin của cửa hàng; tin của khách giữ nguyên. */
     static Message hideStaffName(Message m) {
         if (CUSTOMER.equals(m.side())) return m;
-        return new Message(m.id(), m.side(), 0, null, m.body(), m.imageUrl(), m.order(), m.product(), m.createdAt());
+        return new Message(m.id(), m.side(), 0, null, m.body(), m.imageUrl(), m.order(), m.product(), m.createdAt(),
+                m.mentionedOrders());
     }
 
+    /**
+     * Khách gửi tin: lưu tin, rồi trợ lý AI trả lời (nếu đủ điều kiện) hoặc gửi tin tự động thường. Trợ lý chỉ bắt đầu SAU
+     * khi transaction commit, vì nó chạy ở luồng khác và phải đọc được tin vừa lưu. Khách nhận kết quả gửi ngay, không chờ AI.
+     */
     @Transactional
     public Message sendAsCustomer(Account actor, SendRequest req) {
         requireReady();
@@ -233,6 +241,7 @@ public class ChatService {
         return withBotStatus(auto.settings());
     }
 
+    /** Lưu cài đặt tin tự động và trợ lý AI. */
     public Map<String, String> saveAutoSettings(Account actor, Map<String, Object> values) {
         requireOwner(actor);
         return withBotStatus(auto.save(values));
@@ -250,6 +259,7 @@ public class ChatService {
         if (!"OWNER".equals(a.role())) throw new ApiException(403, "ROLE", "Chỉ chủ cửa hàng được sửa tin nhắn tự động.");
     }
 
+    /** Đánh dấu khách đã đọc tới tin upTo. */
     public void readAsCustomer(Account actor, long upTo) {
         requireReady();
         requireCustomer(actor);
@@ -258,6 +268,7 @@ public class ChatService {
 
     // ------------------------------------------------------------------ Phía cửa hàng
 
+    /** Danh sách cuộc trò chuyện cho cửa hàng, tìm theo q. */
     public List<ConversationSummary> conversations(Account actor, String q) {
         requireReady();
         requireStore(actor);
@@ -265,6 +276,7 @@ public class ChatService {
         return chats.conversations(q, 200);
     }
 
+    /** Tin nhắn của một cuộc trò chuyện, phía cửa hàng xem. */
     public Thread storeThread(Account actor, int conversationId, long afterId, long beforeId) {
         requireReady();
         requireStore(actor);
@@ -272,6 +284,7 @@ public class ChatService {
         return thread(c, afterId, beforeId, c.customerLastReadId());
     }
 
+    /** Nhân viên trả lời khách; sau đó trợ lý AI im lặng một lúc để không chen ngang (xem ChatBot). */
     @Transactional
     public Message sendAsStore(Account actor, int conversationId, SendRequest req) {
         requireReady();
@@ -279,6 +292,7 @@ public class ChatService {
         return send(conversation(conversationId), actor, STORE, req);
     }
 
+    /** Đánh dấu cửa hàng đã đọc tới tin upTo. */
     public void readAsStore(Account actor, int conversationId, long upTo) {
         requireReady();
         requireStore(actor);
@@ -291,6 +305,7 @@ public class ChatService {
 
     // ------------------------------------------------------------------ Dùng chung
 
+    /** Một đoạn tin nhắn kèm mốc phía bên kia đã đọc (để hiện "Đã xem"). */
     private Thread thread(Conversation c, long afterId, long beforeId, long otherLastReadId) {
         List<Message> messages = chats.messages(c.id(), Math.max(afterId, 0), Math.max(beforeId, 0), PAGE);
         // Tải lần đầu hoặc xem tin cũ: báo còn tin cũ hơn không; tự cập nhật (afterId) thì không cần
@@ -298,6 +313,7 @@ public class ChatService {
         return new Thread(c.id(), chats.customerName(c.customerId()), messages, otherLastReadId, hasMore);
     }
 
+    /** Kiểm tra nội dung tin (chữ, ảnh, đơn, sản phẩm) rồi lưu; dùng chung cho khách và cửa hàng. */
     private Message send(Conversation c, Account actor, String side, SendRequest req) {
         String body = req == null || req.body() == null ? null : req.body().strip();
         if (body != null && body.isEmpty()) body = null;

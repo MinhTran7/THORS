@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class GhnTrackingScheduler {
     private static final Logger log = LoggerFactory.getLogger(GhnTrackingScheduler.class);
+    /** Số vận đơn hỏi tối đa mỗi lượt, để không gọi GHN dồn dập. */
     private static final int MAX_PER_RUN = 100;
 
     private final GhnClient ghn;
@@ -33,6 +34,7 @@ public class GhnTrackingScheduler {
         this.enabled = enabled;
     }
 
+    /** Mặc định mỗi 30 giây hỏi GHN một lượt. Một vận đơn lỗi chỉ ghi log, các vận đơn khác vẫn được cập nhật. */
     @Scheduled(fixedDelayString = "${thors.ghn.poll-interval-ms:30000}", initialDelay = 15_000L)
     public void poll() {
         if (!enabled || !ghn.isConfigured()) return;

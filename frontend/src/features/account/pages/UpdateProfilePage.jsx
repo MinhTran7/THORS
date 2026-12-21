@@ -34,6 +34,7 @@ function AccountFact({ label, children }) {
   );
 }
 
+// Trang Cập nhật hồ sơ: tên, số điện thoại, ảnh đại diện. Không có thay đổi nào được gửi đi trước khi bấm Lưu
 export default function UpdateProfilePage() {
   useCrumbs(['Hồ sơ', 'Cập nhật hồ sơ']);
   const { account, reload } = useAuth();

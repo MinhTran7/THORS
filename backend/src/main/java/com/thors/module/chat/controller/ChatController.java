@@ -40,6 +40,7 @@ public class ChatController {
         this.sessions = sessions;
     }
 
+    /** Chat đã sẵn sàng chưa và số tin chưa đọc của người đang đăng nhập. */
     @GetMapping("/status")
     Object status() {
         return service.status(sessions.current());
@@ -50,6 +51,7 @@ public class ChatController {
         return service.myThread(sessions.current(), after, before);
     }
 
+    /** Khách gửi tin cho cửa hàng. */
     @PostMapping("/me/messages")
     Object sendAsCustomer(@RequestBody SendRequest req) {
         return service.sendAsCustomer(sessions.current(), req);
@@ -85,6 +87,7 @@ public class ChatController {
         return service.saveAutoSettings(sessions.current(), body);
     }
 
+    /** Khách đã xem tới tin nào. */
     @PostMapping("/me/read")
     Object readAsCustomer(@RequestBody ReadRequest req) {
         service.readAsCustomer(sessions.current(), req == null || req.upTo() == null ? 0 : req.upTo());
@@ -96,23 +99,27 @@ public class ChatController {
         return service.conversations(sessions.current(), q);
     }
 
+    /** Cửa hàng mở một cuộc trò chuyện. */
     @GetMapping("/conversations/{id}")
     Object storeThread(
             @PathVariable int id, @RequestParam(defaultValue = "0") long after, @RequestParam(defaultValue = "0") long before) {
         return service.storeThread(sessions.current(), id, after, before);
     }
 
+    /** Cửa hàng trả lời khách. */
     @PostMapping("/conversations/{id}/messages")
     Object sendAsStore(@PathVariable int id, @RequestBody SendRequest req) {
         return service.sendAsStore(sessions.current(), id, req);
     }
 
+    /** Cửa hàng đã xem tới tin nào. */
     @PostMapping("/conversations/{id}/read")
     Object readAsStore(@PathVariable int id, @RequestBody ReadRequest req) {
         service.readAsStore(sessions.current(), id, req == null || req.upTo() == null ? 0 : req.upTo());
         return Map.of("ok", true);
     }
 
+    /** Tải ảnh lên trước khi gửi trong tin nhắn; trả về { url }. */
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     Object upload(@RequestPart("file") MultipartFile file) {
         return service.upload(sessions.current(), file);

@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** API gợi ý giao hàng cho hộp thoại "Giao hàng" của cửa hàng. */
 @RestController
 @RequestMapping("/api/orders")
 public class DeliveryController {
@@ -18,7 +19,7 @@ public class DeliveryController {
         this.sessions = sessions;
     }
 
-    /** GET /api/orders/{id}/delivery-suggestion: khoảng cách từ cửa hàng và hình thức giao gợi ý */
+    /** GET /api/orders/{id}/delivery-suggestion: địa chỉ giao, link chỉ đường và hình thức giao gợi ý */
     @GetMapping("/{id}/delivery-suggestion")
     Object suggestion(@PathVariable int id) {
         return service.suggest(sessions.current(), id);

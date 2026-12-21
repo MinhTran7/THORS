@@ -2,16 +2,19 @@ package com.thors.module.chat.service;
 
 import com.thors.common.ApiException;
 import com.thors.module.chat.repository.ChatRepository;
+import com.thors.module.imagesearch.color.ProductGroup;
 import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.thors.module.order.client.GhnClient;
 import com.thors.module.order.repository.OrderRepository;
+import com.thors.module.promotion.dto.SalePrice;
 import com.thors.module.shop.repository.ShopRepository;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -19,6 +22,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +40,7 @@ public class ChatTools {
     private static final Logger log = LoggerFactory.getLogger(ChatTools.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** Số sản phẩm tối đa search_products trả cho mô hình. */
     static final int MAX_PRODUCTS = 6;
     /** Số thẻ sản phẩm tối đa gửi kèm (mẫu gần giống ảnh khách gửi, hoặc kết quả tìm sản phẩm). */
     static final int MAX_CARDS = 3;
@@ -51,8 +57,12 @@ public class ChatTools {
     private final ChatImageSearch images;
     /** Ảnh khách gửi gần nhất trong cuộc chat (ChatBot.customerImages), cũ trước mới sau. */
     private final List<String> imageUrls;
+    /** Chữ khách tự viết trong đoạn chat gần đây (ChatBot.customerTexts), để kiểm tra điều AI nói là khách đã cho biết. */
+    private final List<String> customerTexts;
 
     private final ChatWeather weather;
+    private final ChatSizeAdvice sizes;
+    private final ChatShopping shopping;
 
     private volatile Integer productCard;
     private volatile boolean handedOff;
@@ -60,10 +70,11 @@ public class ChatTools {
     /** Sản phẩm search_products đã tìm thấy trong lượt này, theo thứ tự phù hợp. */
     private final Map<Integer, Found> found = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
+    /** Sản phẩm đã tìm thấy: tên (để so với câu trả lời) và còn hàng không. */
     private record Found(String name, boolean inStock) {}
 
     public ChatTools(ChatRepository chats, ChatAutoReply settings, ShopRepository shop, ChatKnowledge knowledge, GhnClient ghn, int customerId,
-            ChatImageSearch images, List<String> imageUrls, ChatWeather weather) {
+            ChatImageSearch images, List<String> imageUrls, List<String> customerTexts, ChatWeather weather, ChatSizeAdvice sizes, ChatShopping shopping) {
         this.chats = chats;
         this.settings = settings;
         this.shop = shop;
@@ -72,7 +83,10 @@ public class ChatTools {
         this.customerId = customerId;
         this.images = images;
         this.imageUrls = imageUrls;
+        this.customerTexts = customerTexts;
         this.weather = weather;
+        this.sizes = sizes;
+        this.shopping = shopping;
     }
 
     /** Sản phẩm xem gần nhất bằng get_product, hoặc tìm được bằng ảnh khách gửi (gắn thẻ vào câu trả lời); null = không có. */
@@ -164,10 +178,80 @@ public class ChatTools {
         return run("track_order", () -> trackOrderJson(orderNumber));
     }
 
-    @Tool(name = "get_weather", value = "Xem thời tiết hiện tại và dự báo 7 ngày tới ở một thành phố của Việt Nam.")
+    @Tool(name = "get_weather", value = "Xem thời tiết hiện tại và dự báo 7 ngày tới ở một thành phố của Việt Nam. Chỉ gọi khi khách đã nói mình ở đâu hoặc muốn xem nơi nào; chưa nói thì hỏi lại, không tự chọn thành phố.")
     public String getWeather(
-            @P("Tên thành phố lớn, có dấu, ví dụ: Hà Nội, Hồ Chí Minh (không dùng Sài Gòn), Đà Nẵng. Khách nói huyện / xã / tỉnh thì dùng thành phố trung tâm, ví dụ Nghệ An -> Vinh, Thạch Thất -> Hà Nội") String city) {
-        return run("get_weather", () -> weather.weather(city));
+            @P("Tên thành phố lớn, có dấu, ví dụ: Hà Nội, Hồ Chí Minh (không dùng Sài Gòn), Đà Nẵng. Khách nói huyện / xã / tỉnh thì dùng thành phố trung tâm, ví dụ Nghệ An -> Vinh, Thạch Thất -> Hà Nội") String city,
+            @P("Chép nguyên văn địa danh khách đã viết trong đoạn chat, ví dụ: Nghệ An, sài gòn, hcm. Khách chưa viết địa danh nào thì để chuỗi rỗng, không tự điền") String customerPlace) {
+        return run("get_weather", () -> customerWrote(customerPlace)
+                ? weather.weather(city)
+                : JSON.createObjectNode().put("error", "Khách chưa nói ở đâu nên chưa xem được thời tiết. Không đoán thành phố; hãy hỏi lại: "
+                        + "\"Bạn đang ở tỉnh / thành phố nào để mình xem thời tiết giúp bạn?\""));
+    }
+
+    /** Các từ hay đi kèm câu hỏi thời tiết; cụm chỉ gồm các từ này ("hôm nay", "chỗ mình") không phải địa danh. */
+    private static final Set<String> NOT_PLACE_WORDS = Set.of("thoi", "tiet", "hom", "nay", "ngay", "mai", "bay", "gio", "the", "nao",
+            "ra", "sao", "o", "cho", "day", "toi", "minh", "em", "ben", "tinh", "thanh", "pho", "troi", "nong", "lanh", "mua", "nang");
+
+    /**
+     * Địa danh AI đưa ra có đúng là khách đã viết không (không phân biệt hoa thường, dấu). Dặn trong prompt là chưa đủ: khách
+     * chỉ hỏi "thời tiết hôm nay thế nào" thì AI vẫn có thể tự chọn một thành phố, nên phải đối chiếu với tin của khách.
+     */
+    private boolean customerWrote(String place) {
+        String words = plainWords(place);
+        if (words.isEmpty() || NOT_PLACE_WORDS.containsAll(List.of(words.split(" ")))) return false;
+        return customerTexts.stream().anyMatch(text -> (" " + plainWords(text) + " ").contains(" " + words + " "));
+    }
+
+    /** "TP. Đà Nẵng" -> "tp da nang": bỏ dấu, viết thường, chỉ giữ chữ và số. */
+    private static String plainWords(String text) {
+        return ProductGroup.fold(text).replaceAll("[^a-z0-9]+", " ").trim();
+    }
+
+    @Tool(name = "get_my_measurements", value = "Xem số đo cơ thể chính khách đang chat đã lưu ở mục \"Số đo của tôi\": giới tính, chiều cao, cân nặng, vòng ngực / eo / hông, chiều dài bàn chân, kiểu mặc (ôm / vừa / rộng).")
+    public String getMyMeasurements() {
+        return run("get_my_measurements", () -> sizes.measurements(customerId));
+    }
+
+    @Tool(name = "suggest_size", value = "Gợi ý size của một sản phẩm và xem bảng size của sản phẩm đó. Tự dùng số đo khách đã lưu; chỉ truyền số đo khi khách nói trong chat (ví dụ \"cao 1m70 nặng 60kg\", hoặc hỏi mua cho người khác).")
+    public String suggestSize(
+            @P("Mã sản phẩm (product_id) lấy từ search_products hoặc thẻ sản phẩm khách gửi") Integer productId,
+            @P(value = "Chiều cao (cm) khách nói", required = false) Double heightCm,
+            @P(value = "Cân nặng (kg) khách nói", required = false) Double weightKg,
+            @P(value = "Vòng ngực (cm) khách nói", required = false) Double chestCm,
+            @P(value = "Vòng eo (cm) khách nói", required = false) Double waistCm,
+            @P(value = "Vòng hông (cm) khách nói", required = false) Double hipCm,
+            @P(value = "Chiều dài bàn chân (cm) khách nói", required = false) Double footCm) {
+        if (productId != null && productId > 0) productCard = productId;
+        return run("suggest_size", () -> sizes.suggest(customerId, productId == null ? 0 : productId,
+                new ChatSizeAdvice.Given(heightCm, weightKg, chestCm, waistCm, hipCm, footCm)));
+    }
+
+    @Tool(name = "get_promotions", value = "Xem khuyến mãi của cửa hàng: mã giảm giá khách đang chat còn dùng được (mức giảm, đơn tối thiểu, hạn) và các đợt giảm giá sản phẩm đang chạy kèm sản phẩm.")
+    public String getPromotions() {
+        return run("get_promotions", () -> {
+            ObjectNode r = shopping.promotions(customerId);
+            r.path("product_sales").forEach(s -> s.path("products").forEach(this::remember));
+            return r;
+        });
+    }
+
+    @Tool(name = "get_my_cart", value = "Xem giỏ hàng của chính khách đang chat: sản phẩm, màu / size, số lượng, giá đã trừ khuyến mãi, món hết hàng, tạm tính, và mã giảm giá dùng được với giỏ này (saves = số tiền giảm, need_more = còn thiếu bao nhiêu để dùng mã).")
+    public String getMyCart() {
+        return run("get_my_cart", () -> {
+            ObjectNode r = shopping.cart(customerId);
+            r.path("items").forEach(this::remember);
+            return r;
+        });
+    }
+
+    @Tool(name = "get_my_returns", value = "Xem các yêu cầu trả hàng của chính khách đang chat: trạng thái, sản phẩm, việc khách cần làm tiếp, lý do từ chối, số tiền đã hoàn.")
+    public String getMyReturns() {
+        return run("get_my_returns", () -> shopping.returns(customerId));
+    }
+
+    /** Ghi nhớ sản phẩm (product_id, name, in_stock) để gửi thẻ khi câu trả lời nêu tên. */
+    private void remember(com.fasterxml.jackson.databind.JsonNode p) {
+        found.putIfAbsent(p.path("product_id").asInt(), new Found(p.path("name").asText(), p.path("in_stock").asBoolean()));
     }
 
     /** IMMEDIATE: chuyển xong thì dừng luôn, không gọi lại mô hình; ChatBot gửi tin HANDOFF cho khách. */
@@ -194,7 +278,9 @@ public class ChatTools {
      * thức lỗi / chưa sẵn sàng thì chỉ còn tìm theo tên.
      */
     ObjectNode searchProductsJson(String query, Long maxPrice) {
+        // Phần 1: tìm theo nghĩa trong kho tri thức ("đồ mặc đi biển"). Giá, tồn kho luôn đọc mới từ DB, không lấy từ kho tri thức
         ArrayNode out = JSON.createArrayNode();
+        var prices = shopping.prices();
         java.util.Set<Long> seen = new java.util.HashSet<>();
 
         List<ChatKnowledge.Hit> hits;
@@ -220,7 +306,7 @@ public class ChatTools {
             if (variants.isEmpty()) continue;
             long min = Long.MAX_VALUE, max = 0, stock = 0;
             for (Map<String, Object> v : variants) {
-                long price = number(v.get("price"));
+                long price = salePrice(prices, id, v.get("price"));
                 min = Math.min(min, price);
                 max = Math.max(max, price);
                 stock += number(v.get("stock"));
@@ -230,6 +316,7 @@ public class ChatTools {
             seen.add((long) id);
         }
 
+        // Phần 2: bổ sung kết quả tìm theo tên
         // Tìm theo tên sản phẩm (khớp cả cụm). Tên thường không có màu ("giày màu đen" không ra gì), nên không có
         // kết quả thì bớt dần từ cuối: "giày màu" rồi "giày".
         String used = query.trim().replaceAll("\\s+", " ");
@@ -243,10 +330,10 @@ public class ChatTools {
         for (Map<String, Object> p : rows) {
             if (out.size() >= MAX_PRODUCTS) break;
             long id = number(p.get("productId"));
-            long min = number(p.get("minPrice"));
+            long min = salePrice(prices, (int) id, p.get("minPrice"));
             if (seen.contains(id) || (maxPrice != null && min > maxPrice)) continue;
             addProduct(out, id, String.valueOf(p.get("productName")), String.valueOf(p.get("categoryName")), min,
-                    number(p.get("maxPrice")), number(p.get("totalStock")));
+                    salePrice(prices, (int) id, p.get("maxPrice")), number(p.get("totalStock")));
             seen.add(id);
             byName = true;
         }
@@ -260,6 +347,7 @@ public class ChatTools {
         return result;
     }
 
+    /** Thêm một sản phẩm vào kết quả và ghi nhớ để gửi thẻ. */
     private void addProduct(ArrayNode out, long id, String name, String category, long min, long max, long stock) {
         found.putIfAbsent((int) id, new Found(name, stock > 0));
         out.addObject()
@@ -278,6 +366,7 @@ public class ChatTools {
         ObjectNode result = JSON.createObjectNode();
         if (imageUrls.isEmpty()) return result.put("error", "Khách chưa gửi ảnh nào gần đây.");
         ArrayNode out = result.putArray("images");
+        var prices = shopping.prices();
         java.util.Set<Integer> cards = new java.util.LinkedHashSet<>();
         for (String url : imageUrls) {
             ObjectNode n = out.addObject();
@@ -294,14 +383,14 @@ public class ChatTools {
             n.put("message", "NOT_FOUND".equals(r.status()) ? "Shop chưa có mẫu này." : r.message());
             if (r.product() != null) {
                 productCard = r.product().productId();
-                ArrayNode colors = imageProduct(n.putObject("product"), r.product()).putArray("colors");
+                ArrayNode colors = imageProduct(n.putObject("product"), r.product(), prices).putArray("colors");
                 if (r.product().colors() != null)
                     for (var c : r.product().colors()) colors.addObject().put("color", c.color()).put("available", c.stock());
             }
             ArrayNode similar = n.putArray("similar_products");
             // Mô hình chỉ thấy đúng các sản phẩm được gửi thẻ, để lời nói và thẻ khớp nhau
             r.suggestions().stream().limit(MAX_CARDS).forEach(p -> {
-                imageProduct(similar.addObject(), p);
+                imageProduct(similar.addObject(), p, prices);
                 if ("NOT_FOUND".equals(r.status()) || "SIMILAR".equals(r.status())) cards.add(p.productId());
             });
         }
@@ -309,10 +398,11 @@ public class ChatTools {
         return result;
     }
 
-    private static ObjectNode imageProduct(ObjectNode n, ImageSearchResult.Product p) {
+    /** Thông tin một sản phẩm tìm được bằng ảnh, giá đã trừ khuyến mãi. */
+    private static ObjectNode imageProduct(ObjectNode n, ImageSearchResult.Product p, BiFunction<Integer, BigDecimal, SalePrice> prices) {
         n.put("product_id", p.productId()).put("name", p.productName()).put("category", p.categoryName());
-        if (p.minPrice() != null) n.put("price_from", vnd(p.minPrice().longValue()));
-        if (p.maxPrice() != null) n.put("price_to", vnd(p.maxPrice().longValue()));
+        if (p.minPrice() != null) n.put("price_from", vnd(salePrice(prices, p.productId(), p.minPrice())));
+        if (p.maxPrice() != null) n.put("price_to", vnd(salePrice(prices, p.productId(), p.maxPrice())));
         return n;
     }
 
@@ -342,6 +432,7 @@ public class ChatTools {
 
     // ------------------------------------------------------------------ Chi tiết sản phẩm
 
+    /** Chi tiết một sản phẩm đang bán: mô tả, giá và tồn kho từng màu / size. */
     ObjectNode getProductJson(int productId) {
         Map<String, Object> p = productId > 0 ? shop.findProduct(productId) : null;
         if (p == null) return JSON.createObjectNode().put("error", "Không tìm thấy sản phẩm đang bán với mã này");
@@ -352,17 +443,23 @@ public class ChatTools {
                 // Mô tả có thể là JSON {"v":1,...} của trang quản lý: đổi sang chữ, không đưa JSON / đường dẫn ảnh cho mô hình
                 .put("description", shorten(ChatKnowledge.descriptionText(p.get("description") == null ? null : String.valueOf(p.get("description"))), 600));
         ArrayNode variants = out.putArray("variants");
-        for (Map<String, Object> v : shop.findVariants(productId))
-            variants.addObject()
+        var prices = shopping.prices();
+        for (Map<String, Object> v : shop.findVariants(productId)) {
+            long original = number(v.get("price"));
+            long price = salePrice(prices, productId, original);
+            ObjectNode n = variants.addObject()
                     .put("size", String.valueOf(v.get("size")))
                     .put("color", String.valueOf(v.get("color")))
-                    .put("price", vnd(number(v.get("price"))))
+                    .put("price", vnd(price))
                     .put("available", number(v.get("stock")));
+            if (price < original) n.put("original_price", vnd(original));
+        }
         return out;
     }
 
     // ------------------------------------------------------------------ Đơn hàng (SD5, SD6)
 
+    /** Trạng thái đơn -> chữ cho khách. */
     private static final Map<String, String> STATUS =
             Map.of(
                     "AWAITING_PAYMENT", "Chờ thanh toán", "PENDING_CONFIRMATION", "Chờ cửa hàng xác nhận",
@@ -420,6 +517,7 @@ public class ChatTools {
         }
     }
 
+    /** Tên đơn vị vận chuyển để nói với khách. */
     private static String carrierName(String carrier) {
         return "GHN".equals(carrier) ? "Giao Hàng Nhanh" : "SELF".equals(carrier) ? "Cửa hàng tự giao" : carrier;
     }
@@ -527,10 +625,17 @@ public class ChatTools {
         return o instanceof Number n ? n.longValue() : 0;
     }
 
-    private static String vnd(long amount) {
+    /** Giá sau khuyến mãi đang chạy của sản phẩm (không có khuyến mãi thì là giá gốc). */
+    private static long salePrice(BiFunction<Integer, BigDecimal, SalePrice> prices, int productId, Object original) {
+        return prices.apply(productId, BigDecimal.valueOf(number(original))).price().longValue();
+    }
+
+    /** 180000 -> "180.000 ₫" */
+    static String vnd(long amount) {
         return NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(amount) + " ₫";
     }
 
+    /** Gộp khoảng trắng và cắt bớt cho ngắn, để không gửi thừa chữ cho mô hình. */
     private static String shorten(String s, int max) {
         String t = s.replaceAll("\\s+", " ").trim();
         return t.length() > max ? t.substring(0, max) + "…" : t;

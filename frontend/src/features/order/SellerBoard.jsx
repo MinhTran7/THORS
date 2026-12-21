@@ -80,6 +80,7 @@ export const sortOptionsFor = (tab) => {
 
 /* ------------------------------------------------------------------ Thanh tab */
 
+// Số đơn bên cạnh tên tab
 function CountBadge({ count, alert }) {
   if (!count) return null;
   return (
@@ -104,6 +105,7 @@ function CountBadge({ count, alert }) {
   );
 }
 
+// Hàng tab trạng thái; counts lấy từ API /orders/board-counts
 export function BoardTabs({ tab, onTab, counts }) {
   return (
     <Box sx={{ bgcolor: brand.surface, border: '1px solid #E2E8F0', borderRadius: '12px 12px 0 0', borderBottom: 0, px: 0.5 }}>
@@ -204,6 +206,7 @@ export function SubTabs({ tab, sub, onSub, counts }) {
 
 /* ------------------------------------------------------------------ Ô chọn nhỏ có nhãn (kiểu "Sắp xếp theo") */
 
+// Ô chọn có nhãn, dùng cho bộ lọc và sắp xếp
 export function LabeledSelect({ label, value, onChange, options, width = 230 }) {
   return (
     <TextField

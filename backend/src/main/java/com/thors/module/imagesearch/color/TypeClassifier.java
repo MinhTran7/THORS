@@ -48,6 +48,7 @@ public final class TypeClassifier {
         this.notProductType = notProductType;
     }
 
+    /** Đọc các vector câu mô tả đã tính sẵn từ file resources. */
     public static TypeClassifier loadDefault() {
         try (InputStream in = TypeClassifier.class.getResourceAsStream(RESOURCE)) {
             if (in == null) {
@@ -69,6 +70,7 @@ public final class TypeClassifier {
         }
     }
 
+    /** Đoán loại hàng: so ảnh với từng câu mô tả, đổi thành xác suất, rồi cộng theo loại (một loại có nhiều câu). */
     public Guess guess(float[] imageVector) {
         double[] p = new double[vectors.length];
         double max = Double.NEGATIVE_INFINITY;
@@ -78,6 +80,7 @@ public final class TypeClassifier {
             p[i] = logitScale * s;
             max = Math.max(max, p[i]);
         }
+        // Softmax: đổi điểm giống thành xác suất (tổng = 1). Trừ max trước khi lấy exp để không tràn số
         double total = 0;
         for (int i = 0; i < p.length; i++) {
             p[i] = Math.exp(p[i] - max);

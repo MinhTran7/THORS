@@ -14,7 +14,6 @@ const TONES = {
 const ROLE_TONES = {
   ADMIN: ['#DDD6FE', '#4C1D95'], // tím
   OWNER: ['#A5F3FC', '#0B4A55'], // xanh ngọc (màu thương hiệu)
-  STAFF: ['#BFDBFE', '#1E40AF'], // xanh dương
   FAMILY_MEMBER: ['#FBCFE8', '#831843'], // hồng
   CUSTOMER: ['#FED7AA', '#7C2D12'] // cam
 };

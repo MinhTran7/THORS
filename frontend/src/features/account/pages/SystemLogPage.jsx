@@ -53,6 +53,7 @@ const STATUS_OPTIONS = [
   ...Object.entries(LOG_STATUS).map(([value, meta]) => ({ value, label: meta.label }))
 ];
 
+// Ngày cách hôm nay n ngày, dạng yyyy-MM-dd
 const daysAgo = (n) => {
   const today = new Date();
   return toYmd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - n));
@@ -61,8 +62,10 @@ const daysAgo = (n) => {
 // Mặc định xem 7 ngày qua (tính cả hôm nay); "Bỏ lọc" đưa về khoảng này.
 const defaultRange = () => ({ from: daysAgo(6), to: daysAgo(0) });
 
+// yyyy-MM-dd -> dd/MM/yyyy
 const dmy = (ymd) => ymd.split('-').reverse().join('/');
 
+// Câu mô tả khoảng ngày đang xem
 function rangeCaption(from, to) {
   if (from && to) return from === to ? `Trong ngày ${dmy(from)}` : `Từ ${dmy(from)} đến ${dmy(to)}`;
   if (from) return `Từ ${dmy(from)} đến nay`;
@@ -78,12 +81,14 @@ const LOG_PAGE_SIZE = 8;
 
 const actionLabel = (item) => ACTION_LABELS[item.action] ?? humanize(item.action);
 
+// Dòng phụ của một bản ghi: người bị tác động và vai trò; đăng nhập sai thì hiện nội dung đã ghi nhận
 function subtitle(item) {
   const role = item.targetRole ? ROLE_LABEL[item.targetRole] : '';
   if (item.action === 'LOGIN_FAILED') return [item.newValue, role].filter(Boolean).join(' · ');
   return [item.targetName, role].filter(Boolean).join(' · ') || item.newValue || '';
 }
 
+// Trang Nhật ký hệ thống: các thao tác quan trọng (bảng audit_log), lọc theo ngày, trạng thái, từ khóa; tự cập nhật
 export default function SystemLogPage() {
   useCrumbs(['Nhật ký hệ thống']);
   const [toast, showToast] = useToast();
@@ -108,6 +113,7 @@ export default function SystemLogPage() {
   const summaryParams = { from, to, offset };
   const summary = useSWR(['system-log-summary', summaryParams], () => logsApi.summary(summaryParams), live);
 
+  // Đổi bộ lọc nào thì cũng quay về trang đầu
   const filter = (setter) => (value) => {
     setter(value);
     setPage(0);

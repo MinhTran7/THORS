@@ -77,11 +77,13 @@ public class OrderMailService {
         }
     }
 
+    /** Link trang chi tiết đơn trên website, đặt trong email. */
     private String orderUrl(int orderId) {
         String base = settings.frontendUrl() == null ? "" : settings.frontendUrl().replaceAll("/+$", "");
         return base + "/orders/" + orderId;
     }
 
+    /** Nội dung email xác nhận đơn: lời chào, danh sách hàng, tổng tiền, địa chỉ giao, link theo dõi đơn. */
     static String confirmedBody(Recipient to, OrderViews.Detail order, String orderUrl) {
         StringBuilder items = new StringBuilder();
         if (order.lines() != null) {

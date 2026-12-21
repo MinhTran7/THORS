@@ -32,6 +32,7 @@ public class OrderRepository {
         this.db = db;
     }
 
+    /** Một trang kết quả tìm đơn và tổng số đơn khớp bộ lọc. */
     public record Slice(List<ListItem> items, long total) {}
 
     /** Đơn kèm chủ đơn và loại đơn để Service kiểm tra quyền xem. */
@@ -388,6 +389,7 @@ public class OrderRepository {
         return countGroup(orderType, sourceFilter, OrderBoard.countKeys());
     }
 
+    /** Đếm nhiều nhóm đơn trong MỘT câu SQL (mỗi nhóm một SUM(CASE WHEN ...)) thay vì mỗi tab một câu. */
     private Map<String, Long> countGroup(String orderType, String sourceFilter, List<Map.Entry<String, String>> keys) {
         var select = new StringBuilder("SELECT ");
         for (int i = 0; i < keys.size(); i++) {
@@ -600,6 +602,7 @@ public class OrderRepository {
             "(SELECT m.url FROM media m WHERE m.owner_type = 'PRODUCT' AND m.owner_id = pd.product_id"
                     + " AND m.deleted_at IS NULL ORDER BY m.is_primary DESC, m.media_id LIMIT 1)";
 
+    /** Các dòng hàng của đơn. Tên, size, màu, giá đọc từ bản chép lúc đặt nên sửa sản phẩm không làm đổi đơn cũ. */
     private List<Line> lines(int orderId) {
         return db.query(
                 "SELECT oi.order_item_id, oi.detail_id, pd.product_id, oi.product_name_snapshot,"
@@ -643,6 +646,7 @@ public class OrderRepository {
     /** Một dòng hàng gửi kèm vận đơn. */
     public record ShipItem(String name, String code, int quantity, long price) {}
 
+    /** Đọc thông tin tạo vận đơn của một đơn. */
     public Optional<ShipInput> findShipInput(int orderId) {
         List<ShipInput> rows =
                 db.query(
@@ -663,6 +667,7 @@ public class OrderRepository {
         return rows.stream().findFirst();
     }
 
+    /** Các dòng hàng gửi GHN; tên kèm size và màu để nhân viên giao dễ kiểm. */
     public List<ShipItem> shipItems(int orderId) {
         return db.query(
                 """
@@ -1072,6 +1077,7 @@ public class OrderRepository {
                 orderId);
     }
 
+    /** Lọc nguồn đơn: WEB = chủ đơn là tài khoản khách; FACEBOOK = đơn do nhân viên tạo (chủ đơn không phải khách). */
     private static void appendSourceFilter(StringBuilder where, String sourceFilter) {
         if (sourceFilter == null) return;
         where.append(sourceFilter.equals("WEB") ? " AND EXISTS" : " AND NOT EXISTS")

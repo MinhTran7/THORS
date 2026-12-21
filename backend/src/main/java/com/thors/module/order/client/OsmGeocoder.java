@@ -31,7 +31,9 @@ import org.springframework.web.client.RestTemplate;
 @Component
 public class OsmGeocoder {
     private static final Logger log = LoggerFactory.getLogger(OsmGeocoder.class);
+    /** Khoảng cách tối thiểu giữa hai lần hỏi Nominatim (luật sử dụng: tối đa 1 lần / giây). */
     private static final long MIN_INTERVAL_MILLIS = 1_100;
+    /** Một độ vĩ tuyến dài khoảng 111 km, dùng đổi bán kính km sang độ. */
     private static final double KM_PER_DEG_LAT = 111.0;
     /** Nới thêm khung tìm (km) cho chắc chắn không bỏ sót địa điểm sát mép. */
     private static final double BOX_MARGIN_KM = 1.0;
@@ -41,6 +43,7 @@ public class OsmGeocoder {
      */
     private static final int MIN_PLACE_RANK = 28;
 
+    /** Tọa độ: vĩ độ, kinh độ. */
     public record Point(double lat, double lng) {}
 
     private final RestTemplate http;
@@ -70,6 +73,7 @@ public class OsmGeocoder {
     public Optional<Point> locateNear(String addressDetail, String wardName, Point center, double radiusKm) {
         String detail = trim(addressDetail);
         if (detail.length() < 3 || center == null || blank(wardName)) return Optional.empty();
+        // Khung chữ nhật quanh cửa hàng; càng xa xích đạo một độ kinh tuyến càng ngắn nên phải chia cho cos(vĩ độ)
         double km = radiusKm + BOX_MARGIN_KM;
         double dLat = km / KM_PER_DEG_LAT;
         double dLng = km / (KM_PER_DEG_LAT * Math.cos(Math.toRadians(center.lat())));
@@ -101,6 +105,7 @@ public class OsmGeocoder {
                 .map(OsmGeocoder::point));
     }
 
+    /** Trả kết quả đã nhớ, chưa có thì hỏi rồi nhớ lại (nhớ cả kết quả "không tìm thấy"). */
     private Optional<Point> cached(String key, java.util.function.Supplier<Optional<Point>> lookup) {
         String k = key.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
         Optional<Point> hit = cache.get(k);

@@ -46,8 +46,8 @@ public class AccountRepository {
         this(db, StandaloneJpa.bean(db.getDataSource(), AccountJpa.class));
     }
 
-    /** Giá trị hợp lệ của user.role (khớp ràng buộc ck_user_role của SQL_v4). */
-    private static final Set<String> ROLES = Set.of("ADMIN", "OWNER", "FAMILY_MEMBER", "STAFF", "CUSTOMER");
+    /** Giá trị hợp lệ của user.role (nằm trong ràng buộc ck_user_role của SQL_v4). */
+    private static final Set<String> ROLES = Set.of("ADMIN", "OWNER", "FAMILY_MEMBER", "CUSTOMER");
 
     // Computed aliases, not extra columns.
     private static final String SELECT = """
@@ -294,7 +294,7 @@ public class AccountRepository {
      * Tạo tài khoản mới (ghi audit ACCOUNT_CREATE; có id Google thì liên kết luôn).
      * Kiểm tra: có email, email / số điện thoại chưa dùng, vai trò hợp lệ.
      *
-     * @param role          vai trò: ADMIN, OWNER, FAMILY_MEMBER, STAFF, CUSTOMER
+     * @param role          vai trò: ADMIN, OWNER, FAMILY_MEMBER, CUSTOMER
      * @param name          họ tên đã chuẩn hóa
      * @param hash          mật khẩu đã mã hóa (hoặc chuỗi bắt đầu bằng "!" nếu không có mật khẩu)
      * @param email         email
@@ -450,7 +450,7 @@ public class AccountRepository {
     }
 
     /**
-     * Tất cả tài khoản người này được quản lý (Admin: mọi tài khoản; Owner: STAFF / FAMILY_MEMBER do mình tạo).
+     * Tất cả tài khoản người này được quản lý (Admin: mọi tài khoản; Owner: FAMILY_MEMBER do mình tạo).
      *
      * @param actor người đang đăng nhập
      * @return danh sách, mới nhất trước
@@ -460,7 +460,7 @@ public class AccountRepository {
                 ? db.query(SELECT + " ORDER BY u.user_id DESC", mapper)
                 : db.query(
                 SELECT
-                        + " WHERE u.role IN ('STAFF','FAMILY_MEMBER')"
+                        + " WHERE u.role = 'FAMILY_MEMBER'"
                         + " AND EXISTS (SELECT 1 FROM audit_log a"
                         + " WHERE a.entity_affected='user'"
                         + " AND a.entity_id=u.user_id"
@@ -470,10 +470,10 @@ public class AccountRepository {
                 mapper, actor.id());
     }
 
-    /** Phạm vi nhìn thấy: ADMIN mọi tài khoản; OWNER chỉ STAFF/FAMILY_MEMBER do chính mình tạo. */
+    /** Phạm vi nhìn thấy: ADMIN mọi tài khoản; OWNER chỉ FAMILY_MEMBER do chính mình tạo. */
     private static void scope(Account actor, StringBuilder where, List<Object> args) {
         if ("ADMIN".equals(actor.role())) return;
-        where.append(" AND u.role IN ('STAFF','FAMILY_MEMBER') AND EXISTS"
+        where.append(" AND u.role = 'FAMILY_MEMBER' AND EXISTS"
                 + " (SELECT 1 FROM audit_log a WHERE a.entity_affected='user' AND a.entity_id=u.user_id"
                 + " AND a.action_type='ACCOUNT_CREATE' AND a.user_id=?)");
         args.add(actor.id());

@@ -22,8 +22,11 @@ import java.util.Map;
  */
 public final class BackgroundRemover implements AutoCloseable {
 
+    /** Kích thước ảnh đầu vào của U2-Net. */
     static final int INPUT = 320;
+    /** Lề chừa quanh sản phẩm sau khi cắt. */
     static final double MARGIN = 0.08;
+    // Trung bình và độ lệch chuẩn theo kênh R, G, B (bộ ảnh ImageNet) mà U2-Net dùng để chuẩn hóa đầu vào
     private static final float[] MEAN = {0.485f, 0.456f, 0.406f};
     private static final float[] STD = {0.229f, 0.224f, 0.225f};
 
@@ -102,6 +105,7 @@ public final class BackgroundRemover implements AutoCloseable {
     static Pixels cutout(Pixels image, int[] mask) {
         int w = image.width();
         int h = image.height();
+        // Tìm khung chữ nhật nhỏ nhất bao quanh sản phẩm
         int x0 = w, y0 = h, x1 = -1, y1 = -1;
         long count = 0;
         for (int y = 0; y < h; y++) {
@@ -118,6 +122,7 @@ public final class BackgroundRemover implements AutoCloseable {
         if (count < 0.01 * w * h) {
             return null;
         }
+        // Đặt sản phẩm vào giữa ảnh vuông nền trắng
         int cw = x1 - x0 + 1;
         int ch = y1 - y0 + 1;
         int side = (int) (Math.max(cw, ch) * (1 + 2 * MARGIN));

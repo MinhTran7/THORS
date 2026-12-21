@@ -43,6 +43,7 @@ public class ImageSearchEngine {
     private static final Logger log = LoggerFactory.getLogger(ImageSearchEngine.class);
     private static final long MAX_CATALOG_IMAGE_BYTES = 15L * 1024 * 1024;
 
+    /** Tắt / đang tải mô hình hoặc dựng chỉ mục / dùng được / lỗi khởi tạo. */
     public enum State { DISABLED, LOADING, READY, ERROR }
 
     private final ImageSearchProperties props;
@@ -77,6 +78,7 @@ public class ImageSearchEngine {
         this.encoder = encoder;
     }
 
+    /** Spring khởi động xong mới bắt đầu, ở luồng nền: website dùng được ngay trong lúc mô hình đang tải. */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         if (!props.isEnabled()) {
@@ -86,6 +88,7 @@ public class ImageSearchEngine {
         background.submit(this::initialize);
     }
 
+    /** Tải hai mô hình (SigLIP, U2-Net) nếu chưa có, đọc vector đã lưu, rồi cập nhật ảnh sản phẩm mới. */
     private void initialize() {
         try {
             state = State.LOADING;
@@ -125,6 +128,7 @@ public class ImageSearchEngine {
         }
     }
 
+    /** Đồng bộ chỉ mục với ảnh sản phẩm hiện tại và lưu ra file; đang có lượt khác chạy thì bỏ qua. */
     void refresh() {
         if (!refreshLock.tryLock()) return;
         try {
@@ -148,6 +152,7 @@ public class ImageSearchEngine {
         }
     }
 
+    /** Tải một ảnh sản phẩm và tính vector; ảnh lỗi trả null (bỏ qua ảnh đó, lần sau thử lại). */
     private ImageEncoder.Vectors embedCatalogImage(CatalogImage img) {
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(img.imageUrl())).timeout(Duration.ofSeconds(30)).GET().build();
@@ -174,10 +179,12 @@ public class ImageSearchEngine {
         }
     }
 
+    /** File lưu vector, để khởi động lại không phải tính lại từ đầu. */
     private Path indexFile() {
         return Path.of(props.getCacheDir(), "catalog-index.bin");
     }
 
+    /** Mã nhận dạng mô hình và cách xử lý ảnh đã tạo ra các vector trong file. */
     private String modelId() {
         // Đổi cách xử lý ảnh (xóa nền) thì vector cũ không dùng được nữa -> tính lại
         return "siglip-b16:" + props.getModelSha256()
@@ -205,6 +212,7 @@ public class ImageSearchEngine {
         state = State.READY;
     }
 
+    /** Tắt ứng dụng: dừng luồng nền và giải phóng bộ nhớ của mô hình. */
     @PreDestroy
     void stop() {
         background.shutdownNow();

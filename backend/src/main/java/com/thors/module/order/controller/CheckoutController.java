@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
+/** API của trang Đặt hàng (/api/checkout): tính phí ship và tạo đơn. Chỉ khách đã đăng nhập. */
 @RestController
 @RequestMapping("/api/checkout")
 public class CheckoutController {
@@ -24,7 +25,7 @@ public class CheckoutController {
         this.checkoutService = checkoutService;
     }
 
-    /** Khách bấm "Đặt hàng": tạo đơn online COD, chờ chủ cửa hàng xác nhận. */
+    /** Khách bấm "Đặt hàng": tạo đơn online. COD thì chờ cửa hàng xác nhận, ONLINE thì chờ khách thanh toán. */
     @PostMapping
     public ResponseEntity<Map<String, Object>> placeOrder(@RequestBody CreateOrderRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -52,6 +53,7 @@ public class CheckoutController {
         return body;
     }
 
+    /** Dữ liệu đặt hàng không hợp lệ: trả 400 kèm câu báo tiếng Việt để trang Đặt hàng hiện cho khách. */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> handleValidationError(IllegalArgumentException ex) {
         return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));

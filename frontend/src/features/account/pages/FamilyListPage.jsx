@@ -71,6 +71,7 @@ const COLUMNS = [
   { label: 'Thao tác', width: '14%' }
 ];
 
+// Trang Gia đình của chủ shop: danh sách tài khoản người nhà, lọc theo trạng thái và các thao tác trên từng tài khoản
 export default function FamilyListPage() {
   useCrumbs(['Gia đình']);
   const location = useLocation();

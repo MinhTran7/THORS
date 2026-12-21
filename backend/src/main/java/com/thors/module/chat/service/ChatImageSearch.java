@@ -34,6 +34,7 @@ public class ChatImageSearch {
         return search.search(download(imageUrl));
     }
 
+    /** Tải ảnh khách gửi về bộ nhớ, tối đa 5 MB. Chỉ nhận địa chỉ Cloudinary để không bị lợi dụng gọi tới máy khác (SSRF). */
     private byte[] download(String imageUrl) {
         if (imageUrl == null || !imageUrl.startsWith(ALLOWED))
             throw new ApiException(400, "IMAGE_URL", "Ảnh không hợp lệ.");

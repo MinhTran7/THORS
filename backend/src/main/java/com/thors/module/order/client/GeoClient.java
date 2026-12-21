@@ -98,6 +98,7 @@ public class GeoClient {
      * nên chưa biết địa chỉ có thật hay không; khác với "đã tìm mà không thấy".
      */
     public record Lookup(Optional<Place> place, boolean unavailable) {
+        /** Đã tìm được dịch vụ bản đồ nhưng không thấy địa chỉ (khác với dịch vụ lỗi). */
         public boolean notFound() {
             return place.isEmpty() && !unavailable;
         }
@@ -321,6 +322,7 @@ public class GeoClient {
                 limit);
     }
 
+    /** Gọi Nominatim; danh sách rỗng = không có kết quả, null = gọi lỗi. */
     private List<Hit> osmCall(UriComponentsBuilder query, int limit) {
         List<Hit> out = new ArrayList<>();
         try {
@@ -425,10 +427,12 @@ public class GeoClient {
         return Normalizer.normalize(base, Normalizer.Form.NFC) + tone;
     }
 
+    /** Chuỗi có ít nhất một từ là tên riêng không (không chỉ gồm số và từ chung như "số", "đường"). */
     private static boolean hasMeaningfulWords(String text) {
         return Arrays.stream(lowerWords(text).split(" ")).anyMatch(GeoClient::isMeaningful);
     }
 
+    /** Một từ có phải tên riêng không. */
     private static boolean isMeaningful(String w) {
         if (w.isEmpty() || w.chars().allMatch(Character::isDigit)) return false;
         String p = normalize(w);

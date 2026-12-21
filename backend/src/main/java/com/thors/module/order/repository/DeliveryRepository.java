@@ -21,6 +21,7 @@ public class DeliveryRepository {
     public record Geo(String address, java.math.BigDecimal shippingFee, java.time.LocalDateTime orderDate,
                       boolean facebook) {}
 
+    /** Thông tin giao của một đơn online; empty nếu không có đơn này. */
     public Optional<Geo> findOnline(int orderId) {
         List<Geo> rows =
                 db.query(

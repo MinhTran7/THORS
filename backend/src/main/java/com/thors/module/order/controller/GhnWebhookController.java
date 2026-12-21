@@ -34,8 +34,10 @@ public class GhnWebhookController {
         this.secret = (secret == null ? "" : secret.trim()).getBytes(StandardCharsets.UTF_8);
     }
 
+    /** Nhận một sự kiện GHN. Chỉ kiểm tra chuỗi bí mật và đọc dữ liệu; việc đổi trạng thái do GhnStatusService làm. */
     @PostMapping("/api/ghn/webhook/{key}")
     ResponseEntity<Object> receive(@PathVariable String key, @RequestBody(required = false) JsonNode body) {
+        // MessageDigest.isEqual so sánh với thời gian không đổi, tránh dò chuỗi bí mật qua thời gian phản hồi
         if (secret.length == 0 || !MessageDigest.isEqual(secret, key.getBytes(StandardCharsets.UTF_8)))
             return ResponseEntity.notFound().build();
         if (body == null) return ResponseEntity.badRequest().body(Map.of("message", "Thiếu dữ liệu"));
