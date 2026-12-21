@@ -101,6 +101,22 @@ public class AccountRepository {
         return db.query(SELECT + " WHERE u.user_id=?", mapper, id).stream().findFirst();
     }
 
+    /** Tài khoản kèm cờ đang bị bắt đổi mật khẩu (cột user.must_change_password). */
+    public record SessionState(Account account, boolean mustChangePassword) {}
+
+    /**
+     * Đọc tài khoản và cờ bắt đổi mật khẩu trong MỘT câu SQL, cho bộ lọc chạy ở mọi request
+     * (DB ở cloud: mỗi câu thêm ~0,15 giây).
+     *
+     * @param id id tài khoản
+     * @return trạng thái, hoặc rỗng nếu không có tài khoản
+     */
+    public Optional<SessionState> sessionState(int id) {
+        return db.query(SELECT + " WHERE u.user_id=?",
+                (rs, i) -> new SessionState(mapper.mapRow(rs, i), rs.getInt("must_change_password") == 1), id)
+                .stream().findFirst();
+    }
+
     /**
      * Khóa dòng user trong transaction hiện tại (SELECT ... FOR UPDATE) rồi đọc lại tài khoản mới nhất.
      * Dùng trước khi sửa tài khoản, để hai thao tác cùng lúc không ghi đè nhau

@@ -11,7 +11,6 @@ import java.math.BigDecimal;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -112,8 +111,8 @@ public class WarehouseDocuments {
                 self == null ? 0 : self);
     }
 
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<Map<String, Object>> list(Account a) {
         policy.view(a);
         var docs =
@@ -1081,8 +1080,8 @@ public class WarehouseDocuments {
     }
 
     /** Status/audit trail and stock movements of one document, from the existing audit/movement logs. */
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> history(Account a, int id) {
         policy.view(a);
         header(id);

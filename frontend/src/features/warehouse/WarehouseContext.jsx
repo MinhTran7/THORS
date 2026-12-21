@@ -79,7 +79,7 @@ export function WarehouseProvider({ children }) {
     else if (!samePage && Date.now() - lastReload.current > 60000) refreshRef.current();
   }, [location]);
   /**
-   * Chạy một thao tác lưu: khóa nút (busy), xong thì tải lại dữ liệu và hiện câu báo thành công;
+   * Chạy một thao tác lưu: khóa nút (busy), xong thì hiện câu báo thành công và tải lại dữ liệu ngầm;
    * lỗi thì hiện câu lỗi rồi ném tiếp cho nơi gọi.
    *
    * @param fn      thao tác (gọi API)
@@ -92,7 +92,8 @@ export function WarehouseProvider({ children }) {
     setBusy(true);
     try {
       const result = await fn();
-      await reload();
+      // Lưu xong là báo thành công ngay; dữ liệu kho tải lại ngầm phía sau (trước đây phải đợi tải lại hết mới báo).
+      reload().catch(() => {});
       if (success) setMessage(success);
       return result;
     } catch (e) {

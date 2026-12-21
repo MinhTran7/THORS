@@ -52,13 +52,15 @@ public class AccountStateFilter extends OncePerRequestFilter {
       throws ServletException, IOException {
     var auth = SecurityContextHolder.getContext().getAuthentication();
     if (auth != null && auth.getPrincipal() instanceof SessionUser p) {
-      var a = users.byId(p.userId());
+      // Một câu SQL đọc cả tài khoản lẫn cờ bắt đổi mật khẩu (trước đây 2 câu, câu sau còn tự mở transaction riêng).
+      var state = users.sessionState(p.userId());
+      var a = state.map(AccountRepository.SessionState::account);
       if (a.isEmpty() || !a.get().active() || a.get().authVersion() != p.authVersion()
           || !a.get().passwordHash().equals(p.passwordHash()) || !a.get().role().equals(p.role())) {
         SecurityContextHolder.clearContext();
         var s = req.getSession(false);
         if (s != null) s.invalidate();
-      } else if (blockedUntilPasswordChange(req) && passwordChanges.required(p.userId())) {
+      } else if (blockedUntilPasswordChange(req) && passwordChanges.ready() && state.get().mustChangePassword()) {
         res.setStatus(403);
         res.setContentType("application/json;charset=UTF-8");
         res.getWriter()

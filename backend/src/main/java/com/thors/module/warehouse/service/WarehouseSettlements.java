@@ -12,7 +12,6 @@ import java.time.LocalDate;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -354,8 +353,8 @@ public class WarehouseSettlements {
     }
 
     /** Entries of a return (source) or a receipt (target / exchange source), debt and supplier credit. */
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> forDocument(Account a, int id) {
         policy.view(a);
         var doc =
@@ -393,8 +392,8 @@ public class WarehouseSettlements {
      * Per supplier: payments, refunds, offsets, held credit balance and purchase debt. Debt only sums
      * receipts whose pre-tracking payment is declared; the others are counted separately.
      */
-    // Chỉ đọc: chạy chung transaction nếu đã có, không tự mở transaction mới (mỗi transaction tốn thêm ~7 lượt gửi lệnh tới DB cloud)
-    @Transactional(propagation = Propagation.SUPPORTS)
+    // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<Map<String, Object>> credits(Account a) {
         policy.view(a);
         var bySupplier = new LinkedHashMap<String, Map<String, Object>>();
