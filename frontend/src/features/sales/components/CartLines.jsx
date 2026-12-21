@@ -5,7 +5,7 @@ import { C } from '../theme';
 import { money } from '../utils';
 
 // Danh sách dòng hàng trong giỏ: sửa số lượng, xóa dòng, xem thông tin sản phẩm
-export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemove }) {
+export default function CartLines({ cart, locked, onInfo, onSetQuantity, onStep, onRemove }) {
   const [qtyDraft, setQtyDraft] = useState({});
 
   // Gõ số lượng xong (rời ô / Enter) thì cập nhật; giỏ đổi ngay nên bỏ luôn số đang gõ
@@ -137,7 +137,7 @@ export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemov
                   '& .MuiIconButton-root': { visibility: locked ? 'hidden' : 'visible' }
                 }}
               >
-                <IconButton size="small" onClick={() => onSetQuantity(line, line.quantity - 1)} sx={{ p: 0.5 }}>
+                <IconButton size="small" onClick={() => onStep(line, -1)} sx={{ p: 0.5 }}>
                   <MinusOutlined style={{ fontSize: 10, color: C.body }} />
                 </IconButton>
                 <Box
@@ -165,7 +165,7 @@ export default function CartLines({ cart, locked, onInfo, onSetQuantity, onRemov
                     p: 0
                   }}
                 />
-                <IconButton size="small" onClick={() => onSetQuantity(line, line.quantity + 1)} sx={{ p: 0.5 }}>
+                <IconButton size="small" onClick={() => onStep(line, 1)} sx={{ p: 0.5 }}>
                   <PlusOutlined style={{ fontSize: 10, color: C.body }} />
                 </IconButton>
               </Box>

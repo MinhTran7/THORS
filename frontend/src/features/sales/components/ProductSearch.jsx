@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Box, ClickAwayListener, IconButton, InputAdornment, TextField, Typography } from '@mui/material';
 import { ScanOutlined, SearchOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { C } from '../theme';
 import { BARCODE_PATTERN, SEARCH_MAX_RESULTS, SEARCH_MIN_CHARS, TYPING_CODE_PATTERN } from '../constants';
 import { money, normalizeCode, searchText } from '../utils';
+
+// Máy quét gõ mỗi phím cách nhau vài chục ms rồi Enter; người gõ thì chậm hơn. Chữ gõ vào ô được giữ lại tối đa
+// SCAN_GAP_MS: có phím tiếp theo sát sau thì gom tiếp, chuỗi nhanh kết thúc bằng Enter (đủ SCAN_MIN_LENGTH ký tự)
+// là mã quét, thêm thẳng vào hóa đơn mà không hiện vào ô; không thì đưa chữ vào ô như bình thường
+const SCAN_GAP_MS = 60;
+const SCAN_MIN_LENGTH = 4;
 
 // Tách chữ (đã bỏ dấu) thành các từ
 const wordsOf = (value) =>
@@ -37,6 +44,26 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listRef = useRef(null);
+  const inputRef = useRef(null);
+  // Các phím đang gom (chưa đưa vào ô): { text, start, end, timer } — start / end là vùng chọn lúc bắt đầu gom
+  const burst = useRef(null);
+
+  useEffect(() => () => clearTimeout(burst.current?.timer), []);
+
+  // Đưa các phím đang gom vào ô (người gõ), đặt con trỏ sau chữ vừa đưa vào
+  function flushBurst() {
+    const b = burst.current;
+    if (!b) return;
+    clearTimeout(b.timer);
+    burst.current = null;
+    flushSync(() => {
+      setSearch((prev) => (prev.slice(0, b.start) + b.text + prev.slice(b.end)).slice(0, 40));
+      setActive(0);
+      setOpen(true);
+    });
+    const caret = b.start + b.text.length;
+    inputRef.current?.setSelectionRange(caret, caret);
+  }
 
   const results = useMemo(() => findCodes(codes, search), [codes, search]);
   const current = results[active];
@@ -45,8 +72,13 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
     listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
 
-  // Thêm sản phẩm, thành công thì xóa ô tìm kiếm
-  async function add(code) {
+  // Thêm sản phẩm, thành công thì xóa ô tìm kiếm. Quét / gõ mã vạch (byCode) thì luôn xóa, kể cả khi không thêm được
+  // (thông báo đã nói lý do), để lần quét sau không bị gõ nối vào mã cũ
+  async function add(code, byCode = false) {
+    if (byCode) {
+      setSearch('');
+      setOpen(false);
+    }
     const result = await onScan(code);
     if (result.ok) {
       setSearch('');
@@ -56,6 +88,28 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
 
   // Phím lên/xuống để chọn, Enter để thêm, Esc để đóng danh sách
   function onKeyDown(e) {
+    // Ký tự thường: gom lại, chưa đưa vào ô (có thể là máy quét)
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      const input = inputRef.current;
+      const b = burst.current ?? { text: '', start: input?.selectionStart ?? search.length, end: input?.selectionEnd ?? search.length };
+      clearTimeout(b.timer);
+      b.text += e.key;
+      b.timer = setTimeout(flushBurst, SCAN_GAP_MS);
+      burst.current = b;
+      return;
+    }
+    // Enter ngay sau một chuỗi phím nhanh: mã quét, thêm thẳng vào hóa đơn, ô tìm kiếm giữ nguyên
+    if (e.key === 'Enter' && burst.current?.text.length >= SCAN_MIN_LENGTH) {
+      e.preventDefault();
+      clearTimeout(burst.current.timer);
+      const code = burst.current.text;
+      burst.current = null;
+      onScan(code);
+      return;
+    }
+    // Phím khác (xóa, mũi tên, Enter của người gõ...): đưa chữ đang gom vào ô trước rồi mới xử lý
+    flushBurst();
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
@@ -63,11 +117,15 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
     } else if (e.key === 'Escape') {
       setOpen(false);
     } else if (e.key === 'Enter') {
-      const keyword = normalizeCode(search);
-      const code = current?.code ?? (BARCODE_PATTERN.test(keyword) ? keyword : null);
+      // Đọc từ ô (vừa đưa chữ đang gom vào nên state trong hàm này có thể chưa kịp mới)
+      const keyword = normalizeCode(inputRef.current?.value ?? search);
+      // Mã vạch: cả ô là mã, hoặc mã vừa quét nối sau chữ cũ còn trong ô (lấy mã cuối nếu có trong danh sách)
+      const tail = keyword.match(/TH\d{6,}(?:-\d+)?$/)?.[0];
+      const scanned = BARCODE_PATTERN.test(keyword) ? keyword : tail && codes.some((entry) => entry.code === tail) ? tail : null;
+      const code = scanned ?? current?.code;
       if (!code) return;
       e.preventDefault();
-      add(code);
+      add(code, Boolean(scanned));
     }
   }
 
@@ -87,6 +145,7 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
               setOpen(true);
             }}
             onKeyDown={onKeyDown}
+            inputRef={inputRef}
             slotProps={{
               htmlInput: { maxLength: 40, autoComplete: 'off', spellCheck: false },
               input: {

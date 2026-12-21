@@ -36,13 +36,15 @@ export const formatNumberInput = (val) => {
   return digits ? Number(digits).toLocaleString('vi-VN') : '';
 };
 
-// Lọc ô nhập %: chỉ giữ số, một dấu thập phân (gõ "," hay "." đều được), tối đa 3 chữ số nguyên và 2 chữ số lẻ
+// Lọc ô nhập %: chỉ giữ số, một dấu thập phân (gõ "," hay "." đều được), tối đa 3 chữ số nguyên và 2 chữ số lẻ;
+// bỏ số 0 thừa ở đầu (099 -> 99, 00 -> 0, ,5 -> 0,5)
 export const cleanPercentInput = (raw) => {
   const [whole, ...rest] = String(raw ?? '')
     .replace(/,/g, '.')
     .replace(/[^\d.]/g, '')
     .split('.');
-  const digits = whole.slice(0, 3);
+  const trimmed = whole.replace(/^0+(?=\d)/, '');
+  const digits = (trimmed || (rest.length ? '0' : '')).slice(0, 3);
   return rest.length ? `${digits}.${rest.join('').slice(0, 2)}` : digits;
 };
 
@@ -62,8 +64,8 @@ export const discountAmount = (type, value, subtotal) => {
 export const discountError = (type, value, subtotal, maxPercent = null) => {
   const number = Math.max(0, Number(value) || 0);
   if (!number) return '';
-  if ((type === 'percent' && number > 100) || (type === 'amount' && number > subtotal))
-    return 'Giảm giá lớn hơn tổng tiền hàng, vui lòng sửa lại.';
+  if (type === 'percent' && number > 100) return 'Giảm giá theo % không được vượt quá 100%.';
+  if (type === 'amount' && number > subtotal) return 'Giảm giá lớn hơn tổng tiền hàng, vui lòng sửa lại.';
   if (maxPercent != null && discountAmount(type, number, subtotal) * 100 > subtotal * maxPercent)
     return `Thành viên gia đình chỉ được giảm tối đa ${maxPercent}% tổng tiền hàng.`;
   return '';

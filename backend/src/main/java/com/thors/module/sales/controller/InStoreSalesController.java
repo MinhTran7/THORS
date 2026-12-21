@@ -113,6 +113,12 @@ public class InStoreSalesController {
         return service.salePrices();
     }
 
+    // Số còn bán được của các biến thể đang trong giỏ: ?ids=1,2,3 -> { mã biến thể: số còn bán được }
+    @GetMapping("/available")
+    public Map<Integer, Integer> available(@RequestParam(required = false) List<Integer> ids) {
+        return service.availableOf(ids);
+    }
+
     // Giá bán hiện tại và số còn bán được của các biến thể một sản phẩm
     @GetMapping("/prices/{productId}")
     public Map<Integer, VariantSale> variantSales(@PathVariable int productId) {

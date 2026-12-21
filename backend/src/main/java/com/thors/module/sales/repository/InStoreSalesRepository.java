@@ -76,6 +76,20 @@ public class InStoreSalesRepository {
         return result;
     }
 
+    // Số còn bán được (tồn trừ hàng đang giữ và hàng lỗi, không âm) của một số biến thể (một câu SQL, không khóa)
+    public Map<Integer, Integer> findAvailable(Collection<Integer> detailIds) {
+        Map<Integer, Integer> result = new LinkedHashMap<>();
+        if (detailIds.isEmpty()) {
+            return result;
+        }
+        String sql = "SELECT pd.detail_id, GREATEST(pd.stock_quantity - " + HELD + " - " + DEFECTS + ", 0) AS available "
+                + "FROM product_detail pd WHERE pd.detail_id IN (" + String.join(", ", Collections.nCopies(detailIds.size(), "?")) + ")";
+        jdbc.query(sql, rs -> {
+            result.put(rs.getInt("detail_id"), rs.getInt("available"));
+        }, detailIds.toArray());
+        return result;
+    }
+
     // Giá gốc, số còn lại sau khi trừ hàng đang giữ và số hàng lỗi của các biến thể trong một sản phẩm (một câu SQL)
     public Map<Integer, VariantStock> findVariantStocks(int productId) {
         String sql = "SELECT pd.detail_id, pd.price, GREATEST(pd.stock_quantity - " + HELD + ", 0) AS available, " + DEFECTS + " AS defects "
@@ -96,15 +110,21 @@ public class InStoreSalesRepository {
         return result;
     }
 
-    // Mọi biến thể có mã vạch và chưa bị xóa (cho ô tìm kiếm ở quầy)
+    // Mọi biến thể có mã vạch và chưa bị xóa (cho ô tìm kiếm ở quầy), kèm số còn bán được.
+    // Hàng đang giữ và hàng lỗi được gom một lần cho mọi biến thể (không chạy câu con cho từng dòng)
     public List<VariantBarcode> findBarcodes() {
-        String sql = "SELECT pd.detail_id, pd.product_id, pd.barcode, p.product_name, pd.color, pd.size, pd.price, pd.stock_quantity "
+        String sql = "SELECT pd.detail_id, pd.product_id, pd.barcode, p.product_name, pd.color, pd.size, pd.price, pd.stock_quantity, "
+                + "GREATEST(pd.stock_quantity - COALESCE(h.held, 0) - COALESCE(u.defects, 0), 0) AS available "
                 + "FROM product_detail pd JOIN product p ON p.product_id = pd.product_id "
+                + "LEFT JOIN (SELECT detail_id, SUM(reserved_quantity) AS held FROM order_item WHERE reserved_quantity > 0 GROUP BY detail_id) h "
+                + "ON h.detail_id = pd.detail_id "
+                + "LEFT JOIN (SELECT detail_id, COUNT(*) AS defects FROM product_unit WHERE defect_status = 'OPEN' GROUP BY detail_id) u "
+                + "ON u.detail_id = pd.detail_id "
                 + "WHERE pd.barcode IS NOT NULL AND pd.barcode <> '' AND pd.status <> 'DELETED' "
                 + "ORDER BY p.product_name, pd.color, pd.size, pd.detail_id";
         return jdbc.query(sql, (rs, i) -> new VariantBarcode(rs.getInt("detail_id"), rs.getInt("product_id"), rs.getString("barcode"),
                 rs.getString("product_name"), rs.getString("color"), rs.getString("size"), rs.getBigDecimal("price"),
-                rs.getInt("stock_quantity")));
+                rs.getInt("stock_quantity"), rs.getInt("available")));
     }
 
     // Ghi một lần thanh toán tiền mặt thành công

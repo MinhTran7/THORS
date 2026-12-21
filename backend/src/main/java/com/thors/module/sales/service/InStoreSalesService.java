@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -295,6 +296,12 @@ public class InStoreSalesService {
     // Danh sách người bán cho bộ lọc lịch sử
     public List<SellerOption> listSellers() {
         return sales.findSellers();
+    }
+
+    // Số còn bán được của các biến thể đang nằm trong giỏ (trang bán hàng hỏi định kỳ); tối đa 200 mã một lần
+    public Map<Integer, Integer> availableOf(List<Integer> detailIds) {
+        List<Integer> ids = detailIds == null ? List.of() : detailIds.stream().filter(Objects::nonNull).distinct().limit(200).toList();
+        return sales.findAvailable(ids);
     }
 
     // Giá bán hiện tại (đã áp khuyến mãi) và số còn bán được của từng biến thể trong một sản phẩm
