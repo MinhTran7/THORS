@@ -11,6 +11,20 @@ import { money, normalizeCode, searchText } from '../utils';
 // là mã quét, thêm thẳng vào hóa đơn mà không hiện vào ô; không thì đưa chữ vào ô như bình thường
 const SCAN_GAP_MS = 60;
 const SCAN_MIN_LENGTH = 4;
+// Phím bổ trợ: không gõ ra chữ, không làm ngắt chuỗi phím của máy quét
+const MODIFIER_KEYS = new Set([
+  'Shift',
+  'CapsLock',
+  'Control',
+  'Alt',
+  'AltGraph',
+  'Meta',
+  'OS',
+  'NumLock',
+  'ScrollLock',
+  'Fn',
+  'Unidentified'
+]);
 
 // Tách chữ (đã bỏ dấu) thành các từ
 const wordsOf = (value) =>
@@ -99,8 +113,8 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
       burst.current = b;
       return;
     }
-    // Enter ngay sau một chuỗi phím nhanh: mã quét, thêm thẳng vào hóa đơn, ô tìm kiếm giữ nguyên
-    if (e.key === 'Enter' && burst.current?.text.length >= SCAN_MIN_LENGTH) {
+    // Enter / Tab (máy quét kết thúc mã bằng một trong hai) ngay sau một chuỗi phím nhanh: mã quét, thêm thẳng vào hóa đơn, ô tìm kiếm giữ nguyên
+    if ((e.key === 'Enter' || e.key === 'Tab') && burst.current?.text.length >= SCAN_MIN_LENGTH) {
       e.preventDefault();
       clearTimeout(burst.current.timer);
       const code = burst.current.text;
@@ -108,6 +122,8 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
       onScan(code);
       return;
     }
+    // Shift / CapsLock / Ctrl...: máy quét giữ Shift để gõ chữ hoa (T, H...), không làm ngắt chuỗi đang gom
+    if (MODIFIER_KEYS.has(e.key)) return;
     // Phím khác (xóa, mũi tên, Enter của người gõ...): đưa chữ đang gom vào ô trước rồi mới xử lý
     flushBurst();
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
