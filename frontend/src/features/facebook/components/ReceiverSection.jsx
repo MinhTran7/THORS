@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { normalizePhone } from '../addressParser';
 import { Box, Button, Chip, TextField, Tooltip, Typography } from '@mui/material';
-import { UserOutlined } from '@ant-design/icons';
+import { EnvironmentOutlined } from '@ant-design/icons';
 import ShippingAddressFields from '../ShippingAddressFields';
+import { C as POS, cardSx, primaryButtonSx } from '../../sales/theme';
 import { C, formInputSx, formLabelSx } from '../constants';
 
-/** Cột 3 - mục 1: thông tin người nhận (gọn 1 dòng khi đủ, hoặc form nhập). */
+/** Bước 2 - Chốt đơn: thông tin người nhận (gọn 1 dòng khi đủ, hoặc form nhập). */
 export default function ReceiverSection({
   customerSummary,
   customerName,
@@ -43,26 +44,26 @@ export default function ReceiverSection({
   return (
     <>
       {customerSummary ? (
-        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, p: 1.25, mb: 1.5, borderRadius: '10px', border: `1px solid ${C.border}`, bgcolor: '#F8FAFC' }}>
-          <UserOutlined style={{ fontSize: 15, color: '#087F8C', marginTop: 2 }} />
+        <Box sx={{ ...cardSx, borderRadius: '14px', display: 'flex', alignItems: 'center', gap: 1.25, p: 1.5, mb: 1.5 }}>
+          <Box sx={{ width: 36, height: 36, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: '#E0F7FA', color: POS.cyanText }}>
+            <EnvironmentOutlined style={{ fontSize: 17 }} />
+          </Box>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }} noWrap>
+            <Typography sx={{ fontSize: 13, fontWeight: 700, color: POS.text }} noWrap>
               {customerName.trim()} · {normalizePhone(customerPhone) || customerPhone}
             </Typography>
-            <Typography sx={{ fontSize: 12, color: C.muted, lineHeight: 1.35 }}>
+            <Typography sx={{ fontSize: 12, color: POS.muted, lineHeight: 1.4 }}>
               {[addressParts.street, addressParts.ward?.name, addressParts.province?.name].filter(Boolean).join(', ')}
             </Typography>
           </Box>
-          <Button size="small" onClick={onStartEdit} sx={{ minWidth: 0, px: 1, py: 0, fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#087F8C' }}>
+          <Button size="small" onClick={onStartEdit} sx={{ minWidth: 0, px: 1, fontSize: 12.5, fontWeight: 700, textTransform: 'none', color: POS.cyanText }}>
             Sửa
           </Button>
         </Box>
       ) : (
-        <>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }}>1. Thông tin người nhận</Typography>
-      </Box>
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mb: 2 }}>
+        <Box sx={{ ...cardSx, borderRadius: '14px', p: 1.5, mb: 1.5 }}>
+      <Typography sx={{ fontSize: 13, fontWeight: 700, color: POS.text, mb: 1 }}>Thông tin người nhận</Typography>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
         {/* Họ tên */}
         <Box>
           <Typography sx={formLabelSx}>
@@ -183,23 +184,16 @@ export default function ReceiverSection({
             disabled={!customerComplete}
             onClick={onSaveReceiver}
             sx={{
+              ...primaryButtonSx,
               fontSize: 12.5,
-              fontWeight: 700,
-              textTransform: 'none',
-              borderRadius: '8px',
-              // Cùng màu nút "Chốt đơn" của trang
-              bgcolor: '#8EECF5',
-              color: C.text,
-              '&:hover': { bgcolor: '#76E5EF' },
-              '&.Mui-disabled': { bgcolor: '#E5E7EB', color: '#9CA3AF' }
+              borderRadius: '8px'
             }}
           >
             Lưu thông tin
           </Button>
         </Box>
       </Box>
-
-        </>
+        </Box>
       )}
     </>
   );

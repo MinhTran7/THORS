@@ -33,19 +33,3 @@ export const getId = (p) => p?.productId ?? p?.id;
 // Có thể bán = tồn − hàng đang giữ cho đơn chờ xác nhận (backend trả sellableQuantity); thiếu thì dùng tồn
 export const getStock = (v) => Number(v?.sellableQuantity ?? v?.stockQuantity ?? v?.stock ?? 0);
 export const getPrice = (v) => Number(v?.price ?? v?.salePrice ?? 0);
-
-// Nút ‹ › của hàng biến thể trượt ngang: tròn nhỏ, nằm đè mép trái / phải
-export const variantArrowSx = (side) => ({
-  position: 'absolute',
-  top: '50%',
-  [side]: -10,
-  transform: 'translateY(-50%)',
-  zIndex: 1,
-  width: 24,
-  height: 24,
-  bgcolor: '#fff',
-  border: '1px solid #E2E8F0',
-  color: '#0F172A',
-  '&:hover': { bgcolor: '#F0FCFE', borderColor: '#8EECF5' }
-});
-

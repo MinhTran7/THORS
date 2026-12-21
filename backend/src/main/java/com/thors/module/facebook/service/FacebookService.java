@@ -188,6 +188,11 @@ public class FacebookService {
     // -> bỏ qua gọi API tải tin của hội thoại đó. Nhờ vậy lượt đồng bộ thường chỉ tốn 1 lệnh gọi, chạy dày được.
     private final Map<String, String> convUpdatedSeen = new ConcurrentHashMap<>();
 
+    // Số lượt đồng bộ liên tiếp mà hội thoại của khách (PSID) không còn trong danh sách Facebook trả về.
+    // Chỉ bỏ hội thoại khi vắng đủ MISSING_SYNCS_TO_REMOVE lượt liền, để một lần Graph trả thiếu / rỗng không xóa nhầm.
+    private final Map<String, Integer> missingSyncs = new ConcurrentHashMap<>();
+    static final int MISSING_SYNCS_TO_REMOVE = 3;
+
     // Cache profile khách hàng để không phải gọi Graph API nhiều lần
     private final Map<String, Map<String, String>> profileCache = new ConcurrentHashMap<>();
 
@@ -602,6 +607,8 @@ public class FacebookService {
                     conv.put("avatar", finalCustomerAvatar);
                     conv.put("lastMessage", snippet);
                     conv.put("lastTimestamp", updatedTime);
+                    // Mã hội thoại Facebook: để khi bỏ hội thoại thì xóa luôn mốc updated_time đã thấy
+                    conv.put("convId", convId);
                     conv.put("unreadCount", unreadCount);
                     return conv;
                 });
@@ -688,15 +695,23 @@ public class FacebookService {
             // Hội thoại Fanpage đã xóa (Graph API không còn trả về): bỏ khỏi danh sách và tin nhắn trong bộ nhớ, nếu không
             // nó cứ hiện mãi tới khi khởi động lại server. Chỉ làm khi lấy được trọn danh sách (không còn trang sau), và
             // bỏ qua hội thoại vừa có tin qua webhook (< 60 giây) vì danh sách Graph có thể chưa kịp có hội thoại mới.
-            boolean fullList = !(resp.get("paging") instanceof Map<?, ?> paging && paging.get("next") != null);
+            // Danh sách rỗng (Graph lỗi tạm / thiếu quyền) thì không bỏ gì. Hội thoại phải vắng MISSING_SYNCS_TO_REMOVE
+            // lượt liền mới bỏ.
+            boolean fullList = !convList.isEmpty()
+                    && !(resp.get("paging") instanceof Map<?, ?> paging && paging.get("next") != null);
+            seenPsids.forEach(missingSyncs::remove);
             if (fullList) {
                 long now = System.currentTimeMillis();
                 for (String psid : List.copyOf(conversations.keySet())) {
                     if (seenPsids.contains(psid)) continue;
                     Map<String, Object> conv = conversations.get(psid);
                     if (conv != null && conv.get("webhookAt") instanceof Long at && now - at < 60_000) continue;
+                    if (missingSyncs.merge(psid, 1, Integer::sum) < MISSING_SYNCS_TO_REMOVE) continue;
+                    missingSyncs.remove(psid);
                     conversations.remove(psid);
                     recentMessages.removeIf(m -> psid.equals(String.valueOf(m.get("senderPsid"))));
+                    // Hội thoại quay lại sau này (cùng updated_time) vẫn tải lại tin nhắn
+                    if (conv != null && conv.get("convId") != null) convUpdatedSeen.remove(String.valueOf(conv.get("convId")));
                     log.info("==> Hội thoại PSID {} không còn trên Fanpage (đã bị xóa), bỏ khỏi danh sách", psid);
                 }
             }

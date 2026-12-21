@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
-import { Box, Card, Chip, Divider, Stack, Typography } from '@mui/material';
-import { CheckCircleOutlined, ShoppingOutlined } from '@ant-design/icons';
+import { Box, Card, Chip, Stack, Typography } from '@mui/material';
+import { CheckCircleOutlined } from '@ant-design/icons';
 import { getProducts, getProductById } from '../../services/productService';
 // Mã vạch biến thể (TH…) dùng chung với Bán hàng tại quầy: gõ / quét đúng mã là thêm thẳng vào giỏ
 import { useSaleCodes } from '../sales/hooks';
@@ -16,6 +16,9 @@ import { api } from '../../services/http';
 import { useAuth } from '../auth/AuthProvider';
 import { useCrumbs } from '../../layouts/crumbs';
 import { refreshAllOrders } from '../order/api';
+import { colorImageOf } from './colorImage';
+// Hộp hỏi gia hạn giữ hàng dùng chung với Bán hàng tại quầy
+import HoldExpiryDialog from '../sales/components/HoldExpiryDialog';
 import { pageTitleSx } from 'themes/pageType';
 import { composeAddress, findPhoneInText, isValidReceiverName, isValidStreet, normalizePhone, parseAddressText, stripPhones } from './addressParser';
 
@@ -26,7 +29,10 @@ import ChatPanel from './components/ChatPanel';
 import ReceiverSection from './components/ReceiverSection';
 import ProductPicker from './components/ProductPicker';
 import CartSection from './components/CartSection';
-import CheckoutFooter from './components/CheckoutFooter';
+import CheckoutOptions from './components/CheckoutOptions';
+import CheckoutFooter, { CartBar } from './components/CheckoutFooter';
+import OrderSteps from './components/OrderSteps';
+import VariantSheet from './components/VariantSheet';
 import PayosQrDialog from './components/PayosQrDialog';
 import usePayosQrModal from './hooks/usePayosQrModal';
 import useFitHeight from './hooks/useFitHeight';
@@ -115,8 +121,8 @@ export default function FacebookPOSPage() {
   const [pendingAddCode, setPendingAddCode] = useState(null);
   // Thông tin khách đã đủ thì thu gọn 1 dòng; bấm Sửa để mở lại
   const [editCustomer, setEditCustomer] = useState(false);
-  // Danh sách sản phẩm chỉ xổ ra khi gõ tìm hoặc bấm "Xem tất cả" (không chiếm chỗ cố định)
-  const [showAllProducts, setShowAllProducts] = useState(false);
+  // Cột Tạo đơn chia 2 bước: 1 = Chọn hàng, 2 = Chốt đơn (người nhận, ship, thanh toán)
+  const [orderStep, setOrderStep] = useState(1);
   const [cameraOpen, setCameraOpen] = useState(false); // hộp thoại quét mã bằng camera
   useEffect(() => {
     reloadSaleCodes().catch(() => {});
@@ -128,7 +134,6 @@ export default function FacebookPOSPage() {
   }, [saleCodes, searchProd]);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [variants, setVariants] = useState([]);
-  const variantRowRef = useRef(null); // hàng biến thể trượt ngang
   const [loadingVariants, setLoadingVariants] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [cart, setCart] = useState([]);
@@ -326,6 +331,10 @@ export default function FacebookPOSPage() {
     const pid = getId(selectedProduct);
     if (!pid) return;
 
+    // Đã đóng khung chọn size hoặc mở sản phẩm khác trước khi tải xong: không hiện màu/size của sản phẩm cũ
+    let alive = true;
+    setVariants([]);
+    setSelectedVariant(null);
     setLoadingVariants(true);
     Promise.all([getProductById(pid), api(`/sales/in-store/prices/${pid}`).catch(() => ({}))])
       .then(([res, saleMap]) => {
@@ -342,40 +351,33 @@ export default function FacebookPOSPage() {
             ...(sale?.available != null ? { sellableQuantity: Number(sale.available) } : {})
           };
         });
-        setVariants(vList);
+        if (alive) setVariants(vList);
         if (vList.length > 0) {
           // Đang tìm bằng đúng mã TH của một màu/size -> chọn sẵn biến thể đó; không thì ưu tiên biến thể còn hàng
           const typedCode = searchProd.trim().toUpperCase();
           const byCode = typedCode ? vList.find((v) => String(v.code || '').toUpperCase() === typedCode) : null;
           const inStock = vList.find((v) => getStock(v) > 0) || vList[0];
-          setSelectedVariant(byCode || inStock);
+          if (alive) setSelectedVariant(byCode || inStock);
           if (pendingAddCode && byCode && String(byCode.code || '').toUpperCase() === pendingAddCode) {
             addToCart(selectedProduct, byCode);
-            setPendingAddCode(null);
-            setSearchProd('');
-            setSelectedProduct(null);
+            if (alive) {
+              setSearchProd('');
+              setSelectedProduct(null);
+            }
           }
-        } else {
-          setSelectedVariant(null);
         }
       })
-      .catch(() => {
-        setVariants([]);
-        setSelectedVariant(null);
-      })
-      .finally(() => setLoadingVariants(false));
+      .catch(() => {})
+      .finally(() => {
+        if (!alive) return;
+        setLoadingVariants(false);
+        // Mã quét không khớp màu/size nào: bỏ chờ để khung chọn màu/size hiện ra
+        setPendingAddCode(null);
+      });
+    return () => {
+      alive = false;
+    };
   }, [selectedProduct]);
-
-  // Ô biến thể đang chọn nằm ngoài khung (vd chọn sẵn theo mã TH) -> trượt hàng ngang tới ô đó
-  useEffect(() => {
-    const row = variantRowRef.current;
-    const vid = selectedVariant?.detailId ?? selectedVariant?.variantId ?? selectedVariant?.id;
-    if (!row || vid == null) return;
-    const el = row.querySelector(`[data-vid="${vid}"]`);
-    if (el && (el.offsetLeft < row.scrollLeft || el.offsetLeft + el.offsetWidth > row.scrollLeft + row.clientWidth)) {
-      row.scrollTo({ left: el.offsetLeft, behavior: 'smooth' });
-    }
-  }, [selectedVariant]);
 
   // Tin nhắn lọc theo khách hàng đang chọn (sắp xếp tăng dần theo thời gian & khử trùng lặp)
   const currentChatMessages = useMemo(() => {
@@ -535,7 +537,7 @@ export default function FacebookPOSPage() {
   //  - tên nhiều từ: khớp đủ cụm tên, hoặc khớp phần lớn các từ (>= 2 từ và >= 2/3 số từ) để chịu gõ sai nhẹ
   //    ("áo baby boll" vẫn gợi ý "Áo baby doll"); tên 1 từ: phải khớp nguyên từ.
   // Chỉ là gợi ý: nhân viên vẫn bấm "Chọn" mới thêm. Tin cũ hơn / khớp kém hơn xếp sau, tối đa 20 gợi ý
-  // (khung gợi ý chia trang 5 món / trang, có nút ‹ › khi khách hỏi nhiều món một lúc).
+  // (khung gợi ý chia trang 3 món / trang, có nút ‹ › khi khách hỏi nhiều món một lúc).
   const detectedProductSuggestions = useMemo(() => {
     if (!products.length || !currentChatMessages.length) return [];
     const norm = (v) =>
@@ -576,7 +578,7 @@ export default function FacebookPOSPage() {
   // Bộ lọc tìm kiếm nhanh sản phẩm
   const filteredProducts = useMemo(() => {
     if (!products || !products.length) return [];
-    if (!searchProd.trim()) return products.slice(0, 10);
+    if (!searchProd.trim()) return products;
     // Tìm theo tên, mã SKU (vd TH00012), mã biến thể (searchText) hoặc #id, không phân biệt dấu / hoa thường (giống trang Sản phẩm)
     const norm = (v) =>
       String(v ?? '')
@@ -758,6 +760,12 @@ export default function FacebookPOSPage() {
     setDiscount(draft.discount ?? { type: 'amount', value: '' });
     setPaymentMethod(draft.paymentMethod ?? 'ONLINE');
     setSubmitAttempted(false);
+    setOrderStep(1);
+    setSelectedProduct(null);
+    // Mã quét đang chờ thêm của khách trước không còn ý nghĩa; tự chọn "Shop chịu ship" tính lại theo địa chỉ khách mới
+    setPendingAddCode(null);
+    setSearchProd('');
+    autoShipRef.current = { address: null, switched: false };
 
     setAddressCheck(null);
     if (!selectedPsid) {
@@ -861,10 +869,7 @@ export default function FacebookPOSPage() {
   }, [detectedAddress]);
 
   // Thêm sản phẩm vào giỏ chốt đơn
-  const addToCart = (product = selectedProduct, variant = selectedVariant) => {
-    // Gọi từ quét mã: truyền thẳng sản phẩm + biến thể; gọi từ nút: dùng cái đang chọn
-    const selectedProduct = product;
-    const selectedVariant = variant;
+  const addToCart = (selectedProduct, selectedVariant, quantity = 1) => {
     if (!selectedProduct || !selectedVariant) return;
     const vId = selectedVariant.detailId ?? selectedVariant.variantId ?? selectedVariant.id;
     const stock = getStock(selectedVariant);
@@ -874,23 +879,23 @@ export default function FacebookPOSPage() {
     const inCart = cart.find((item) => item.variantId === vId);
     if (!inCart && stock <= 0) {
       setErrorMsg('Biến thể này hiện đã hết hàng trong kho!');
-      return;
+      return false;
     }
 
     // Báo lỗi NGOÀI hàm cập nhật của setCart: hàm đó chạy lúc React render (có khi chạy 2 lần / bị bỏ qua khi kết quả không đổi)
     // nên gọi setErrorMsg bên trong làm thông báo chớp rồi mất, bấm tiếp không báo nữa
-    if (inCart && inCart.quantity >= (inCart.stock ?? stock)) {
+    if (inCart && inCart.quantity + quantity > (inCart.stock ?? stock)) {
       setErrorMsg('Số lượng vượt quá tồn kho thực tế!');
-      return;
+      return false;
     }
 
     setCart((prev) => {
       const idx = prev.findIndex((item) => item.variantId === vId);
       if (idx >= 0) {
         // Bấm dồn nhiều lần trước khi vẽ lại: giữ nguyên số lượng (không vượt tồn), lần bấm sau đã có thông báo ở trên
-        if (prev[idx].quantity >= (prev[idx].stock ?? stock)) return prev;
+        if (prev[idx].quantity + quantity > (prev[idx].stock ?? stock)) return prev;
         const updated = [...prev];
-        updated[idx] = { ...updated[idx], quantity: updated[idx].quantity + 1 };
+        updated[idx] = { ...updated[idx], quantity: updated[idx].quantity + quantity };
         return updated;
       }
       return [
@@ -898,18 +903,20 @@ export default function FacebookPOSPage() {
         {
           productId: getId(selectedProduct),
           productName: selectedProduct.productName,
-          image: selectedProduct.primaryImageUrl || selectedProduct.imageUrl || '',
+          // Ảnh đúng màu đã chọn (không có ảnh riêng cho màu thì ảnh chính)
+          image: colorImageOf(selectedProduct, selectedVariant.color),
           variantId: vId,
           size: selectedVariant.size,
           color: selectedVariant.color,
           originalPrice: Number(selectedVariant.originalPrice ?? getPrice(selectedVariant)),
           price: getPrice(selectedVariant),
           stock,
-          quantity: 1
+          quantity
         }
       ];
     });
     setErrorMsg('');
+    return true;
   };
 
   // Thêm theo mã TH: chọn sản phẩm của mã, đánh dấu chờ thêm -> khi tải xong biến thể sẽ tự thêm đúng màu/size vào giỏ
@@ -935,8 +942,15 @@ export default function FacebookPOSPage() {
     // Đặt ô tìm = mã để bước tải biến thể chọn đúng màu/size, rồi tự thêm vào giỏ
     setSearchProd(entry.code);
     setPendingAddCode(entry.code);
-    setSelectedProduct(product);
+    // Cùng sản phẩm đang mở (biến thể chưa tải xong): đưa đối tượng mới để bước tải biến thể chạy lại với mã đang chờ
+    setSelectedProduct(selectedProduct && Number(getId(selectedProduct)) === Number(entry.productId) ? { ...product } : product);
     return { ok: true, message: `Đã thêm ${entry.productName} (${[entry.color, entry.size].filter(Boolean).join(' / ')})` };
+  };
+
+  // Bấm vào một món ở lưới / gợi ý: mở khung chọn màu, size
+  const openProduct = (product) => {
+    setPendingAddCode(null);
+    setSelectedProduct(product);
   };
 
   // Mã từ camera / máy quét cầm tay
@@ -1006,6 +1020,8 @@ export default function FacebookPOSPage() {
   const draftPendingRef = useRef(null);
   const draftTimerRef = useRef(null);
   const draftSentRef = useRef({}); // psid -> cartHoldKey đã gửi gần nhất
+  // psid -> lúc lưu nháp (có món) thành công gần nhất: server tính 30 phút giữ hàng từ mốc này
+  const draftSavedAtRef = useRef({});
 
   const flushDraft = useCallback(() => {
     clearTimeout(draftTimerRef.current);
@@ -1016,6 +1032,8 @@ export default function FacebookPOSPage() {
     draftChainRef.current = draftChainRef.current
       .then(() => api('/facebook/webhook/draft', { method: 'PUT', body: { psid: p.psid, items: p.items, ...p.info } }))
       .then((res) => {
+        if (p.items.length > 0) draftSavedAtRef.current[p.psid] = Date.now();
+        else delete draftSavedAtRef.current[p.psid];
         if (p.psid === draftPsidRef.current) applyAvailable(res?.available);
       })
       .catch((e) => {
@@ -1116,19 +1134,47 @@ export default function FacebookPOSPage() {
   // Rời trang: gửi nốt phần còn hẹn
   useEffect(() => flushDraft, [flushDraft]);
 
+  // Sắp hết giữ hàng (giống Bán hàng tại quầy): hóa đơn đang mở không sửa gì gần 30 phút (còn 5 phút) thì hỏi
+  // "Tiếp tục giữ" (lưu lại nháp = server tính lại 30 phút) hay "Hủy hóa đơn" (bỏ các món, trả hàng về kho)
+  const HOLD_WARN_AFTER_MS = (30 - 5) * 60 * 1000;
+  const [holdNow, setHoldNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setHoldNow(Date.now()), 30 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const holdSavedAt = selectedPsid ? draftSavedAtRef.current[selectedPsid] : null;
+  const holdWarning = Boolean(
+    selectedPsid && cart.length > 0 && holdSavedAt && holdNow - holdSavedAt >= HOLD_WARN_AFTER_MS && !creatingOrder && !qrModal.open
+  );
+  const keepHold = async () => {
+    draftPendingRef.current = {
+      psid: selectedPsid,
+      key: draftSyncKey,
+      items: cart.map((c) => ({ detailId: c.variantId, quantity: c.quantity })),
+      info: draftInfo
+    };
+    flushDraft();
+    await draftChainRef.current;
+    setHoldNow(Date.now());
+  };
+  const cancelHeldInvoice = async () => {
+    // Hóa đơn trống -> lần lưu nháp kế tiếp xóa nháp trên server, hàng đang giữ trả về kho
+    setCart([]);
+    delete draftSavedAtRef.current[selectedPsid];
+    setHoldNow(Date.now());
+  };
+
   // Trong lúc soạn đơn, quầy / web / đơn khác vẫn có thể mua phần hàng chưa giữ được: cứ vài giây tải lại số tối đa
   // hóa đơn được có của các món (đã cộng phần chính hóa đơn này đang giữ) để báo đỏ ngay, kịp báo khách trước khi chốt.
   const cartProductKey = useMemo(() => [...new Set(cart.map((c) => c.productId))].sort().join(','), [cart]);
   const cartVariantKey = useMemo(() => [...new Set(cart.map((c) => c.variantId))].sort().join(','), [cart]);
 
-  // Món mở lại từ bản nháp trên server (tải lại trang / đổi khách) không kèm ảnh -> lấy ảnh chính từ danh sách sản phẩm theo productId
-  const productImageById = useMemo(
-    () => new Map(products.map((p) => [Number(getId(p)), p.primaryImageUrl || p.imageUrl || p.images?.[0]?.imageUrl || ''])),
-    [products]
-  );
+  // Món mở lại từ bản nháp trên server (tải lại trang / đổi khách) không kèm ảnh -> lấy ảnh đúng màu của món đó
+  // từ danh sách sản phẩm theo productId (màu chưa có ảnh riêng thì ảnh chính)
+  const productById = useMemo(() => new Map(products.map((p) => [Number(getId(p)), p])), [products]);
   const cartWithImages = useMemo(
-    () => cart.map((item) => (item.image ? item : { ...item, image: productImageById.get(Number(item.productId)) || '' })),
-    [cart, productImageById]
+    () => cart.map((item) => (item.image ? item : { ...item, image: colorImageOf(productById.get(Number(item.productId)), item.color) })),
+    [cart, productById]
   );
   const refreshCartStock = useCallback(async () => {
     const psid = draftPsidRef.current;
@@ -1168,6 +1214,15 @@ export default function FacebookPOSPage() {
 
   // Tổng số món (cộng số lượng từng dòng)
   const cartQty = cart.reduce((sum, item) => sum + item.quantity, 0);
+  // Đơn chuyển khoản còn chờ của khách đang xem (để hiện nút "Mở mã QR" ở cả 2 bước)
+  const pendingQrOrderNumber =
+    pendingTransfer &&
+    pendingTransfer.psid === selectedPsid &&
+    !(qrModal.orderId === pendingTransfer.orderId && (qrModal.paid || qrModal.cancelState === 'done'))
+      ? pendingTransfer.orderNumber
+      : null;
+  // Số sản phẩm khác nhau trong hóa đơn (nhiều màu/size của cùng sản phẩm tính là 1)
+  const cartProductCount = new Set(cart.map((item) => String(item.productId))).size;
   const cartTotal = useMemo(() => {
     return cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   }, [cart]);
@@ -1677,6 +1732,7 @@ export default function FacebookPOSPage() {
       setDiscount({ type: 'amount', value: '' });
       setSelectedPromotionId('');
       setSubmitAttempted(false);
+      setOrderStep(1);
       // Đã thành đơn: lần sau lấy theo "đơn trước" của khách, bỏ thông tin đã bấm Lưu
       writeSavedReceiver(selectedPsid, null);
       getVouchers()
@@ -1841,9 +1897,10 @@ export default function FacebookPOSPage() {
           setReplyText={setReplyText}
         />
 
-        {/* ==================== CỘT 3: WIDGET CHỐT ĐƠN & GỬI LINK PAYOS ==================== */}
+        {/* ==================== CỘT 3: TẠO ĐƠN, 2 BƯỚC (màu theo trang Bán hàng tại quầy) ==================== */}
         <Card
           sx={{
+            position: 'relative',
             bgcolor: '#fff',
             borderRadius: '14px',
             border: `1px solid ${C.border}`,
@@ -1852,120 +1909,135 @@ export default function FacebookPOSPage() {
             overflow: 'hidden'
           }}
         >
-          <Box sx={{ px: 1.5, py: 1, flexShrink: 0, borderBottom: `1px solid ${C.border}`, bgcolor: '#FAFAFA' }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <ShoppingOutlined style={{ fontSize: 16, color: '#087F8C' }} />
-              <Typography sx={{ fontWeight: 700, fontSize: 14, color: C.text }}>Tạo đơn</Typography>
-            </Stack>
+          <OrderSteps step={orderStep} setStep={setOrderStep} customerName={customerName} cartQty={cartQty} />
+
+          {/* key: mỗi bước cuộn riêng, sang bước khác thì về đầu. Nền đặc (C.bg) để Chrome cuộn cả khối bằng GPU, không lệch */}
+          <Box key={orderStep} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', scrollbarWidth: 'thin', p: 2, bgcolor: C.bg }}>
+            {orderStep === 1 ? (
+              <ProductPicker
+                cart={cart}
+                detectedProductSuggestions={detectedProductSuggestions}
+                sendProductSample={sendProductSample}
+                onOpenProduct={openProduct}
+                searchProd={searchProd}
+                setSearchProd={setSearchProd}
+                addByCode={addByCode}
+                setCameraOpen={setCameraOpen}
+                codeMatch={codeMatch}
+                pendingAddCode={pendingAddCode}
+                filteredProducts={filteredProducts}
+                selectedPsid={selectedPsid}
+                sendingSampleId={sendingSampleId}
+              />
+            ) : (
+              <>
+                {/* Người nhận: đủ họ tên + SĐT + địa chỉ thì gọn thành 1 thẻ (Sửa để mở lại); thiếu / bấm chốt bị lỗi thì mở form */}
+                <ReceiverSection
+                  customerSummary={customerSummary}
+                  customerName={customerName}
+                  customerPhone={customerPhone}
+                  addressParts={addressParts}
+                  onSaveReceiver={saveReceiver}
+                  onStartEdit={startEditCustomer}
+                  onCancelEdit={cancelEditCustomer}
+                  editCustomer={editCustomer}
+                  customerComplete={customerComplete}
+                  setCustomerName={setCustomerName}
+                  submitAttempted={submitAttempted}
+                  nameValid={nameValid}
+                  formKey={selectedPsid}
+                  editPhoneManually={editPhoneManually}
+                  setCustomerPhone={setCustomerPhone}
+                  phoneValid={phoneValid}
+                  detectedPhone={detectedPhone}
+                  phoneManualRef={phoneManualRef}
+                  detectedAddress={detectedAddress}
+                  addressManual={addressManual}
+                  addressSourceRef={addressSourceRef}
+                  newAddressInChat={newAddressInChat}
+                  applyAddressText={applyAddressText}
+                  editAddressManually={editAddressManually}
+                  addressCheck={addressCheck}
+                />
+                {/* Món mở lại từ nháp (tải lại trang) được gắn ảnh theo danh sách sản phẩm: cartWithImages */}
+                <CartSection
+                  cartQty={cartQty}
+                  productCount={cartProductCount}
+                  cart={cartWithImages}
+                  removeFromCart={removeFromCart}
+                  updateQuantity={updateQuantity}
+                  shortageText={shortageText}
+                  onAddMore={() => setOrderStep(1)}
+                />
+                <CheckoutOptions
+                  shipQuote={shipQuote}
+                  shippingPayer={shippingPayer}
+                  setShippingPayer={setShippingPayer}
+                  paymentMethod={paymentMethod}
+                  setPaymentMethod={setPaymentMethod}
+                />
+              </>
+            )}
           </Box>
 
-          {/* Nền trắng đặc (trùng màu Card, không đổi giao diện): khung cuộn trong suốt thì Chrome không cuộn được bằng GPU
-              (màn hình DPR thấp cần chữ LCD), phải vẽ lại mỗi khung hình; trong khi danh sách sản phẩm lồng bên trong có nền
-              đặc nên được cuộn bằng GPU thành lớp riêng -> hai bên lệch nhau 1 khung hình khi cuộn (nút trễ so với chữ). */}
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', p: 2, bgcolor: '#fff' }}>
-            {/* 1. Người nhận: đủ họ tên + SĐT + địa chỉ thì gọn thành 1 dòng (Sửa để mở lại); thiếu / bấm chốt bị lỗi thì mở form */}
-            <ReceiverSection
-              customerSummary={customerSummary}
-              customerName={customerName}
-              customerPhone={customerPhone}
-              addressParts={addressParts}
-              onSaveReceiver={saveReceiver}
-              onStartEdit={startEditCustomer}
-              onCancelEdit={cancelEditCustomer}
-              editCustomer={editCustomer}
-              customerComplete={customerComplete}
-              setCustomerName={setCustomerName}
-              submitAttempted={submitAttempted}
-              nameValid={nameValid}
-              formKey={selectedPsid}
-              editPhoneManually={editPhoneManually}
-              setCustomerPhone={setCustomerPhone}
-              phoneValid={phoneValid}
-              detectedPhone={detectedPhone}
-              phoneManualRef={phoneManualRef}
-              detectedAddress={detectedAddress}
-              addressManual={addressManual}
-              addressSourceRef={addressSourceRef}
-              newAddressInChat={newAddressInChat}
-              applyAddressText={applyAddressText}
-              editAddressManually={editAddressManually}
-              addressCheck={addressCheck}
+          {/* Lỗi chỉ báo bằng toast đỏ (không thêm dòng cảnh báo vàng ở đây) */}
+          {orderStep === 1 ? (
+            <CartBar
+              cartQty={cartQty}
+              productCount={cartProductCount}
+              cartTotal={cartTotal}
+              onNext={() => setOrderStep(2)}
+              pendingOrderNumber={pendingQrOrderNumber}
+              onOpenQr={openPendingQr}
             />
+          ) : (
+            <CheckoutFooter
+              cartQty={cartQty}
+              productCount={cartProductCount}
+              voucherDiscount={voucherDiscount}
+              cartTotal={cartTotal}
+              discount={discount}
+              setDiscount={setDiscount}
+              manualDiscount={manualDiscount}
+              discountProblem={discountProblem}
+              maxPercent={maxPercent}
+              shippingFee={shippingFee}
+              shippingPayer={shippingPayer}
+              shipQuote={shipQuote}
+              finalTotal={finalTotal}
+              creatingOrder={creatingOrder}
+              selectedPsid={selectedPsid}
+              handleCreateOrderAndSendPayOS={handleCreateOrderAndSendPayOS}
+              pendingOrderNumber={pendingQrOrderNumber}
+              onOpenQr={openPendingQr}
+            />
+          )}
 
-            <Divider sx={{ my: 1.5, borderColor: C.border }} />
-
-            {/* 2. Chọn sản phẩm từ Kho THORS */}
-            <ProductPicker
+          {/* Chọn màu / size. Quét đúng mã TH thì thêm thẳng vào hóa đơn, không mở khung này */}
+          {selectedProduct && !pendingAddCode && (
+            <VariantSheet
+              product={selectedProduct}
+              variants={variants}
+              loading={loadingVariants}
+              selectedVariant={selectedVariant}
+              setSelectedVariant={setSelectedVariant}
               cart={cart}
-              detectedProductSuggestions={detectedProductSuggestions}
+              addToCart={addToCart}
               sendProductSample={sendProductSample}
-              setSelectedProduct={setSelectedProduct}
-              selectedProduct={selectedProduct}
-              searchProd={searchProd}
-              setSearchProd={setSearchProd}
-              addByCode={addByCode}
-              setCameraOpen={setCameraOpen}
-              codeMatch={codeMatch}
-              pendingAddCode={pendingAddCode}
-              showAllProducts={showAllProducts}
-              setShowAllProducts={setShowAllProducts}
-              filteredProducts={filteredProducts}
               selectedPsid={selectedPsid}
               sendingSampleId={sendingSampleId}
-              setSelectedVariant={setSelectedVariant}
-              loadingVariants={loadingVariants}
-              variants={variants}
-              variantRowRef={variantRowRef}
-              addToCart={addToCart}
-              selectedVariant={selectedVariant}
+              onClose={() => setSelectedProduct(null)}
             />
-
-            <Divider sx={{ my: 1.5, borderColor: C.border }} />
-
-            {/* 3. Giỏ hàng chốt đơn */}
-            <CartSection
-              cartQty={cartQty}
-              submitAttempted={submitAttempted}
-              cartValid={cartValid}
-              cart={cartWithImages}
-              removeFromCart={removeFromCart}
-              updateQuantity={updateQuantity}
-              shortageText={shortageText}
-              holding={Boolean(selectedPsid)}
-            />
-          </Box>
-
-          {/* Chọn phương thức thanh toán & Chốt đơn */}
-          <CheckoutFooter
-            cartQty={cartQty}
-            voucherDiscount={voucherDiscount}
-            cartTotal={cartTotal}
-            discount={discount}
-            setDiscount={setDiscount}
-            manualDiscount={manualDiscount}
-            discountProblem={discountProblem}
-            maxPercent={maxPercent}
-            shippingFee={shippingFee}
-            shippingPayer={shippingPayer}
-            shipQuote={shipQuote}
-            finalTotal={finalTotal}
-            setShippingPayer={setShippingPayer}
-            paymentMethod={paymentMethod}
-            setPaymentMethod={setPaymentMethod}
-            creatingOrder={creatingOrder}
-            selectedPsid={selectedPsid}
-            handleCreateOrderAndSendPayOS={handleCreateOrderAndSendPayOS}
-            pendingOrderNumber={
-              pendingTransfer &&
-              pendingTransfer.psid === selectedPsid &&
-              !(qrModal.orderId === pendingTransfer.orderId && (qrModal.paid || qrModal.cancelState === 'done'))
-                ? pendingTransfer.orderNumber
-                : null
-            }
-            onOpenQr={openPendingQr}
-          />
+          )}
         </Card>
       </Box>
+
+      {/* Hóa đơn đang mở sắp hết thời gian giữ hàng */}
+      <HoldExpiryDialog
+        order={holdWarning ? { id: selectedPsid, label: `Hóa đơn của ${customerName || 'khách'}` } : null}
+        onCancelOrder={cancelHeldInvoice}
+        onKeep={keepHold}
+      />
 
       {/* ==================== MODAL XEM MÃ QR VIETQR PAYOS ==================== */}
       <PayosQrDialog

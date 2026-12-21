@@ -1,519 +1,285 @@
 import { useEffect, useState } from 'react';
-import { Avatar, Box, Button, Chip, CircularProgress, IconButton, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { BulbOutlined, CheckOutlined, CloseOutlined, LeftOutlined, PictureOutlined, RightOutlined, ScanOutlined, SearchOutlined } from '@ant-design/icons';
-import { C, getId, getPrice, getStock, money, variantArrowSx } from '../constants';
+import { Box, Button, CircularProgress, IconButton, InputAdornment, TextField, Typography } from '@mui/material';
+import { BulbOutlined, CloseOutlined, LeftOutlined, PlusOutlined, RightOutlined, ScanOutlined, SearchOutlined } from '@ant-design/icons';
+import { C, primaryButtonSx } from '../../sales/theme';
+import { getId, money } from '../constants';
+import ProductThumb from './ProductThumb';
 
-/** Cột 3 - mục 2: gợi ý sản phẩm từ chat, tìm / quét sản phẩm, chọn biến thể. */
+// Khung "Khách vừa nhắc": 3 món / trang; lưới sản phẩm: hiện dần 12 món một lần
+const SUGGEST_PAGE_SIZE = 3;
+const GRID_PAGE_SIZE = 12;
+
+// Giá trên thẻ: các màu/size khác giá thì ghi khoảng "min – max"; chưa có giá thì ghi rõ cho người lên đơn
+const priceText = (p) => {
+  const min = p.minPrice != null ? Number(p.minPrice) : null;
+  const max = p.maxPrice != null ? Number(p.maxPrice) : null;
+  if (min == null) return 'Chưa có giá';
+  return max != null && max > min ? `${money(min)} – ${money(max)}` : money(min);
+};
+
+const suggestButtonSx = { minWidth: 0, px: 0.75, py: 0.25, fontSize: 12, fontWeight: 700, textTransform: 'none', color: C.yellowText, whiteSpace: 'nowrap' };
+
+/** Bước 1 - Chọn hàng: tìm / quét mã, món khách vừa nhắc trong chat, lưới sản phẩm bằng ảnh. */
 export default function ProductPicker({
   cart,
   detectedProductSuggestions,
   sendProductSample,
-  setSelectedProduct,
-  selectedProduct,
+  onOpenProduct,
   searchProd,
   setSearchProd,
   addByCode,
   setCameraOpen,
   codeMatch,
   pendingAddCode,
-  showAllProducts,
-  setShowAllProducts,
   filteredProducts,
   selectedPsid,
-  sendingSampleId,
-  setSelectedVariant,
-  loadingVariants,
-  variants,
-  variantRowRef,
-  addToCart,
-  selectedVariant
+  sendingSampleId
 }) {
-  // Khung "Phát hiện trong hội thoại": 5 món / trang; đổi khách (hội thoại khác) thì quay về trang đầu
-  const SUGGEST_PAGE_SIZE = 5;
   const [suggestPage, setSuggestPage] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(GRID_PAGE_SIZE);
+  // Đổi khách (hội thoại khác) thì quay về trang gợi ý đầu; đổi từ khóa thì lưới về lại nhóm đầu
   useEffect(() => setSuggestPage(0), [selectedPsid]);
+  useEffect(() => setVisibleCount(GRID_PAGE_SIZE), [searchProd]);
+
+  // Số lượng mỗi sản phẩm đang có trong hóa đơn (cộng mọi màu / size)
+  const qtyByProduct = {};
+  cart.forEach((item) => {
+    qtyByProduct[item.productId] = (qtyByProduct[item.productId] || 0) + item.quantity;
+  });
+
+  // Gợi ý các sản phẩm khách nhắc trong chat. Món đã có trong hóa đơn VẪN giữ lại (khách hay lấy thêm màu / size khác
+  // của cùng sản phẩm), chỉ ghi kèm số đang có trong đơn
+  const suggestions = detectedProductSuggestions;
+  const suggestPageCount = Math.ceil(suggestions.length / SUGGEST_PAGE_SIZE);
+  // Danh sách gợi ý ngắn lại (tin nhắn mới) thì lùi về trang cuối còn món
+  const page = Math.max(0, Math.min(suggestPage, suggestPageCount - 1));
 
   return (
     <>
-      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text, mb: 1 }}>2. Chọn sản phẩm từ kho THORS</Typography>
+      <TextField
+        fullWidth
+        size="small"
+        placeholder="Tìm tên hoặc quét mã TH..."
+        value={searchProd}
+        onChange={(e) => setSearchProd(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && codeMatch) {
+            e.preventDefault();
+            addByCode(codeMatch);
+          }
+        }}
+        // MUI 9 bỏ InputProps (biểu tượng trong ô bị bỏ qua) -> dùng slotProps.input
+        slotProps={{
+          htmlInput: { 'aria-label': 'Tìm sản phẩm' },
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchOutlined style={{ color: C.muted, fontSize: 15 }} />
+              </InputAdornment>
+            ),
+            endAdornment: (
+              <InputAdornment position="end">
+                {searchProd && (
+                  <IconButton size="small" aria-label="Xóa ô tìm" onClick={() => setSearchProd('')}>
+                    <CloseOutlined style={{ fontSize: 12 }} />
+                  </IconButton>
+                )}
+                <IconButton
+                  size="small"
+                  aria-label="Quét mã bằng camera"
+                  title="Có máy quét: cứ bóp cò là thêm vào hóa đơn. Không có máy quét: bấm để quét bằng camera."
+                  onClick={() => setCameraOpen(true)}
+                >
+                  <ScanOutlined style={{ fontSize: 17, color: C.muted }} />
+                </IconButton>
+              </InputAdornment>
+            )
+          }
+        }}
+        sx={{
+          '& .MuiOutlinedInput-root': {
+            height: 42,
+            borderRadius: '12px',
+            fontSize: 13,
+            bgcolor: C.surface,
+            '& fieldset': { borderColor: C.border },
+            '&:hover fieldset, &.Mui-focused fieldset': { borderColor: C.cyan }
+          }
+        }}
+      />
 
-      {/* Gợi ý các sản phẩm khách nhắc trong chat (bỏ qua món đang mở / đã có trong giỏ) */}
-      {(() => {
-        const inCartIds = new Set(cart.map((c) => String(c.productId)));
-        const suggestions = detectedProductSuggestions.filter(
-          ({ product }) =>
-            !inCartIds.has(String(getId(product))) && (!selectedProduct || getId(selectedProduct) !== getId(product))
-        );
-        if (!suggestions.length) return null;
-        const suggestPageCount = Math.ceil(suggestions.length / SUGGEST_PAGE_SIZE);
-        // Chọn / thêm vào giỏ làm danh sách ngắn lại thì lùi về trang cuối còn món
-        const page = Math.min(suggestPage, suggestPageCount - 1);
-        const pageSuggestions = suggestions.slice(page * SUGGEST_PAGE_SIZE, (page + 1) * SUGGEST_PAGE_SIZE);
-        return (
+      {/* Đúng mã TH: hiện đúng màu/size (ảnh, mã · màu · size, tồn), Thêm hoặc Enter là vào giỏ */}
+      {codeMatch && (
         <Box
           sx={{
-            mb: 1.5,
-            p: 1.2,
-            borderRadius: '8px',
-            bgcolor: '#FEF9C3',
-            border: '1px dashed #EAB308'
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.25,
+            p: 1,
+            mt: 1.25,
+            borderRadius: '12px',
+            border: `1.5px solid ${C.cyan}`,
+            bgcolor: C.surface
           }}
         >
-          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 0.5 }}>
-            <BulbOutlined style={{ color: '#CA8A04', fontSize: 13 }} />
-            <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#854D0E', flex: 1 }}>
-              Phát hiện trong hội thoại{suggestions.length > SUGGEST_PAGE_SIZE ? ` (${suggestions.length} món)` : ''}:
+          <ProductThumb src={codeMatch.image} name={codeMatch.productName} size={44} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 700, color: C.text }} noWrap>
+              {codeMatch.productName}
             </Typography>
-            {suggestPageCount > 1 && (
-              <Stack direction="row" sx={{ alignItems: 'center' }}>
-                <IconButton
-                  size="small"
-                  aria-label="Trang gợi ý trước"
-                  disabled={page === 0}
-                  onClick={() => setSuggestPage(page - 1)}
-                  sx={{ p: 0.4, color: '#854D0E' }}
-                >
-                  <LeftOutlined style={{ fontSize: 11 }} />
-                </IconButton>
-                <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#854D0E', minWidth: 30, textAlign: 'center' }}>
-                  {page + 1}/{suggestPageCount}
-                </Typography>
-                <IconButton
-                  size="small"
-                  aria-label="Trang gợi ý sau"
-                  disabled={page >= suggestPageCount - 1}
-                  onClick={() => setSuggestPage(page + 1)}
-                  sx={{ p: 0.4, color: '#854D0E' }}
-                >
-                  <RightOutlined style={{ fontSize: 11 }} />
-                </IconButton>
-              </Stack>
-            )}
-          </Stack>
-          {pageSuggestions.map(({ product }) => (
-          // Mỗi dòng cao cố định, cách nhau rõ: trước đây nút vàng các dòng gần như chạm nhau, lướt qua trông như va vào nhau
-          <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, minHeight: 34, py: 0.5 }}>
-            <Typography sx={{ fontSize: 12, color: '#713F12', fontWeight: 600, minWidth: 0, flex: 1 }} noWrap>
-              {product.productName}
+            <Typography sx={{ fontSize: 11.5, color: C.muted }} noWrap>
+              {[codeMatch.code, codeMatch.color, codeMatch.size, codeMatch.stock > 0 ? `Còn ${codeMatch.stock}` : 'Hết hàng']
+                .filter(Boolean)
+                .join(' · ')}
             </Typography>
-            <Button
-              size="small"
-              disabled={!selectedPsid || Boolean(sendingSampleId)}
-              onClick={() => sendProductSample(product)}
-              sx={{ fontSize: 12, fontWeight: 700, textTransform: 'none', color: '#854D0E', px: 0.75, py: 0, height: 26, minWidth: 'auto', whiteSpace: 'nowrap' }}
-            >
-              {sendingSampleId === getId(product) ? <CircularProgress size={12} color="inherit" /> : 'Gửi mẫu'}
-            </Button>
+          </Box>
           <Button
             size="small"
             variant="contained"
-            onClick={() => setSelectedProduct(product)}
-            sx={{
-              bgcolor: '#EAB308',
-              color: '#713F12',
-              fontSize: 12,
-              fontWeight: 700,
-              textTransform: 'none',
-              px: 1,
-              py: 0,
-              height: 26,
-              minWidth: 'auto',
-              boxShadow: 'none',
-              whiteSpace: 'nowrap',
-              // Rê chuột chỉ đậm màu nền nhẹ, không đổi màu chữ: lướt chuột qua danh sách không bị chớp từng nút
-              '&:hover': { bgcolor: '#DCA907', boxShadow: 'none' }
-            }}
+            disabled={codeMatch.stock <= 0 || pendingAddCode === codeMatch.code}
+            onClick={() => addByCode(codeMatch)}
+            sx={{ ...primaryButtonSx, borderRadius: '9px', fontSize: 12, whiteSpace: 'nowrap' }}
           >
-            Chọn
+            {pendingAddCode === codeMatch.code ? 'Đang thêm…' : 'Thêm ↵'}
           </Button>
-          </Box>
-          ))}
         </Box>
-        );
-      })()}
+      )}
 
-      {/* Tìm kiếm nhanh & Chọn sản phẩm */}
-      {!selectedProduct ? (
-        <Stack spacing={1} sx={{ mb: 1.5 }}>
-          <TextField
-            fullWidth
-            size="small"
-            placeholder="Gõ tên, nhập hoặc quét mã (TH...)"
-            value={searchProd}
-            onChange={(e) => setSearchProd(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && codeMatch) {
-                e.preventDefault();
-                addByCode(codeMatch);
-              }
-            }}
-            // MUI 9 bỏ InputProps (biểu tượng trong ô bị bỏ qua) -> dùng slotProps.input
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchOutlined style={{ color: C.muted, fontSize: 13 }} />
-                  </InputAdornment>
-                ),
-                endAdornment: (
-                  <InputAdornment position="end">
-                    {searchProd && (
-                      <IconButton size="small" aria-label="Xóa ô tìm" onClick={() => setSearchProd('')} sx={{ p: 0.25 }}>
-                        <CloseOutlined style={{ fontSize: 11.5 }} />
-                      </IconButton>
-                    )}
-                    <IconButton
-                      size="small"
-                      aria-label="Quét mã bằng camera"
-                      title="Có máy quét: cứ bóp cò là thêm vào hóa đơn. Không có máy quét: bấm để quét bằng camera."
-                      onClick={() => setCameraOpen(true)}
-                      sx={{ p: 0.25, ml: 0.25 }}
-                    >
-                      <ScanOutlined style={{ fontSize: 15, color: C.muted }} />
-                    </IconButton>
-                  </InputAdornment>
-                )
-              }
-            }}
-            sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: 12.5 } }}
-          />
-
-          {/* Đúng mã TH: hiện đúng màu/size (ảnh, mã · màu · size, tồn), Thêm hoặc Enter là vào giỏ */}
-          {codeMatch && (
-            <Box
-              onClick={() => addByCode(codeMatch)}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1.25,
-                p: 1,
-                borderRadius: '8px',
-                border: '1.5px solid #8EECF5',
-                bgcolor: '#F0FCFE',
-                cursor: codeMatch.stock > 0 ? 'pointer' : 'not-allowed',
-                opacity: codeMatch.stock > 0 ? 1 : 0.6
-              }}
-            >
-              <Avatar src={codeMatch.image || undefined} variant="rounded" sx={{ width: 40, height: 40, bgcolor: '#E0F2FE', color: '#0284C7' }}>
-                {(codeMatch.productName || 'P').charAt(0).toUpperCase()}
-              </Avatar>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap>
-                  {codeMatch.productName}
+      {suggestions.length > 0 && (
+        <Box sx={{ mt: 1.25, px: 1.5, py: 0.75, borderRadius: '12px', bgcolor: C.yellow, color: C.yellowText }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minHeight: 26 }}>
+            <BulbOutlined style={{ fontSize: 13 }} />
+            <Typography sx={{ flex: 1, fontSize: 12, fontWeight: 700 }}>
+              Khách vừa nhắc{suggestions.length > 1 ? ` (${suggestions.length})` : ''}
+            </Typography>
+            {suggestPageCount > 1 && (
+              <>
+                <IconButton size="small" aria-label="Trang gợi ý trước" disabled={page === 0} onClick={() => setSuggestPage(page - 1)} sx={{ p: 0.5, color: 'inherit' }}>
+                  <LeftOutlined style={{ fontSize: 11 }} />
+                </IconButton>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 700 }}>
+                  {page + 1}/{suggestPageCount}
                 </Typography>
-                <Typography sx={{ fontSize: 11.5, color: C.muted }} noWrap>
-                  <Box component="span" sx={{ fontFamily: 'monospace', fontWeight: 600, color: C.text }}>
-                    {codeMatch.code}
-                  </Box>
-                  {[codeMatch.color, codeMatch.size].filter(Boolean).map((part) => ` · ${part}`)}
-                  {codeMatch.stock > 0 ? ` · Tồn ${codeMatch.stock}` : ' · Hết hàng'}
-                </Typography>
-              </Box>
-              <Chip
-                size="small"
-                label={pendingAddCode === codeMatch.code ? 'Đang thêm…' : 'Thêm ↵'}
-                sx={{ fontSize: 11.5, height: 22, bgcolor: '#087F8C', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
-              />
-            </Box>
-          )}
-
-          {!searchProd.trim() && !showAllProducts ? (
-            <Button
-              size="small"
-              onClick={() => setShowAllProducts(true)}
-              sx={{ alignSelf: 'flex-start', px: 0.5, fontSize: 12, fontWeight: 600, textTransform: 'none', color: '#087F8C' }}
-            >
-              Xem tất cả sản phẩm ▾
-            </Button>
-          ) : (
-          <Box
-            sx={{
-              maxHeight: 210,
-              overflowY: 'auto',
-              overscrollBehavior: 'contain',
-              border: `1px solid ${C.border}`,
-              borderRadius: '8px',
-              bgcolor: '#FAFAFA'
-            }}
-          >
-            {filteredProducts.length === 0 ? (
-              <Box sx={{ p: 2, textAlign: 'center' }}>
-                <Typography sx={{ fontSize: 12.5, color: C.muted }}>Không tìm thấy sản phẩm nào</Typography>
-              </Box>
-            ) : (
-              filteredProducts.map((p) => {
-                const pId = getId(p);
-                // API /products trả ảnh chính ở primaryImageUrl (giống trang Sản phẩm); imageUrl / images để dự phòng
-                const pImg = p.primaryImageUrl || p.imageUrl || p.images?.[0]?.imageUrl;
-                return (
-                  <Box
-                    key={pId}
-                    onClick={() => setSelectedProduct(p)}
-                    sx={{
-                      p: 1,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 1.2,
-                      cursor: 'pointer',
-                      borderBottom: `1px solid ${C.border}`,
-                      '&:last-child': { borderBottom: 'none' },
-                      '&:hover': { bgcolor: '#F0F9FF' },
-                      transition: 'background-color 0.15s'
-                    }}
-                  >
-                    {pImg ? (
-                      <Avatar src={pImg} variant="rounded" sx={{ width: 32, height: 32 }} />
-                    ) : (
-                      <Avatar
-                        variant="rounded"
-                        sx={{ width: 32, height: 32, bgcolor: '#E0F2FE', color: '#0284C7', fontSize: 12.5, fontWeight: 700 }}
-                      >
-                        {(p.productName || 'P').charAt(0).toUpperCase()}
-                      </Avatar>
-                    )}
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: C.text }} noWrap>
-                        {p.productName}
-                      </Typography>
-                      {/* Giá + mã SKU (vd AO-0002) để đối chiếu khi khách gửi mã */}
-                      <Typography sx={{ fontSize: 12, color: '#087F8C', fontWeight: 600 }} noWrap>
-                        {p.priceRange || (p.minPrice != null ? money(p.minPrice) : 'Liên hệ')}
-                        {p.sku && (
-                          <Box component="span" sx={{ color: C.muted, fontWeight: 500, ml: 0.75 }}>
-                            · {p.sku}
-                          </Box>
-                        )}
-                      </Typography>
-                    </Box>
-                    <Chip
-                      size="small"
-                      label="Chọn"
-                      sx={{ fontSize: 11.5, height: 22, bgcolor: '#E0F2FE', color: '#0284C7', fontWeight: 700, cursor: 'pointer' }}
-                    />
-                  </Box>
-                );
-              })
+                <IconButton size="small" aria-label="Trang gợi ý sau" disabled={page >= suggestPageCount - 1} onClick={() => setSuggestPage(page + 1)} sx={{ p: 0.5, color: 'inherit' }}>
+                  <RightOutlined style={{ fontSize: 11 }} />
+                </IconButton>
+              </>
             )}
           </Box>
-          )}
-          {showAllProducts && !searchProd.trim() && (
-            <Button size="small" onClick={() => setShowAllProducts(false)} sx={{ alignSelf: 'flex-start', px: 0.5, fontSize: 12, textTransform: 'none', color: C.muted }}>
-              Thu gọn ▴
-            </Button>
-          )}
-        </Stack>
+          {suggestions.slice(page * SUGGEST_PAGE_SIZE, (page + 1) * SUGGEST_PAGE_SIZE).map(({ product }) => (
+            <Box key={getId(product)} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              <Typography sx={{ flex: 1, minWidth: 0, fontSize: 12.5 }} noWrap>
+                {product.productName}
+                {qtyByProduct[getId(product)] ? (
+                  <Box component="span" sx={{ ml: 0.75, fontSize: 11.5, fontWeight: 700, opacity: 0.85 }}>
+                    · Trong đơn {qtyByProduct[getId(product)]}
+                  </Box>
+                ) : null}
+              </Typography>
+              <Button size="small" disabled={!selectedPsid || Boolean(sendingSampleId)} onClick={() => sendProductSample(product)} sx={{ ...suggestButtonSx, fontWeight: 600 }}>
+                {sendingSampleId === getId(product) ? <CircularProgress size={12} color="inherit" /> : 'Gửi mẫu'}
+              </Button>
+              <Button size="small" onClick={() => onOpenProduct(product)} sx={suggestButtonSx}>
+                Chọn
+              </Button>
+            </Box>
+          ))}
+        </Box>
+      )}
+
+      {filteredProducts.length === 0 ? (
+        <Typography sx={{ py: 5, textAlign: 'center', fontSize: 13, color: C.muted }}>Không tìm thấy sản phẩm nào</Typography>
       ) : (
-        /* Đã chọn sản phẩm -> Hiển thị thông tin & Các biến thể trực quan */
-        <Box sx={{ mb: 1.5 }}>
-          <Box
-            sx={{
-              p: 1.2,
-              bgcolor: '#F0F9FF',
-              borderRadius: '8px',
-              border: '1px solid #BAE6FD',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 0.75,
-              mb: 1
-            }}
-          >
-            {/* flex: 1 để phần chữ chiếm chỗ trống, 2 nút "Gửi mẫu" + "Thêm mới" đứng sát nhau bên phải
-                (trước đây space-between chia chỗ trống cả vào giữa 2 nút nên chúng cách xa nhau) */}
-            <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography sx={{ fontSize: 11.5, color: '#0369A1', fontWeight: 700, textTransform: 'uppercase' }}>
-                Sản phẩm đang chọn
-              </Typography>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap>
-                {selectedProduct.productName}
-              </Typography>
-            </Box>
-            {/* Gửi ảnh + giá + màu/size còn hàng của sản phẩm này cho khách */}
-            <Button
-              size="small"
-              variant="contained"
-              disableElevation
-              disabled={!selectedPsid || Boolean(sendingSampleId)}
-              startIcon={
-                sendingSampleId === getId(selectedProduct) ? <CircularProgress size={12} color="inherit" /> : <PictureOutlined />
-              }
-              onClick={() => sendProductSample(selectedProduct)}
-              sx={{
-                fontSize: 12,
-                textTransform: 'none',
-                bgcolor: '#0284C7',
-                py: 0.25,
-                px: 1,
-                borderRadius: '6px',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-                '&:hover': { bgcolor: '#0369A1' }
-              }}
-            >
-              Gửi mẫu
-            </Button>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => {
-                setSelectedProduct(null);
-                setSelectedVariant(null);
-              }}
-              sx={{
-                fontSize: 12,
-                textTransform: 'none',
-                borderColor: '#0284C7',
-                color: '#0284C7',
-                py: 0.25,
-                px: 1,
-                borderRadius: '6px',
-                whiteSpace: 'nowrap',
-                '&:hover': { bgcolor: '#E0F2FE', borderColor: '#0284C7' }
-              }}
-            >
-              Thêm mới
-            </Button>
-          </Box>
-
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: C.muted, mb: 0.75 }}>Chọn biến thể (Size / Màu sắc):</Typography>
-
-          {loadingVariants ? (
-            <Box sx={{ textAlign: 'center', py: 1.5 }}>
-              <CircularProgress size={16} />
-            </Box>
-          ) : variants.length === 0 ? (
-            <Typography sx={{ fontSize: 12, color: C.danger, mb: 1 }}>Sản phẩm này chưa có biến thể trong kho</Typography>
-          ) : (
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-              {/* Lưới biến thể: số "Còn bán" = tồn − hàng đang giữ cho đơn khác chờ xác nhận */}
-              {/* Một hàng trượt ngang (2 ô mỗi lần nhìn), nhiều hơn thì bấm ‹ › hoặc vuốt ngang */}
-              <Box sx={{ position: 'relative' }}>
-              {variants.length > 2 && (
-                <>
-                  <IconButton
-                    size="small"
-                    aria-label="Xem biến thể trước"
-                    onClick={() => variantRowRef.current?.scrollBy({ left: -variantRowRef.current.clientWidth, behavior: 'smooth' })}
-                    sx={variantArrowSx('left')}
-                  >
-                    <LeftOutlined style={{ fontSize: 11 }} />
-                  </IconButton>
-                  <IconButton
-                    size="small"
-                    aria-label="Xem biến thể tiếp"
-                    onClick={() => variantRowRef.current?.scrollBy({ left: variantRowRef.current.clientWidth, behavior: 'smooth' })}
-                    sx={variantArrowSx('right')}
-                  >
-                    <RightOutlined style={{ fontSize: 11 }} />
-                  </IconButton>
-                </>
-              )}
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.25, mt: 1.5 }}>
+          {filteredProducts.slice(0, visibleCount).map((p) => {
+            const qty = qtyByProduct[getId(p)] || 0;
+            // Còn bán = tồn − hàng đang giữ cho đơn khác (sellableStock); không có thì dùng tồn kho
+            const stock = p.sellableStock ?? p.totalStock;
+            const soldOut = stock != null && Number(stock) <= 0;
+            // Số biến thể (tổ hợp màu + size) đang bán; variantCount của API đếm cả biến thể đã ẩn nên chỉ dùng khi thiếu
+            const variantCount = p.activeVariantCount ?? p.variantCount;
+            const info = [soldOut ? 'Hết hàng' : stock != null ? `Còn ${stock}` : null, variantCount > 1 ? `${variantCount} biến thể` : null]
+              .filter(Boolean)
+              .join(' · ');
+            return (
               <Box
-                ref={variantRowRef}
+                key={getId(p)}
+                component="button"
+                type="button"
+                aria-label={`Chọn ${p.productName}${qty ? `, đang có ${qty} trong đơn` : ''}${soldOut ? ', hết hàng' : ''}`}
+                title={qty ? `Đang có ${qty} trong đơn` : undefined}
+                // Hết hàng: thẻ mờ, không bấm mở được (không thêm được vào hóa đơn)
+                disabled={soldOut}
+                onClick={() => onOpenProduct(p)}
                 sx={{
-                  display: 'flex',
-                  gap: 0.75,
-                  overflowX: 'auto',
-                  scrollSnapType: 'x mandatory',
-                  scrollbarWidth: 'none',
-                  '&::-webkit-scrollbar': { display: 'none' },
-                  // Mỗi ô rộng nửa khung (thấy 2 ô), không co lại
-                  '& > [data-vid]': { flex: '0 0 calc(50% - 3px)', minWidth: 0, scrollSnapAlign: 'start' }
+                  opacity: soldOut ? 0.55 : 1,
+                  '&:disabled': { cursor: 'not-allowed' },
+                  p: 0.75,
+                  textAlign: 'left',
+                  fontFamily: 'inherit',
+                  bgcolor: C.surface,
+                  border: `1.5px solid ${qty ? C.yellowBorder : C.border}`,
+                  borderRadius: '14px',
+                  cursor: 'pointer',
+                  '&:hover': { borderColor: qty ? C.yellowBorder : C.cyan },
+                  '&:focus-visible': { outline: `2px solid ${C.cyanText}`, outlineOffset: 1 }
                 }}
               >
-                {variants.map((v) => {
-                  const vId = v.detailId ?? v.variantId ?? v.id;
-                  const stock = getStock(v);
-                  const isSelected =
-                    selectedVariant && (selectedVariant.detailId ?? selectedVariant.variantId ?? selectedVariant.id) === vId;
-                  const outOfStock = stock <= 0;
-                  const inCart = cart.find((item) => item.variantId === vId)?.quantity ?? 0;
-
-                  return (
-                    <Box
-                      key={vId}
-                      data-vid={vId}
-                      role="button"
-                      aria-pressed={Boolean(isSelected)}
-                      onClick={() => {
-                        // Bấm chọn màu/size là thêm luôn 1 chiếc vào hóa đơn (bấm tiếp = thêm 1 chiếc nữa)
-                        if (outOfStock) return;
-                        setSelectedVariant(v);
-                        addToCart(undefined, v);
-                      }}
-                      sx={{
-                        position: 'relative',
-                        p: '8px 10px',
-                        borderRadius: '10px',
-                        border: isSelected ? '1.5px solid #0E7490' : `1px ${outOfStock ? 'dashed' : 'solid'} ${C.border}`,
-                        bgcolor: isSelected ? '#F0FCFE' : outOfStock ? '#F8FAFC' : '#fff',
-                        boxShadow: isSelected ? '0 0 0 3px rgba(142, 236, 245, 0.35)' : 'none',
-                        cursor: outOfStock ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.15s ease',
-                        '&:hover': !outOfStock && !isSelected ? { borderColor: '#8EECF5', bgcolor: '#FAFEFF' } : {}
-                      }}
-                    >
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
-                        <Typography
-                          sx={{ fontSize: 12.5, fontWeight: 700, color: outOfStock ? '#94A3B8' : isSelected ? '#0E7490' : '#0F172A' }}
-                          noWrap
-                        >
-                          {v.size} / {v.color}
-                        </Typography>
-                        {isSelected && <CheckOutlined style={{ fontSize: 12, color: '#0E7490' }} />}
-                      </Box>
-                      {/* Mã TH (mã vạch) của màu/size này, để đối chiếu khi khách gửi mã */}
-                      {v.code && (
-                        <Typography sx={{ fontSize: 11, color: '#64748B', fontFamily: 'monospace', letterSpacing: 0.2 }} noWrap>
-                          {v.code}
-                        </Typography>
-                      )}
-                      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mt: 0.25, flexWrap: 'wrap' }}>
-                        <Typography
-                          sx={{
-                            fontSize: 12.5,
-                            fontWeight: 700,
-                            color: outOfStock ? '#94A3B8' : Number(v.originalPrice) > getPrice(v) ? '#B91C1C' : '#0F172A',
-                            textDecoration: outOfStock ? 'line-through' : 'none'
-                          }}
-                        >
-                          {money(getPrice(v))}
-                        </Typography>
-                        {!outOfStock && Number(v.originalPrice) > getPrice(v) && (
-                          <Typography sx={{ fontSize: 11.5, color: '#94A3B8', textDecoration: 'line-through' }}>
-                            {money(v.originalPrice)}
-                          </Typography>
-                        )}
-                      </Box>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, flexWrap: 'wrap' }}>
-                        <Box
-                          component="span"
-                          sx={{
-                            px: 0.75,
-                            py: '1px',
-                            borderRadius: '6px',
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            bgcolor: outOfStock ? '#FEE2E2' : stock <= 3 ? '#FFF7AE' : '#E7F6F1',
-                            color: outOfStock ? '#B91C1C' : stock <= 3 ? '#713F12' : '#168B70'
-                          }}
-                        >
-                          {outOfStock ? 'Hết hàng' : `Còn bán ${stock}`}
-                        </Box>
-                        {inCart > 0 && (
-                          <Box component="span" sx={{ fontSize: 11.5, fontWeight: 600, color: '#0E7490' }}>
-                            · Trong đơn {inCart}
-                          </Box>
-                        )}
-                      </Box>
-                    </Box>
-                  );
-                })}
+                <Box sx={{ position: 'relative' }}>
+                  {/* API /products trả ảnh chính ở primaryImageUrl (giống trang Sản phẩm); imageUrl / images để dự phòng */}
+                  <ProductThumb src={p.primaryImageUrl || p.imageUrl || p.images?.[0]?.imageUrl} name={p.productName} size="100%" height={112} selected={qty > 0} />
+                  <Box
+                    component="span"
+                    sx={{
+                      position: 'absolute',
+                      right: 7,
+                      bottom: 7,
+                      minWidth: 26,
+                      height: 26,
+                      px: 0.5,
+                      borderRadius: 99,
+                      display: 'grid',
+                      placeItems: 'center',
+                      fontSize: 13,
+                      fontWeight: 800,
+                      bgcolor: qty ? C.yellowBorder : C.surface,
+                      color: qty ? C.creamText : C.cyanText
+                    }}
+                  >
+                    {qty || <PlusOutlined style={{ fontSize: 12 }} />}
+                  </Box>
+                </Box>
+                <Typography sx={{ mt: 0.75, px: 0.5, fontSize: 12.5, fontWeight: 700, color: C.text }} noWrap title={p.productName}>
+                  {p.productName}
+                </Typography>
+                {/* Giá + mã SKU để đối chiếu khi khách gửi mã */}
+                <Typography sx={{ px: 0.5, pb: 0.25, fontSize: 12.5, fontWeight: 600, color: C.body }} noWrap>
+                  {priceText(p)}
+                </Typography>
+                {/* Còn bán / hết hàng và số biến thể */}
+                {info && (
+                  <Typography sx={{ px: 0.5, pb: 0.25, fontSize: 11.5, fontWeight: soldOut ? 700 : 500, color: soldOut ? C.errorText : C.muted }} noWrap>
+                    {info}
+                  </Typography>
+                )}
+                {p.sku && (
+                  <Typography sx={{ px: 0.5, pb: 0.25, fontSize: 11.5, color: C.muted }} noWrap>
+                    {p.sku}
+                  </Typography>
+                )}
               </Box>
-              </Box>
-            </Box>
-          )}
+            );
+          })}
         </Box>
+      )}
+      {filteredProducts.length > visibleCount && (
+        <Button
+          fullWidth
+          onClick={() => setVisibleCount(visibleCount + GRID_PAGE_SIZE)}
+          sx={{ mt: 1.25, fontSize: 12.5, fontWeight: 700, textTransform: 'none', color: C.cyanText }}
+        >
+          Xem thêm {filteredProducts.length - visibleCount} sản phẩm
+        </Button>
       )}
     </>
   );
