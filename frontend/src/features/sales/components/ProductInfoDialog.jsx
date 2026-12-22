@@ -47,13 +47,21 @@ function Operator({ children }) {
   return <Typography sx={{ fontSize: 20, fontWeight: 800, color: C.subtle }}>{children}</Typography>;
 }
 
-// Popup thông tin sản phẩm: biến thể, giá, tồn kho, vị trí kệ, hàng đang giữ
-export default function ProductInfoDialog({ line, draftNumber, cart = [], onClose }) {
-  const { data, salePrices, error } = useProductInfo(line);
+// Popup thông tin sản phẩm: biến thể, giá, tồn kho, vị trí kệ, hàng đang giữ.
+// cart: giỏ đang hiện (gồm các thay đổi chờ server); heldCart: giỏ server đã giữ xong;
+// settled: giỏ không còn thay đổi chờ server giữ; holdActive: hạn giữ hàng còn không
+export default function ProductInfoDialog({ line, draftNumber, cart = [], heldCart = [], settled = true, holdActive = false, onClose }) {
+  const { data, error } = useProductInfo(line);
   const [detailId, setDetailId] = useState(null);
   const [imageIndex, setImageIndex] = useState(0);
-  // Đóng popup thì bỏ mã biến thể, để lần mở sau luôn tải lại số liệu kho mới nhất
-  const stock = useVariantStock(line ? detailId : null);
+  // Số lượng của biến thể đang xem trong một giỏ
+  const quantityIn = (lines) => lines.filter((l) => l.variantId === detailId).reduce((sum, l) => sum + l.quantity, 0);
+  const cartQuantity = quantityIn(cart);
+  const heldQuantity = quantityIn(heldCart);
+  // Đóng popup thì bỏ mã biến thể, để lần mở sau luôn tải lại số liệu kho mới nhất;
+  // chỉ tải khi giỏ đã giữ xong; giữ xong lần mới (vd quét thêm khi popup đang mở) thì tải lại
+  const snap = useVariantStock(line ? detailId : null, line?.productId, heldQuantity, draftNumber, settled);
+  const stock = snap?.stock;
 
   useEffect(() => {
     if (line) setDetailId(line.variantId);
@@ -66,9 +74,8 @@ export default function ProductInfoDialog({ line, draftNumber, cart = [], onClos
   const product = data?.product;
   const variants = (data?.variants || []).filter((v) => isActive(v) || v.detailId === detailId);
   const variant = variants.find((v) => v.detailId === detailId);
-  // Số còn bán được và giá bán hiện tại của một biến thể
-  const sellableOf = (v) => Number(salePrices[v.detailId]?.available ?? v.sellableQuantity ?? 0);
-  const salePriceOf = (v) => Number(salePrices[v.detailId]?.price ?? v.price);
+  // Giá bán hiện tại của một biến thể
+  const salePriceOf = (v) => Number(snap?.sales?.[v.detailId]?.price ?? v.price);
 
   const images = data?.images?.length
     ? imagesForColor(
@@ -82,16 +89,26 @@ export default function ProductInfoDialog({ line, draftNumber, cart = [], onClos
     ...(stock?.location_rows || []).filter((l) => l.quantity > 0),
     ...(stock?.unassigned_quantity > 0 ? [{ label: 'Chưa xếp lên kệ', quantity: stock.unassigned_quantity, pending: true }] : [])
   ];
+  // Mọi số dưới đây tính từ cùng một lần tải (snap) nên khớp nhau, không nhảy trong lúc server đang giữ hàng dở
   const holds = stock?.holds || [];
-  // Phần hàng đang giữ cho chính hóa đơn này
-  const isOwnHold = (h) => Boolean(draftNumber) && h.order_number === draftNumber;
-  const serverOwnHeld = holds.filter(isOwnHold).reduce((sum, h) => sum + Number(h.reserved_quantity || 0), 0);
-  const otherHeld = Math.max(0, (stock?.held_quantity ?? 0) - serverOwnHeld);
+  const heldTotal = Number(stock?.held_quantity ?? 0);
+  const base = snap?.base ?? 0;
+  // Phần server đang giữ cho chính hóa đơn này lúc tải: tìm theo mã hóa đơn. Không thấy mã nào khớp (mã hóa đơn chờ vừa đổi,
+  // tab chưa kịp nhận mã mới) mà hạn giữ còn thì lấy theo giỏ đã giữ xong lúc tải; hết hạn thì server đã trả hàng
+  const ownHolds = holds.filter((h) => Boolean(draftNumber) && h.order_number === draftNumber);
+  const serverOwnHeld = ownHolds.length
+    ? ownHolds.reduce((sum, h) => sum + Number(h.reserved_quantity || 0), 0)
+    : holdActive
+      ? Math.min(base, heldTotal)
+      : 0;
+  // Đơn khác đang giữ = tổng đang giữ trừ phần của hóa đơn này (không bao giờ đếm phần của hóa đơn này 2 lần)
+  const otherHeld = Math.max(0, heldTotal - serverOwnHeld);
   const total = Number(stock?.stock_quantity ?? variant?.stockQuantity ?? 0);
-  // Hàng lỗi = phần tồn không bị giữ mà cũng không bán được (tính theo số liệu server lúc mở popup)
-  const defective = stock?.stock_quantity != null ? Math.max(0, total - serverOwnHeld - otherHeld - sellableOf(variant ?? {})) : 0;
-  // Hóa đơn này giữ = số đang có trong giỏ (server có thể chưa giữ xong lần đổi số lượng vừa rồi)
-  const ownHeld = cart.filter((l) => l.variantId === detailId).reduce((sum, l) => sum + l.quantity, 0);
+  // Hàng lỗi = phần tồn không bị giữ mà cũng không bán được (số còn bán được lấy cùng lần tải với số kho)
+  const snapSellable = Number(snap?.sales?.[detailId]?.available ?? 0);
+  const defective = stock?.stock_quantity != null ? Math.max(0, total - serverOwnHeld - otherHeld - snapSellable) : 0;
+  // Hóa đơn này giữ = phần server giữ lúc tải + phần giỏ đổi sau lần tải đó (server chưa giữ xong / chưa tải lại)
+  const ownHeld = Math.max(0, serverOwnHeld + cartQuantity - base);
   const sellable = Math.max(0, total - ownHeld - otherHeld - defective);
 
   return (
@@ -178,10 +195,15 @@ export default function ProductInfoDialog({ line, draftNumber, cart = [], onClos
                 </Typography>
                 <Typography sx={{ fontSize: 13, color: C.muted, fontFamily: 'monospace', mt: 0.25 }}>{variant.code || '—'}</Typography>
                 <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mt: 1.25, flexWrap: 'wrap' }}>
-                  <Typography sx={{ fontSize: 20, fontWeight: 800, color: C.cyanText }}>
-                    {variant.price == null ? 'Chưa có giá' : money(salePriceOf(variant))}
-                  </Typography>
-                  {variant.price != null && salePriceOf(variant) < Number(variant.price) && (
+                  {/* Giá sau khuyến mãi tải cùng số liệu kho; chưa có thì chờ, không hiện giá gốc rồi đổi */}
+                  {variant.price != null && !snap ? (
+                    <CircularProgress size={16} sx={{ color: C.cyan }} />
+                  ) : (
+                    <Typography sx={{ fontSize: 20, fontWeight: 800, color: C.cyanText }}>
+                      {variant.price == null ? 'Chưa có giá' : money(salePriceOf(variant))}
+                    </Typography>
+                  )}
+                  {variant.price != null && snap && salePriceOf(variant) < Number(variant.price) && (
                     <Typography sx={{ fontSize: 13.5, color: C.subtle, textDecoration: 'line-through' }}>{money(variant.price)}</Typography>
                   )}
                 </Box>
@@ -210,21 +232,26 @@ export default function ProductInfoDialog({ line, draftNumber, cart = [], onClos
 
             <Box>
               <Typography sx={sectionTitle}>Số lượng</Typography>
-              <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-                <Stat title="Tồn kho" value={num(total)} />
-                <Operator>−</Operator>
-                <Stat title="Hóa đơn này giữ" value={num(ownHeld)} />
-                <Operator>−</Operator>
-                <Stat title="Đơn khác đang giữ" value={num(otherHeld)} />
-                {defective > 0 && (
-                  <>
-                    <Operator>−</Operator>
-                    <Stat title="Hàng lỗi" value={num(defective)} />
-                  </>
-                )}
-                <Operator>=</Operator>
-                <Stat title="Còn có thể bán" value={num(sellable)} color={sellable > 0 ? C.green : C.error} />
-              </Box>
+              {/* Chưa tải xong số liệu kho thì chờ, không hiện số tạm rồi đổi (nhìn như số bị nhảy) */}
+              {!snap ? (
+                <CircularProgress size={18} sx={{ color: C.cyan }} />
+              ) : (
+                <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                  <Stat title="Tồn kho" value={num(total)} />
+                  <Operator>−</Operator>
+                  <Stat title="Hóa đơn này giữ" value={num(ownHeld)} />
+                  <Operator>−</Operator>
+                  <Stat title="Đơn khác đang giữ" value={num(otherHeld)} />
+                  {defective > 0 && (
+                    <>
+                      <Operator>−</Operator>
+                      <Stat title="Hàng lỗi" value={num(defective)} />
+                    </>
+                  )}
+                  <Operator>=</Operator>
+                  <Stat title="Còn có thể bán" value={num(sellable)} color={sellable > 0 ? C.green : C.error} />
+                </Box>
+              )}
             </Box>
 
             <Box>

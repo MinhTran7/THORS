@@ -135,6 +135,12 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
         return count("SELECT COUNT(*) FROM orders");
     }
 
+    // Dòng thanh toán PENDING mà link payOS tạo ra cho đơn chuyển khoản (PayOS tắt trong test nên ghi thẳng); trả payment_id
+    int pendingPayment(int orderId, String transactionRef, long amount) {
+        return insert("INSERT INTO payment (order_id, provider, transaction_ref, payment_status, amount)"
+                + " VALUES (?, 'PAYOS', ?, 'PENDING', ?)", orderId, transactionRef, amount);
+    }
+
     LocalDateTime expiresAt(int orderId) {
         return db.queryForObject("SELECT payment_expires_at FROM orders WHERE order_id = ?", LocalDateTime.class, orderId);
     }
@@ -375,7 +381,7 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-POS-14: Thanh toán từ tab đang giữ hàng: dùng được phần mình giữ, hóa đơn chờ bị xóa")
+    @DisplayName("IT-POS-14: Thanh toán từ tab đang giữ hàng: dùng được phần mình giữ, hóa đơn chờ thành hóa đơn bán")
     void itPos14() throws Exception {
         assertEquals(200, hold("tab-00000001", ownerSession, variantA, 10).getStatus());
         var body = sale("CASH", 2_000_000, 0, variantA, 10);
@@ -532,12 +538,15 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
     @DisplayName("IT-POS-23: Hủy đơn chờ chuyển khoản: đơn bị hủy, hàng giữ được trả lại")
     void itPos23() throws Exception {
         int id = createId(sale("TRANSFER", 400_000, 0, variantA, 2), ownerSession);
+        int payment = pendingPayment(id, "900000023", 400_000);
 
         var r = post(API + "/" + id + "/cancel", null, ownerSession);
 
         assertEquals(200, r.getStatus(), r.getContentAsString());
         assertEquals("CANCELLED", body(r).path("orderStatus").asText());
         assertEquals("Người bán hủy hóa đơn", string("SELECT cancel_reason FROM orders WHERE order_id = ?", id));
+        assertEquals("FAILED", string("SELECT payment_status FROM payment WHERE payment_id = ?", payment));
+        assertEquals("Người bán hủy hóa đơn", string("SELECT failure_reason FROM payment WHERE payment_id = ?", payment));
         assertEquals(0, count("SELECT reserved_quantity FROM order_item WHERE order_id = ?", id));
         assertEquals(10, availableA());
         assertEquals(10, stock(variantA));
@@ -599,12 +608,19 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
         int active = createId(sale("TRANSFER", 150_000, 0, variantB, 1), ownerSession);
         db.update("UPDATE orders SET payment_expires_at = ? WHERE order_id = ?", ShopTime.nowUtc().minusMinutes(1),
                 expired);
+        int payment = pendingPayment(expired, "900000027", 400_000);
 
         scheduler.releaseIdleHolds();
 
         var order = db.queryForMap("SELECT * FROM orders WHERE order_id = ?", expired);
         assertEquals("CANCELLED", order.get("order_status"));
         assertEquals("Hết thời gian chờ chuyển khoản", order.get("cancel_reason"));
+        assertEquals("FAILED", string("SELECT payment_status FROM payment WHERE payment_id = ?", payment));
+        assertEquals("Hết thời gian chờ chuyển khoản", string("SELECT failure_reason FROM payment WHERE payment_id = ?", payment));
+        // Trang bán hàng mở lại hóa đơn sau khi hết hạn: chi tiết đơn là CANCELLED
+        var detail = get(API + "/" + expired, ownerSession);
+        assertEquals(200, detail.getStatus(), detail.getContentAsString());
+        assertEquals("CANCELLED", body(detail).path("orderStatus").asText());
         assertEquals("AWAITING_PAYMENT", string("SELECT order_status FROM orders WHERE order_id = ?", active));
         assertEquals(10, availableA());
         assertFalse(notificationTitles(owner.id()).contains("Cần hoàn tiền cho khách"));
@@ -859,7 +875,8 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
         Map<String, Object> request = sale("CASH", 400_000, 0, variantA, 2);
         request.put("draftKey", "tab-reuse-03");
 
-        assertEquals(409, post(API, request, ownerSession).getStatus());
+        error(post(API, request, ownerSession), 409, "PRICE_CHANGED",
+                "Giá sản phẩm vừa thay đổi do khuyến mãi. Đã cập nhật lại giá, vui lòng kiểm tra và thanh toán lại.");
 
         assertEquals(1, draftCount("tab-reuse-03"));
         assertEquals(2, heldInTab("tab-reuse-03"));
@@ -899,5 +916,54 @@ class InStoreSalesIntegrationTest extends IntegrationTestBase {
         assertEquals(10, available.path(String.valueOf(variantB)).asInt());
         assertEquals(0, body(get(API + "/available", familySession)).size());
         assertEquals(403, get(API + "/available?ids=" + variantA, login(account("CUSTOMER", "Khach", "khach@thors.test"))).getStatus());
+    }
+
+    // ------------------------------------------------------------------ Function: Branches of the payment sequences
+
+    @Test
+    @DisplayName("IT-POS-48: Bán tiền mặt tổng 0đ (giảm bằng tổng tiền hàng): đơn hoàn tất, trừ tồn, không ghi thanh toán")
+    void itPos48() throws Exception {
+        JsonNode sale = create(sale("CASH", 200_000, 200_000, variantA, 1), ownerSession);
+
+        int id = sale.path("orderId").asInt();
+        assertEquals("COMPLETED", sale.path("orderStatus").asText());
+        assertEquals(money(0), money(sale.path("totalAmount")));
+        assertEquals(9, stock(variantA));
+        assertEquals(-1, count("SELECT quantity_change FROM stock_adjustment WHERE detail_id = ?", variantA));
+        assertEquals(0, count("SELECT COUNT(*) FROM payment WHERE order_id = ?", id));
+    }
+
+    @Test
+    @DisplayName("IT-POS-49: payOS báo khách đã chuyển khoản: hỏi trạng thái thì đơn hoàn tất, trừ tồn, không ghi thêm thanh toán tiền mặt")
+    void itPos49() throws Exception {
+        int id = createId(sale("TRANSFER", 400_000, 0, variantA, 2), ownerSession);
+        int payment = pendingPayment(id, "900000049", 400_000);
+        String status = "/api/payment/payos/status/" + id;
+
+        // Khách chưa chuyển: trang hỏi trạng thái mỗi 3 giây thấy chưa trả, hàng vẫn đang giữ
+        JsonNode before = body(get(status, ownerSession));
+        assertFalse(before.path("paid").asBoolean());
+        assertEquals(10, stock(variantA));
+        assertEquals(8, availableA());
+
+        // Khách chuyển xong: payOS đánh dấu giao dịch thành công (như webhook markPaymentSuccess)
+        db.update("UPDATE payment SET payment_status = 'SUCCESS', paid_at = ? WHERE payment_id = ?", ShopTime.nowUtc(), payment);
+        var paid = get(status, ownerSession);
+
+        assertEquals(200, paid.getStatus(), paid.getContentAsString());
+        assertTrue(body(paid).path("paid").asBoolean());
+        JsonNode detail = body(get(API + "/" + id, ownerSession));
+        assertEquals("COMPLETED", detail.path("orderStatus").asText());
+        assertEquals("PAID", detail.path("paymentStatus").asText());
+        assertEquals("ONLINE", detail.path("paymentMethod").asText());
+        assertEquals(8, stock(variantA));
+        assertEquals(8, availableA());
+        assertEquals(0, count("SELECT SUM(reserved_quantity) FROM order_item WHERE order_id = ?", id));
+        assertEquals(-2, count("SELECT quantity_change FROM stock_adjustment WHERE detail_id = ?"
+                + " AND movement_type = 'ORDER_OUT'", variantA));
+        assertEquals(1, count("SELECT COUNT(*) FROM payment WHERE order_id = ?", id));
+        // Trang hỏi lại lần nữa: vẫn đã trả, không trừ kho lần hai
+        assertTrue(body(get(status, ownerSession)).path("paid").asBoolean());
+        assertEquals(8, stock(variantA));
     }
 }

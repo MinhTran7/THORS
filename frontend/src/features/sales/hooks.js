@@ -5,16 +5,16 @@ import { ordersApi } from 'features/order/api';
 import { getImageColors, imagesForColor } from 'features/product/productDescription';
 import { scanToCartLine } from 'features/warehouse/scanToCart';
 import { salesApi } from './api';
-import { CONNECTION_ERROR, HOLD_MS, HOLD_WARN_MS, KEEP_MS, MAX_ORDERS, STOCK_POLL_MS, TRANSFER_POLL_MS } from './constants';
+import { CHECKING_OUT, CONNECTION_ERROR, HOLD_MS, HOLD_WARN_MS, KEEP_MS, MAX_ORDERS, STOCK_POLL_MS, TRANSFER_POLL_MS } from './constants';
 import { isActive, lineLabel, newRequestId, normalizeCode, saleTotals } from './utils';
 
 // Giá bán và số còn bán được của các biến thể một sản phẩm (lỗi thì trả rỗng)
-export const variantSalesOf = (productId) => salesApi.variantSales(productId).catch(() => ({}));
+const variantSalesOf = (productId) => salesApi.variantSales(productId).catch(() => ({}));
 
-// Tạo một tab hóa đơn trống
 // Giảm giá và tiền khách đưa của hóa đơn trống
 const EMPTY_PAYMENT = { discount: '', discountType: 'amount', customerPaid: '' };
 
+// Tạo một tab hóa đơn trống
 const blankOrder = (id, label) => ({
   id,
   label,
@@ -143,7 +143,7 @@ const lineOfCode = (entry) => ({
 });
 
 // Câu báo các dòng bị giảm / bị bỏ khi giữ lại hàng theo số còn bán được (không có dòng nào thì rỗng)
-export const trimNote = (trimmed) =>
+const trimNote = (trimmed) =>
   trimmed
     .map(({ line, kept }) =>
       kept > 0 ? `${lineLabel(line)} chỉ còn ${kept}, đã giảm về ${kept}` : `${lineLabel(line)} đã hết hàng, đã xóa khỏi hóa đơn`
@@ -204,7 +204,6 @@ export function useSaleCodes() {
 
 // Quản lý các tab hóa đơn ở trang bán hàng: giỏ hàng, giữ hàng, thanh toán
 const noop = () => {};
-const CHECKING_OUT = 'Hóa đơn đang thanh toán, vui lòng chờ một chút.';
 
 // updateCodeStock: hàm đặt lại số còn bán được trong danh sách mã (useSaleCodes().updateStock)
 export function usePosOrders(accountId, codes, updateCodeStock = noop) {
@@ -801,46 +800,48 @@ export function usePaymentSummary(from, to) {
   });
 }
 
-// Thông tin sản phẩm và giá bán các biến thể (cho popup thông tin)
+// Thông tin sản phẩm và các biến thể (cho popup thông tin); giá bán lấy cùng số liệu kho ở useVariantStock
 export function useProductInfo(line) {
   const [data, setData] = useState(null);
-  const [salePrices, setSalePrices] = useState({});
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!line) return undefined;
     let active = true;
     setData(null);
-    setSalePrices({});
     setError('');
     getProductById(line.productId)
       .then((res) => active && setData(res))
       .catch((err) => active && setError(err.message || CONNECTION_ERROR));
-    variantSalesOf(line.productId).then((res) => active && setSalePrices(res));
     return () => {
       active = false;
     };
   }, [line]);
 
-  return { data, salePrices, error };
+  return { data, error };
 }
 
-// Tồn kho, vị trí kệ và hàng đang giữ của một biến thể
-export function useVariantStock(detailId) {
-  const [stock, setStock] = useState(null);
+// Số liệu kho của một biến thể cho popup thông tin: tồn, vị trí kệ, hàng đang giữ (stock) và số còn bán được (sales),
+// tải cùng một lúc để khớp nhau. base: số lượng hóa đơn này đã giữ xong lúc tải (để tính phần giỏ đổi sau đó).
+// ready = false (giỏ còn thay đổi chờ server giữ) thì chưa tải, vì server đang giữ dở thì số liệu chưa ổn định;
+// giữ xong (base / draftNumber đổi) thì tải lại, trong lúc tải vẫn hiện số cũ để không bị nháy
+export function useVariantStock(detailId, productId, base, draftNumber, ready = true) {
+  const [snap, setSnap] = useState(null);
 
   useEffect(() => {
-    if (!detailId) return undefined;
+    if (!detailId) {
+      setSnap(null);
+      return undefined;
+    }
+    if (!ready) return undefined;
     let active = true;
-    setStock(null);
-    salesApi
-      .variantInventory(detailId)
-      .then((res) => active && setStock(res))
-      .catch(() => active && setStock({}));
+    Promise.all([salesApi.variantInventory(detailId).catch(() => ({})), variantSalesOf(productId)]).then(
+      ([stock, sales]) => active && setSnap({ detailId, base, stock, sales })
+    );
     return () => {
       active = false;
     };
-  }, [detailId]);
+  }, [detailId, productId, base, draftNumber, ready]);
 
-  return stock;
+  return snap?.detailId === detailId ? snap : null;
 }
