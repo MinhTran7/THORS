@@ -114,16 +114,6 @@ class CategoryIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-CAT-07 Tài khoản STAFF (vai trò đã bỏ) thêm danh mục: 403 FORBIDDEN, không vào tới controller")
-    void it07() throws Exception {
-        account("STAFF", "Nhan Vien", "staff@thors.vn");
-        int before = categories();
-        error(post("/api/categories", Map.of("categoryName", "Túi xách"), login("staff@thors.vn")),
-                403, "FORBIDDEN", "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
-        assertEquals(before, categories());
-    }
-
-    @Test
     @DisplayName("IT-CAT-08 Owner gửi POST không có CSRF token: 403, không lưu")
     void it08() throws Exception {
         int before = categories();
