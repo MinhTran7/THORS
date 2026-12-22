@@ -135,14 +135,135 @@ class AccountUnitTest {
         }
     }
 
-    // ================================================================== profile / updateProfile / setAvatar
+    // ================================================================== updateProfile / profile / setAvatar
 
     @Nested
-    @DisplayName("AccountService.profile / updateProfile / setAvatar")
+    @DisplayName("AccountService.updateProfile / profile / setAvatar")
     class Profile extends ServiceBase {
+        Account user10() {
+            return given(with(acc(10, "FAMILY_MEMBER", "ACTIVE", 2), "User 10", "$2a$10$hash", "0912345678", null, null, 0));
+        }
+
         @Test
-        @DisplayName("UTC-ACC-001: Hồ sơ người nhà có Google, mật khẩu, người tạo")
+        @DisplayName("UTC-ACC-001: Họ tên chỉ có khoảng trắng")
         void acc001() {
+            user10();
+            api(400, "NAME", NAME_RULE, () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("   ", null)));
+            verify(users, never()).updateProfile(anyInt(), any(), any());
+            neverAudit();
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-002: Đổi họ tên và số điện thoại")
+        void acc002() {
+            user10();
+            AccountDetail d = service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile(" Nguyễn Văn B ", "0987 654 321"));
+            verify(users).lockIdentityRegistry();
+            verify(users).updateProfile(10, "Nguyễn Văn B", "0987654321");
+            verify(users).audit(10, "PROFILE_UPDATE", 10, "Cập nhật thông tin hồ sơ");
+            assertEquals(10, d.id());
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-003: Không gửi số điện thoại thì giữ số cũ")
+        void acc003() {
+            user10();
+            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10 mới", null));
+            verify(users, never()).lockIdentityRegistry();
+            verify(users).updateProfile(10, "User 10 mới", "0912345678");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-004: Số điện thoại chỉ có khoảng trắng")
+        void acc004() {
+            user10();
+            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", "   "));
+            verify(users, never()).lockIdentityRegistry();
+            verify(users).updateProfile(10, "User 10", "0912345678");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-005: Bỏ dấu chấm, gạch ngang trong số điện thoại")
+        void acc005() {
+            user10();
+            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", "0987.654-321"));
+            verify(users).updateProfile(10, "User 10", "0987654321");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-006: Họ tên null")
+        void acc006() {
+            user10();
+            api(400, "NAME", NAME_RULE, () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile(null, null)));
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-007: Họ tên 101 ký tự")
+        void acc007() {
+            user10();
+            api(400, "NAME", NAME_RULE,
+                    () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("a".repeat(101), null)));
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-008: Họ tên 100 ký tự")
+        void acc008() {
+            user10();
+            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("a".repeat(100), null));
+            verify(users).updateProfile(10, "a".repeat(100), "0912345678");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-009: Họ tên 1 ký tự sau khi bỏ khoảng trắng")
+        void acc009() {
+            user10();
+            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile(" a ", null));
+            verify(users).updateProfile(eq(10), eq("a"), any());
+        }
+
+        void badPhone(String phone) {
+            user10();
+            api(400, "PHONE", PHONE_RULE, () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", phone)));
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-010: Số dạng +84")
+        void acc010() {
+            badPhone("+84987654321");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-011: Số 9 chữ số")
+        void acc011() {
+            badPhone("098765432");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-012: Số 11 chữ số")
+        void acc012() {
+            badPhone("09876543210");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-013: Số không bắt đầu bằng 0")
+        void acc013() {
+            badPhone("1987654321");
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-014: Số điện thoại đã thuộc tài khoản khác")
+        void acc014() {
+            user10();
+            doThrow(new ApiException(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng."))
+                    .when(users).updateProfile(10, "User 10", "0987654321");
+            api(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng.",
+                    () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", "0987654321")));
+            neverAudit();
+        }
+
+        @Test
+        @DisplayName("UTC-ACC-015: Hồ sơ người nhà có Google, mật khẩu, người tạo")
+        void acc015() {
             given(with(acc(10, "FAMILY_MEMBER", "ACTIVE", 2), "User 10", "$2a$10$hash", null, null, "google-sub", 0));
             when(users.byId(2)).thenReturn(Optional.of(with(acc(2, "OWNER"), "Tên Owner", "$2a$10$hash", null, null, null, 0)));
             AccountDetail d = service.profile(acc(10, "FAMILY_MEMBER"));
@@ -155,8 +276,8 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-002: Khách tự đăng ký không có người tạo")
-        void acc002() {
+        @DisplayName("UTC-ACC-016: Khách tự đăng ký không có người tạo")
+        void acc016() {
             given(acc(20, "CUSTOMER"));
             AccountDetail d = service.profile(acc(20, "CUSTOMER"));
             assertNull(d.createdById());
@@ -165,8 +286,8 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-003: Tài khoản chỉ đăng nhập Google")
-        void acc003() {
+        @DisplayName("UTC-ACC-017: Tài khoản chỉ đăng nhập Google")
+        void acc017() {
             given(with(acc(20, "CUSTOMER"), "User 20", "!google-only", null, null, null, 0));
             AccountDetail d = service.profile(acc(20, "CUSTOMER"));
             assertFalse(d.googleLinked());
@@ -174,8 +295,8 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-004: Người tạo không còn")
-        void acc004() {
+        @DisplayName("UTC-ACC-018: Người tạo không còn")
+        void acc018() {
             given(acc(10, "FAMILY_MEMBER", "ACTIVE", 2));
             when(users.byId(2)).thenReturn(Optional.empty());
             AccountDetail d = service.profile(acc(10, "FAMILY_MEMBER"));
@@ -184,131 +305,10 @@ class AccountUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-ACC-005: Tài khoản không còn trong DB")
-        void acc005() {
+        @DisplayName("UTC-ACC-019: Tài khoản không còn trong DB")
+        void acc019() {
             when(users.byId(99)).thenReturn(Optional.empty());
             assertThrows(NoSuchElementException.class, () -> service.profile(acc(99, "CUSTOMER")));
-        }
-
-        Account user10() {
-            return given(with(acc(10, "FAMILY_MEMBER", "ACTIVE", 2), "User 10", "$2a$10$hash", "0912345678", null, null, 0));
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-006: Đổi họ tên và số điện thoại")
-        void acc006() {
-            user10();
-            AccountDetail d = service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile(" Nguyễn Văn B ", "0987 654 321"));
-            verify(users).lockIdentityRegistry();
-            verify(users).updateProfile(10, "Nguyễn Văn B", "0987654321");
-            verify(users).audit(10, "PROFILE_UPDATE", 10, "Cập nhật thông tin hồ sơ");
-            assertEquals(10, d.id());
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-007: Không gửi số điện thoại thì giữ số cũ")
-        void acc007() {
-            user10();
-            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10 mới", null));
-            verify(users, never()).lockIdentityRegistry();
-            verify(users).updateProfile(10, "User 10 mới", "0912345678");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-008: Số điện thoại chỉ có khoảng trắng")
-        void acc008() {
-            user10();
-            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", "   "));
-            verify(users, never()).lockIdentityRegistry();
-            verify(users).updateProfile(10, "User 10", "0912345678");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-009: Bỏ dấu chấm, gạch ngang trong số điện thoại")
-        void acc009() {
-            user10();
-            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", "0987.654-321"));
-            verify(users).updateProfile(10, "User 10", "0987654321");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-010: Họ tên chỉ có khoảng trắng")
-        void acc010() {
-            user10();
-            api(400, "NAME", NAME_RULE, () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("   ", null)));
-            verify(users, never()).updateProfile(anyInt(), any(), any());
-            neverAudit();
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-011: Họ tên null")
-        void acc011() {
-            user10();
-            api(400, "NAME", NAME_RULE, () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile(null, null)));
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-012: Họ tên 101 ký tự")
-        void acc012() {
-            user10();
-            api(400, "NAME", NAME_RULE,
-                    () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("a".repeat(101), null)));
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-013: Họ tên 100 ký tự")
-        void acc013() {
-            user10();
-            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("a".repeat(100), null));
-            verify(users).updateProfile(10, "a".repeat(100), "0912345678");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-014: Họ tên 1 ký tự sau khi bỏ khoảng trắng")
-        void acc014() {
-            user10();
-            service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile(" a ", null));
-            verify(users).updateProfile(eq(10), eq("a"), any());
-        }
-
-        void badPhone(String phone) {
-            user10();
-            api(400, "PHONE", PHONE_RULE, () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", phone)));
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-015: Số dạng +84")
-        void acc015() {
-            badPhone("+84987654321");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-016: Số 9 chữ số")
-        void acc016() {
-            badPhone("098765432");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-017: Số 11 chữ số")
-        void acc017() {
-            badPhone("09876543210");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-018: Số không bắt đầu bằng 0")
-        void acc018() {
-            badPhone("1987654321");
-        }
-
-        @Test
-        @DisplayName("UTC-ACC-019: Số điện thoại đã thuộc tài khoản khác")
-        void acc019() {
-            user10();
-            doThrow(new ApiException(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng."))
-                    .when(users).updateProfile(10, "User 10", "0987654321");
-            api(409, "PHONE_IN_USE", "Số điện thoại đã được sử dụng.",
-                    () -> service.updateProfile(acc(10, "FAMILY_MEMBER"), new UpdateProfile("User 10", "0987654321")));
-            neverAudit();
         }
 
         static final String OLD = "https://res.cloudinary.com/testcloud/image/upload/v1/thors/avatars/u10_old.png";
