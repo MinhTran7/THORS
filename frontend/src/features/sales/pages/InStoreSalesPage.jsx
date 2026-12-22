@@ -14,11 +14,8 @@ import TransferDialog from '../components/TransferDialog';
 import HoldExpiryDialog from '../components/HoldExpiryDialog';
 import { useIdleOrder, usePosOrders, useSaleCodes, useTransferWatcher } from '../hooks';
 import { C, NO_EFFECTS, noEffectStyles, noticeSx } from '../theme';
-import { CONNECTION_ERROR, FAMILY_DISCOUNT_PERCENT } from '../constants';
+import { CONNECTION_ERROR, FAMILY_DISCOUNT_PERCENT, LOCKED, STOCK_REFRESH_MS } from '../constants';
 import { discountError, isPaid, saleTotals } from '../utils';
-
-const STOCK_REFRESH_MS = 60 * 1000;
-const LOCKED = 'Hóa đơn đang chờ chuyển khoản. Mở mã QR để hủy thanh toán chuyển khoản nếu cần sửa hóa đơn.';
 
 // Trang bán hàng tại quầy
 export default function InStoreSalesPage() {
@@ -30,6 +27,8 @@ export default function InStoreSalesPage() {
   const { codes, reload, updateStock } = useSaleCodes();
   const pos = usePosOrders(account?.id, codes, updateStock);
   const { activeOrder, cart } = pos;
+  // Giỏ server đã giữ xong của tab đang mở (cart = giỏ này + các thay đổi còn chờ; không còn chờ thì là cùng một mảng)
+  const heldCart = pos.orders.find((o) => o.id === activeOrder.id)?.cart ?? cart;
   const idleOrder = useIdleOrder(pos.orders);
   const receipt = activeOrder.paid;
   const locked = Boolean(activeOrder.transfer || receipt);
@@ -37,6 +36,11 @@ export default function InStoreSalesPage() {
   const maxPercent = account?.role === 'FAMILY_MEMBER' ? FAMILY_DISCOUNT_PERCENT : null;
   // Bớt hàng làm mức giảm đã nhập không còn hợp lệ: giữ nguyên số đã nhập, báo lỗi và chặn thanh toán
   const discountProblem = cart.length ? discountError(activeOrder.discountType, activeOrder.discount, subtotal, maxPercent) : '';
+  // Hóa đơn trống (chưa thanh toán) thì không có giảm giá: bỏ mức giảm còn sót (vd nhập lúc chưa có hàng ở bản cũ)
+  const staleDiscount = !cart.length && !activeOrder.paid && !activeOrder.transfer && activeOrder.discount !== '';
+  useEffect(() => {
+    if (staleDiscount) pos.updateActiveOrder({ discount: '', discountType: 'amount' });
+  }, [staleDiscount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -171,7 +175,7 @@ export default function InStoreSalesPage() {
   const onSetQuantity = (line, qty) => changeQuantity((later) => pos.setLineQuantity(line, qty, later));
   const onStep = (line, delta) => changeQuantity((later) => pos.stepLine(line, delta, later));
 
-  useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen && !creatingQr && !idleOrder);
+  useBarcodeScanner(addScanned, !receipt && !discountOpen && !cameraOpen && !transferOpen && !creatingQr && !idleOrder && !infoLine);
 
   // Đơn đã thanh toán: hiện hóa đơn và tải lại tồn kho
   function finishOrder(tabId, sale, received) {
@@ -396,7 +400,7 @@ export default function InStoreSalesPage() {
           discountNumber={Number(activeOrder.discount) || 0}
           discountValue={discountProblem && activeOrder.discountType === 'amount' ? Number(activeOrder.discount) : discount}
           discountError={discountProblem}
-          onOpenDiscount={() => setDiscountOpen(true)}
+          onOpenDiscount={() => (cart.length ? setDiscountOpen(true) : showError('Vui lòng thêm sản phẩm vào hóa đơn.'))}
           total={total}
           customerPaid={activeOrder.customerPaid}
           onCustomerPaid={(customerPaid) => pos.updateActiveOrder({ customerPaid })}
@@ -450,6 +454,9 @@ export default function InStoreSalesPage() {
         line={infoLine}
         draftNumber={activeOrder.transfer?.orderNumber ?? activeOrder.draftNumber}
         cart={receipt ? [] : cart}
+        heldCart={receipt ? [] : heldCart}
+        settled={Boolean(receipt) || heldCart === cart}
+        holdActive={Boolean(activeOrder.transfer) || activeOrder.holdUntil > Date.now()}
         onClose={() => setInfoLine(null)}
       />
 

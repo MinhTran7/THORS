@@ -6,11 +6,27 @@ import { C } from '../theme';
 import { BARCODE_PATTERN, SEARCH_MAX_RESULTS, SEARCH_MIN_CHARS, TYPING_CODE_PATTERN } from '../constants';
 import { money, normalizeCode, searchText } from '../utils';
 
-// Máy quét gõ mỗi phím cách nhau vài chục ms rồi Enter; người gõ thì chậm hơn. Chữ gõ vào ô được giữ lại tối đa
-// SCAN_GAP_MS: có phím tiếp theo sát sau thì gom tiếp, chuỗi nhanh kết thúc bằng Enter (đủ SCAN_MIN_LENGTH ký tự)
-// là mã quét, thêm thẳng vào hóa đơn mà không hiện vào ô; không thì đưa chữ vào ô như bình thường
+// Máy quét gõ mỗi phím cách nhau vài ms rồi Enter / Tab; người gõ chậm hơn nhiều. Chữ gõ tay vào ô ngay như bình thường
+// (không giữ lại, không ảnh hưởng bộ gõ tiếng Việt). Khi đã có SCAN_MIN_LENGTH phím liền nhau, mỗi phím cách phím trước
+// không quá SCAN_GAP_MS, thì coi là máy quét: trả ô về như trước chuỗi đó, chặn các phím còn lại; Enter / Tab thì thêm thẳng
+// vào hóa đơn. Máy quét không có Enter / Tab thì sau SCAN_END_MS đưa mã vào ô như gõ tay
 const SCAN_GAP_MS = 60;
 const SCAN_MIN_LENGTH = 4;
+const SCAN_END_MS = 150;
+// Phím bổ trợ: không gõ ra chữ, không làm ngắt chuỗi phím của máy quét
+const MODIFIER_KEYS = new Set([
+  'Shift',
+  'CapsLock',
+  'Control',
+  'Alt',
+  'AltGraph',
+  'Meta',
+  'OS',
+  'NumLock',
+  'ScrollLock',
+  'Fn',
+  'Unidentified'
+]);
 
 // Tách chữ (đã bỏ dấu) thành các từ
 const wordsOf = (value) =>
@@ -45,24 +61,27 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
   const [active, setActive] = useState(0);
   const listRef = useRef(null);
   const inputRef = useRef(null);
-  // Các phím đang gom (chưa đưa vào ô): { text, start, end, timer } — start / end là vùng chọn lúc bắt đầu gom
+  // Chuỗi phím nhanh đang theo dõi: { before, start, end, text, last, scanning, timer }
+  // before / start / end: chữ trong ô và vùng chọn lúc chuỗi bắt đầu; scanning: đã nhận ra là máy quét
   const burst = useRef(null);
 
   useEffect(() => () => clearTimeout(burst.current?.timer), []);
 
-  // Đưa các phím đang gom vào ô (người gõ), đặt con trỏ sau chữ vừa đưa vào
-  function flushBurst() {
-    const b = burst.current;
-    if (!b) return;
-    clearTimeout(b.timer);
-    burst.current = null;
+  // Đặt lại chữ trong ô và con trỏ ngay (không chờ vẽ lại)
+  function setBox(value, caret, showList) {
     flushSync(() => {
-      setSearch((prev) => (prev.slice(0, b.start) + b.text + prev.slice(b.end)).slice(0, 40));
+      setSearch(value);
       setActive(0);
-      setOpen(true);
+      setOpen(showList);
     });
-    const caret = b.start + b.text.length;
     inputRef.current?.setSelectionRange(caret, caret);
+  }
+
+  // Máy quét không gửi Enter / Tab: hết chuỗi thì đưa mã vào ô như gõ tay
+  function endScanWithoutEnter() {
+    const b = burst.current;
+    burst.current = null;
+    if (b?.scanning) setBox((b.before.slice(0, b.start) + b.text + b.before.slice(b.end)).slice(0, 40), b.start + b.text.length, true);
   }
 
   const results = useMemo(() => findCodes(codes, search), [codes, search]);
@@ -88,19 +107,35 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
 
   // Phím lên/xuống để chọn, Enter để thêm, Esc để đóng danh sách
   function onKeyDown(e) {
-    // Ký tự thường: gom lại, chưa đưa vào ô (có thể là máy quét)
+    const now = e.timeStamp || performance.now();
+    // Ký tự thường: gõ vào ô như bình thường, chỉ ghi lại thời điểm để nhận ra máy quét
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
       const input = inputRef.current;
-      const b = burst.current ?? { text: '', start: input?.selectionStart ?? search.length, end: input?.selectionEnd ?? search.length };
-      clearTimeout(b.timer);
+      let b = burst.current;
+      if (!b || (!b.scanning && now - b.last > SCAN_GAP_MS)) {
+        clearTimeout(b?.timer);
+        const value = input?.value ?? search;
+        b = { before: value, start: input?.selectionStart ?? value.length, end: input?.selectionEnd ?? value.length, text: '', last: now };
+        burst.current = b;
+      }
       b.text += e.key;
-      b.timer = setTimeout(flushBurst, SCAN_GAP_MS);
-      burst.current = b;
+      b.last = now;
+      if (!b.scanning && b.text.length >= SCAN_MIN_LENGTH) {
+        // Nhận ra máy quét: bỏ các ký tự đã lỡ vào ô, chặn phần còn lại
+        b.scanning = true;
+        e.preventDefault();
+        setBox(b.before, b.start, false);
+      } else if (b.scanning) {
+        e.preventDefault();
+      }
+      clearTimeout(b.timer);
+      if (b.scanning) b.timer = setTimeout(endScanWithoutEnter, SCAN_END_MS);
       return;
     }
-    // Enter ngay sau một chuỗi phím nhanh: mã quét, thêm thẳng vào hóa đơn, ô tìm kiếm giữ nguyên
-    if (e.key === 'Enter' && burst.current?.text.length >= SCAN_MIN_LENGTH) {
+    // Shift / CapsLock / Ctrl...: máy quét giữ Shift để gõ chữ hoa (T, H...), không làm ngắt chuỗi
+    if (MODIFIER_KEYS.has(e.key)) return;
+    // Enter / Tab ngay sau mã quét: thêm thẳng vào hóa đơn, ô tìm kiếm giữ nguyên
+    if ((e.key === 'Enter' || e.key === 'Tab') && burst.current?.scanning) {
       e.preventDefault();
       clearTimeout(burst.current.timer);
       const code = burst.current.text;
@@ -108,8 +143,9 @@ export default function ProductSearch({ codes, onScan, onOpenCamera, onInfo }) {
       onScan(code);
       return;
     }
-    // Phím khác (xóa, mũi tên, Enter của người gõ...): đưa chữ đang gom vào ô trước rồi mới xử lý
-    flushBurst();
+    // Phím khác (xóa, mũi tên...): hết chuỗi đang theo dõi
+    if (burst.current?.scanning) endScanWithoutEnter();
+    else burst.current = null;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;

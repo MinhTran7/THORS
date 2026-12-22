@@ -40,6 +40,8 @@ export default function CheckoutPanel({
   onOpenTransfer
 }) {
   const waiting = Boolean(activeOrder.transfer);
+  // Hóa đơn chưa có hàng thì không hiện phần trăm giảm (bấm sửa giảm giá sẽ được nhắc thêm sản phẩm)
+  const empty = !activeOrder.cart.length;
   return (
     <Box
       sx={{
@@ -178,7 +180,7 @@ export default function CheckoutPanel({
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
               <Typography sx={{ fontSize: 13, color: C.muted }}>
-                Giảm giá{discountType === 'percent' && discountNumber > 0 ? ` (${percentText(discountNumber)}%)` : ''}
+                Giảm giá{!empty && discountType === 'percent' && discountNumber > 0 ? ` (${percentText(discountNumber)}%)` : ''}
               </Typography>
               <IconButton size="small" disabled={waiting} onClick={onOpenDiscount} sx={{ p: 0.25, color: C.muted }}>
                 <EditOutlined style={{ fontSize: 12 }} />

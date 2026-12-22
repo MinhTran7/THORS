@@ -1,6 +1,7 @@
 package com.thors.module.sales.controller;
 
 import com.thors.module.promotion.dto.SalePrice;
+import com.thors.module.sales.dto.CancelTransferRequest;
 import com.thors.module.sales.dto.CreateInStoreSaleRequest;
 import com.thors.module.sales.dto.HoldDraftRequest;
 import com.thors.module.sales.dto.HoldDraftResponse;
@@ -41,8 +42,8 @@ public class InStoreSalesController {
 
     // Hủy đơn đang chờ chuyển khoản
     @PostMapping("/{orderId}/cancel")
-    public InStoreSaleDetailResponse cancel(@PathVariable int orderId, @RequestBody(required = false) Map<String, String> body) {
-        return service.cancel(sessions.current(), orderId, body == null ? null : body.get("draftKey"));
+    public InStoreSaleDetailResponse cancel(@PathVariable int orderId, @RequestBody(required = false) CancelTransferRequest request) {
+        return service.cancel(sessions.current(), orderId, request == null ? null : request.draftKey());
     }
 
     // Giả lập khách đã chuyển khoản thành công (dùng để chạy thử, không cần chuyển tiền thật)

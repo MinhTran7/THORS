@@ -20,6 +20,8 @@ import com.thors.module.sales.dto.HoldDraftResponse;
 import com.thors.module.sales.dto.InStoreSaleDetailResponse;
 import com.thors.module.sales.dto.InStoreSalePageResponse;
 import com.thors.module.sales.dto.PaymentSummary;
+import com.thors.module.sales.dto.SellerOption;
+import com.thors.module.sales.dto.VariantBarcode;
 import com.thors.module.sales.dto.VariantSale;
 import com.thors.module.sales.entity.InStoreOrder;
 import com.thors.module.sales.entity.InStoreOrderItem;
@@ -41,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -52,7 +55,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Unit test cho chức năng "Bán tại quầy" (InStoreSalesService, InStoreSaleCompleter, InStoreSalesScheduler,
- * InStoreSalesRepository.colorImage), viết theo sheet "InStoreSales" của Report-5.1_Unit Test (UTC-POS-001..100).
+ * InStoreSalesRepository.colorImage), viết theo sheet "InStoreSales" của Report-5.1_Unit Test (UTC-POS-001..108).
  * Mỗi test mang đúng mã Test Case ID trong sheet.
  */
 @DisplayName("Bán tại quầy - Unit Test")
@@ -1253,6 +1256,74 @@ class InStoreSalesUnitTest {
         }
     }
 
+    @Nested
+    @DisplayName("InStoreSalesService.listSellers()")
+    class ListSellersTests extends ServiceTests {
+
+        @Test
+        @DisplayName("UTC-POS-088: Danh sách người bán lấy từ các hóa đơn đã hoàn tất")
+        void pos088() {
+            List<SellerOption> sellers = List.of(new SellerOption(1, "Chủ cửa hàng"), new SellerOption(2, "Thành viên gia đình"));
+            when(sales.findSellers()).thenReturn(sellers);
+
+            assertEquals(sellers, service.listSellers());
+            verify(sales).findSellers();
+        }
+    }
+
+    @Nested
+    @DisplayName("InStoreSalesService.availableOf(List<Integer> detailIds)")
+    class AvailableOfTests extends ServiceTests {
+
+        @Test
+        @DisplayName("UTC-POS-089: Bỏ mã trùng và mã rỗng rồi hỏi số còn bán được")
+        void pos089() {
+            when(sales.findAvailable(List.of(101, 102))).thenReturn(Map.of(101, 3, 102, 0));
+
+            Map<Integer, Integer> result = service.availableOf(java.util.Arrays.asList(101, 102, 101, null));
+
+            assertEquals(Map.of(101, 3, 102, 0), result);
+            verify(sales).findAvailable(List.of(101, 102));
+        }
+
+        @Test
+        @DisplayName("UTC-POS-090: Không gửi danh sách thì hỏi với danh sách rỗng")
+        void pos090() {
+            when(sales.findAvailable(List.of())).thenReturn(Map.of());
+
+            assertEquals(Map.of(), service.availableOf(null));
+            verify(sales).findAvailable(List.of());
+        }
+
+        @Test
+        @DisplayName("UTC-POS-091: Gửi 201 mã thì chỉ hỏi 200 mã đầu")
+        void pos091() {
+            List<Integer> ids = IntStream.rangeClosed(1, 201).boxed().toList();
+            List<Integer> first200 = IntStream.rangeClosed(1, 200).boxed().toList();
+            when(sales.findAvailable(first200)).thenReturn(Map.of());
+
+            service.availableOf(ids);
+
+            verify(sales).findAvailable(first200);
+        }
+    }
+
+    @Nested
+    @DisplayName("InStoreSalesService.listBarcodes()")
+    class ListBarcodesTests extends ServiceTests {
+
+        @Test
+        @DisplayName("UTC-POS-092: Danh sách mã vạch kèm số còn bán được")
+        void pos092() {
+            List<VariantBarcode> codes = List.of(
+                    new VariantBarcode(101, 10, "8930000000101", "Áo thun", "Đen", "M", vnd(150000), 5, 4));
+            when(sales.findBarcodes()).thenReturn(codes);
+
+            assertEquals(codes, service.listBarcodes());
+            verify(sales).findBarcodes();
+        }
+    }
+
     // ================================================================== InStoreSaleCompleter
 
     /** Phần dùng chung: completer thật trên repository và kho giả lập. */
@@ -1287,8 +1358,8 @@ class InStoreSalesUnitTest {
     class CompleteTests extends CompleterTests {
 
         @Test
-        @DisplayName("UTC-POS-088: Chốt đơn tiền mặt: trừ kho, ghi thanh toán")
-        void pos088() {
+        @DisplayName("UTC-POS-093: Chốt đơn tiền mặt: trừ kho, ghi thanh toán")
+        void pos093() {
             InStoreOrder o = given(order(50, "pos:" + RID, 1, "CASH", 2, 0));
 
             completer.complete(50, "CASH");
@@ -1305,8 +1376,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-089: Đơn 0đ không ghi thanh toán")
-        void pos089() {
+        @DisplayName("UTC-POS-094: Đơn 0đ không ghi thanh toán")
+        void pos094() {
             InStoreOrder o = given(order(50, "pos:" + RID, 1, "CASH", 2, 300000));
 
             completer.complete(50, "CASH");
@@ -1317,8 +1388,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-090: Đơn không còn chờ thanh toán")
-        void pos090() {
+        @DisplayName("UTC-POS-095: Đơn không còn chờ thanh toán")
+        void pos095() {
             InStoreOrder o = order(50, "pos:" + RID, 1, "CASH", 2, 0);
             o.complete("CASH", ShopTime.nowUtc());
             given(o);
@@ -1328,11 +1399,48 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-091: Không có đơn")
-        void pos091() {
+        @DisplayName("UTC-POS-096: Không có đơn")
+        void pos096() {
             when(orders.lockById(99)).thenReturn(Optional.empty());
 
             api(404, "NOT_FOUND", BAD_DATA, () -> completer.complete(99, "CASH"));
+        }
+    }
+
+    @Nested
+    @DisplayName("InStoreSaleCompleter.lockAwaiting(int orderId)")
+    class LockAwaitingTests extends CompleterTests {
+
+        @Test
+        @DisplayName("UTC-POS-097: Đơn đang chờ thanh toán: khóa kho rồi khóa đơn, trả về đơn")
+        void pos097() {
+            InStoreOrder o = given(order(50, "pos:" + RID, 1, InStoreOrder.TRANSFER, 2, 0));
+
+            Optional<InStoreOrder> result = completer.lockAwaiting(50);
+
+            assertSame(o, result.orElseThrow());
+            InOrder order = inOrder(warehouse, orders);
+            order.verify(warehouse).lock();
+            order.verify(orders).lockById(50);
+            verify(warehouse, never()).sell(anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any());
+        }
+
+        @Test
+        @DisplayName("UTC-POS-098: Đơn đã hủy thì không trả về")
+        void pos098() {
+            InStoreOrder o = order(50, "pos:" + RID, 1, InStoreOrder.TRANSFER, 2, 0);
+            o.cancel("Người bán hủy hóa đơn", ShopTime.nowUtc());
+            given(o);
+
+            assertTrue(completer.lockAwaiting(50).isEmpty());
+        }
+
+        @Test
+        @DisplayName("UTC-POS-099: Không có đơn")
+        void pos099() {
+            when(orders.lockById(99)).thenReturn(Optional.empty());
+
+            assertTrue(completer.lockAwaiting(99).isEmpty());
         }
     }
 
@@ -1341,8 +1449,8 @@ class InStoreSalesUnitTest {
     class OnTransferPaidTests extends CompleterTests {
 
         @Test
-        @DisplayName("UTC-POS-092: Khách đã chuyển khoản thì chốt đơn")
-        void pos092() {
+        @DisplayName("UTC-POS-100: Khách đã chuyển khoản thì chốt đơn")
+        void pos100() {
             InStoreOrder o = given(order(50, "pos:" + RID, 1, InStoreOrder.TRANSFER, 2, 0));
 
             completer.onTransferPaid(50);
@@ -1354,8 +1462,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-093: Khách chuyển khoản sau khi đơn đã hủy")
-        void pos093() {
+        @DisplayName("UTC-POS-101: Khách chuyển khoản sau khi đơn đã hủy")
+        void pos101() {
             InStoreOrder o = order(50, "pos:" + RID, 1, InStoreOrder.TRANSFER, 2, 0);
             o.cancel("Hết thời gian chờ chuyển khoản", ShopTime.nowUtc());
             given(o);
@@ -1368,8 +1476,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-094: Không có đơn")
-        void pos094() {
+        @DisplayName("UTC-POS-102: Không có đơn")
+        void pos102() {
             when(orders.lockById(99)).thenReturn(Optional.empty());
 
             assertDoesNotThrow(() -> completer.onTransferPaid(99));
@@ -1394,8 +1502,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-095: Lỗi ở một đơn không làm dừng các đơn khác")
-        void pos095() {
+        @DisplayName("UTC-POS-103: Lỗi ở một đơn không làm dừng các đơn khác")
+        void pos103() {
             when(service.findExpiredTransfers()).thenReturn(List.of(
                     order(50, "pos:a1234567", 2, InStoreOrder.TRANSFER, 1, 0),
                     order(51, "pos:b1234567", 1, InStoreOrder.TRANSFER, 1, 0)));
@@ -1410,8 +1518,8 @@ class InStoreSalesUnitTest {
         }
 
         @Test
-        @DisplayName("UTC-POS-096: Lỗi khi trả hàng hóa đơn chờ thì dừng lượt này")
-        void pos096() {
+        @DisplayName("UTC-POS-104: Lỗi khi trả hàng hóa đơn chờ thì dừng lượt này")
+        void pos104() {
             when(service.releaseIdleDrafts()).thenThrow(new IllegalStateException("DB lỗi"));
 
             assertDoesNotThrow(() -> scheduler.releaseIdleHolds());
@@ -1428,28 +1536,28 @@ class InStoreSalesUnitTest {
         final List<String> images = List.of("a.jpg", "b.jpg");
 
         @Test
-        @DisplayName("UTC-POS-097: Chọn ảnh đúng màu (không phân biệt dấu, hoa thường)")
-        void pos097() {
+        @DisplayName("UTC-POS-105: Chọn ảnh đúng màu (không phân biệt dấu, hoa thường)")
+        void pos105() {
             assertEquals("b.jpg", InStoreSalesRepository.colorImage(images,
                     "{\"imageColors\": {\"a.jpg\": \"Trắng\", \"b.jpg\": \"Đen\"}}", "đen"));
         }
 
         @Test
-        @DisplayName("UTC-POS-098: Không có ảnh đúng màu thì lấy ảnh chính")
-        void pos098() {
+        @DisplayName("UTC-POS-106: Không có ảnh đúng màu thì lấy ảnh chính")
+        void pos106() {
             assertEquals("a.jpg", InStoreSalesRepository.colorImage(images,
                     "{\"imageColors\": {\"b.jpg\": \"Đen\"}}", "Xanh"));
         }
 
         @Test
-        @DisplayName("UTC-POS-099: Sản phẩm không có ảnh")
-        void pos099() {
+        @DisplayName("UTC-POS-107: Sản phẩm không có ảnh")
+        void pos107() {
             assertNull(InStoreSalesRepository.colorImage(List.of(), "{}", "Đen"));
         }
 
         @Test
-        @DisplayName("UTC-POS-100: Mô tả không phải JSON thì lấy ảnh chính")
-        void pos100() {
+        @DisplayName("UTC-POS-108: Mô tả không phải JSON thì lấy ảnh chính")
+        void pos108() {
             assertEquals("a.jpg", InStoreSalesRepository.colorImage(images, "Áo thun cotton", "Đen"));
         }
     }
