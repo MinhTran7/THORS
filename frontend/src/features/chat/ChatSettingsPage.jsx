@@ -25,7 +25,7 @@ const LIMITS = {
 const BOT_MODES = [
   { value: 'OFF', label: 'Tắt' },
   { value: 'AWAY', label: 'Chỉ ngoài giờ làm việc' },
-  { value: 'ALWAYS', label: 'Luôn bật' }
+  { value: 'ALWAYS', label: 'Luôn bật (mặc định)' }
 ];
 
 const SECTIONS = [
@@ -33,8 +33,9 @@ const SECTIONS = [
     title: 'Trợ lý AI (Gemini)',
     desc:
       'Tự trả lời khách bằng AI: tìm sản phẩm, báo giá và còn hàng theo màu/size, tình trạng đơn của khách, chính sách cửa hàng. ' +
-      'Trợ lý chỉ đọc dữ liệu (không sửa đơn, không hoàn tiền, không giảm giá), tự chuyển cho nhân viên khi khách khiếu nại hoặc muốn gặp người thật, ' +
-      'và tự im lặng khi nhân viên vừa trả lời cuộc chat đó trong 30 phút — nhưng nếu khách nhắn mà quá số phút chờ bên dưới chưa ai trả lời thì trợ lý trả lời thay. ' +
+      'Trợ lý chỉ đọc dữ liệu (không sửa đơn, không hoàn tiền, không giảm giá), tự chuyển cho nhân viên khi khách khiếu nại hoặc muốn gặp người thật. ' +
+      'Luôn bật: khách nhắn là trợ lý trả lời ngay. Nếu nhân viên vừa trả lời cuộc chat đó trong 30 phút thì trợ lý nhường: ' +
+      'chờ hết số phút bên dưới, nhân viên không trả lời tiếp thì trợ lý mới trả lời. ' +
       'Khi trợ lý trả lời thì không gửi tin chào / tin ngoài giờ.',
     bot: true,
     fields: [
@@ -49,11 +50,11 @@ const SECTIONS = [
       },
       {
         key: 'chatBotWaitMinutes',
-        label: 'Trả lời thay khi chưa ai trả lời sau (phút)',
+        label: 'Chờ nhân viên trả lời tiếp (phút)',
         half: true,
         type: 'number',
         noCount: true,
-        helper: 'Kể cả trong giờ làm việc: khách nhắn quá số phút này mà nhân viên chưa trả lời thì trợ lý trả lời thay. 0 = không.'
+        helper: 'Khách nhắn quá số phút này mà nhân viên chưa trả lời thì trợ lý trả lời thay, kể cả trong giờ làm việc. 0 = không trả lời thay.'
       }
     ]
   },

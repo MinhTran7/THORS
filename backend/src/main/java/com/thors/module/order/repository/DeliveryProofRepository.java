@@ -20,6 +20,7 @@ public class DeliveryProofRepository {
     /** Ảnh đã đẩy lên Cloudinary: đường dẫn và public_id (để xóa / thay sau này). */
     public record Image(String url, String publicId) {}
 
+    /** Chuyến giao đi của đơn, nơi gắn ghi chú và ảnh minh chứng. */
     private record Shipment(int id, String note, LocalDateTime deliveredAt, String deliveredByName) {}
 
     private final JdbcTemplate db;
@@ -28,6 +29,7 @@ public class DeliveryProofRepository {
         this.db = db;
     }
 
+    /** Chuyến giao đi (OUTBOUND) của đơn; empty khi đơn chưa được giao. */
     private Optional<Shipment> outbound(int orderId) {
         return db.query(
                         """

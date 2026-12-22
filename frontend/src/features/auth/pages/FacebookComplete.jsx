@@ -15,6 +15,7 @@ import { useAutoClear } from '../components/useAutoClear';
 import ShopAuthShell, { ShopField } from '../components/ShopAuthShell';
 import { useAuth } from '../AuthProvider';
 import { landingAfterLogin, newEmail } from '../validation';
+import { forgetReturn, recallReturn } from '../returnTo';
 import { api, post, clearCsrf } from 'services/http';
 
 /** Màn hình 2 bước: gửi mã về email → nhập mã OTP. Có nút gửi lại mã (đếm ngược) và nhập email khác. */
@@ -66,8 +67,9 @@ export default function FacebookComplete() {
             const r = await post('/auth/facebook/verify', v);
             clearCsrf();
             setAccount(r.account);
-            const target = landingAfterLogin(r.account, sessionStorage.getItem('thorsReturnTo'));
+            const target = landingAfterLogin(r.account, sessionStorage.getItem('thorsReturnTo') || recallReturn());
             sessionStorage.removeItem('thorsReturnTo');
+            forgetReturn();
             navigate(target, { replace: true });
           }}>
           {(form) => <ShopField form={form} name="code" label="Mã OTP" icon={<SafetyOutlined />} autoComplete="one-time-code"

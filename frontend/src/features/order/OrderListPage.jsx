@@ -151,6 +151,7 @@ const DELIVERY_NOTE = {
   COMPLETED: 'Giao hàng thành công'
 };
 
+// Thẻ một đơn trong danh sách của khách: sản phẩm, trạng thái và các nút thao tác được phép lúc này
 function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, rebuying, chatAvailable }) {
   const meta = orderStatusMeta(order.orderStatus);
   const pay = orderPaymentMeta(order);
@@ -349,6 +350,7 @@ function CustomerOrderCard({ order, onOpen, actions, onAction, busy, onRebuy, re
   );
 }
 
+// Trang danh sách đơn: khách xem đơn của mình, cửa hàng xem theo tab (SellerBoard). fixedSource = WEB | FACEBOOK: trang quản lý đơn của nguồn nào
 export default function OrderListPage({ fixedSource }) {
   const { account } = useAuth();
   const navigate = useNavigate();

@@ -8,6 +8,7 @@ import { FieldsForm } from '../components/AuthForm';
 import { useCapabilities } from '../components/ChannelPicker';
 import { useAuth } from '../AuthProvider';
 import { identity, landingAfterLogin, safeReturn } from '../validation';
+import { forgetReturn, recallReturn, rememberReturn } from '../returnTo';
 import { post } from 'services/http';
 import { useEffect, useState } from 'react';
 import { useAutoClear } from '../components/useAutoClear';
@@ -58,7 +59,14 @@ export default function LoginPage() {
   // Tham số trên URL: returnTo = trang cần quay lại sau khi đăng nhập; message/error = thông báo hiện ở đầu form
   const params = new URLSearchParams(location.search);
   // safeReturn (validation.js) chỉ nhận đường dẫn nội bộ an toàn, sai thì về /workspace
-  const returnTo = safeReturn(params.get('returnTo'));
+  // Không có ?returnTo (quay về từ Google lỗi, sau khi đặt lại mật khẩu...) thì dùng trang đã nhớ trước đó (returnTo.js)
+  const returnParam = params.get('returnTo');
+  const returnTo = safeReturn(returnParam || recallReturn());
+  // Có ?returnTo thì nhớ lại, để rẽ sang Google / Quên mật khẩu rồi quay về vẫn đúng trang
+  useEffect(() => {
+    if (returnParam) rememberReturn(safeReturn(returnParam));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Thông báo thành công chỉ hiện một lần: giữ lại trong state rồi xoá khỏi URL, F5 sẽ không hiện lại
   const [message, setMessage] = useState(() => params.get('message'));
   // Lỗi khi Google / Facebook chuyển về (?error=<mã>): cũng chỉ hiện một lần, không dính sang bước sau
@@ -99,6 +107,7 @@ export default function LoginPage() {
     // Đăng nhập thành công: lưu tài khoản vào AuthProvider để cả app biết ai đang đăng nhập
     setAccount(result.account);
     sessionStorage.removeItem('thorsReturnTo');
+    forgetReturn();
     // Tài khoản do Admin / Owner tạo: phải đổi mật khẩu trước khi vào hệ thống
     if (result.passwordChangeRequired) {
       navigate('/profile/password', { replace: true });

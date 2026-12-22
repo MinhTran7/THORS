@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { api } from '../../../services/http';
 import { ordersApi, refreshAllOrders } from '../../order/api';
 
 /**
@@ -21,7 +22,10 @@ export default function usePayosQrModal(globalMutate) {
     copied: false,
     paid: false,
     checking: false,
-    checkNotice: ''
+    checkNotice: '',
+    // Hủy đơn ngay trong hộp QR: null -> 'confirm' (hỏi lại) -> 'working' -> 'done' (đã từ chối đơn)
+    cancelState: null,
+    cancelError: ''
   });
 
   // Khách đã trả tiền: xác nhận đơn luôn (trừ kho, chuyển "Chờ lấy hàng") bằng API xác nhận của Quản lý đơn,
@@ -43,7 +47,7 @@ export default function usePayosQrModal(globalMutate) {
 
   // Tự động kiểm tra trạng thái thanh toán PayOS mỗi 4 giây khi modal QR đang mở
   useEffect(() => {
-    if (!qrModal.open || !qrModal.orderId || qrModal.paid) return undefined;
+    if (!qrModal.open || !qrModal.orderId || qrModal.paid || qrModal.cancelState === 'done') return undefined;
     let active = true;
     const check = async () => {
       try {
@@ -63,7 +67,7 @@ export default function usePayosQrModal(globalMutate) {
       active = false;
       clearInterval(timer);
     };
-  }, [qrModal.open, qrModal.orderId, qrModal.paid, globalMutate]);
+  }, [qrModal.open, qrModal.orderId, qrModal.paid, qrModal.cancelState, globalMutate]);
 
   const handleManualPayCheck = async () => {
     if (!qrModal.orderId) return;
@@ -109,5 +113,29 @@ export default function usePayosQrModal(globalMutate) {
     }
   };
 
-  return { qrModal, setQrModal, handleManualPayCheck, handleConfirmPaid };
+  // Hủy thanh toán chuyển khoản: hủy link PayOS trước (khách hết chuyển được), rồi từ chối đơn để hàng giữ trả về kho.
+  // Cửa hàng chỉ được "từ chối" đơn online chưa xác nhận (không có trạng thái "hủy" cho chủ shop).
+  const askCancel = () => setQrModal((prev) => ({ ...prev, cancelState: 'confirm', cancelError: '' }));
+  const abortCancel = () => setQrModal((prev) => ({ ...prev, cancelState: null, cancelError: '' }));
+  const handleCancelOrder = async () => {
+    if (!qrModal.orderId) return;
+    setQrModal((prev) => ({ ...prev, cancelState: 'working', cancelError: '' }));
+    try {
+      const res = await api(`/payment/payos/cancel/${qrModal.orderId}`, { method: 'POST' });
+      if (res?.paid) {
+        // Khách vừa chuyển khoản xong: không hủy được nữa, chốt đơn như khi nhận tiền
+        setQrModal((prev) => ({ ...prev, cancelState: null, paid: true }));
+        const note = await confirmAfterPaid(qrModal.orderId, 'Khách vừa thanh toán xong nên không hủy được đơn.');
+        setQrModal((prev) => ({ ...prev, checkNotice: note }));
+        return;
+      }
+      await ordersApi.changeStatus(qrModal.orderId, 'REJECTED', 'Hủy thanh toán chuyển khoản');
+      refreshAllOrders(globalMutate);
+      setQrModal((prev) => ({ ...prev, cancelState: 'done' }));
+    } catch (e) {
+      setQrModal((prev) => ({ ...prev, cancelState: 'confirm', cancelError: e?.message || 'Không hủy được đơn, vui lòng thử lại.' }));
+    }
+  };
+
+  return { qrModal, setQrModal, handleManualPayCheck, handleConfirmPaid, askCancel, abortCancel, handleCancelOrder };
 }

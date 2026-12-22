@@ -57,6 +57,7 @@ public class ImageSearchService {
     private final ColorClassifier colors;
     /** Đoán loại hàng (danh mục gốc) trong ảnh khách; null = không dùng. */
     private final Function<float[], TypeClassifier.Guess> types;
+    /** Giới hạn số lượt tìm chạy cùng lúc, vì mỗi lượt chạy mô hình AI rất tốn CPU. */
     private final Semaphore slots;
 
     @Autowired
@@ -90,6 +91,10 @@ public class ImageSearchService {
         return s;
     }
 
+    /**
+     * Tìm sản phẩm từ ảnh khách gửi: kiểm tra ảnh -> giải mã -> mô hình AI đổi ảnh thành vector -> so với vector ảnh sản phẩm
+     * và quyết định câu trả lời ({@link #answer}).
+     */
     public ImageSearchResult search(byte[] upload) {
         if (engine.state() == ImageSearchEngine.State.DISABLED) {
             throw new ApiException(404, "IMAGE_SEARCH_DISABLED", "Tính năng tìm bằng ảnh chưa được bật.");
@@ -113,6 +118,7 @@ public class ImageSearchService {
         ImageEncoder.Vectors vectors;
         boolean acquired = false;
         try {
+            // Chờ tối đa 3 giây để tới lượt; quá thì báo bận thay vì để khách chờ mãi
             acquired = slots.tryAcquire(3, TimeUnit.SECONDS);
             if (!acquired) {
                 throw new ApiException(429, "IMAGE_SEARCH_BUSY", "Hệ thống đang bận, vui lòng thử lại sau vài giây.");
@@ -127,7 +133,9 @@ public class ImageSearchService {
         return answer(vectors);
     }
 
+    /** Từ vector ảnh khách ra kết quả: loại ảnh không phải sản phẩm, xếp hạng, chọn gợi ý, xét ngưỡng điểm rồi xét màu. */
     ImageSearchResult answer(ImageEncoder.Vectors vectors) {
+        // Bước 1: loại ảnh không phải sản phẩm
         // Ảnh không phải sản phẩm (nhân vật hoạt hình, logo...): không trả sản phẩm nào.
         // Thử nghiệm 27/11/2026: ảnh hàng tối đa 0,14; nobi.png / dora.jpg / mulogo.webp >= 0,998.
         TypeClassifier.Guess typeGuess = types == null ? null : types.apply(vectors.original());
@@ -137,6 +145,7 @@ public class ImageSearchService {
                             + "Bạn hãy chụp rõ món đồ cần tìm nhé.",
                     null, null, List.of(), null);
         }
+        // Bước 2: chấm điểm giống cho mọi sản phẩm, xem sản phẩm hạng 1 có đủ ngưỡng không
         List<ProductScore> ranked = engine.index().rank(vectors);
         // Sản phẩm vừa bị ẩn khỏi web (chưa kịp cập nhật chỉ mục) thì bỏ qua
         Map<Integer, ProductRoot> roots = repository.findVisibleProductRoots().stream()
@@ -156,6 +165,7 @@ public class ImageSearchService {
                     sold.isEmpty() ? "Shop chưa bán loại sản phẩm này." : "Hiện shop bán: " + sold + ".",
                     null, null, List.of(), null);
         }
+        // Bước 3: chọn sản phẩm gợi ý
         // Gợi ý chỉ lấy sản phẩm cùng danh mục gốc (chụp dép thì gợi ý dép, không gợi ý áo).
         ProductRoot root = suggestionRoot(best, matched, roots, typeGuess);
         // Loại hàng nằm dưới một danh mục gốc chung (thắt lưng trong "Phụ Kiện"): chỉ gợi ý đúng loại đó
@@ -184,6 +194,7 @@ public class ImageSearchService {
                     null, null, suggestions, category);
         }
 
+        // Bước 4: có mẫu khớp. Điểm ở giữa hai ngưỡng thì chỉ nói "khá giống"; đủ chắc thì mới xét màu và tồn kho
         Map<String, Object> bestCard = cards.get(best.productId());
         List<ColorTotal> totals = colorTotals(shopRepository.findVariants(best.productId()));
         if (best.score() < Math.max(props.getConfidentThreshold(), props.getMatchThreshold())) {
@@ -215,6 +226,7 @@ public class ImageSearchService {
         return isRootType(type, roots) || isSubType(type, roots);
     }
 
+    /** Loại hàng trùng tên một danh mục gốc của shop. */
     private static boolean isRootType(String type, Map<Integer, ProductRoot> roots) {
         String guessed = ProductGroup.fold(type);
         return roots.values().stream().anyMatch(r -> ProductGroup.fold(r.rootCategoryName()).equals(guessed));
@@ -225,6 +237,7 @@ public class ImageSearchService {
         return !isRootType(type, roots) && roots.values().stream().anyMatch(r -> isType(type, r));
     }
 
+    /** Sản phẩm có nằm trong danh mục thuộc loại hàng này không. */
     private static boolean isType(String type, ProductRoot product) {
         String guessed = ProductGroup.fold(type);
         return product.categoryNames().stream().map(ProductGroup::fold)
@@ -255,8 +268,13 @@ public class ImageSearchService {
     /** Tổng tồn kho còn bán được theo từng màu trong DB. family = nhóm màu (null nếu không nhận ra tên màu). */
     record ColorTotal(String color, String family, int stock) {}
 
+    /** Kết luận về màu và tồn kho; colorChecked = có dùng màu AI đoán để kết luận không. */
     record Decision(String status, String message, boolean colorChecked) {}
 
+    /**
+     * Kết luận khi đã chắc shop có mẫu này. Màu đoán đủ tin cậy: AVAILABLE (còn màu đó), OUT_OF_STOCK (hết màu đó) hoặc
+     * COLOR_UNAVAILABLE (không bán màu đó). Màu không đủ tin cậy: chỉ nói chung còn hàng hay hết hàng.
+     */
     static Decision decide(ColorClassifier.Guess guess, List<ColorTotal> totals, double colorConfidence) {
         boolean colorUsable = guess != null
                 && guess.probability() >= colorConfidence
@@ -285,6 +303,7 @@ public class ImageSearchService {
                 + (inStock.isEmpty() ? "." : ". Màu còn hàng: " + inStock + "."), true);
     }
 
+    /** Cộng tồn kho các size theo từng màu ("Đen" và "đen" là một). */
     static List<ColorTotal> colorTotals(List<Map<String, Object>> variants) {
         Map<String, Integer> stockByColor = new LinkedHashMap<>();
         Map<String, String> display = new HashMap<>();
@@ -308,6 +327,7 @@ public class ImageSearchService {
         return list.stream().map(ColorTotal::color).distinct().collect(Collectors.joining(", "));
     }
 
+    /** Dòng đọc từ DB -> thẻ sản phẩm trả cho giao diện. */
     private static Product card(Map<String, Object> row, double score, List<ColorStock> colorStocks) {
         return new Product(
                 ((Number) row.get("productId")).intValue(),

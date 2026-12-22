@@ -12,6 +12,7 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
 
+/** Câu lệnh SQL của bước đặt hàng: khóa khách, đọc tồn kho, ghi bảng orders và order_item. */
 @Repository
 public class CheckoutRepository {
 
@@ -76,6 +77,10 @@ public class CheckoutRepository {
                 minutes, orderId);
     }
 
+    /**
+     * Ghi một dòng vào bảng orders và trả về order_id. COD vào thẳng "Chờ xác nhận"; ONLINE vào "Chờ thanh toán".
+     * Tên khuyến mãi được chép lại (snapshot) để sau này sửa / xóa khuyến mãi thì đơn cũ không đổi theo.
+     */
     public int insertOrder(String orderNumber, int userId,
                            String deliveryName, String deliveryPhone, String deliveryAddress,
                            BigDecimal itemsAmount, BigDecimal shippingFee, BigDecimal totalAmount,

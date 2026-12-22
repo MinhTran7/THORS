@@ -42,6 +42,7 @@ public class DeliveryService {
         this.defaultCarrier = defaultCarrier;
     }
 
+    /** Địa chỉ, link chỉ đường và hình thức giao chọn sẵn cho một đơn; chỉ cửa hàng xem được. */
     public Suggestion suggest(Account actor, int orderId) {
         if (!STORE_ROLES.contains(actor.role()))
             throw new ApiException(403, "ROLE", "Chỉ cửa hàng được xem thông tin giao hàng.");

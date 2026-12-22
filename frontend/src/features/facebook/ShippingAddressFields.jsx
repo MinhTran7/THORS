@@ -3,7 +3,7 @@ import { Autocomplete, Box, TextField, Typography } from '@mui/material';
 import { ExclamationCircleFilled } from '@ant-design/icons';
 
 import { fetchProvinces, fetchWards } from '../cart/vnAddress';
-import { filterByName } from './addressParser';
+import { filterByName, isValidStreet } from './addressParser';
 
 // Màu theo Design System THORS
 const C = {
@@ -42,8 +42,12 @@ const NOT_FOUND_VIEW = {
  * trang thanh toán web. value = { province, ward, street }; province/ward là { code, name } hoặc null.
  * check = kết quả kiểm tra bản đồ { status, precision, loading } do trang cha quản lý.
  */
-export default function ShippingAddressFields({ value, onChange, showErrors, check }) {
+export default function ShippingAddressFields({ value, onChange, showErrors, check, formKey }) {
   const { province, ward, street } = value;
+  // Ô đã rời khỏi (blur) thì báo lỗi ngay dưới ô đó; đổi khách (formKey) thì xóa
+  const [touched, setTouched] = useState({});
+  useEffect(() => setTouched({}), [formKey]);
+  const touch = (field) => setTouched((t) => (t[field] ? t : { ...t, [field]: true }));
   const [provinces, setProvinces] = useState([]);
   const [wards, setWards] = useState([]);
   const [loadingWards, setLoadingWards] = useState(false);
@@ -73,9 +77,10 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
     };
   }, [province?.code]);
 
-  const provinceError = showErrors && !province;
-  const wardError = showErrors && !ward;
-  const streetError = showErrors && String(street ?? '').trim().length < 2;
+  const provinceError = (showErrors || touched.province) && !province;
+  const wardError = (showErrors || touched.ward) && !ward;
+  const streetText = String(street ?? '').trim();
+  const streetError = (showErrors || touched.street) && !isValidStreet(streetText);
 
   const view = !check?.loading && check?.status === 'NOT_FOUND' ? NOT_FOUND_VIEW : null;
 
@@ -94,6 +99,7 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
             options={provinces}
             value={province}
             onChange={(_, next) => onChange({ province: next, ward: null, street })}
+            onBlur={() => touch('province')}
             getOptionLabel={(option) => option?.name ?? ''}
             isOptionEqualToValue={(option, selected) => option.code === selected.code}
             filterOptions={(options, state) => filterByName(options, state.inputValue)}
@@ -124,6 +130,7 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
             disabled={!province}
             loading={loadingWards}
             onChange={(_, next) => onChange({ province, ward: next, street })}
+            onBlur={() => touch('ward')}
             getOptionLabel={(option) => option?.name ?? ''}
             isOptionEqualToValue={(option, selected) => option.code === selected.code}
             filterOptions={(options, state) => filterByName(options, state.inputValue)}
@@ -155,8 +162,15 @@ export default function ShippingAddressFields({ value, onChange, showErrors, che
           placeholder="VD: 12 Lê Lợi / Thôn Đông"
           value={street}
           onChange={(event) => onChange({ province, ward, street: event.target.value })}
+          onBlur={() => touch('street')}
           error={streetError}
-          helperText={streetError ? 'Nhập số nhà, tên đường hoặc thôn/xóm' : ''}
+          helperText={
+            streetError
+              ? streetText.length >= 2
+                ? 'Phải có tên đường hoặc thôn/xóm (không chỉ số / ký hiệu)'
+                : 'Nhập số nhà, tên đường hoặc thôn/xóm'
+              : ''
+          }
           slotProps={{ htmlInput: { maxLength: 150 } }}
           sx={inputSx}
         />

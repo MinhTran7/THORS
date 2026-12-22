@@ -1,5 +1,6 @@
 import { api, post } from 'services/http';
 
+// Ghép tham số thành "?a=1&b=2", bỏ các tham số rỗng
 function query(params = {}) {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {

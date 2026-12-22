@@ -25,7 +25,6 @@ public class AccountMailService {
                   "ADMIN", "Quản trị viên",
                   "OWNER", "Chủ cửa hàng",
                   "FAMILY_MEMBER", "Thành viên gia đình",
-                  "STAFF", "Nhân viên",
                   "CUSTOMER", "Khách hàng");
 
   private final Settings settings;

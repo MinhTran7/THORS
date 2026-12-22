@@ -28,11 +28,13 @@ public class ImageSearchController {
         this.service = service;
     }
 
+    /** GET /status: tính năng đang bật / sẵn sàng chưa, để giao diện hiện nút máy ảnh. */
     @GetMapping("/status")
     public Map<String, Object> status() {
         return service.status();
     }
 
+    /** POST: nhận một ảnh (multipart "image") và trả sản phẩm giống nhất cùng các gợi ý. */
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ImageSearchResult search(@RequestParam("image") MultipartFile image) {
         try {

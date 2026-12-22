@@ -76,14 +76,17 @@ public class MySqlEmbeddingStore implements EmbeddingStore<TextSegment> {
         return entries().stream().anyMatch(e -> types.contains(e.segment().metadata().getString(ChatKnowledgeLoader.TYPE)));
     }
 
+    /** Mã vector "TYPE:key". */
     public static String id(String type, String key) {
         return type + ":" + key;
     }
 
+    /** Đoạn văn kèm metadata type, key theo kiểu của LangChain4j. */
     private static TextSegment segment(String type, String key, String text) {
         return TextSegment.from(text, Metadata.from(ChatKnowledgeLoader.TYPE, type).put(ChatKnowledgeLoader.KEY, key));
     }
 
+    /** Các vector trong bộ nhớ; lần đầu dùng thì nạp từ DB. */
     private List<Entry> entries() {
         List<Entry> all = index;
         if (all == null) {
@@ -166,6 +169,10 @@ public class MySqlEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     // ------------------------------------------------------------------ Tìm
 
+    /**
+     * Tìm các đoạn gần nghĩa nhất với câu hỏi: (1) lọc theo metadata, (2) tính cosine giữa vector câu hỏi và từng vector
+     * trong kho, (3) bỏ đoạn dưới điểm tối thiểu, (4) xếp điểm giảm dần và lấy maxResults đoạn đầu.
+     */
     @Override
     public EmbeddingSearchResult<TextSegment> search(EmbeddingSearchRequest request) {
         float[] q = request.queryEmbedding().vector();

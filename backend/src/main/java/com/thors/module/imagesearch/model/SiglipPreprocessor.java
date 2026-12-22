@@ -13,8 +13,11 @@ import java.awt.image.BufferedImage;
  */
 public final class SiglipPreprocessor {
 
+    /** Kích thước ảnh đầu vào của SigLIP. */
     public static final int SIZE = 224;
+    /** Cạnh tối đa sau bước thu nhỏ đầu tiên. */
     public static final int THUMBNAIL = 768;
+    /** Hệ số a của bộ lọc bicubic, cùng giá trị với Pillow. */
     private static final double BICUBIC_A = -0.5;
 
     private SiglipPreprocessor() {}
@@ -22,6 +25,7 @@ public final class SiglipPreprocessor {
     /** Ảnh RGB dạng 3 kênh 0..255 (R, G, B), mỗi kênh width*height điểm theo hàng. */
     public record Pixels(int width, int height, int[][] channels) {
 
+        /** Ảnh Java -> ba mảng kênh R, G, B. */
         public static Pixels of(BufferedImage image) {
             int w = image.getWidth();
             int h = image.getHeight();
@@ -53,6 +57,7 @@ public final class SiglipPreprocessor {
     public enum Filter {
         BICUBIC(2.0), LANCZOS(3.0);
 
+        /** Bán kính bộ lọc: số điểm ảnh mỗi bên được dùng để tính một điểm mới. */
         final double support;
 
         Filter(double support) {
@@ -110,6 +115,7 @@ public final class SiglipPreprocessor {
         return new int[] {x, y};
     }
 
+    /** Làm tròn lên hoặc xuống, chọn số giữ tỉ lệ ảnh gần đúng nhất. */
     private static int roundAspect(double number, java.util.function.IntToDoubleFunction key) {
         int lo = (int) Math.floor(number);
         int hi = (int) Math.ceil(number);
@@ -147,11 +153,13 @@ public final class SiglipPreprocessor {
         return dst;
     }
 
+    /** Làm tròn và giới hạn về 0..255. */
     private static int clip8(double v) {
         long r = Math.round(v);
         return (int) Math.max(0, Math.min(255, r));
     }
 
+    /** Trọng số bicubic của một điểm cách tâm x (bằng 0 khi x >= 2). */
     static double bicubic(double x) {
         x = Math.abs(x);
         if (x < 1.0) {
@@ -171,6 +179,7 @@ public final class SiglipPreprocessor {
         return 0.0;
     }
 
+    /** sin(pi x) / (pi x). */
     private static double sinc(double x) {
         if (x == 0.0) {
             return 1.0;
@@ -193,6 +202,10 @@ public final class SiglipPreprocessor {
             return of(inSize, outSize, Filter.BICUBIC);
         }
 
+        /**
+         * Với mỗi điểm đầu ra: tìm tâm tương ứng trên ảnh gốc, lấy các điểm trong bán kính bộ lọc và tính trọng số (tổng = 1).
+         * Khi thu nhỏ, bán kính nới theo tỉ lệ thu nên mọi điểm gốc đều góp phần, ảnh không bị răng cưa.
+         */
         static Kernel of(int inSize, int outSize, Filter filter) {
             double scale = (double) inSize / outSize;
             double filterScale = Math.max(scale, 1.0);

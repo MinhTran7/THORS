@@ -50,6 +50,7 @@ public class ChatWeather {
         return best;
     }
 
+    /** Rút gọn dữ liệu Open-Meteo thành thời tiết hiện tại và dự báo từng ngày cho mô hình đọc. */
     ObjectNode summary(String name, JsonNode data) {
         ObjectNode out = json.createObjectNode().put("city", name);
         JsonNode now = data.path("current");
@@ -87,6 +88,7 @@ public class ChatWeather {
         };
     }
 
+    /** Gọi Open-Meteo và đọc JSON; lỗi thì ném IllegalStateException. */
     private JsonNode get(String url) {
         try {
             HttpResponse<byte[]> r = http.send(

@@ -31,10 +31,12 @@ import org.springframework.web.multipart.MultipartFile;
  */
 @Service
 public class DeliveryProofService {
+    // Giới hạn ảnh minh chứng: số ảnh, dung lượng mỗi ảnh (5 MB), độ dài ghi chú và thư mục trên Cloudinary
     static final int MAX_IMAGES = 3;
     static final long MAX_BYTES = 5 * 1024 * 1024;
     static final int MAX_NOTE = 255;
     static final String FOLDER = "thors/delivery-proofs";
+    /** Số điểm ảnh tối đa: ảnh nén nhỏ nhưng bung ra rất lớn có thể làm hết bộ nhớ máy chủ. */
     private static final long MAX_PIXELS = 20_000_000;
     private static final Logger log = LoggerFactory.getLogger(DeliveryProofService.class);
 
@@ -116,6 +118,7 @@ public class DeliveryProofService {
         return result;
     }
 
+    /** Kiểm tra số lượng, dung lượng và nội dung từng ảnh, trả về dữ liệu ảnh. */
     private static List<byte[]> readImages(List<MultipartFile> images) {
         List<MultipartFile> present =
                 images == null ? List.of() : images.stream().filter(f -> f != null && !f.isEmpty()).toList();
@@ -159,6 +162,7 @@ public class DeliveryProofService {
         }
     }
 
+    /** Đẩy một ảnh lên Cloudinary (tên ngẫu nhiên, không ghi đè) và trả về đường dẫn https. */
     private String upload(int orderId, byte[] bytes) {
         Map<?, ?> result;
         try {

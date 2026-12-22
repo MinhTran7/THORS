@@ -24,11 +24,13 @@ const DEFAULT_SIZE = { width: 360, height: 520 };
 const MIN_SIZE = { width: 320, height: 380 };
 const MARGIN = 48; // chừa 24px mỗi bên màn hình
 
+// Giữ kích thước khung chat không nhỏ quá mức tối thiểu và không vượt màn hình
 const clampSize = ({ width, height }) => ({
   width: Math.round(Math.max(MIN_SIZE.width, Math.min(width, window.innerWidth - MARGIN))),
   height: Math.round(Math.max(MIN_SIZE.height, Math.min(height, window.innerHeight - MARGIN)))
 });
 
+// Kích thước khách đã chọn lần trước
 const savedSize = () => {
   try {
     const s = JSON.parse(localStorage.getItem(SIZE_KEY));
@@ -39,6 +41,7 @@ const savedSize = () => {
   return DEFAULT_SIZE;
 };
 
+// Nhớ kích thước khung chat trên trình duyệt này
 const saveSize = (size) => {
   try {
     localStorage.setItem(SIZE_KEY, JSON.stringify(size));

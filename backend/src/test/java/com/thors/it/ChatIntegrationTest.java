@@ -17,6 +17,7 @@ import com.thors.module.chat.service.ChatBot;
 import com.thors.module.chat.service.ChatBotAccess;
 import com.thors.module.chat.service.ChatImageSearch;
 import com.thors.module.chat.service.ChatKnowledge;
+import com.thors.module.chat.service.ChatShopping;
 import com.thors.module.imagesearch.service.ImageSearchResult;
 import com.thors.module.order.client.GhnClient;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -58,7 +59,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
 
 /**
- * Integration test tab "Chat" (IT-CHAT-01..23) của Report-5.2_Integration Test: ChatController ↔ ChatService ↔
+ * Integration test tab "Chat" (IT-CHAT-01..24) của Report-5.2_Integration Test: ChatController ↔ ChatService ↔
  * ChatAutoReply / ChatBot (AiServices thật của LangChain4j + ChatTools thật) ↔ ChatKnowledge / MySqlEmbeddingStore ↔
  * ChatRepository ↔ DB.
  *
@@ -273,6 +274,7 @@ class ChatIntegrationTest extends IntegrationTestBase {
     @Autowired FakeImageSearch imageSearch;
     @Autowired ChatBot bot;
     @Autowired ChatKnowledge knowledge;
+    @Autowired ChatShopping shopping;
 
     Account owner;
     Account family;
@@ -449,6 +451,10 @@ class ChatIntegrationTest extends IntegrationTestBase {
         assertEquals("FAQ", pair.get(1).path("side").asText());
         assertTrue(pair.get(1).path("body").asText().contains("ORD-IT-601: đang được giao đến bạn (Giao Hàng Nhanh, mã vận đơn GHN601)"),
                 pair.get(1).toString());
+        Integer orderId = db.queryForObject("SELECT order_id FROM orders WHERE order_number = 'ORD-IT-601'", Integer.class);
+        assertEquals(1, pair.get(1).path("mentionedOrders").size());
+        assertEquals(orderId, pair.get(1).path("mentionedOrders").get(0).path("id").asInt(), "Kèm thẻ đơn được nhắc");
+        assertEquals("SHIPPING", pair.get(1).path("mentionedOrders").get(0).path("status").asText());
     }
 
     @Test
@@ -622,6 +628,8 @@ class ChatIntegrationTest extends IntegrationTestBase {
         String second = answers.get(1);
         assertTrue(second.contains("Không tìm thấy đơn ORD-IT-17B trong các đơn của bạn"), second);
         assertFalse(second.contains("GHN17B") || second.contains("đang giao"), second);
+        for (JsonNode m : thread(s))
+            assertFalse(m.path("mentionedOrders").toString().contains("ORD-IT-17B"), "Đơn của khách khác không được gắn link / thẻ: " + m);
     }
 
     @Test
@@ -745,5 +753,50 @@ class ChatIntegrationTest extends IntegrationTestBase {
         say(s, "Vậy à shop");
         ChatBotAccess.drain(bot);
         assertEquals(List.of("CUSTOMER", "BOT", "BOT", "CUSTOMER", "BOT"), sides(customer.id()), "Hỏi tiếp không gửi lại thẻ");
+    }
+
+    int promotion(String name, String scope, int percent, int minOrder) {
+        var now = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        return insert("INSERT INTO promotion (name, discount_type, discount_value, min_order_value, apply_scope, start_date,"
+                        + " end_date, status, created_by) VALUES (?, 'PERCENT', ?, ?, ?, ?, ?, 'ACTIVE', ?)",
+                name, percent, minOrder, scope, now.minusDays(1), now.plusDays(5), owner.id());
+    }
+
+    @Test
+    @DisplayName("IT-CHAT-24: Trợ lý đọc khuyến mãi, giỏ hàng và yêu cầu trả hàng của chính khách")
+    void itChat24() throws Exception {
+        int sale = promotion("Sale áo thun", "PRODUCT", 10, 0);
+        db.update("INSERT INTO promotion_product (promotion_id, product_id) VALUES (?, ?)", sale, whiteTee);
+        promotion("GIAM20", "ORDER", 20, 200_000);
+        promotion("DONLON", "ORDER", 30, 500_000);
+        insert("INSERT INTO cart_item (user_id, detail_id, quantity) VALUES (?, ?, 2)", customer.id(), whiteTeeDetail);
+
+        JsonNode promos = shopping.promotions(customer.id());
+        assertEquals(2, promos.path("vouchers").size(), promos.toString());
+        JsonNode onSale = promos.path("product_sales").get(0).path("products").get(0);
+        assertEquals("135.000 ₫", onSale.path("price_from").asText());
+        assertEquals("150.000 ₫", onSale.path("original_price_from").asText());
+
+        JsonNode cart = shopping.cart(customer.id());
+        assertEquals("270.000 ₫", cart.path("subtotal").asText(), cart.toString());
+        for (JsonNode v : cart.path("vouchers")) {
+            if ("GIAM20".equals(v.path("name").asText())) assertEquals("54.000 ₫", v.path("saves").asText());
+            else assertEquals("230.000 ₫", v.path("need_more").asText());
+        }
+        assertTrue(shopping.cart(customerB.id()).path("items").isEmpty(), "Không thấy giỏ của khách khác");
+
+        int order = order(customer, "ORD-IT-24", "DELIVERED", null);
+        int item = count("SELECT order_item_id FROM order_item WHERE order_id = ?", order);
+        int rr = insert("INSERT INTO return_request (order_id, request_type, reason, status, created_by, requested_at)"
+                + " VALUES (?, 'RETURN', 'Chật', 'APPROVED', ?, ?)", order, customer.id(), java.time.LocalDateTime.now());
+        insert("INSERT INTO return_request_item (return_request_id, order_item_id, quantity_returned, refund_amount)"
+                + " VALUES (?, ?, 1, 150000)", rr, item);
+        JsonNode mine = shopping.returns(customer.id()).path("returns");
+        assertEquals(1, mine.size());
+        assertEquals("ORD-IT-24", mine.get(0).path("order_number").asText());
+        assertEquals("Cửa hàng đã duyệt", mine.get(0).path("status").asText());
+        assertTrue(mine.get(0).path("next_step").asText().contains("mã vận đơn"));
+        assertFalse(mine.get(0).has("refunded"), "Chưa hoàn tất thì không nói đã hoàn tiền");
+        assertTrue(shopping.returns(customerB.id()).path("returns").isEmpty(), "Không thấy phiếu của khách khác");
     }
 }

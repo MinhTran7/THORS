@@ -37,6 +37,7 @@ function requirementsFor(value) {
   ];
 }
 
+// Trang Đổi mật khẩu; cũng là nơi tài khoản được cấp sẵn bắt buộc đổi mật khẩu ở lần đăng nhập đầu
 export default function ChangePasswordPage() {
   useCrumbs(['Hồ sơ', 'Đổi mật khẩu']);
   const { account, logout } = useAuth();
@@ -66,6 +67,7 @@ export default function ChangePasswordPage() {
     }
   });
 
+  // Chủ shop quên mật khẩu hiện tại: gửi yêu cầu để Admin đặt lại
   async function sendResetRequest() {
     setRequest({ status: 'sending', message: '' });
     try {

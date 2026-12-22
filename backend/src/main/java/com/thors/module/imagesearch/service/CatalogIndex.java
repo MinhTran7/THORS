@@ -29,6 +29,7 @@ import java.util.function.Function;
  */
 public final class CatalogIndex {
 
+    /** Dấu nhận biết và phiên bản định dạng của file vector. */
     private static final String MAGIC = "THORS-IMAGE-INDEX-2";
 
     /** Vector của một ảnh sản phẩm. */
@@ -40,6 +41,7 @@ public final class CatalogIndex {
      */
     public record ProductScore(int productId, double score) {}
 
+    /** Mã ảnh -> vector. Cập nhật thì thay cả map nên lượt tìm đang chạy không bị ảnh hưởng, không cần khóa. */
     private volatile Map<Long, Entry> entries = Map.of();
 
     public int size() {
@@ -88,6 +90,7 @@ public final class CatalogIndex {
     public List<ProductScore> rank(Vectors query) {
         Map<Integer, Double> bestOriginal = new HashMap<>();
         Map<Integer, Double> bestCutout = new HashMap<>();
+        // Một sản phẩm có nhiều ảnh: lấy ảnh giống nhất. Vector đã chuẩn hóa nên tích vô hướng chính là cosine
         for (Entry e : entries.values()) {
             bestOriginal.merge(e.productId(), ImageEncoder.dot(query.original(), e.vector()), Math::max);
             if (query.cutout() != null && e.cutout() != null) {

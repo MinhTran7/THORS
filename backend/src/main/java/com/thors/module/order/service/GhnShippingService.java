@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 public class GhnShippingService {
     private static final Logger log = LoggerFactory.getLogger(GhnShippingService.class);
     public static final String CARRIER = "GHN";
+    /** Cân nặng tối đa một vận đơn (gram). */
     private static final int MAX_WEIGHT_G = 50_000;
 
     private final GhnClient ghn;
@@ -43,6 +44,7 @@ public class GhnShippingService {
      * @param wardId Phường/Xã theo danh mục mới của GHN Owner chọn (phải thuộc tỉnh đã chọn)
      */
     public Created ship(int orderId, String from, Integer weightG, Integer provinceId, Integer wardId) {
+        // Bước 1: kiểm tra thông tin người nhận và địa chỉ theo danh mục GHN
         ShipInput in =
                 orders.findShipInput(orderId)
                         .orElseThrow(() -> new ApiException(404, "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
@@ -66,6 +68,7 @@ public class GhnShippingService {
                         .orElseThrow(() -> new ApiException(400, "GHN_ADDRESS", "Phường/Xã không thuộc Tỉnh/Thành đã chọn."))
                         .name();
 
+        // Bước 2: cân nặng, tiền thu hộ và danh sách hàng
         int weight = weightG != null ? weightG : in.weightG() != null ? in.weightG() : defaultWeightG;
         if (weight <= 0 || weight > MAX_WEIGHT_G)
             throw new ApiException(400, "GHN_WEIGHT", "Cân nặng phải từ 1 đến " + MAX_WEIGHT_G + " gram.");
@@ -76,10 +79,12 @@ public class GhnShippingService {
         var lines = orders.shipItems(orderId);
         if (lines.isEmpty()) throw new ApiException(400, "GHN_ITEMS", "Đơn không có sản phẩm nào.");
         int totalQty = lines.stream().mapToInt(OrderRepository.ShipItem::quantity).sum();
+        // GHN cần cân nặng từng món: chia đều tổng cân nặng cho số món
         int perUnit = Math.max(1, weight / Math.max(1, totalQty));
         List<Item> items =
                 lines.stream().map(l -> new Item(l.name(), l.code(), l.quantity(), l.price(), perUnit)).toList();
 
+        // Bước 3: gọi GHN tạo vận đơn thật
         Created created =
                 ghn.create(
                         new CreateRequest(
@@ -94,6 +99,8 @@ public class GhnShippingService {
                                 "Đơn " + in.orderNumber(),
                                 items));
 
+        // Bước 4: lưu mã vận đơn vào đơn. GHN nằm ngoài DB nên transaction không tự hoàn tác được vận đơn đã tạo;
+        // lưu không được thì phải tự gọi GHN hủy.
         boolean saved;
         try {
             saved =
@@ -111,6 +118,7 @@ public class GhnShippingService {
         return created;
     }
 
+    /** Hủy vận đơn vừa tạo; hủy lỗi chỉ ghi log để người dùng vẫn thấy lỗi gốc. */
     private void cancelQuietly(String orderCode) {
         try {
             ghn.cancel(orderCode);

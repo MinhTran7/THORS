@@ -3,10 +3,14 @@ package com.thors.module.order.dto;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * Dữ liệu trang Đặt hàng gửi lên khi khách bấm "Đặt hàng". Không có giá sản phẩm hay tổng tiền: backend tự tính.
+ * Địa chỉ: gửi shippingAddressId hoặc shippingAddress. Hàng: gửi cartItemIds hoặc items (không gửi cả hai).
+ */
 public record CreateOrderRequest(
         Integer shippingAddressId,          // khi chọn địa chỉ đã lưu
         ShippingAddressInput shippingAddress, // khi không lưu địa chỉ mới
-        String paymentMethod,               // "COD" | "BANK"
+        String paymentMethod,               // "COD" | "ONLINE"
         String note,
         List<Integer> cartItemIds,          // mua từ giỏ hàng
         List<Item> items,                   // "Mua ngay"
@@ -27,6 +31,7 @@ public record CreateOrderRequest(
         this(shippingAddressId, shippingAddress, paymentMethod, note, cartItemIds, items, promotionId, requestId, null);
     }
 
+    /** Địa chỉ nhận nhập mới, theo địa giới 2 cấp (Tỉnh/Thành, Phường/Xã). */
     public record ShippingAddressInput(
             String recipientName,
             String phone,
@@ -34,5 +39,6 @@ public record CreateOrderRequest(
             String wardName,
             String addressDetail) {}
 
+    /** Một món "Mua ngay": biến thể (màu + size) và số lượng. */
     public record Item(Integer productVariantId, Integer quantity) {}
 }

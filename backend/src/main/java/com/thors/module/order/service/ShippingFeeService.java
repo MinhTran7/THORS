@@ -43,6 +43,7 @@ public class ShippingFeeService {
     /** Trong bán kính tự giao: cửa hàng tự giao, miễn phí. */
     public static final String SOURCE_SELF = "SELF";
 
+    /** Thời gian nhớ phí lấy được từ GHN (30 phút) và phí mặc định (2 phút). */
     static final long GHN_TTL_MILLIS = 30 * 60 * 1000L;
     static final long DEFAULT_TTL_MILLIS = 2 * 60 * 1000L;
 
@@ -53,6 +54,7 @@ public class ShippingFeeService {
      */
     public record Quote(BigDecimal fee, String source, Double distanceKm, double freeRadiusKm) {}
 
+    /** Phí đã nhớ của một Phường/Xã và thời điểm hết hạn. */
     private record Cached(BigDecimal fee, String source, long expiresAt) {}
 
     private final GhnClient ghn;
@@ -94,10 +96,12 @@ public class ShippingFeeService {
         if (blank(provinceName) || blank(wardName)) {
             throw new IllegalArgumentException("Vui lòng chọn địa chỉ nhận hàng để tính phí vận chuyển.");
         }
+        // Ở gần (quãng đường trong bán kính tự giao): miễn phí, không cần hỏi GHN
         Double distanceKm = roadDistanceKm(provinceName.trim(), wardName.trim(), addressDetail);
         if (distanceKm != null && distanceKm <= selfRadiusKm) {
             return new Quote(BigDecimal.ZERO, SOURCE_SELF, distanceKm, selfRadiusKm);
         }
+        // Ở xa hoặc không xác định được vị trí: phí GHN (GHN lỗi thì phí mặc định)
         Cached c = carrierFee(provinceName, wardName);
         return new Quote(c.fee(), c.source(), distanceKm, selfRadiusKm);
     }
@@ -199,6 +203,7 @@ public class ShippingFeeService {
         }
     }
 
+    /** Tên đúng theo danh mục GHN của một mã tỉnh / phường. */
     private static String nameOf(List<Area> areas, String id) {
         return areas.stream()
                 .filter(a -> a.id().equals(id))
@@ -207,6 +212,7 @@ public class ShippingFeeService {
                 .orElseThrow(() -> new IllegalStateException("Không thấy mục " + id + " trong danh mục GHN"));
     }
 
+    /** Chuẩn hóa tên làm khóa bộ nhớ tạm (chữ thường, gộp khoảng trắng). */
     private static String key(String s) {
         return s.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
     }

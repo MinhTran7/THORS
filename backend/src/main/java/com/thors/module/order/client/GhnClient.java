@@ -33,6 +33,7 @@ import org.springframework.web.client.RestTemplate;
 @Component
 public class GhnClient {
     private static final Logger log = LoggerFactory.getLogger(GhnClient.class);
+    /** Nhận ra câu báo lỗi có dấu tiếng Việt (mới hiện cho người dùng). */
     private static final java.util.regex.Pattern VIETNAMESE = java.util.regex.Pattern.compile(
             "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
@@ -61,6 +62,7 @@ public class GhnClient {
 
     /** Một mục trong danh mục địa chỉ mới (tỉnh hoặc phường/xã); aliases là các tên gọi khác. */
     public record Area(String id, String name, @JsonIgnore List<String> aliases) {
+        /** text có phải tên (hoặc tên gọi khác) của mục này không, không phân biệt dấu và hoa thường. */
         boolean matches(String text) {
             String t = norm(text);
             if (t.isEmpty()) return false;
@@ -96,6 +98,7 @@ public class GhnClient {
         return !a.isEmpty() && !a.matches("\\d+") && a.equals(b);
     }
 
+    /** Cho các thao tác của cửa hàng (tạo, hủy, tra vận đơn): chờ tối đa 15 giây. */
     private final RestTemplate http;
     /** Cho các lần gọi khách đang chờ trên trang (tính phí ship): chờ tối đa vài giây. */
     private final RestTemplate quickHttp;
@@ -137,6 +140,7 @@ public class GhnClient {
         if (!isConfigured()) log.info("Chưa cấu hình GHN_TOKEN / GHN_SHOP_ID: chưa gửi được vận đơn GHN");
     }
 
+    /** Đã khai báo token và mã shop GHN chưa; chưa có thì các tính năng GHN tự tắt. */
     public boolean isConfigured() {
         return !token.isEmpty() && !shopId.isEmpty();
     }
@@ -252,6 +256,7 @@ public class GhnClient {
         return fee;
     }
 
+    /** Dữ liệu JSON theo định dạng GHN; tính phí và tạo vận đơn dùng chung nên phí báo trước khớp với vận đơn thật. */
     private Map<String, Object> shipmentBody(CreateRequest r) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("payment_type_id", 1); // shop trả phí GHN; phí khách trả đã nằm trong tổng tiền đơn
@@ -287,6 +292,7 @@ public class GhnClient {
     /** Trạng thái hiện tại của vận đơn trên GHN, thời điểm cập nhật (chuỗi ISO) và lý do (có thể null). */
     public record Tracking(String status, String updatedAt, String reason) {}
 
+    /** Hỏi GHN trạng thái hiện tại của một vận đơn (GHN: POST /v2/shipping-order/detail). */
     public Tracking detail(String orderCode) {
         JsonNode data = call(HttpMethod.POST, "/v2/shipping-order/detail", Map.of("order_code", orderCode), true);
         String status = data.path("status").asText("");
@@ -335,6 +341,7 @@ public class GhnClient {
         return call(http, method, path, body, withShop);
     }
 
+    /** Nơi duy nhất gọi HTTP tới GHN: gắn token, đổi mọi kiểu lỗi (mạng, HTTP, mã lỗi GHN) thành ApiException. */
     private JsonNode call(RestTemplate http, HttpMethod method, String path, Object body, boolean withShop) {
         if (token.isEmpty())
             throw new ApiException(503, "GHN_NOT_CONFIGURED", "Chưa cấu hình GHN (thiếu GHN_TOKEN).");
