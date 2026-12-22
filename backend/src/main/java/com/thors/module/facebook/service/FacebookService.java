@@ -290,7 +290,10 @@ public class FacebookService {
                         continue;
 
                     String senderPsid = String.valueOf(sender.get("id"));
-                    String text = message.get("text") != null ? String.valueOf(message.get("text")) : "";
+                    String rawText = message.get("text") != null ? String.valueOf(message.get("text")) : "";
+                    // Khách gửi riêng một link: Facebook để link trong attachments (type "fallback"), text trống
+                    String webhookLink = rawText.isBlank() ? webhookLinkUrl(message) : null;
+                    String text = webhookLink != null ? webhookLink : rawText;
                     String mid = message.get("mid") != null ? String.valueOf(message.get("mid"))
                             : UUID.randomUUID().toString();
 
@@ -624,7 +627,8 @@ public class FacebookService {
                     String msgUrl = "https://graph.facebook.com/v21.0/" + convId
                             // sticker: link ảnh nhãn dán; attachments: ảnh khách / shop gửi (image_data.url)
                             // Dấu { } phải mã hoá sẵn (%7B %7D) và gửi dạng URI: getForObject(String) coi {…} là biến mẫu -> lỗi
-                            + "/messages?fields=id,created_time,from,message,sticker,attachments%7Bimage_data,mime_type,file_url%7D"
+                            // shares: link khách gửi riêng (không kèm chữ) nằm ở đây, trường message để trống
+                            + "/messages?fields=id,created_time,from,message,sticker,attachments%7Bimage_data,mime_type,file_url%7D,shares%7Blink%7D"
                             + "&limit=50&access_token=" + pageToken;
                     Map<String, Object> msgResp = restTemplate.getForObject(java.net.URI.create(msgUrl), Map.class);
                     if (msgResp != null && msgResp.containsKey("data")) {
@@ -643,10 +647,20 @@ public class FacebookService {
                                                 .filter(r -> mid.equals(r.get("mid")) && r.get("imageUrl") == null)
                                                 .forEach(r -> r.put("imageUrl", img));
                                     }
+                                    // Tin link đã lưu trước đây với chữ trống: bổ sung link
+                                    String sharedLink = graphShareLink(m);
+                                    if (sharedLink != null) {
+                                        recentMessages.stream()
+                                                .filter(r -> mid.equals(r.get("mid"))
+                                                        && (r.get("text") == null || String.valueOf(r.get("text")).isBlank()))
+                                                .forEach(r -> r.put("text", sharedLink));
+                                    }
                                     continue;
                                 }
 
-                                String text = m.get("message") != null ? String.valueOf(m.get("message")) : "";
+                                String rawText = m.get("message") != null ? String.valueOf(m.get("message")) : "";
+                                String sharedLink = rawText.isBlank() ? graphShareLink(m) : null;
+                                String text = sharedLink != null ? sharedLink : rawText;
                                 Map<String, Object> fromObj = (Map<String, Object>) m.get("from");
                                 String fromId = fromObj != null ? String.valueOf(fromObj.get("id")) : "";
                                 boolean isShop = pageId != null && pageId.equals(fromId);
@@ -739,6 +753,42 @@ public class FacebookService {
             }
         }
         return null;
+    }
+
+    /**
+     * Link khách gửi qua webhook: message.attachments[] type "fallback", link ở payload.url. null nếu không có.
+     */
+    static String webhookLinkUrl(Map<String, Object> message) {
+        if (message == null || !(message.get("attachments") instanceof List<?> list)) return null;
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> att) || !"fallback".equals(String.valueOf(att.get("type")))) continue;
+            if (att.get("payload") instanceof Map<?, ?> payload && payload.get("url") != null) {
+                String url = String.valueOf(payload.get("url"));
+                if (url.startsWith("http")) return url;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Link khách gửi, lấy qua Graph API: shares.data[].link. null nếu không có.
+     */
+    static String graphShareLink(Map<String, Object> m) {
+        if (m == null || !(m.get("shares") instanceof Map<?, ?> shares) || !(shares.get("data") instanceof List<?> data)) {
+            return null;
+        }
+        boolean hiddenShare = false;
+        for (Object item : data) {
+            if (!(item instanceof Map<?, ?> share)) continue;
+            if (share.get("link") != null) {
+                String link = String.valueOf(share.get("link"));
+                if (link.startsWith("http")) return link;
+            }
+            hiddenShare = true;
+        }
+        // Facebook chặn không trả link (bài viết / reel / link một số trang: chỉ có name "File đính kèm không hiển thị"):
+        // vẫn hiện một dòng báo để nhân viên mở Messenger xem, thay vì mất hẳn tin
+        return hiddenShare ? "📎 Khách đã gửi một link / file đính kèm mà Facebook không cho xem tại đây, vui lòng mở Messenger để xem." : null;
     }
 
     /**

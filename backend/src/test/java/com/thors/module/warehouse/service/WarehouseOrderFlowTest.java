@@ -31,7 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class WarehouseOrderFlowTest {
     private static final Account OWNER = account(1, "OWNER");
     private static final Account FAMILY = account(2, "FAMILY_MEMBER");
-    private static final Account STAFF = account(3, "STAFF");
+    private static final Account CUSTOMER = account(3, "CUSTOMER");
 
     private EmbeddedDatabase database;
     private JdbcTemplate db;
@@ -460,9 +460,9 @@ class WarehouseOrderFlowTest {
 
     @Test
     void permissionsAreEnforcedInBackend() {
-        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.create(STAFF,
+        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.create(CUSTOMER,
                 new Document("PURCHASE_ORDER", null, "A", null, List.of(new Line(1, 1, BigDecimal.ONE, null))))).code);
-        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> orders.list(STAFF, null, null, null, null, 0, 20)).code);
+        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> orders.list(CUSTOMER, null, null, null, null, 0, 20)).code);
         int po = confirmedOrder("A", 1, 10, 50000);
         int mine = receipt(FAMILY, po, 1, 4);
         run(() -> docs.submit(FAMILY, mine));
@@ -788,7 +788,7 @@ class WarehouseOrderFlowTest {
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.confirm(FAMILY, ret, null)).code);
         int other = returnDoc(OWNER, r, 1, "x");
         assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.submit(FAMILY, other)).code, "only own drafts");
-        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.create(STAFF, new Document("SUPPLIER_RETURN", r, null, "x",
+        assertEquals("WAREHOUSE_FORBIDDEN", fails(() -> docs.create(CUSTOMER, new Document("SUPPLIER_RETURN", r, null, "x",
                 List.of(new Line(1, 1, BigDecimal.valueOf(50000), line(r, 1)))))).code);
         assertEquals(10, stock(1));
         run(() -> docs.approve(OWNER, ret));

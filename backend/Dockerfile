@@ -1,4 +1,4 @@
-# Backend THORS chạy bằng Docker (máy ảo Oracle, xem DEPLOY.md và deploy/oracle/docker-compose.yml).
+# Backend THORS chạy bằng Docker (trên VPS, xem DEPLOY.md và deploy/oracle/docker-compose.yml).
 
 # --- Bước 1: build file JAR ---
 FROM maven:3.9-eclipse-temurin-17 AS build

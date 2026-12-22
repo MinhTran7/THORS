@@ -187,7 +187,7 @@ Hóa đơn gắn đơn bán; chưa có module xuất hóa đơn.
 | `order_id` | int NOT NULL COMMENT 'Quan hệ 1-1 với đơn hàng' |
 | `invoice_number` | varchar(30) NOT NULL COMMENT 'Index (tra cứu theo mã)' |
 | `issued_at` | datetime NOT NULL DEFAULT CURRENT_TIMESTAMP |
-| `issued_by` | int DEFAULT NULL COMMENT 'NULL nếu hệ thống phát hành; Staff chỉ tạo cho giao dịch tại quầy theo quyền' |
+| `issued_by` | int DEFAULT NULL COMMENT 'NULL nếu hệ thống phát hành; Owner/Family Member chỉ tạo cho giao dịch tại quầy theo quyền' |
 | `issuer_type` | varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'USER / SYSTEM' |
 
 **Khóa/index/ràng buộc trong dump:**
@@ -271,7 +271,7 @@ CONSTRAINT `ck_order_item_3` CHECK ((`reserved_quantity` between 0 and `quantity
 | `order_status` | varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'AWAITING_PAYMENT / PENDING_CONFIRMATION / AWAITING_PICKUP / SHIPPING / DELIVERED / COMPLETED / CANCELLED / REJECTED / EXPIRED' |
 | `payment_expires_at` | datetime DEFAULT NULL COMMENT 'Hạn trả tiền online; hạn giữ tạm ở stock_hold_expires_at, PAID không tự hết hạn.' |
 | `total_amount` | decimal(12,0) NOT NULL |
-| `created_by` | int NOT NULL COMMENT 'Online: khách hàng; tại quầy: Owner/Family/Staff theo quyền bán hàng' |
+| `created_by` | int NOT NULL COMMENT 'Online: khách hàng; tại quầy: Owner/Family theo quyền bán hàng' |
 | `confirmed_by` | int DEFAULT NULL COMMENT 'Chỉ OWNER được xác nhận cả đơn online và tại quầy' |
 | `confirmed_at` | datetime DEFAULT NULL COMMENT 'Mốc xác nhận thành công' |
 | `stock_deducted_at` | datetime DEFAULT NULL COMMENT 'Đánh dấu đã trừ tồn; không trừ lần hai khi đổi trạng thái hoặc callback' |
@@ -623,19 +623,19 @@ CONSTRAINT `ck_return_request_item_6` CHECK ((`quantity_restocked` <= `quantity_
 
 ## role
 
-Năm vai trò ADMIN/OWNER/FAMILY_MEMBER/STAFF/CUSTOMER.
+Bốn vai trò ADMIN/OWNER/FAMILY_MEMBER/CUSTOMER.
 
 | Cột | Định nghĩa trong dump |
 |---|---|
 | `role_id` | int NOT NULL AUTO_INCREMENT |
-| `role_name` | varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Giá trị cố định: ADMIN, OWNER, FAMILY_MEMBER, STAFF, CUSTOMER. Guest không có tài khoản.' |
+| `role_name` | varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Giá trị cố định: ADMIN, OWNER, FAMILY_MEMBER, CUSTOMER. Guest không có tài khoản.' |
 
 **Khóa/index/ràng buộc trong dump:**
 
 ```sql
 PRIMARY KEY (`role_id`)
 UNIQUE KEY `uq_role_1` (`role_name`)
-CONSTRAINT `ck_role_1` CHECK ((`role_name` in (_utf8mb4'ADMIN',_utf8mb4'OWNER',_utf8mb4'FAMILY_MEMBER',_utf8mb4'STAFF',_utf8mb4'CUSTOMER')))
+CONSTRAINT `ck_role_1` CHECK ((`role_name` in (_utf8mb4'ADMIN',_utf8mb4'OWNER',_utf8mb4'FAMILY_MEMBER',_utf8mb4'CUSTOMER')))
 ```
 
 ## shelf_level

@@ -135,6 +135,9 @@ export default function FacebookPOSPage() {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [variants, setVariants] = useState([]);
   const [loadingVariants, setLoadingVariants] = useState(false);
+  // Gửi ngay hóa đơn nháp đang chờ (thêm / bớt / xóa món chỉ gửi sau 0,4 giây) rồi mới hỏi server số "có thể bán":
+  // không thì vừa xóa món đã mở lại sản phẩm, server vẫn đang giữ số cũ nên báo nhầm "Hết hàng". Gán ở dưới flushDraft.
+  const syncDraftRef = useRef(() => Promise.resolve());
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [cart, setCart] = useState([]);
   // Khách đang sở hữu `cart` ở lần render này (đổi khách thì cart cập nhật trễ 1 nhịp so với selectedPsid)
@@ -336,7 +339,9 @@ export default function FacebookPOSPage() {
     setVariants([]);
     setSelectedVariant(null);
     setLoadingVariants(true);
-    Promise.all([getProductById(pid), api(`/sales/in-store/prices/${pid}`).catch(() => ({}))])
+    syncDraftRef
+      .current()
+      .then(() => Promise.all([getProductById(pid), api(`/sales/in-store/prices/${pid}`).catch(() => ({}))]))
       .then(([res, saleMap]) => {
         const rawList = res?.variants ?? [];
         const vList = rawList.map((v) => {
@@ -1041,6 +1046,10 @@ export default function FacebookPOSPage() {
         if (p.psid === draftPsidRef.current) setErrorMsg(e?.message || 'Không giữ được hàng cho hóa đơn, vui lòng thử lại.');
       });
   }, [applyAvailable, setErrorMsg]);
+  syncDraftRef.current = () => {
+    flushDraft();
+    return draftChainRef.current;
+  };
 
   // Thông tin đang gõ đã lưu trong nháp trên server: điền lại (ưu tiên hơn thông tin đơn trước / tin nhắn cũ).
   // SĐT / địa chỉ coi như nhân viên đã sửa tay => khách nhắn SĐT / địa chỉ mới thì chỉ hiện nút gợi ý, không ghi đè.
@@ -1325,6 +1334,7 @@ export default function FacebookPOSPage() {
     setSendingSampleId(pid);
     setErrorMsg('');
     try {
+      await syncDraftRef.current();
       const [detail, saleMap] = await Promise.all([
         getProductById(pid),
         api(`/sales/in-store/prices/${pid}`).catch(() => ({}))

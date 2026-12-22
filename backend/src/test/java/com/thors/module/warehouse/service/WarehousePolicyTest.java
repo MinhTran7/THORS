@@ -23,7 +23,7 @@ class WarehousePolicyTest {
   private static final Account FAMILY = account(2, "FAMILY_MEMBER");
   private static final Account CUSTOMER = account(3, "CUSTOMER");
   private static final Account ADMIN = account(4, "ADMIN");
-  private static final Account STAFF = account(5, "STAFF");
+  private static final Account UNKNOWN_ROLE = account(5, "UNKNOWN_ROLE");
 
   private static Account account(int id, String role) {
     return new Account(id, role, "User " + id, "", "u" + id + "@thors.vn", null, null, null, "ACTIVE", null, null, null, 0, null);
@@ -68,9 +68,9 @@ class WarehousePolicyTest {
     }
 
     @Test
-    @DisplayName("UTC005 - A - STAFF (nhân viên bán hàng) không được xem kho")
+    @DisplayName("UTC005 - A - Vai trò lạ (không thuộc ADMIN / OWNER / FAMILY_MEMBER / CUSTOMER) không được xem kho")
     void utc005() {
-      denied(() -> policy.view(STAFF));
+      denied(() -> policy.view(UNKNOWN_ROLE));
     }
   }
 

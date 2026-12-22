@@ -10,7 +10,7 @@ Checkpoint 28/10/2026. “Có source” trong bảng không phải xác nhận �
 | Quên/đổi mật khẩu | OTP/grant reset, đổi bằng mật khẩu cũ, thu hồi phiên; yêu cầu reset Owner cho Admin xử lý. | Trang forgot/reset có route; trang đổi mật khẩu từ profile thiếu route. |
 | Google/Facebook | Login/link, callback; Facebook có bước bổ sung email/xác minh. | Có route callback/complete; chưa kiểm chứng tài khoản dịch vụ thật. |
 | Hồ sơ | Xem/sửa tên, phone, địa chỉ, avatar; email giữ nguyên trong update profile. | `/profile` có route; `/profile/edit`, `/profile/password` chưa có. |
-| Quản lý account | List/filter/page/summary/detail/create/edit/status/lock/unlock/reset. | `/accounts` đã nối cho ADMIN/OWNER; các màn hình Staff/Family độc lập chưa nối. |
+| Quản lý account | List/filter/page/summary/detail/create/edit/status/lock/unlock/reset. | `/accounts` đã nối cho ADMIN/OWNER; màn hình Family Member ở `/family` đã nối cho OWNER. |
 | Audit log | List/filter/summary/actions; frontend có trang và xuất CSV. | Backend chỉ ADMIN; `/system-log` chưa nối router. |
 | Danh mục | Danh sách, tạo, sửa, đổi trạng thái. | FE và API có source; `/categories` chưa nối router. |
 | Sản phẩm | Danh sách/chi tiết/thống kê, tạo/sửa/đổi trạng thái, xóa an toàn (Safe delete), phân tách tab Đang hoạt động/Đã ẩn, biến thể màu–size–giá, ảnh, nhập hàng loạt từ Excel (.xlsx). | FE và API đầy đủ (`/products`, `/products/add`, `/products/batch`, DELETE `/products/{id}`); Đã có Dialog import Excel, gom nhóm biến thể, tải mẫu, xóa an toàn chống mất dữ liệu giao dịch. |
@@ -28,25 +28,25 @@ Checkpoint 28/10/2026. “Có source” trong bảng không phải xác nhận �
 
 ## Quyền hiện tại của kho
 
-| Thao tác | OWNER | FAMILY_MEMBER | ADMIN | STAFF | CUSTOMER |
-|---|---|---|---|---|---|
-| Vào trang kho / xem snapshot, chứng từ, ảnh, lịch sử | Có | Có | Không | Không | Không |
-| Tạo phiếu đặt / phiếu trả NCC | Có | Không | Không | Không | Không |
-| Tạo phiếu nhập nháp | Có | Có | Không | Không | Không |
-| Sửa/gửi phiếu nhập nháp | Có | Chỉ phiếu do mình tạo | Không | Không | Không |
-| Xác nhận/từ chối/hủy/đóng chứng từ | Có, theo trạng thái hợp lệ | Không | Không | Không | Không |
-| Thay đổi kệ/tầng/vị trí/mô tả/ảnh | Có | Không | Không | Không | Không |
-| Thấy nút thông báo kho trong UI | Có | Không | Không | Không | Không |
+| Thao tác | OWNER | FAMILY_MEMBER | ADMIN | CUSTOMER |
+|---|---|---|---|---|
+| Vào trang kho / xem snapshot, chứng từ, ảnh, lịch sử | Có | Có | Không | Không |
+| Tạo phiếu đặt / phiếu trả NCC | Có | Không | Không | Không |
+| Tạo phiếu nhập nháp | Có | Có | Không | Không |
+| Sửa/gửi phiếu nhập nháp | Có | Chỉ phiếu do mình tạo | Không | Không |
+| Xác nhận/từ chối/hủy/đóng chứng từ | Có, theo trạng thái hợp lệ | Không | Không | Không |
+| Thay đổi kệ/tầng/vị trí/mô tả/ảnh | Có | Không | Không | Không |
+| Thấy nút thông báo kho trong UI | Có | Không | Không | Không |
 
 Nguồn: `routes/index.jsx`, `ThorsLayout.jsx`, `WarehousePolicy.java`, `WarehouseLayout.java`, `WarehouseDocuments.java`. Backend notices vẫn kiểm tra quyền xem và lọc theo user; thông báo hiện được gửi cho Owner ACTIVE, không gửi chung cho mọi Family.
 
 ## Quyền tài khoản và catalog
 
-- Account list/summary/detail/create/edit được kiểm tra trong AccountService: ADMIN có phạm vi quản trị; OWNER chỉ quản lý STAFF/FAMILY_MEMBER do mình tạo theo lịch sử audit.
-- ADMIN tạo OWNER. OWNER vẫn có thể tạo STAFF hoặc FAMILY_MEMBER trong backend; nhãn Family trên UI không xóa role STAFF khỏi hệ thống.
+- Account list/summary/detail/create/edit được kiểm tra trong AccountService: ADMIN có phạm vi quản trị; OWNER chỉ quản lý FAMILY_MEMBER do mình tạo theo lịch sử audit.
+- ADMIN tạo OWNER. OWNER chỉ tạo FAMILY_MEMBER.
 - Khóa/mở khóa LOCKED là quyền Admin; Owner không tự mở tài khoản đã bị Admin khóa. Không ép ACTIVE cho tài khoản còn PENDING_VERIFICATION.
 - Audit log chỉ ADMIN. Mỗi người được xem/cập nhật hồ sơ của mình theo API profile.
-- ProductController/CategoryController chưa thấy kiểm tra vai trò riêng; SecurityConfig hiện áp dụng authenticated chung ngoài warehouse. Đây là điểm cần xử lý (`TASK-04`), không phải một chính sách quyền đã chốt cho Customer/Staff.
+- ProductController/CategoryController chưa thấy kiểm tra vai trò riêng; SecurityConfig hiện áp dụng authenticated chung ngoài warehouse. Đây là điểm cần xử lý (`TASK-04`), không phải một chính sách quyền đã chốt cho Customer.
 
 ## Định hướng đã trao đổi nhưng chưa có source triển khai
 

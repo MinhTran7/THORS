@@ -155,7 +155,7 @@ export default function VariantSheet({
                 {/* Số còn bán + mã TH (mã vạch) của màu/size đang chọn, để đối chiếu khi khách gửi mã */}
                 {selectedVariant && (
                   <Typography sx={{ fontSize: 11.5, color: C.muted }}>
-                    {[remaining > 0 ? `Còn ${remaining}` : null, selectedVariant.code ? `Mã ${selectedVariant.code}` : null].filter(Boolean).join(' · ')}
+                    {[remaining > 0 ? `Có thể bán ${remaining}` : null, selectedVariant.code ? `Mã ${selectedVariant.code}` : null].filter(Boolean).join(' · ')}
                   </Typography>
                 )}
               </Box>

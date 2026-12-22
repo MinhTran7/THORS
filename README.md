@@ -21,7 +21,7 @@ Linux/macOS: `bash scripts/start-backend.sh` và `bash scripts/start-frontend.sh
 - OTP 6 số: 5 phút, tối đa 5 lần sai, gửi lại sau 60 giây, tối đa 10 lần/giờ/tài khoản; một mã đang hoạt động cho mỗi tài khoản.
 - Quên/đổi mật khẩu, xác minh thêm liên hệ, logout, thu hồi phiên sau đổi mật khẩu hoặc đổi trạng thái qua backend.
 - Google tạo Customer không bắt buộc phone; tài khoản có email trùng phải đăng nhập mật khẩu và liên kết từ hồ sơ. Google đã liên kết giữ nguyên vai trò và kiểm tra trạng thái tài khoản.
-- Admin tạo Owner; Owner tạo/quản lý Staff và Family Member do mình tạo. Tài khoản nội bộ mới hoặc được quản lý đặt lại mật khẩu đều cần OTP để kích hoạt.
+- Admin tạo Owner; Owner tạo/quản lý Family Member do mình tạo. Tài khoản nội bộ mới hoặc được quản lý đặt lại mật khẩu đều cần OTP để kích hoạt.
 - Cookie HttpOnly, CSRF, bảo vệ route và đường dẫn quay lại nội bộ.
 
 ## Database và dữ liệu hiện có
@@ -32,7 +32,7 @@ Không có các cột `google_subject`, `auth_version`, `created_by`, và không
 
 Không tạo tài khoản mẫu khi chạy. Nếu đã có Admin, đăng nhập bằng tài khoản đó. Nếu database chưa có Admin, bật bootstrap theo docs/CONFIGURATION.md một lần; Admin vẫn phải OTP, rồi tắt bootstrap.
 
-Tài khoản cũ phải có password_hash BCrypt để đăng nhập bằng mật khẩu; hệ thống không chuyển mật khẩu thường sang hash và không tự kích hoạt tài khoản cũ. Staff/Family cũ thiếu lịch sử người tạo vẫn có thể đăng nhập nếu ACTIVE, nhưng Owner không tự được gán quyền quản lý họ; Admin quản lý theo role.
+Tài khoản cũ phải có password_hash BCrypt để đăng nhập bằng mật khẩu; hệ thống không chuyển mật khẩu thường sang hash và không tự kích hoạt tài khoản cũ. Family Member cũ thiếu lịch sử người tạo vẫn có thể đăng nhập nếu ACTIVE, nhưng Owner không tự được gán quyền quản lý họ; Admin quản lý theo role.
 
 ## Kiểm thử
 

@@ -54,6 +54,10 @@ export function Progress({ value }) {
 const dash = (v) => (Number(v) ? number(v) : '—');
 // Độ rộng chung của các cột số trong bảng hàng đặt
 const NUM_COL = { width: 170, whiteSpace: 'nowrap' };
+// Trạng thái đơn đặt đã có thể nhận hàng: mới hiện cột "Số lượng thực nhận"
+const RECEIVING_STATUSES = ['CONFIRMED', 'CLOSED'];
+/** Số thực nhận của một dòng: nhận đúng mẫu + nhận thay thế (kể cả phần nhận vượt). */
+const receivedOf = (i) => Number(i.received_exact || 0) + Number(i.received_substitute || 0);
 
 /** Purchase order detail; every number comes from GET /warehouse/orders/{id}. */
 export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocument }) {
@@ -82,7 +86,8 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
 
   const hasOver = d.items.some((i) => i.over_quantity > 0);
   const hasSub = d.items.some((i) => i.received_substitute > 0);
-  const hasReturn = d.items.some((i) => i.returned_quantity > 0);
+  const showReceived = RECEIVING_STATUSES.includes(d.status);
+  const totalReceived = d.items.reduce((sum, i) => sum + receivedOf(i), 0);
   const mine = raw?.created_by === account?.id;
   // "Nháp - chưa gửi" / "Nháp - đã gửi"; phiếu "từ chối" cũ hiện là Đã hủy
   const shownStatus = { REJECTED: 'CANCELLED' }[d.status] || d.status;
@@ -155,6 +160,11 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                     <TableCell align="right" sx={NUM_COL}>
                       Số lượng đặt
                     </TableCell>
+                    {showReceived && (
+                      <TableCell align="right" sx={NUM_COL}>
+                        Số lượng thực nhận
+                      </TableCell>
+                    )}
                     {hasSub && (
                       <TableCell align="right" sx={NUM_COL}>
                         Nhận thay thế
@@ -163,11 +173,6 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                     {hasOver && (
                       <TableCell align="right" sx={NUM_COL}>
                         Nhận vượt
-                      </TableCell>
-                    )}
-                    {hasReturn && (
-                      <TableCell align="right" sx={NUM_COL}>
-                        Đã trả NCC
                       </TableCell>
                     )}
                     <TableCell align="right" sx={NUM_COL}>
@@ -187,9 +192,9 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                       </TableCell>
                       <TableCell align="right">{money(i.unit_price)}</TableCell>
                       <TableCell align="right">{number(i.ordered_quantity)}</TableCell>
+                      {showReceived && <TableCell align="right">{number(receivedOf(i))}</TableCell>}
                       {hasSub && <TableCell align="right">{dash(i.received_substitute)}</TableCell>}
                       {hasOver && <TableCell align="right">{dash(i.over_quantity)}</TableCell>}
-                      {hasReturn && <TableCell align="right">{dash(i.returned_quantity)}</TableCell>}
                       <TableCell align="right">{money(i.ordered_quantity * i.unit_price)}</TableCell>
                     </TableRow>
                   ))}
@@ -197,7 +202,8 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
               </Table>
             </Box>
             <Typography variant="h5">
-              Đặt {number(d.ordered_quantity)} · Tổng tiền đặt {money(d.total_amount)}
+              Đặt {number(d.ordered_quantity)}
+              {showReceived && ` · Thực nhận ${number(totalReceived)}`} · Tổng tiền đặt {money(d.total_amount)}
             </Typography>
             {hasStopped && (
               <Alert severity="warning">
