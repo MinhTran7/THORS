@@ -40,14 +40,14 @@ class FacebookQuickRepliesTest {
     }
 
     @Test
-    @DisplayName("Chưa từng lưu thì trả 3 câu mặc định")
+    @DisplayName("UTC-FB-058: Chưa từng lưu thì trả 3 câu mặc định")
     void defaultsWhenNeverSaved() {
         when(settings.findAll()).thenReturn(Map.of());
         assertThat(service.list()).isEqualTo(FacebookQuickReplies.DEFAULTS);
     }
 
     @Test
-    @DisplayName("Đã lưu thì trả đúng các dòng, bỏ dòng trống; đã xóa hết thì trả rỗng")
+    @DisplayName("UTC-FB-059: Đã lưu thì trả đúng các dòng, bỏ dòng trống; đã xóa hết thì trả rỗng")
     void savedLines() {
         when(settings.findAll()).thenReturn(Map.of(FacebookQuickReplies.KEY, "Câu 1\r\n\n  Câu 2  \n"));
         assertThat(service.list()).containsExactly("Câu 1", "Câu 2");
@@ -57,14 +57,14 @@ class FacebookQuickRepliesTest {
     }
 
     @Test
-    @DisplayName("Đọc cài đặt lỗi thì vẫn trả câu mặc định")
+    @DisplayName("UTC-FB-060: Đọc cài đặt lỗi thì vẫn trả câu mặc định")
     void defaultsOnError() {
         when(settings.findAll()).thenThrow(new RuntimeException("db down"));
         assertThat(service.list()).isEqualTo(FacebookQuickReplies.DEFAULTS);
     }
 
     @Test
-    @DisplayName("Chủ shop lưu: bỏ dòng trống, gộp khoảng trắng, bỏ câu trùng")
+    @DisplayName("UTC-FB-061: Chủ shop lưu: bỏ dòng trống, gộp khoảng trắng, bỏ câu trùng")
     void ownerSavesCleanList() {
         when(sessions.current()).thenReturn(account("OWNER"));
         List<String> saved = service.save(Arrays.asList("  Chào  bạn ", "", null, "Chào bạn", "Shop còn hàng"));
@@ -73,7 +73,7 @@ class FacebookQuickRepliesTest {
     }
 
     @Test
-    @DisplayName("Người nhà không được sửa câu nhắn nhanh (403)")
+    @DisplayName("UTC-FB-062: Người nhà không được sửa câu nhắn nhanh (403)")
     void familyCannotSave() {
         when(sessions.current()).thenReturn(account("FAMILY_MEMBER"));
         assertThatThrownBy(() -> service.save(List.of("Câu")))
@@ -83,7 +83,7 @@ class FacebookQuickRepliesTest {
     }
 
     @Test
-    @DisplayName("Quá 20 câu hoặc câu dài quá 500 ký tự thì báo lỗi, không lưu")
+    @DisplayName("UTC-FB-063: Quá 20 câu hoặc câu dài quá 500 ký tự thì báo lỗi, không lưu")
     void limits() {
         when(sessions.current()).thenReturn(account("OWNER"));
         List<String> tooMany = java.util.stream.IntStream.rangeClosed(1, 21).mapToObj(i -> "Câu " + i).toList();
