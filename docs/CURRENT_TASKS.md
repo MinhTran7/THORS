@@ -41,7 +41,6 @@ Checkpoint 28/10/2026. Lượt này hoàn thành tài liệu; các task dưới 
 |---|---|
 | `/products`, đường dẫn tạo/chi tiết/sửa sản phẩm | ProductPage, AddProductPage, ProductDetailPage, EditProductPage. |
 | `/categories` | CategoryPage. |
-| `/staff`, đường dẫn tạo/chi tiết/sửa theo Link/navigate hiện có | StaffListPage, StaffFormPage, StaffDetailPage. |
 | `/system-log` | SystemLogPage. |
 | `/profile/edit`, `/profile/password` | UpdateProfilePage, ChangePasswordPage. |
 
@@ -112,7 +111,6 @@ Cần kiểm tra đúng ba đường ảnh: catalog backend signed upload, avata
 - Một số yêu cầu duyệt cũ có bước yêu cầu chỉnh sửa/thông báo người tạo, nhưng source hiện chỉ có DRAFT/PENDING/CONFIRMED/REJECTED/CANCELLED/CLOSED và thông báo Owner. Cần chốt nếu muốn thêm luồng sửa sau bị từ chối.
 - Nhà cung cấp hiện là chuỗi tổng hợp từ phiếu, chưa có danh bạ/công nợ. Không tạo thêm bảng Supplier chỉ để đổi tên màn hình.
 - `services/productService.js` còn ba hàm handler UI không dùng ở cuối file; lint riêng file báo ba no-unused-vars. Chúng còn tham chiếu state của component; nên dọn khi sửa module liên quan.
-- Đồng bộ tên Family/Staff và menu sau khi chốt quyền; không xóa role STAFF khỏi DB theo nhãn UI.
 
 ## TASK-10 — Backlog toàn dự án
 

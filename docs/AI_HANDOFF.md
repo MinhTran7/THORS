@@ -11,7 +11,7 @@ Frontend là React 19 + Vite 8 + MUI 9; backend là Spring Boot 3.5.7/Java 17 d�
 ## 2. Ba điểm cần biết ngay
 
 1. **JAR đóng gói trong ZIP là bản cũ.** Kiểm tra nội dung `backend/target/thors-backend-0.2.0.jar` không thấy class thuộc module `warehouse`, `product`, `category`. Các script khởi động ưu tiên chạy JAR này nếu nó tồn tại. Phải build lại từ source hoặc chạy source đúng cách trước khi đánh giá API mới. Xem `TASK-01`.
-2. **Router hiện tại thiếu nhiều trang đã có code.** `frontend/src/routes/index.jsx` đã nối auth, workspace, profile, accounts và các trang kho; chưa nối products/categories/staff/system-log/profile edit/password. Không được kết luận các trang đó chưa được viết. Xem `TASK-02`.
+2. **Router hiện tại thiếu nhiều trang đã có code.** `frontend/src/routes/index.jsx` đã nối auth, workspace, profile, accounts và các trang kho; chưa nối products/categories/system-log/profile edit/password. Không được kết luận các trang đó chưa được viết. Xem `TASK-02`.
 3. **Trả nhà cung cấp lệch schema.** Code dùng `SUPPLIER_RETURN`, nhưng `stock_receipt.ck_receipt_type` và `stock_adjustment.ck_stock_adjustment_1` trong dump không cho phép giá trị này. Cần đối chiếu schema DB thật trước khi chốt hướng sửa; chưa thực hiện migration trong lượt bàn giao. Xem `TASK-03`.
 
 ## 3. Những gì đã có trong source
@@ -29,7 +29,7 @@ Frontend là React 19 + Vite 8 + MUI 9; backend là Spring Boot 3.5.7/Java 17 d�
 
 ## 4. Quy tắc kho phải giữ
 
-- Chỉ `OWNER` và `FAMILY_MEMBER` vào kho. `ADMIN`, `STAFF`, `CUSTOMER` bị chặn ở cả router và backend warehouse.
+- Chỉ `OWNER` và `FAMILY_MEMBER` vào kho. `ADMIN`, `CUSTOMER` bị chặn ở cả router và backend warehouse.
 - `OWNER` quản lý bố cục/vị trí, đặt hàng, trả hàng và xác nhận chứng từ. `FAMILY_MEMBER` được xem, tạo/sửa/gửi phiếu nhập nháp của mình; không tự làm tăng tồn.
 - Xác nhận phiếu đặt **không tăng tồn**. Chỉ Owner xác nhận phiếu nhập mới tăng `product_detail.stock_quantity`.
 - Phiếu nhập phải liên kết phiếu đặt đã xác nhận; giá và giới hạn lượng nhập lấy từ dòng nguồn. Có thể nhập nhiều đợt.
@@ -54,7 +54,7 @@ Trình tự kỹ thuật đề xuất khi được giao tiếp tục: chạy đ�
 - `audit_log` lưu cả liên kết OAuth, người tạo tài khoản và dấu thu hồi phiên; xóa log có thể ảnh hưởng chức năng.
 - Ảnh sản phẩm: Cloudinary qua backend; avatar: upload unsigned từ frontend khi có biến Vite; ảnh vị trí kho: file local qua API riêng. Đây là ba cơ chế khác nhau.
 - `local.properties` có thông tin cấu hình thật; tài liệu chỉ mô tả tên khóa, không chép giá trị bí mật. File này hiện đã có cấu hình Cloudinary, không mặc định coi lỗi thiếu Cloudinary trước đây vẫn còn.
-- `STAFF` vẫn tồn tại trong schema/backend dù một số nhãn UI đổi thành Family. Không tự xóa hoặc đổi role hàng loạt.
+- Hệ thống chỉ có 4 vai trò: `ADMIN`, `OWNER`, `FAMILY_MEMBER`, `CUSTOMER`.
 
 ## 7. Mức kiểm chứng ở checkpoint
 

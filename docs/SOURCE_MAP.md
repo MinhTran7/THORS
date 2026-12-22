@@ -75,9 +75,9 @@ Các path dưới đây tính từ thư mục gốc dự án. Số dòng theo sn
 - `frontend/src/features/account/pages/AccountListPage.jsx`
 - `frontend/src/features/account/pages/ChangePasswordPage.jsx`
 - `frontend/src/features/account/pages/ProfilePage.jsx`
-- `frontend/src/features/account/pages/StaffDetailPage.jsx`
-- `frontend/src/features/account/pages/StaffFormPage.jsx`
-- `frontend/src/features/account/pages/StaffListPage.jsx`
+- `frontend/src/features/account/pages/FamilyDetailPage.jsx`
+- `frontend/src/features/account/pages/FamilyFormPage.jsx`
+- `frontend/src/features/account/pages/FamilyListPage.jsx`
 - `frontend/src/features/account/pages/SystemLogPage.jsx`
 - `frontend/src/features/account/pages/UpdateProfilePage.jsx`
 - `frontend/src/features/account/tokens.js`

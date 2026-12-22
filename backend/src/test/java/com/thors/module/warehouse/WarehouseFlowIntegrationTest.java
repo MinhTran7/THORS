@@ -53,7 +53,7 @@ class WarehouseFlowIntegrationTest {
 
   static final Account OWNER = account(1, "OWNER");
   static final Account FAMILY = account(2, "FAMILY_MEMBER");
-  static final Account STAFF = account(3, "STAFF");
+  static final Account CUSTOMER = account(3, "CUSTOMER");
   static final String FORBIDDEN = "WAREHOUSE_FORBIDDEN";
   static final String MSG_FORBIDDEN = "Bạn không có quyền thực hiện thao tác kho này.";
   static final String CONFLICT = "WAREHOUSE_CONFLICT";
@@ -335,9 +335,9 @@ class WarehouseFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("IT-WH-05 - Staff (không thuộc kho) xem tồn kho: 403")
+    @DisplayName("IT-WH-05 - Khách hàng (không thuộc kho) xem tồn kho: 403")
     void it05() throws Exception {
-      who = STAFF;
+      who = CUSTOMER;
       error(403, FORBIDDEN, MSG_FORBIDDEN, get("/api/warehouse/inventory"), null);
     }
   }

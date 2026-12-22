@@ -11,7 +11,7 @@ import { FormField, PasswordInput } from './Form';
 
 const schema = Yup.object({ password: newPassword, confirmPassword });
 
-// Dùng cho: Admin đặt lại mật khẩu Shop Owner, Owner đặt lại mật khẩu Staff/Family.
+// Dùng cho: Admin đặt lại mật khẩu Shop Owner, Owner đặt lại mật khẩu Family Member.
 export default function ResetPasswordDialog({ account, onClose, onDone }) {
   const [error, setError] = useState('');
   const form = useFormik({

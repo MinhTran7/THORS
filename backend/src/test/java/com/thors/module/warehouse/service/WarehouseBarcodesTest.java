@@ -104,7 +104,7 @@ class WarehouseBarcodesTest {
     @Test
     void onlyOwnerCanGenerateCodes() {
         variant(1, null);
-        for (String role : new String[] {"FAMILY_MEMBER", "CUSTOMER", "STAFF", "ADMIN"}) {
+        for (String role : new String[] {"FAMILY_MEMBER", "CUSTOMER", "ADMIN"}) {
             assertEquals(403, assertThrows(ApiException.class, () -> barcodes.generate(account(role))).status);
         }
         assertNull(db.queryForObject("SELECT barcode FROM product_detail WHERE detail_id=1", String.class));
@@ -138,7 +138,7 @@ class WarehouseBarcodesTest {
 
     @Test
     void lookupKeepsExistingWarehouseAccessRules() {
-        for (String role : new String[] {"CUSTOMER", "STAFF", "ADMIN"}) {
+        for (String role : new String[] {"CUSTOMER", "ADMIN"}) {
             assertEquals(403, assertThrows(ApiException.class, () -> barcodes.lookup(account(role), "TH000001")).status);
         }
     }

@@ -721,7 +721,7 @@ CREATE TABLE IF NOT EXISTS `supplier_settlement` (
 -- Dumping structure for table thors_v4.user
 CREATE TABLE IF NOT EXISTS `user` (
   `user_id` int NOT NULL AUTO_INCREMENT,
-  `role` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'ADMIN / OWNER / FAMILY_MEMBER / STAFF / CUSTOMER (thay bảng role)',
+  `role` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'ADMIN / OWNER / FAMILY_MEMBER / CUSTOMER (thay bảng role)',
   `full_name` varchar(100) NOT NULL,
   `email` varchar(100) NOT NULL COMMENT 'Đăng nhập',
   `phone` varchar(15) DEFAULT NULL,
@@ -742,7 +742,7 @@ CREATE TABLE IF NOT EXISTS `user` (
   KEY `ix_user_role` (`role`),
   CONSTRAINT `ck_user_body` CHECK (((`body_profile` is null) or ((json_type(`body_profile`) = _utf8mb4'OBJECT') and json_contains_path(`body_profile`,_utf8mb4'all',_utf8mb4'$.gender',_utf8mb4'$.height_cm',_utf8mb4'$.weight_kg')))),
   CONSTRAINT `ck_user_must_change` CHECK ((`must_change_password` in (0,1))),
-  CONSTRAINT `ck_user_role` CHECK ((`role` in (_utf8mb4'ADMIN',_utf8mb4'OWNER',_utf8mb4'FAMILY_MEMBER',_utf8mb4'STAFF',_utf8mb4'CUSTOMER'))),
+  CONSTRAINT `ck_user_role` CHECK ((`role` in (_utf8mb4'ADMIN',_utf8mb4'OWNER',_utf8mb4'FAMILY_MEMBER',_utf8mb4'CUSTOMER'))),
   CONSTRAINT `ck_user_status` CHECK ((`account_status` in (_utf8mb4'PENDING_VERIFICATION',_utf8mb4'ACTIVE',_utf8mb4'LOCKED',_utf8mb4'DISABLED')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

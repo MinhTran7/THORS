@@ -19,7 +19,7 @@ Source và schema có thể mâu thuẫn. Khi đó không tự tuyên bố một
 | Sản phẩm → biến thể màu/size | `product_detail.detail_id` là đơn vị tham chiếu tồn kho/chứng từ/vị trí. |
 | Tổng tồn khác tồn theo vị trí | `product_detail.stock_quantity` là tổng; `product_location` là phân bổ. Không lấy việc gán kệ làm một lần nhập hàng. |
 | Owner là người duyệt kho | Xác nhận nhập/trả và thay đổi vị trí/bố cục được WarehousePolicy giới hạn. |
-| Kho chỉ OWNER/FAMILY_MEMBER | Yêu cầu mới hơn và code hiện tại đều chặn STAFF/ADMIN/CUSTOMER. Mô tả tháng 9 cho Staff sửa kho là bối cảnh cũ. |
+| Kho chỉ OWNER/FAMILY_MEMBER | Yêu cầu mới hơn và code hiện tại đều chặn ADMIN/CUSTOMER. |
 | Family tạo phiếu nhập/phiếu trả của mình | Không tạo phiếu đặt, không tự duyệt/xác nhận/xuất trả; chỉ sửa/gửi nháp do mình tạo. Phiếu trả NCC cho Family lập từ 04/11/2026. |
 | Trả NCC tách duyệt và xuất trả | `APPROVED` = đã duyệt, chưa trừ tồn; chỉ xác nhận xuất trả (kèm vị trí lấy do người dùng chọn) mới trừ tồn. Không tự trừ vị trí theo thứ tự mã. |
 | Đơn đặt và nhập hàng là hai nghiệp vụ | Đặt không tăng tồn; nhận nhiều đợt; nhập dùng dòng nguồn/giá nguồn. |
@@ -40,7 +40,7 @@ Source và schema có thể mâu thuẫn. Khi đó không tự tuyên bố một
 - **Kho:** README cũ nói chưa triển khai kho, trong khi source hiện đã có module kho lớn.
 - **Route kho:** các đường dẫn cũ như `/warehouse/map`, `/warehouse/search`, `/warehouse/assign` không có trong router hiện tại; hiện dùng `locations`, `layout`, `inventory`, `orders`, `receipts`, `returns`, `suppliers`.
 - **Trạng thái chứng từ:** các tên mô tả trước đây như Revision Requested/Received chưa có tương đương đầy đủ trong source. Không tự đổi status trong DB/UI theo tài liệu cũ.
-- **Family/Staff:** đổi nhãn UI không đồng nghĩa đã xóa role STAFF. AccountService vẫn quản lý cả STAFF và FAMILY_MEMBER.
+- **Vai trò:** chỉ còn ADMIN, OWNER, FAMILY_MEMBER, CUSTOMER. AccountService cho Owner quản lý FAMILY_MEMBER do mình tạo.
 - **Cloudinary:** lỗi cấu hình trước đây được người dùng báo đã bổ sung. Snapshot có các khóa đã điền; kiểm chứng runtime lại khi cần, không chép lỗi cũ thành lỗi đang xảy ra.
 
 ## Cách cộng tác với người dùng
