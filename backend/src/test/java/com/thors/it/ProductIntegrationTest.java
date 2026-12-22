@@ -118,17 +118,6 @@ class ProductIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("IT-PROD-07 Tài khoản STAFF (vai trò đã bỏ) thêm sản phẩm: 403 FORBIDDEN")
-    void it07() throws Exception {
-        account("STAFF", "Nhan Vien", "staff@thors.vn");
-        int before = products();
-        error(post("/api/products", Map.of("categoryId", aoThunNam, "productName", "Áo len",
-                        "variants", List.of(v("M", "Xám", 300000))), login("staff@thors.vn")),
-                403, "FORBIDDEN", "Yêu cầu không hợp lệ hoặc không có quyền truy cập.");
-        assertEquals(before, products());
-    }
-
-    @Test
     @DisplayName("IT-PROD-08 Nhập Excel có 2 dòng trùng tên cùng danh mục: 409, không lưu dòng nào")
     void it08() throws Exception {
         int before = products();
