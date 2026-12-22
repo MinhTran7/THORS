@@ -23,7 +23,7 @@ Checkpoint 28/10/2026. Các phiên bản bên dưới được đọc từ manif
 | `frontend/src/routes/index.jsx` | Router thực tế của ứng dụng. |
 | `frontend/src/layouts/ThorsLayout.jsx` | Layout đang được router dùng, menu theo vai trò và menu kho. |
 | `frontend/src/features/auth/` | AuthProvider, RequireAuth, trang đăng nhập/đăng ký/OTP/OAuth. |
-| `frontend/src/features/account/` | Hồ sơ, tài khoản, Family/Staff, nhật ký, workspace. |
+| `frontend/src/features/account/` | Hồ sơ, tài khoản, Family Member, nhật ký, workspace. |
 | `frontend/src/features/product/`, `category/` | Các màn hình catalog, hiện còn thiếu route tích hợp. |
 | `frontend/src/features/warehouse/` | Tồn kho, chứng từ, sơ đồ, vị trí, nhập Excel và state kho. |
 | `frontend/src/services/` | HTTP client, API product/category, upload avatar. |

@@ -17,9 +17,9 @@
 | 25–28/09/2026 | CONTEXT | Xác lập mục tiêu THORS, đặc trưng tìm bằng ảnh/sơ đồ kho, cấu trúc kho → kệ → tầng; ban đầu kệ A–D/tầng 1–5. Phân quyền kho lúc đó còn rộng hơn bản hiện tại. |
 | 09–10/10/2026 | CONTEXT | Trao đổi luồng nhập hàng do Owner xác nhận, nền auth/account trên schema 29 bảng; DINOv2 được xác định là chạy nội bộ. Các kết quả test lịch sử không phải kết quả của snapshot này. |
 | 19/10/2026 và trao đổi tiếp | CONTEXT | Người dùng yêu cầu cải thiện bố cục kho 2D, giới hạn xem kho ở OWNER/FAMILY_MEMBER, hỗ trợ Excel khi tạo cả phiếu đặt và phiếu nhập. |
-| 21/10/2026 | GIT `4169ae4` | Commit có tiêu đề sửa route edit staff. Router trong working tree hiện tại lại thiếu nhóm route đó; không dùng tiêu đề commit để khẳng định trạng thái hiện hành. |
+| 21/10/2026 | GIT `4169ae4` | Commit sửa route sửa tài khoản người nhà. Router trong working tree hiện tại lại thiếu nhóm route đó; không dùng tiêu đề commit để khẳng định trạng thái hiện hành. |
 | 22/10/2026 | GIT `53bfb9f` | Có commit bổ sung Cloudinary trong application-test.yml. Source hiện tại vẫn dùng Cloudinary bean cần ba thuộc tính cấu hình. |
-| 22/10/2026 | GIT `fa75185` | Commit đổi nhãn staff thành family. STAFF vẫn tồn tại trong role/schema/AccountService ở snapshot hiện tại. |
+| 22/10/2026 | GIT `fa75185` | Commit đổi nhãn sang Family. Về sau hệ thống chỉ còn 4 vai trò ADMIN/OWNER/FAMILY_MEMBER/CUSTOMER. |
 | 22/10/2026 | CONTEXT | Người dùng cho biết đã bổ sung cấu hình Cloudinary và chạy được. local.properties trong ZIP có đủ tên khóa Cloudinary với giá trị đã điền; chưa gọi dịch vụ thật trong lượt này. |
 | 22/10/2026 | GIT `c76cb9d` | Commit HEAD trong ZIP: `Merge latest main into Minh_Tran`, branch `Minh_Tran`. Không phải toàn bộ code mới nhất đã được commit. |
 | 27–28/10/2026 | CONTEXT | Trao đổi gần nhất nhấn mạnh quan hệ đặt–nhập–trả, Owner xác nhận mới tăng/giảm tồn, phân biệt thiếu hàng với chưa xếp vị trí, import Excel có đối chiếu/preview. |

@@ -373,7 +373,7 @@ class AuthIntegrationTest {
     var s = login(a);
     assertEquals(
             403,
-            request("/api/accounts", createBody("STAFF", "staff@gmail.com"), s)
+            request("/api/accounts", createBody("FAMILY_MEMBER", "family@gmail.com"), s)
                     .getResponse()
                     .getStatus());
     assertEquals(
@@ -385,7 +385,7 @@ class AuthIntegrationTest {
   }
 
   @Test
-  void ownerCreatesOnlyStaffAndFamilyAndTheyNeedOtp() throws Exception {
+  void ownerCreatesOnlyFamilyAndTheyNeedOtp() throws Exception {
     var owner = fixture("OWNER", "owner@gmail.com", null, null);
     var s = login(owner);
     assertEquals(
@@ -395,31 +395,31 @@ class AuthIntegrationTest {
                     .getStatus());
     assertEquals(
             200,
-            request("/api/accounts", createBody("FAMILY_MEMBER", "staff@gmail.com"), s)
+            request("/api/accounts", createBody("FAMILY_MEMBER", "family@gmail.com"), s)
                     .getResponse()
                     .getStatus());
-    var staff = users.byIdentifier("staff@gmail.com").orElseThrow();
+    var family = users.byIdentifier("family@gmail.com").orElseThrow();
     var pending = new MockHttpSession();
     assertEquals(
             200,
             request(
                     "/api/auth/activation",
-                    Map.of("identifier", staff.email(), "password", password, "channel", "EMAIL"),
+                    Map.of("identifier", family.email(), "password", password, "channel", "EMAIL"),
                     pending)
                     .getResponse()
                     .getStatus());
-    verify(pending, staff.email());
-    assertTrue(users.byId(staff.id()).orElseThrow().active());
+    verify(pending, family.email());
+    assertTrue(users.byId(family.id()).orElseThrow().active());
   }
 
   @Test
-  void ownerCannotManageOtherOwnersStaff() throws Exception {
+  void ownerCannotManageOtherOwnersFamily() throws Exception {
     var owner = fixture("OWNER", "one@gmail.com", null, null);
     var other = fixture("OWNER", "two@gmail.com", null, null);
-    var staff = fixture("STAFF", "staff@gmail.com", null, other.id());
+    var family = fixture("FAMILY_MEMBER", "family@gmail.com", null, other.id());
     var s = login(owner);
     mvc.perform(
-                    patch("/api/accounts/" + staff.id())
+                    patch("/api/accounts/" + family.id())
                             .session(s)
                             .with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
@@ -428,7 +428,7 @@ class AuthIntegrationTest {
     assertEquals(
             403,
             request(
-                    "/api/accounts/" + staff.id() + "/reset-password",
+                    "/api/accounts/" + family.id() + "/reset-password",
                     Map.of("password", password, "confirmPassword", password),
                     s)
                     .getResponse()
@@ -436,8 +436,8 @@ class AuthIntegrationTest {
   }
 
   @Test
-  void staffCannotManageAccounts() throws Exception {
-    var a = fixture("STAFF", "staff@gmail.com", null, null);
+  void familyMemberCannotManageAccounts() throws Exception {
+    var a = fixture("FAMILY_MEMBER", "family@gmail.com", null, null);
     var s = login(a);
     mvc.perform(get("/api/accounts").session(s)).andExpect(status().isForbidden());
     assertEquals(
@@ -491,11 +491,11 @@ class AuthIntegrationTest {
 
   @Test
   void googleLinkedAccountKeepsRoleAndCannotBypassLock() {
-    var a = fixture("STAFF", "staff@gmail.com", null, null);
+    var a = fixture("FAMILY_MEMBER", "family@gmail.com", null, null);
     google.resolve("google-sub", a.email(), a.fullName(), true, a.id(), a.authVersion());
     var logged = google.resolve("google-sub", a.email(), a.fullName(), true, null, null);
     assertEquals(a.id(), logged.id());
-    assertEquals("STAFF", logged.role());
+    assertEquals("FAMILY_MEMBER", logged.role());
     users.status(a.id(), "LOCKED");
     assertThrows(
             ApiException.class,
@@ -662,11 +662,11 @@ class AuthIntegrationTest {
   @Test
   void googleLinkAndCreatorPersistInAuditWithoutAddingUserColumns() {
     var owner = fixture("OWNER", "owner@gmail.com", null, null);
-    var staff = fixture("FAMILY_MEMBER", "staff@gmail.com", null, owner.id());
-    google.resolve("GoogleCaseSubject", staff.email(), staff.fullName(), true, staff.id(), staff.authVersion());
+    var family = fixture("FAMILY_MEMBER", "family@gmail.com", null, owner.id());
+    google.resolve("GoogleCaseSubject", family.email(), family.fullName(), true, family.id(), family.authVersion());
     var reloaded = new AccountRepository(db);
-    assertEquals(owner.id(), reloaded.byId(staff.id()).orElseThrow().createdBy());
-    assertEquals(staff.id(), reloaded.byGoogle("GoogleCaseSubject").orElseThrow().id());
+    assertEquals(owner.id(), reloaded.byId(family.id()).orElseThrow().createdBy());
+    assertEquals(family.id(), reloaded.byGoogle("GoogleCaseSubject").orElseThrow().id());
     assertTrue(reloaded.byGoogle("googlecasesubject").isEmpty());
     assertEquals(1, reloaded.managed(owner).size());
     assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE action_type='GOOGLE_LINK'", Integer.class));

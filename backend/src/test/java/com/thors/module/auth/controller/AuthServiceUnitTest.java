@@ -110,13 +110,13 @@ class AuthServiceUnitTest {
     @DisplayName("UTC-ACC-087: Tài khoản do Owner cấp phải đổi mật khẩu lần đầu")
     void acc087() {
       // Tài khoản Owner cấp đã hoạt động ngay, chỉ bị buộc đổi mật khẩu lần đầu
-      var staff = account(30, "STAFF", "ACTIVE", "staff@shop.com");
-      when(auth.authenticate("staff@shop.com", GOOD)).thenReturn(staff);
+      var family = account(30, "FAMILY_MEMBER", "ACTIVE", "family@shop.com");
+      when(auth.authenticate("family@shop.com", GOOD)).thenReturn(family);
       when(passwordChanges.required(30)).thenReturn(true);
 
-      Object result = controller(auth, passwordChanges).login(new Login("staff@shop.com", GOOD), req, res);
+      Object result = controller(auth, passwordChanges).login(new Login("family@shop.com", GOOD), req, res);
 
-      verify(sessions).login(staff, req, res);
+      verify(sessions).login(family, req, res);
       verify(passwordChanges, times(1)).required(30);
       var body = (Map<?, ?>) result;
       assertEquals(true, body.get("passwordChangeRequired"));
@@ -144,7 +144,7 @@ class AuthServiceUnitTest {
   @Nested
   @DisplayName("AuthService.change(Account actor, ChangePassword r)")
   class ChangeTests {
-    private final Account actor = account(30, "STAFF", "ACTIVE", "staff@shop.com");
+    private final Account actor = account(30, "FAMILY_MEMBER", "ACTIVE", "family@shop.com");
 
     @BeforeEach
     void setUp() {

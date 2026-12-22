@@ -6,7 +6,7 @@
 |---|---|---|
 | Kiểm kê ZIP/source | Đọc project/config/router/controller/service/schema/Git; source chính có 68 Java, frontend/src có 160 JS/JSX. | Đủ cơ sở lập bản đồ source; không phải chạy thử chức năng. |
 | Parse JS/JSX | Dùng @babel/parser với JSX/module trên 160 file: 0 lỗi cú pháp. | Chỉ cú pháp; không chứng minh import/runtime/UI đúng. |
-| Đối chiếu route | Các nhóm products/categories/staff/system-log/profile edit/password chưa khai báo trong router hiện tại. | Có code component nhưng còn thiếu tích hợp. |
+| Đối chiếu route | Các nhóm products/categories/system-log/profile edit/password chưa khai báo trong router hiện tại. | Có code component nhưng còn thiếu tích hợp. |
 | Đối chiếu DB | 29 CREATE TABLE; hai CHECK không có SUPPLIER_RETURN trong khi code sử dụng. | Nếu DB thật cùng CHECK thì thao tác bị từ chối; chưa thử ghi DB thật. |
 | Đối chiếu cấu hình local | Tên DB là thors_restore; có khóa SMTP/Google/Facebook/Cloudinary đã điền. | Chỉ xác nhận khóa/giá trị có mặt, không xác nhận dịch vụ chạy. Không in secret. |
 | Kiểm tra JAR trong ZIP | 49 class ứng dụng; không có package warehouse/product/category. | JAR không chứa module mới; script ưu tiên JAR có thể chạy bản cũ. |

@@ -116,7 +116,7 @@ CREATE TABLE product_unit (
   CONSTRAINT ck_product_unit_defect_status
     CHECK (defect_status IS NULL OR defect_status IN ('OPEN','FIXED','DISCARDED','RETURNED','SOLD')));
 
-INSERT INTO `user` VALUES (1, 'OWNER', 'Chủ cửa hàng', 'ACTIVE'), (2, 'FAMILY_MEMBER', 'Người nhà', 'ACTIVE'), (3, 'STAFF', 'Nhân viên', 'ACTIVE');
+INSERT INTO `user` VALUES (1, 'OWNER', 'Chủ cửa hàng', 'ACTIVE'), (2, 'FAMILY_MEMBER', 'Người nhà', 'ACTIVE'), (3, 'CUSTOMER', 'Khách hàng', 'ACTIVE');
 INSERT INTO category (category_id, category_name, status) VALUES (1, 'Áo', 'ACTIVE'), (2, 'Quần', 'ACTIVE');
 INSERT INTO product (product_id, category_id, product_name, description, status) VALUES
   (10, 1, 'Áo thun', '', 'ACTIVE'), (11, 1, 'Áo sơ mi', '', 'ACTIVE'), (12, 2, 'Quần jean', '', 'ACTIVE');
