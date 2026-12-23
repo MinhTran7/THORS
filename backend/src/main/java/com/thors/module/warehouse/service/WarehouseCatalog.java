@@ -225,13 +225,26 @@ public class WarehouseCatalog {
         for (var p : r.prices())
             if (!seen.add(p.detailId()))
                 throw new ApiException(400, "PRICE_INVALID", "Một mẫu bị nhập giá hai lần trong cùng một lần lưu.");
+        // Cả danh sách chỉ tốn 2 câu SQL: kiểm mẫu còn tồn tại, rồi một câu UPDATE cho tất cả.
+        String in = String.join(",", Collections.nCopies(seen.size(), "?"));
+        var live = s.jdbc().queryForList(
+                "SELECT detail_id FROM product_detail WHERE status<>'DELETED' AND detail_id IN (" + in + ")",
+                Integer.class, seen.toArray());
+        if (live.size() != seen.size())
+            throw new ApiException(404, "NOT_FOUND", "Không tìm thấy mẫu cần nhập giá. Tải lại trang rồi thử lại.");
+        var args = new ArrayList<Object>();
         var rows = new ArrayList<Map<String, Object>>();
         for (var p : r.prices()) {
-            int changed = s.jpa().variants().setPrice(p.detailId(), p.price());
-            if (changed == 0)
-                throw new ApiException(404, "NOT_FOUND", "Không tìm thấy mẫu cần nhập giá. Tải lại trang rồi thử lại.");
+            args.add(p.detailId());
+            args.add(p.price());
             rows.add(new LinkedHashMap<>(Map.of("detail_id", p.detailId(), "price", p.price())));
         }
+        args.addAll(seen);
+        s.jdbc().update(
+                "UPDATE product_detail SET price=CASE detail_id"
+                        + " WHEN ? THEN ?".repeat(r.prices().size())
+                        + " END WHERE detail_id IN (" + in + ")",
+                args.toArray());
         s.audit(a.id(), "SALE_PRICE_SET", r.prices().get(0).detailId(), "set sale price for " + rows.size() + " variants");
         return rows;
     }

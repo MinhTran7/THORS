@@ -899,6 +899,21 @@ class WarehouseFlowIntegrationTest {
       error(400, "INVALID_BARCODE", "Mã vạch không hợp lệ.", get("/api/warehouse/barcodes/lookup").param("code", "TH 01#"), null);
       error(404, "BARCODE_NOT_FOUND", "Không tìm thấy hàng hóa có mã vạch này.", get("/api/warehouse/barcodes/lookup").param("code", "TH999999"), null);
     }
+
+    @Test
+    @DisplayName("IT-WH-49 - lưu giá bán nhiều mẫu một lần: đúng giá từng mẫu; có mẫu không tồn tại thì 404, không lưu mẫu nào")
+    void it49() throws Exception {
+      ok(patch("/api/warehouse/catalog/prices"),
+              Map.of("prices", List.of(Map.of("detailId", 2, "price", 199000), Map.of("detailId", 5, "price", 350000))));
+      assertEquals(199000, number("SELECT price FROM product_detail WHERE detail_id=2"));
+      assertEquals(350000, number("SELECT price FROM product_detail WHERE detail_id=5"));
+      assertEquals(150000, number("SELECT price FROM product_detail WHERE detail_id=3"), "mẫu không gửi lên giữ nguyên giá");
+      assertEquals(1, audits("SALE_PRICE_SET"));
+
+      error(404, "NOT_FOUND", "Không tìm thấy mẫu cần nhập giá. Tải lại trang rồi thử lại.", patch("/api/warehouse/catalog/prices"),
+              Map.of("prices", List.of(Map.of("detailId", 3, "price", 1000), Map.of("detailId", 999, "price", 1000))));
+      assertEquals(150000, number("SELECT price FROM product_detail WHERE detail_id=3"));
+    }
   }
   @Nested
   @DisplayName("Phiếu đặt có hàng ngừng kinh doanh (Kho - Phiếu đặt hàng)")

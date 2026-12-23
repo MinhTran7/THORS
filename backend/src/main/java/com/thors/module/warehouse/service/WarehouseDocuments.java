@@ -934,10 +934,9 @@ public class WarehouseDocuments {
             }
             // Another receipt of the same order may have been closed meanwhile. More than the order is
             // only what the Owner accepted while scanning (and never for exchanged goods).
-            long base = exchange ? exchanged(src) : num(s.one("SELECT quantity FROM stock_receipt_item WHERE receipt_item_id=?", src), "quantity");
-            long left = Math.max(0, base - handled(src, "RECEIPT"));
             // Nhận theo đơn đặt được phép nhận thừa (đã ghi lý do lúc lập phiếu) và mỗi đơn chỉ có một phiếu nhập
-            // đang mở, nên chỉ còn chặn vượt với hàng đổi của nhà cung cấp.
+            // đang mở, nên chỉ còn chặn vượt với hàng đổi của nhà cung cấp (phiếu thường không cần hỏi DB ở đây).
+            long left = exchange ? Math.max(0, exchanged(src) - handled(src, "RECEIPT")) : 0;
             if (exchange && scanned > left)
                 throw invalid(
                         String.format(
