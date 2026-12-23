@@ -126,7 +126,7 @@ public class WarehouseStore {
      */
     public Map<String, Object> one(String sql, Object... args) {
         var rows = db.queryForList(sql, args);
-        if (rows.isEmpty()) throw new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
+        if (rows.isEmpty()) throw notFound();
         return rows.get(0);
     }
 
@@ -396,5 +396,10 @@ public class WarehouseStore {
     /** Lỗi nghiệp vụ kho: 409 WAREHOUSE_CONFLICT kèm câu báo cho người dùng. */
     public static ApiException invalid(String message) {
         return new ApiException(409, "WAREHOUSE_CONFLICT", message);
+    }
+
+    /** Lỗi 404 khi không tìm thấy dòng dữ liệu kho cần đọc (cùng lỗi {@link #one} báo). */
+    public static ApiException notFound() {
+        return new ApiException(404, "NOT_FOUND", "Không tìm thấy dữ liệu kho.");
     }
 }

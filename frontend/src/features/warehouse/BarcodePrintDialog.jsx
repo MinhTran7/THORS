@@ -42,7 +42,7 @@ import {
   validateLabelQuantities
 } from './barcodeLabels';
 import { number } from './model';
-import { MoneyInput, moneyDigits, useAutoHide, ERROR_MS } from './components';
+import { MoneyInput, moneyDigits, useAutoHide, ERROR_MS, usePagedLines, LinePager } from './components';
 import { useWarehouse } from './WarehouseContext';
 import { parseMoney } from './QuickCreateDialog';
 import { api } from 'services/http';
@@ -230,6 +230,9 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
       setBusyAction('');
     }
   };
+  // Bảng giá bán và bảng số tem chia trang riêng
+  const pricePaged = usePagedLines(items);
+  const labelPaged = usePagedLines(items);
 
   return (
     <Dialog open onClose={() => !printing && onClose()} fullWidth maxWidth="md">
@@ -271,7 +274,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {items.map((v) => {
+                    {pricePaged.visible.map((v) => {
                       const text = priceText(v);
                       const err = showPriceErrors || belowCost(v) ? priceError(v) : '';
                       return (
@@ -320,6 +323,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                   </TableBody>
                 </Table>
               </Box>
+              <LinePager pager={pricePaged.pager} noun="mẫu" />
               {owner && (
                 <Stack direction="row" sx={{ mt: 1, justifyContent: 'flex-end' }}>
                   <Button
@@ -350,6 +354,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
               </ButtonGroup>
             </Stack>
             {items.length ? (
+              <>
               <Box sx={{ overflowX: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
                 <Table size="small">
                   <TableHead>
@@ -367,10 +372,10 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {items.map((v, i) => (
+                    {labelPaged.visible.map((v, offset) => (
                       <TableRow key={v.detail_id}>
                         <TableCell align="center" sx={{ color: 'text.secondary' }}>
-                          {i + 1}
+                          {labelPaged.start + offset + 1}
                         </TableCell>
                         <TableCell>
                           <Typography variant="subtitle2">{v.product_name}</Typography>
@@ -425,6 +430,8 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                   </TableBody>
                 </Table>
               </Box>
+              <LinePager pager={labelPaged.pager} noun="mẫu" />
+              </>
             ) : (
               <Alert severity="info">Không có biến thể nào có mã vạch để in.</Alert>
             )}

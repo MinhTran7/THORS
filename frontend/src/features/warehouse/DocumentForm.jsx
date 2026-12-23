@@ -31,7 +31,7 @@ import FlashAlert from 'components/FlashAlert';
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Choice, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
+import { Choice, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS, usePagedLines, LinePager } from './components';
 import {
   docCode,
   money,
@@ -398,6 +398,8 @@ function SourceDocumentForm({
     (n, i) => n + Number(i.quantity || 0),
     0
   );
+  // Bảng hàng trên phiếu chia trang
+  const paged = usePagedLines(f.values.items);
 
   return (
     <>
@@ -750,7 +752,8 @@ function SourceDocumentForm({
                   </TableHead>
 
                   <TableBody>
-                    {f.values.items.map((item, idx) => {
+                    {paged.visible.map((item, offset) => {
+                      const idx = paged.start + offset;
                       const v = data.variants.find(
                         (x) => x.detail_id === item.detailId
                       );
@@ -923,6 +926,7 @@ function SourceDocumentForm({
                   </TableBody>
                 </Table>
               </Box>
+              <LinePager pager={paged.pager} />
 
               <Stack
                 direction="row"
