@@ -52,6 +52,8 @@ const SURPLUS_OPTIONS = [
 
 /** Số đã đếm (đã quét) của một dòng phiếu nhập. */
 const scannedOf = (i) => Number(i.scanned_quantity || 0);
+// Báo hàng chưa có giá bán: nêu tên tối đa ngần này sản phẩm, còn lại ghi "và N sản phẩm khác"
+const MAX_NAMED_PRODUCTS = 3;
 
 /** Danh sách hàng đếm thiếu: nhóm theo sản phẩm, mỗi màu/size một dòng, cuộn riêng khi dài. */
 function ShortList({ lines }) {
@@ -170,6 +172,8 @@ export default function ReceiptCheck({ doc, readOnly }) {
   const lostValue = shortLines.reduce((sum, i) => sum + (Number(i.quantity) - scannedOf(i)) * Number(i.unit_price || 0), 0);
   // Màu/size chưa lưu giá bán (lưu ở bước 1 của "In tem"): chưa cho nhập kho
   const noPrice = lines.filter((i) => !(Number(i.price) > 0));
+  // Tên các sản phẩm còn màu/size chưa có giá bán (mỗi tên một lần), để báo gọn thay vì liệt kê từng màu/size
+  const noPriceProducts = [...new Set(noPrice.map((i) => i.product_name))];
   const canConfirm = scanned > 0 && !noPrice.length && (differences.length === 0 || (owner && shortOnly));
   // Bước tiếp theo: sang sơ đồ kho chọn tầng cho từng màu/size, xác nhận ở đó mới nhập kho.
   // Lý do thiếu / cách xử lý thừa (nếu có) giữ tạm để gửi cùng lúc xác nhận trên sơ đồ.
@@ -403,12 +407,14 @@ export default function ReceiptCheck({ doc, readOnly }) {
         </Alert>
       )}
       {!readOnly && noPrice.length > 0 && (
-        <Typography variant="caption" color="error" sx={{ textAlign: 'right' }}>
-          {`Còn ${number(noPrice.length)} màu/size chưa có giá bán (${noPrice.map(variantLabel).join('; ')}). `}
+        <Alert severity="warning">
+          {`${number(noPrice.length)} màu/size của ${noPriceProducts.length > MAX_NAMED_PRODUCTS
+            ? `${noPriceProducts.slice(0, MAX_NAMED_PRODUCTS).join(', ')} và ${number(noPriceProducts.length - MAX_NAMED_PRODUCTS)} sản phẩm khác`
+            : noPriceProducts.join(', ')} chưa có giá bán. `}
           {owner
-            ? 'Bấm "In tem", nhập giá bán rồi bấm "Lưu giá bán" thì mới xác nhận nhập kho được.'
-            : 'Báo chủ cửa hàng nhập giá bán trước, rồi mới xác nhận nhập kho được.'}
-        </Typography>
+            ? 'Bấm "In tem", nhập giá bán rồi bấm "Lưu giá bán" để xác nhận nhập kho.'
+            : 'Báo chủ cửa hàng nhập giá bán rồi mới xác nhận nhập kho được.'}
+        </Alert>
       )}
       {!readOnly && !noPrice.length && differences.length > 0 && scanned > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>

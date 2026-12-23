@@ -14,7 +14,7 @@ import {
   TableRow
 } from '@mui/material';
 import FlashAlert, { TimedAlert } from 'components/FlashAlert';
-import { DialogClose, Field, useAutoHide, ERROR_MS } from './components';
+import { DialogClose, Field, useAutoHide, ERROR_MS, usePagedLines, LinePager } from './components';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
 import { docCode, number, variantLabel } from './model';
@@ -54,6 +54,8 @@ export default function ReturnDispatchDialog({ doc, onClose, onDone }) {
     stock: Number(data.variants.find((v) => v.detail_id === line.detail_id)?.stock_quantity || 0)
   }));
   const [error, setError] = useState('');
+  // Bảng hàng trả chia trang
+  const paged = usePagedLines(lines);
 
   useAutoHide(error, () => setError(''), ERROR_MS); // báo lỗi tự ẩn sau 6 giây
   const [waiting, setWaiting] = useState(false);
@@ -87,10 +89,10 @@ export default function ReturnDispatchDialog({ doc, onClose, onDone }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {lines.map(({ line, stock }, index) => (
+              {paged.visible.map(({ line, stock }, offset) => (
                 <TableRow key={line.receipt_item_id}>
                   <TableCell align="center" sx={{ color: 'text.secondary' }}>
-                    {index + 1}
+                    {paged.start + offset + 1}
                   </TableCell>
                   <TableCell>{variantLabel(line)}</TableCell>
                   <TableCell align="right" sx={{ color: stock < Number(line.quantity) ? 'error.main' : undefined }}>
@@ -101,6 +103,7 @@ export default function ReturnDispatchDialog({ doc, onClose, onDone }) {
               ))}
             </TableBody>
           </Table>
+          <LinePager pager={paged.pager} />
           {short.length > 0 && (
             <Alert severity="error">
               Không đủ hàng để trả: {short.map(({ line }) => variantLabel(line)).join(', ')}.

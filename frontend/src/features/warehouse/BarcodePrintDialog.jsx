@@ -42,7 +42,7 @@ import {
   validateLabelQuantities
 } from './barcodeLabels';
 import { number } from './model';
-import { MoneyInput, moneyDigits, useAutoHide, ERROR_MS } from './components';
+import { MoneyInput, moneyDigits, useAutoHide, ERROR_MS, usePagedLines, LinePager } from './components';
 import { useWarehouse } from './WarehouseContext';
 import { parseMoney } from './QuickCreateDialog';
 import { api } from 'services/http';
@@ -111,6 +111,9 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
   const [priceDrafts, setPriceDrafts] = useState({});
   const [savingPrices, setSavingPrices] = useState(false);
   const [showPriceErrors, setShowPriceErrors] = useState(false);
+  // Kết quả bấm Lưu giá bán ({severity, text}), hiện ngay cạnh nút Lưu, tự ẩn sau 6 giây
+  const [priceNotice, setPriceNotice] = useState(null);
+  useAutoHide(priceNotice, () => setPriceNotice(null), ERROR_MS);
   const missing = useMemo(() => variants.filter((v) => !v.barcode), [variants]);
   const [quantities, setQuantities] = useState(() =>
     Object.fromEntries(variants.map((v) => [labelKey(v), v.labels ?? defaultQuantity(v)]))
@@ -154,25 +157,45 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
   // Dòng đã gõ giá khác với giá đang lưu (hoặc mẫu chưa có giá mà đã gõ)
   const changed = (v) => v.detail_id in priceDrafts && parseMoney(priceDrafts[v.detail_id]).value !== Number(v.price);
   const unsaved = items.filter(changed);
+  // Mẫu đã lưu giá từ trước mà giá bán không lớn hơn giá nhập (chưa sửa lại): tô đỏ ngay và chặn in tem
+  const lowPrice = items.filter(
+    (v) => hasPrice(v) && !(v.detail_id in priceDrafts) && importPrice(v) != null && Number(v.price) <= importPrice(v)
+  );
 
-  /** Lưu giá bán cho các dòng chưa có giá hoặc vừa sửa giá (dừng nếu còn dòng lỗi). */
+  /**
+   * Lưu giá bán cho các dòng chưa có giá hoặc vừa sửa giá. Dòng nhập đúng thì lưu ngay; dòng còn trống / sai
+   * (có thể nằm ở trang khác của bảng) thì giữ lại, mở trang có dòng sai đầu tiên và báo ngay cạnh nút Lưu.
+   */
   const savePrices = async () => {
     setShowPriceErrors(true);
     setNoPriceNotice(true); // bấm Lưu thì hiện lại cảnh báo vàng thêm 3 giây
     const toSave = items.filter((v) => !hasPrice(v) || changed(v));
-    if (toSave.some(priceError)) return;
     if (!toSave.length) return;
-    const prices = toSave.map((v) => ({ detailId: v.detail_id, price: parseMoney(priceText(v)).value }));
+    const bad = toSave.filter(priceError);
+    const good = toSave.filter((v) => !priceError(v));
+    if (bad.length) pricePaged.pager.onPage(Math.floor(items.indexOf(bad[0]) / pricePaged.pager.size));
+    const badText = `${number(bad.length)} mẫu chưa nhập giá bán hợp lệ (trống, hoặc không lớn hơn giá nhập). Đã mở trang có mẫu đó, ô lỗi tô đỏ.`;
+    if (!good.length) {
+      setPriceNotice({ severity: 'error', text: `Chưa lưu được: ${badText}` });
+      return;
+    }
+    const prices = good.map((v) => ({ detailId: v.detail_id, price: parseMoney(priceText(v)).value }));
     setSavingPrices(true);
     setError('');
     try {
       const saved = await api('/warehouse/catalog/prices', { method: 'PATCH', body: { prices } });
       const byId = new Map(saved.map((row) => [row.detail_id, row.price]));
       setItems((previous) => previous.map((v) => (byId.has(v.detail_id) ? { ...v, price: byId.get(v.detail_id) } : v)));
-      setPriceDrafts({});
-      setShowPriceErrors(false);
+      // Giữ lại chữ đã gõ ở các dòng chưa lưu được để sửa tiếp
+      setPriceDrafts((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !byId.has(Number(id)))));
+      setShowPriceErrors(bad.length > 0);
+      setPriceNotice(
+        bad.length
+          ? { severity: 'warning', text: `Đã lưu giá bán cho ${number(good.length)} mẫu. Còn ${badText}` }
+          : { severity: 'success', text: `Đã lưu giá bán cho ${number(good.length)} mẫu.` }
+      );
     } catch (err) {
-      setError(err.message || 'Không lưu được giá bán. Vui lòng thử lại.');
+      setPriceNotice({ severity: 'error', text: err.message || 'Không lưu được giá bán. Vui lòng thử lại.' });
     } finally {
       setSavingPrices(false);
     }
@@ -209,6 +232,12 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
     validation = owner
       ? `Còn ${number(noPrice.length)} mẫu chưa có giá bán. Nhập giá ở bước 1 rồi bấm Lưu giá bán trước khi in tem.`
       : `Còn ${number(noPrice.length)} mẫu chưa có giá bán. Báo chủ cửa hàng nhập giá trước khi in tem.`;
+  if (!validation && lowPrice.length) {
+    const first = `${lowPrice[0].product_name} · ${lowPrice[0].color} · ${lowPrice[0].size}`;
+    validation = owner
+      ? `${number(lowPrice.length)} mẫu có giá bán không lớn hơn giá nhập (vd: ${first}). Sửa giá ở bước 1 (ô tô đỏ) rồi bấm Lưu giá bán trước khi in tem.`
+      : `${number(lowPrice.length)} mẫu có giá bán chưa hợp lệ (vd: ${first}). Báo chủ cửa hàng sửa giá bán trước khi in tem.`;
+  }
   if (!validation && unsaved.length) validation = 'Giá bán vừa sửa chưa được lưu. Bấm Lưu giá bán trước khi in tem.';
   const template = templateOf(options.template);
   const sheets = template.kind === 'roll' ? Math.ceil(total / template.cols) : 0;
@@ -230,6 +259,9 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
       setBusyAction('');
     }
   };
+  // Bảng giá bán và bảng số tem chia trang riêng
+  const pricePaged = usePagedLines(items);
+  const labelPaged = usePagedLines(items);
 
   return (
     <Dialog open onClose={() => !printing && onClose()} fullWidth maxWidth="md">
@@ -271,9 +303,9 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {items.map((v) => {
+                    {pricePaged.visible.map((v) => {
                       const text = priceText(v);
-                      const err = showPriceErrors || belowCost(v) ? priceError(v) : '';
+                      const err = showPriceErrors || belowCost(v) || lowPrice.includes(v) ? priceError(v) : '';
                       return (
                         <TableRow key={v.detail_id}>
                           <TableCell>
@@ -320,6 +352,12 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                   </TableBody>
                 </Table>
               </Box>
+              <LinePager pager={pricePaged.pager} noun="mẫu" />
+              {priceNotice && (
+                <Alert severity={priceNotice.severity} sx={{ mt: 1 }}>
+                  {priceNotice.text}
+                </Alert>
+              )}
               {owner && (
                 <Stack direction="row" sx={{ mt: 1, justifyContent: 'flex-end' }}>
                   <Button
@@ -350,6 +388,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
               </ButtonGroup>
             </Stack>
             {items.length ? (
+              <>
               <Box sx={{ overflowX: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
                 <Table size="small">
                   <TableHead>
@@ -367,10 +406,10 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {items.map((v, i) => (
+                    {labelPaged.visible.map((v, offset) => (
                       <TableRow key={v.detail_id}>
                         <TableCell align="center" sx={{ color: 'text.secondary' }}>
-                          {i + 1}
+                          {labelPaged.start + offset + 1}
                         </TableCell>
                         <TableCell>
                           <Typography variant="subtitle2">{v.product_name}</Typography>
@@ -425,6 +464,8 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                   </TableBody>
                 </Table>
               </Box>
+              <LinePager pager={labelPaged.pager} noun="mẫu" />
+              </>
             ) : (
               <Alert severity="info">Không có biến thể nào có mã vạch để in.</Alert>
             )}

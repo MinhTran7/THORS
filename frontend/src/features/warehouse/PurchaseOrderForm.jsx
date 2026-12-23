@@ -23,7 +23,7 @@ import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { createCategory, getCategories } from 'services/categoryService';
 import { useWarehouse } from './WarehouseContext';
-import { Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS, StoppedChip } from './components';
+import { Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS, StoppedChip, usePagedLines, LinePager } from './components';
 import { docCode, money, number, stoppedVariant, supplierKey, variantLabel } from './model';
 import VariantPicker from './VariantPicker';
 import QuickCreateDialog from './QuickCreateDialog';
@@ -221,6 +221,8 @@ export default function PurchaseOrderForm({ document, onClose }) {
   /** Đơn giá sai (không phải số nguyên tối đa 12 chữ số). */
   const priceBad = (i) => !/^\d{1,12}$/.test(String(i.unitPrice));
   const amount = items.reduce((n, i) => n + Number(i.quantity || 0) * Number(i.unitPrice || 0), 0);
+  // Bảng "Hàng trên phiếu" chia trang
+  const lines = usePagedLines(items);
   // Hàng ngừng kinh doanh trên phiếu (vd. phiếu sao chép từ đơn cũ): lưu nháp được, nhưng chưa gửi / xác nhận đặt được
   // cho tới khi bật lại bên Sản phẩm hoặc xóa dòng đó.
   const infoOf = (item) => variantById.get(item.detailId) || item.info;
@@ -243,7 +245,12 @@ export default function PurchaseOrderForm({ document, onClose }) {
     if (!supplier.trim()) return setError('Chọn nhà cung cấp trước.');
     if (!items.length) return setError('Phiếu chưa có hàng.');
     setChecked(true);
-    if (items.some((i) => qtyBad(i) || priceBad(i))) return; // ô sai đã tô đỏ kèm chữ hướng dẫn
+    // Ô sai đã tô đỏ kèm chữ hướng dẫn; dòng sai có thể ở trang khác của bảng nên mở trang đó và báo số dòng
+    const bad = items.filter((i) => qtyBad(i) || priceBad(i));
+    if (bad.length) {
+      lines.pager.onPage(Math.floor(items.indexOf(bad[0]) / lines.pager.size));
+      return setError(`${number(bad.length)} dòng chưa nhập đúng số lượng hoặc giá nhập. Đã mở trang có dòng đó, ô sai tô đỏ.`);
+    }
     savingRef.current = true;
     setSaving(true);
     try {
@@ -448,7 +455,8 @@ export default function PurchaseOrderForm({ document, onClose }) {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {items.map((item, idx) => {
+                  {lines.visible.map((item, offset) => {
+                    const idx = lines.start + offset;
                     const v = infoOf(item);
                     const label = v ? variantLabel(v) : 'Sản phẩm không còn trong danh sách';
                     const isNew = created.some((c) => c.detail_id === item.detailId);
@@ -517,6 +525,7 @@ export default function PurchaseOrderForm({ document, onClose }) {
                 </TableBody>
               </Table>
             </Box>
+            <LinePager pager={lines.pager} />
             <Stack direction="row" sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
               <Typography variant="h5">Tổng số lượng: {number(items.reduce((n, i) => n + Number(i.quantity || 0), 0))}</Typography>
               <Typography variant="h5">Tổng tiền đặt: {money(amount)}</Typography>

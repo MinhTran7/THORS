@@ -94,21 +94,32 @@ public class WarehouseDocuments {
                 type);
     }
 
+    /** Chuỗi "?,?,?" cho câu IN (...) có {@code n} giá trị. */
+    private static String marks(int n) {
+        return String.join(",", Collections.nCopies(n, "?"));
+    }
+
     /**
-     * Quantity of a receipt line already returned to the supplier: only dispatched returns (CONFIRMED),
-     * excluding the return being checked. Draft/pending/approved returns do not reduce what is still
-     * returnable; over-return is stopped when a return is dispatched (checked again inside the lock).
+     * Như {@link #handled} nhưng cho NHIỀU dòng nguồn trong một câu SQL (một lượt tới DB):
+     * dòng nguồn → tổng số đã ghi ở các phiếu loại {@code type} đã xác nhận, trừ phiếu {@code self}.
+     * Dòng nguồn chưa có phiếu nào thì không có trong kết quả (tức 0).
+     * Với phiếu trả: chỉ tính phiếu đã xuất trả (CONFIRMED); phiếu trả nháp / chờ duyệt chưa làm giảm số còn được trả,
+     * trả vượt bị chặn lại lúc xuất trả.
      */
-    private long returned(int sourceItem, Integer self) {
-        return s.count(
-                """
-                SELECT COALESCE(SUM(i.quantity),0) FROM stock_receipt_item i
-                JOIN stock_receipt r ON r.receipt_id=i.receipt_id
-                WHERE i.source_receipt_item_id=? AND r.receipt_type='SUPPLIER_RETURN'
-                  AND r.status='CONFIRMED' AND r.receipt_id<>?
-                """,
-                sourceItem,
-                self == null ? 0 : self);
+    private Map<Integer, Long> handledBySource(Collection<Integer> sourceItems, String type, Integer self) {
+        var result = new HashMap<Integer, Long>();
+        if (sourceItems.isEmpty()) return result;
+        var args = new ArrayList<Object>(sourceItems);
+        args.add(type);
+        args.add(self == null ? 0 : self);
+        for (var row : s.jdbc().queryForList(
+                "SELECT i.source_receipt_item_id AS item, COALESCE(SUM(i.quantity),0) AS qty FROM stock_receipt_item i"
+                        + " JOIN stock_receipt r ON r.receipt_id=i.receipt_id WHERE i.source_receipt_item_id IN ("
+                        + marks(sourceItems.size()) + ") AND r.receipt_type=? AND r.status='CONFIRMED'"
+                        + " AND r.receipt_id<>? GROUP BY i.source_receipt_item_id",
+                args.toArray()))
+            result.put(num(row, "item"), ((Number) row.get("qty")).longValue());
+        return result;
     }
 
     // Chỉ đọc: gom mọi câu SQL vào MỘT transaction. Nếu không, mỗi lần gọi repository JPA tự mở transaction riêng (~5 lượt gửi lệnh tới DB cloud mỗi câu).
@@ -285,12 +296,15 @@ public class WarehouseDocuments {
             // Nhận thiếu hoặc thừa so với đơn đặt: kiểm hàng diễn ra ngay ở bước nhận, nên lý do ghi tại đây (ghi chú phiếu).
             if ("RECEIPT".equals(r.type()) && !exchangeSource(source)) {
                 long shortBy = 0, overBy = 0;
-                for (var it : s.jdbc()
+                var sourceItems = s.jdbc()
                         .queryForList(
                                 "SELECT receipt_item_id,quantity FROM stock_receipt_item WHERE receipt_id=?",
-                                r.sourceId())) {
+                                r.sourceId());
+                var received = handledBySource(
+                        sourceItems.stream().map(it -> num(it, "receipt_item_id")).toList(), "RECEIPT", null);
+                for (var it : sourceItems) {
                     int itemId = num(it, "receipt_item_id");
-                    long left = Math.max(0, num(it, "quantity") - handled(itemId, "RECEIPT"));
+                    long left = Math.max(0, num(it, "quantity") - received.getOrDefault(itemId, 0L));
                     long got = r.items().stream()
                             .filter(l -> l.sourceItemId() != null && l.sourceItemId() == itemId)
                             .mapToLong(l -> l.quantity())
@@ -306,18 +320,43 @@ public class WarehouseDocuments {
                             + " sản phẩm). Nhập lý do.");
             }
         }
+        // Đọc trước, mỗi loại MỘT câu SQL cho cả phiếu (trước đây mỗi dòng vài câu, phiếu dài lưu rất chậm trên DB cloud):
+        // màu/size có thật, dòng nguồn, số đã nhận / đã trả của từng dòng nguồn.
+        boolean order = "PURCHASE_ORDER".equals(r.type());
+        boolean receipt = "RECEIPT".equals(r.type());
+        boolean exchange = receipt && exchangeSource(source(r));
+        var detailIds = r.items().stream().map(Line::detailId).distinct().toList();
+        var knownDetails = new HashSet<Integer>();
+        if (!detailIds.isEmpty())
+            for (var row : s.jdbc().queryForList(
+                    "SELECT detail_id FROM product_detail WHERE detail_id IN (" + marks(detailIds.size()) + ")",
+                    detailIds.toArray()))
+                knownDetails.add(num(row, "detail_id"));
+        var sourceIds = order
+                ? List.<Integer>of()
+                : r.items().stream().map(Line::sourceItemId).filter(Objects::nonNull).distinct().toList();
+        var originals = new HashMap<Integer, Map<String, Object>>();
+        if (!sourceIds.isEmpty())
+            for (var row : s.jdbc().queryForList(
+                    "SELECT * FROM stock_receipt_item WHERE receipt_item_id IN (" + marks(sourceIds.size()) + ")",
+                    sourceIds.toArray()))
+                originals.put(num(row, "receipt_item_id"), row);
+        var doneBySource = order || exchange
+                ? Map.<Integer, Long>of()
+                : receipt
+                        ? handledBySource(sourceIds, "RECEIPT", null)
+                        : handledBySource(sourceIds, "SUPPLIER_RETURN", self);
         var seen = new HashSet<Integer>();
         for (var line : r.items()) {
-            s.one("SELECT detail_id FROM product_detail WHERE detail_id=?", line.detailId());
+            if (!knownDetails.contains(line.detailId())) throw notFound();
             if (!seen.add(line.detailId()))
                 throw invalid("Mỗi màu/size chỉ được có một dòng trong phiếu.");
-            if ("PURCHASE_ORDER".equals(r.type())) {
+            if (order) {
                 if (line.sourceItemId() != null) throw invalid("Dòng đặt hàng không có dòng nguồn.");
             } else {
                 if (line.sourceItemId() == null) throw invalid("Dòng nhập/trả phải liên kết dòng nguồn.");
-                var original =
-                        s.one("SELECT * FROM stock_receipt_item WHERE receipt_item_id=?", line.sourceItemId());
-                boolean receipt = "RECEIPT".equals(r.type());
+                var original = originals.get(line.sourceItemId());
+                if (original == null) throw notFound();
                 if (num(original, "receipt_id") != r.sourceId())
                     throw invalid("Dòng không thuộc phiếu nguồn đã chọn.");
                 if (num(original, "detail_id") != line.detailId())
@@ -332,9 +371,11 @@ public class WarehouseDocuments {
                                     ? "Đơn giá thực nhập khác giá đặt cần Owner duyệt kèm lý do; schema hiện"
                                             + " tại chưa lưu được nên phiếu nhập giữ giá đặt."
                                     : "Đơn giá trả lấy từ dòng phiếu nhập nguồn.");
-                boolean exchange = receipt && exchangeSource(source(r));
+                // Hàng đổi hiếm và ít dòng: vẫn hỏi từng dòng như cũ
                 long base = exchange ? exchanged(line.sourceItemId()) : num(original, "quantity"),
-                        done = receipt ? handled(line.sourceItemId(), r.type()) : returned(line.sourceItemId(), self);
+                        done = exchange
+                                ? handled(line.sourceItemId(), r.type())
+                                : doneBySource.getOrDefault(line.sourceItemId(), 0L);
                 long left = Math.max(0, base - done);
                 // Nhận theo đơn đặt được nhận nhiều hơn số đặt (ghi nhận số thực nhận, tiền tính theo số đó);
                 // hàng đổi của nhà cung cấp và phiếu trả vẫn không được vượt.
@@ -436,17 +477,18 @@ public class WarehouseDocuments {
      * @param r  nội dung phiếu
      */
     private void writeLines(int id, Document r) {
-        var lines = new ArrayList<StockReceiptItemEntity>();
+        if (r.items().isEmpty()) return;
+        // Một câu INSERT nhiều dòng = một lượt gửi tới DB cloud (ghi từng dòng tốn ~0,15 giây mỗi dòng).
+        // Mã dòng do DB tự tăng nên JPA saveAll không gộp được, vì vậy ghi bằng SQL.
+        var sql = new StringBuilder(
+                "INSERT INTO stock_receipt_item (receipt_id,detail_id,source_receipt_item_id,quantity,unit_price) VALUES ");
+        var args = new ArrayList<Object>();
         for (var l : r.items()) {
-            var line = new StockReceiptItemEntity();
-            line.receiptId = id;
-            line.detailId = l.detailId();
-            line.quantity = l.quantity();
-            line.unitPrice = l.unitPrice();
-            line.sourceReceiptItemId = l.sourceItemId();
-            lines.add(line);
+            if (!args.isEmpty()) sql.append(',');
+            sql.append("(?,?,?,?,?)");
+            args.addAll(Arrays.asList(id, l.detailId(), l.sourceItemId(), l.quantity(), l.unitPrice()));
         }
-        s.jpa().receiptItems().saveAll(lines);
+        s.jdbc().update(sql.toString(), args.toArray());
     }
 
     /**
@@ -892,10 +934,9 @@ public class WarehouseDocuments {
             }
             // Another receipt of the same order may have been closed meanwhile. More than the order is
             // only what the Owner accepted while scanning (and never for exchanged goods).
-            long base = exchange ? exchanged(src) : num(s.one("SELECT quantity FROM stock_receipt_item WHERE receipt_item_id=?", src), "quantity");
-            long left = Math.max(0, base - handled(src, "RECEIPT"));
             // Nhận theo đơn đặt được phép nhận thừa (đã ghi lý do lúc lập phiếu) và mỗi đơn chỉ có một phiếu nhập
-            // đang mở, nên chỉ còn chặn vượt với hàng đổi của nhà cung cấp.
+            // đang mở, nên chỉ còn chặn vượt với hàng đổi của nhà cung cấp (phiếu thường không cần hỏi DB ở đây).
+            long left = exchange ? Math.max(0, exchanged(src) - handled(src, "RECEIPT")) : 0;
             if (exchange && scanned > left)
                 throw invalid(
                         String.format(

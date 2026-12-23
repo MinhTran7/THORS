@@ -29,7 +29,7 @@ import {
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Status, StoppedChip } from './components';
+import { Status, StoppedChip, usePagedLines, LinePager } from './components';
 import DocumentHistory from './DocumentHistory';
 import {
   docCode,
@@ -66,6 +66,8 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
   const raw = documents.find((x) => x.receipt_id === id);
   // Hai trang trong cùng phiếu như phiếu nhập / trả NCC: thông tin phiếu và lịch sử
   const [view, setView] = useState('info');
+  // Bảng hàng của phiếu chia trang (gọi trước các lệnh return sớm bên dưới)
+  const paged = usePagedLines(d?.items || []);
 
   if (error)
     return (
@@ -181,10 +183,10 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {d.items.map((i, index) => (
+                  {paged.visible.map((i, offset) => (
                     <TableRow key={i.receipt_item_id}>
                       <TableCell align="center" sx={{ color: 'text.secondary' }}>
-                        {index + 1}
+                        {paged.start + offset + 1}
                       </TableCell>
                       <TableCell>
                         {variantLabel(i)}{' '}
@@ -201,6 +203,7 @@ export default function OrderDetail({ id, onClose, onEdit, onAction, onOpenDocum
                 </TableBody>
               </Table>
             </Box>
+            <LinePager pager={paged.pager} />
             <Typography variant="h5">
               Đặt {number(d.ordered_quantity)}
               {showReceived && ` · Thực nhận ${number(totalReceived)}`} · Tổng tiền đặt {money(d.total_amount)}

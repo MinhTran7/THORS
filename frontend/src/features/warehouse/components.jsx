@@ -320,6 +320,41 @@ export function Choice({ label, children, ...props }) {
     </Field>
   );
 }
+// Số dòng mỗi trang của các bảng hàng trên phiếu (mặc định 10)
+export const LINE_PAGE_SIZES = [10, 20, 50];
+
+/**
+ * Chia trang một danh sách dòng hàng ở phía trình duyệt.
+ * start = vị trí dòng đầu trang trong danh sách gốc, để tính đúng STT và sửa/xóa đúng dòng.
+ * Xóa dòng làm số trang giảm thì tự lùi về trang cuối còn lại.
+ */
+export function usePagedLines(list) {
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState(LINE_PAGE_SIZES[0]);
+  const shown = Math.min(page, Math.max(0, Math.ceil(list.length / size) - 1));
+  const start = shown * size;
+  return {
+    start,
+    visible: list.slice(start, start + size),
+    pager: {
+      page: shown,
+      total: list.length,
+      size,
+      onPage: setPage,
+      onSize: (value) => {
+        setSize(value);
+        setPage(0);
+      }
+    }
+  };
+}
+
+/** Thanh phân trang dưới bảng hàng; ẩn khi danh sách vừa một trang nhỏ nhất. */
+export function LinePager({ pager, noun = 'dòng' }) {
+  if (pager.total <= LINE_PAGE_SIZES[0]) return null;
+  return <Pager {...pager} noun={noun} sizeOptions={LINE_PAGE_SIZES} sx={{ px: 0, py: 1 }} />;
+}
+
 // server = {total, page, size, onPage, onSize}: rows are already one page from the backend.
 export function DataTable({ columns, rows, empty = 'Chưa có dữ liệu.', onRow, server }) {
   const [localPage, setPage] = useState(0);

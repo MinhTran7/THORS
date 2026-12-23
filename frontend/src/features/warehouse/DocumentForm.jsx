@@ -31,7 +31,7 @@ import FlashAlert from 'components/FlashAlert';
 import { CloseOutlined } from '@ant-design/icons';
 import { api } from 'services/http';
 import { useWarehouse } from './WarehouseContext';
-import { Choice, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS } from './components';
+import { Choice, Field, DialogClose, MoneyInput, useAutoHide, ERROR_MS, usePagedLines, LinePager } from './components';
 import {
   docCode,
   money,
@@ -235,20 +235,20 @@ function SourceDocumentForm({
         return;
       }
 
-      if (
-        values.items.some(
-          (i) =>
-            !Number.isInteger(Number(i.quantity)) ||
-            Number(i.quantity) < 0 ||
-            Number(i.quantity) > 1000000 ||
-            (
-              type === 'PURCHASE_ORDER' &&
-              Number(i.quantity) === 0
-            )
-        )
-      ) {
+      const badQty = values.items.find(
+        (i) =>
+          !Number.isInteger(Number(i.quantity)) ||
+          Number(i.quantity) < 0 ||
+          Number(i.quantity) > 1000000 ||
+          (
+            type === 'PURCHASE_ORDER' &&
+            Number(i.quantity) === 0
+          )
+      );
+      if (badQty) {
+        showLine(badQty);
         setError(
-          'Kiểm tra số lượng từng dòng: phải là số nguyên từ 0 đến 1000000; dòng đặt hàng phải lớn hơn 0.'
+          `Số lượng dòng "${lineName(badQty)}" chưa đúng: phải là số nguyên từ 0 đến 1000000; dòng đặt hàng phải lớn hơn 0. Đã mở trang có dòng đó.`
         );
         return;
       }
@@ -262,10 +262,11 @@ function SourceDocumentForm({
       });
 
       if (over) {
+        showLine(over);
         setError(
           type === 'RECEIPT'
-            ? 'Có dòng nhận vượt số hàng đổi còn chờ nhận.'
-            : 'Có dòng trả vượt số lượng còn được trả.'
+            ? `Dòng "${lineName(over)}" nhận vượt số hàng đổi còn chờ nhận. Đã mở trang có dòng đó.`
+            : `Dòng "${lineName(over)}" trả vượt số lượng còn được trả. Đã mở trang có dòng đó.`
         );
         return;
       }
@@ -398,6 +399,15 @@ function SourceDocumentForm({
     (n, i) => n + Number(i.quantity || 0),
     0
   );
+  // Bảng hàng trên phiếu chia trang
+  const paged = usePagedLines(f.values.items);
+  /** Mở trang của bảng có dòng {@code item} (dòng đang báo lỗi có thể ở trang khác). */
+  const showLine = (item) => paged.pager.onPage(Math.floor(f.values.items.indexOf(item) / paged.pager.size));
+  /** Tên dòng để báo lỗi: "Sản phẩm · màu · size". */
+  const lineName = (item) => {
+    const v = data.variants.find((x) => x.detail_id === item.detailId);
+    return v ? variantLabel(v) : `#${item.detailId}`;
+  };
 
   return (
     <>
@@ -750,7 +760,8 @@ function SourceDocumentForm({
                   </TableHead>
 
                   <TableBody>
-                    {f.values.items.map((item, idx) => {
+                    {paged.visible.map((item, offset) => {
+                      const idx = paged.start + offset;
                       const v = data.variants.find(
                         (x) => x.detail_id === item.detailId
                       );
@@ -923,6 +934,7 @@ function SourceDocumentForm({
                   </TableBody>
                 </Table>
               </Box>
+              <LinePager pager={paged.pager} />
 
               <Stack
                 direction="row"
