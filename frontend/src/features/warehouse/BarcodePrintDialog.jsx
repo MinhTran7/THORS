@@ -157,6 +157,10 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
   // Dòng đã gõ giá khác với giá đang lưu (hoặc mẫu chưa có giá mà đã gõ)
   const changed = (v) => v.detail_id in priceDrafts && parseMoney(priceDrafts[v.detail_id]).value !== Number(v.price);
   const unsaved = items.filter(changed);
+  // Mẫu đã lưu giá từ trước mà giá bán không lớn hơn giá nhập (chưa sửa lại): tô đỏ ngay và chặn in tem
+  const lowPrice = items.filter(
+    (v) => hasPrice(v) && !(v.detail_id in priceDrafts) && importPrice(v) != null && Number(v.price) <= importPrice(v)
+  );
 
   /**
    * Lưu giá bán cho các dòng chưa có giá hoặc vừa sửa giá. Dòng nhập đúng thì lưu ngay; dòng còn trống / sai
@@ -228,6 +232,12 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
     validation = owner
       ? `Còn ${number(noPrice.length)} mẫu chưa có giá bán. Nhập giá ở bước 1 rồi bấm Lưu giá bán trước khi in tem.`
       : `Còn ${number(noPrice.length)} mẫu chưa có giá bán. Báo chủ cửa hàng nhập giá trước khi in tem.`;
+  if (!validation && lowPrice.length) {
+    const first = `${lowPrice[0].product_name} · ${lowPrice[0].color} · ${lowPrice[0].size}`;
+    validation = owner
+      ? `${number(lowPrice.length)} mẫu có giá bán không lớn hơn giá nhập (vd: ${first}). Sửa giá ở bước 1 (ô tô đỏ) rồi bấm Lưu giá bán trước khi in tem.`
+      : `${number(lowPrice.length)} mẫu có giá bán chưa hợp lệ (vd: ${first}). Báo chủ cửa hàng sửa giá bán trước khi in tem.`;
+  }
   if (!validation && unsaved.length) validation = 'Giá bán vừa sửa chưa được lưu. Bấm Lưu giá bán trước khi in tem.';
   const template = templateOf(options.template);
   const sheets = template.kind === 'roll' ? Math.ceil(total / template.cols) : 0;
@@ -295,7 +305,7 @@ export default function BarcodePrintDialog({ variants, onClose, header }) {
                   <TableBody>
                     {pricePaged.visible.map((v) => {
                       const text = priceText(v);
-                      const err = showPriceErrors || belowCost(v) ? priceError(v) : '';
+                      const err = showPriceErrors || belowCost(v) || lowPrice.includes(v) ? priceError(v) : '';
                       return (
                         <TableRow key={v.detail_id}>
                           <TableCell>
