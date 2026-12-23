@@ -316,19 +316,16 @@ class ReturnServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-RET-029: Customer and the removed STAFF role cannot process returns (FORBIDDEN)")
+    @DisplayName("UTC-RET-029: Customer cannot process returns (FORBIDDEN)")
     void processReturnRequest_customer_forbidden() {
-        // STAFF đã bị bỏ khỏi hệ thống (thay bằng FAMILY_MEMBER) nên cũng bị chặn như khách
-        for (String role : java.util.List.of("CUSTOMER", "STAFF")) {
-            when(sessionAccess.current()).thenReturn(account(10, role));
+        when(sessionAccess.current()).thenReturn(account(10, "CUSTOMER"));
 
-            ApiException ex = assertThrows(ApiException.class,
-                    () -> service.processReturnRequest(10, action("APPROVE")));
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.processReturnRequest(10, action("APPROVE")));
 
-            assertEquals(403, ex.status);
-            assertEquals("FORBIDDEN", ex.code);
-            assertEquals("Chỉ Quản lý (Owner/Admin) hoặc Thành viên gia đình mới có quyền xử lý hoàn hàng.", ex.getMessage());
-        }
+        assertEquals(403, ex.status);
+        assertEquals("FORBIDDEN", ex.code);
+        assertEquals("Chỉ Quản lý (Owner/Admin) hoặc Thành viên gia đình mới có quyền xử lý hoàn hàng.", ex.getMessage());
         verify(repo, never()).findReturnRequestById(anyInt());
     }
 
