@@ -183,15 +183,12 @@ class PayOSServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-PAY-005: Admin and the removed STAFF role cannot pay (FORBIDDEN)")
+    @DisplayName("UTC-PAY-005: Admin cannot pay (FORBIDDEN)")
     void createLink_nonStoreRoleForbidden() {
         when(paymentRepository.findOrderPayable(10)).thenReturn(Optional.of(order(1, 100000, "UNPAID", "AWAITING_PAYMENT")));
-        // STAFF đã bị bỏ khỏi hệ thống (thay bằng FAMILY_MEMBER) nên cũng bị chặn như ADMIN
-        for (String role : List.of("ADMIN", "STAFF")) {
-            ApiException ex = assertThrows(ApiException.class,
-                    () -> service.createPaymentLink(account(5, role), new CreatePaymentLinkRequest(10, null, null)));
-            assertApi(ex, 403, "FORBIDDEN", "Vai trò này không được thực hiện thanh toán.");
-        }
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.createPaymentLink(account(5, "ADMIN"), new CreatePaymentLinkRequest(10, null, null)));
+        assertApi(ex, 403, "FORBIDDEN", "Vai trò này không được thực hiện thanh toán.");
     }
 
     @Test

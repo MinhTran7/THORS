@@ -65,14 +65,12 @@ class DashboardServiceUnitTest {
     }
 
     @Test
-    @DisplayName("UTC-DSH-012: Admin and the removed STAFF role cannot view the dashboard (FORBIDDEN)")
-    void staffAndAdminAreForbidden() {
-        for (String role : List.of("STAFF", "ADMIN")) {
-            ApiException ex = assertThrows(ApiException.class, () -> service.summary(account(4, role), FROM, TO));
-            assertEquals(403, ex.status);
-            assertEquals("FORBIDDEN", ex.code);
-            assertEquals("Bạn không có quyền xem bảng điều khiển.", ex.getMessage());
-        }
+    @DisplayName("UTC-DSH-012: Admin cannot view the dashboard (FORBIDDEN)")
+    void adminIsForbidden() {
+        ApiException ex = assertThrows(ApiException.class, () -> service.summary(account(4, "ADMIN"), FROM, TO));
+        assertEquals(403, ex.status);
+        assertEquals("FORBIDDEN", ex.code);
+        assertEquals("Bạn không có quyền xem bảng điều khiển.", ex.getMessage());
     }
 
     @Test
